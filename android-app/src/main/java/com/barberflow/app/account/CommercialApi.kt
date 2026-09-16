@@ -18,11 +18,46 @@ data class AuthSession(val userId: UUID, val email: String, val accessToken: Str
 }
 data class BusinessIdentity(val businessId: UUID, val deviceId: UUID)
 data class RecoveredBusiness(val identity: BusinessIdentity, val requestKey: UUID, val name: String, val timezone: String)
+data class OwnedBusiness(val businessId: UUID, val name: String, val timezone: String)
 data class CheckoutResult(val state: String, val url: String?, val trialUntil: String?)
 enum class ApiFailure { NOT_CONFIGURED, INVALID_INPUT, AUTH_REQUIRED, FORBIDDEN, NETWORK, SERVER, INVALID_RESPONSE, TRIAL_USED, CHECKOUT_PENDING, PLAN_UNAVAILABLE, LICENSE_UNAVAILABLE }
 class CommercialException(val failure: ApiFailure): Exception(failure.name)
 
 class CommercialApi(private val config: CommercialConfig, private val transport: CommercialTransport, private val now: () -> Long = System::currentTimeMillis) {
+    suspend fun ownedBusinesses(session: AuthSession): List<OwnedBusiness> {
+        val response = call("/rest/v1/rpc/list_owned_businesses", JSONObject(), session)
+        return parsed {
+            val rows = response.getJSONArray("businesses")
+            require(rows.length() <= 100)
+            (0 until rows.length()).map { index -> rows.getJSONObject(index).let {
+                val name = it.text("name").also { value -> require(value == value.trim() && value.length <= 160) }
+                val zone = it.text("timezone").also { value -> java.time.ZoneId.of(value) }
+                OwnedBusiness(it.uuid("business_id"), name, zone)
+            } }.also { require(it.map { business -> business.businessId }.distinct().size == it.size) }
+        }
+    }
+    suspend fun transferDevice(session: AuthSession, businessId: UUID, key: UUID, installationHash: String): RecoveredBusiness {
+        input(Regex("[a-fA-F0-9]{64}").matches(installationHash))
+        val response = call("/rest/v1/rpc/transfer_device", JSONObject().put("p_business", businessId.toString())
+            .put("p_request_key", key.toString()).put("p_installation_hash", installationHash), session)
+        return parsed {
+            require(response.uuid("business_id") == businessId && response.uuid("request_key") == key)
+            val name = response.text("name").also { require(it == it.trim() && it.length <= 160) }
+            val zone = response.text("timezone").also { java.time.ZoneId.of(it) }
+            RecoveredBusiness(BusinessIdentity(businessId, response.uuid("device_id")), key, name, zone)
+        }
+    }
+    suspend fun recoverCheckout(session: AuthSession, identity: BusinessIdentity): CheckoutResult? {
+        val response = call("/rest/v1/rpc/recover_checkout", JSONObject().put("p_business", identity.businessId.toString())
+            .put("p_device", identity.deviceId.toString()), session)
+        return parsed {
+            val found = response.get("found"); require(found is Boolean)
+            if (!found) null else {
+                require(response.text("state") == "ready")
+                CheckoutResult("ready", response.text("checkoutUrl").also { require(safeCheckoutUrl(it)) }, null)
+            }
+        }
+    }
     suspend fun signup(email: String, password: String): AuthSession? {
         val result = call("/auth/v1/signup", credentials(email, password))
         return if (result.has("access_token")) session(result) else parsed { result.uuid("id"); null }

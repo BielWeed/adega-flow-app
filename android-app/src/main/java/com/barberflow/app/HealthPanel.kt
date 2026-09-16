@@ -1,0 +1,94 @@
+package com.barberflow.app
+
+import android.content.Intent
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import com.barberflow.app.account.AccountRuntime
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.diagnostics.*
+import com.barberflow.app.messaging.MessagingSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun HealthPanel(db: AppDatabase) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var snapshot by remember { mutableStateOf<DiagnosticSnapshot?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+    var refresh by remember { mutableIntStateOf(0) }
+    var unrestrictedBattery by remember { mutableStateOf<Boolean?>(null) }
+    suspend fun capture(): DiagnosticSnapshot = withContext(Dispatchers.IO) {
+        val settings = MessagingSettings(context)
+        val account = AccountRuntime.get(context).also { it.initialize() }
+        DiagnosticReport.capture(db, DiagnosticSafetySnapshot(settings.paused, settings.operationalEnabled,
+            settings.testRepliesEnabled, settings.listenerConnected,
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            account.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
+    }
+    LaunchedEffect(refresh) {
+        loading = true
+        try {
+            snapshot = capture()
+            unrestrictedBattery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+            feedback = "Estado atualizado localmente."
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { snapshot = null; feedback = "Não foi possível consultar o diagnóstico. Tente atualizar." }
+        finally { loading = false }
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            loading = true
+            try {
+                val report = capture()
+                withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Destination unavailable")
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(report.toJson()) }
+                }
+                snapshot = report
+                feedback = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { feedback = "Arquivo não concluído. Escolha outro destino e tente novamente." }
+            finally { loading = false }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Saúde do sistema", style = MaterialTheme.typography.titleLarge)
+        Text("Consulta local, sem enviar informações ao servidor. Atualize após alterar permissões ou voltar do WhatsApp.")
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(feedback)
+        snapshot?.let { report ->
+            val state = report.safety
+            Text("Automação: ${if (state.paused) "pausada" else "ativada"}")
+            Text("Consentimento operacional: ${if (state.operationalConsent) "registrado" else "não concedido"}; teste técnico: ${if (state.testConsent) "autorizado" else "desativado"}")
+            Text("Notificações: ${if (state.notificationPermission) "permissão concedida" else "permissão pendente"}; serviço ${if (state.listenerConnected) "conectado" else "desconectado"}")
+            Text("Licença: ${if (state.licenseAllowed) "válida para automação" else "automação não autorizada pelo cache local"}")
+            Text("Bateria: ${when (unrestrictedBattery) { true -> "sem otimização para o aplicativo"; false -> "otimização ativa; teste a operação em segundo plano"; null -> "estado não consultado" }}")
+            Text("Respostas: ${report.outbox.pending} pendentes, ${report.outbox.failed} falhas, ${report.outbox.uncertain} incertas, ${report.outbox.sent} marcadas como enviadas (inclui simulador), ${report.outbox.cancelled} canceladas.")
+            if (report.outbox.uncertain > 0) Text("Confira as conversas com resultado incerto. Elas não serão repetidas automaticamente.")
+            if (report.outbox.unknown > 0) Text("Há ${report.outbox.unknown} registros com estado não reconhecido; procure suporte com o diagnóstico.")
+            Text("Banco v${report.schemaVersion} • Android API ${state.androidApi} • versão ${state.appVersionCode}")
+            Text("Aceite pelo Android não confirma entrega. Reinício precisa de nova notificação compatível; validação física permanece pendente.")
+        }
+        OutlinedButton(enabled = !loading, onClick = { refresh++ }) { Text("Atualizar diagnóstico") }
+        OutlinedButton(onClick = {
+            try { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            catch (_: android.content.ActivityNotFoundException) { feedback = "Abra Bateria nas configurações do Android para conferir as restrições." }
+        }) { Text("Conferir configurações de bateria") }
+        Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados do Painel.")
+        Button(enabled = !loading, onClick = { export.launch("barber-flow-diagnostico.json") }) { Text("Salvar diagnóstico sem dados pessoais") }
+    }
+}

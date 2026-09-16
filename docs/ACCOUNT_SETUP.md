@@ -20,7 +20,7 @@ Substitua os três valores de configuração antes de executar. O arquivo públi
 
 ## Comportamento e recuperação
 
-O cadastro de barbearia/dispositivo é repetível por chave de solicitação. Uma consulta autenticada por instalação recupera os IDs após perda da sessão local, sem iniciar outro trial. Instalação usa UUID aleatório com SHA-256, sem IMEI. Revogação e identidades ambíguas são recusadas. Reinstalar o aplicativo perde essa identidade; troca de aparelho ainda requer o fluxo de dispositivos do backend e não está concluída na interface.
+O cadastro de barbearia/dispositivo é repetível por chave de solicitação. Uma consulta autenticada por instalação recupera os IDs após perda da sessão local, sem iniciar outro trial. Instalação usa UUID aleatório com SHA-256, sem IMEI. Revogação e identidades ambíguas são recusadas. Reinstalar o aplicativo perde essa identidade; entre como proprietário e use “Consultar minhas barbearias” para confirmar a transferência para a nova instalação.
 
 Tokens ficam em arquivo privado fora do backup Android, cifrados com AES-GCM e chave do Android Keystore. Senhas não são persistidas. Erro de leitura/gravação bloqueia a licença até recuperação explícita. A saída remove sessão e cache local antes da revogação remota e informa quando esta não foi confirmada. Agenda local é preservada.
 
@@ -28,7 +28,15 @@ O cache só autoriza após verificação ES256 com chave pública fixada e IDs e
 
 Checkout abre somente domínio HTTPS permitido do Mercado Pago e reaproveita a solicitação em caso de incerteza. A reconciliação já verifica recursos e concede licença contratualmente, com testes locais; um checkout cujo recurso se perdeu antes de persistir exige investigação privilegiada. **Validação sandbox, mensageria operacional e fluxo comercial físico de ponta a ponta continuam pendentes.** Não distribuir esta versão para cobrar clientes. Configuração: `BACKEND_SETUP.md`.
 
-O adaptador WhatsApp continua no teste técnico consentido `teste barber flow`; ele é separado do licenciamento e não executa a agenda comercial. O motor de agendamento funciona no simulador local. Conectar esse motor às mensagens reais com a licença como pré-condição permanece uma etapa explícita do projeto.
+O teste técnico consentido `teste barber flow` permanece separado. A aba Conversas conecta o motor à notificação atual com licença válida, consentimento explícito e vínculo manual de cliente; validação do comportamento real do WhatsApp continua pendente.
+
+## Troca de aparelho e checkout existente
+
+No novo aparelho, entre com a conta proprietária, consulte as barbearias e confirme o destino. A chave da operação é salva antes da requisição; em falha de rede, repita a mesma solicitação. Enquanto o resultado estiver pendente, ativação, checkout novo e atualização da licença antiga ficam bloqueados. Não crie outra barbearia para contornar uma resposta incerta.
+
+A transferência preserva plano, prazo e histórico financeiro, sem renovar o trial. Outros dispositivos são revogados no servidor. Um cache já emitido pode continuar válido offline até expirar ou verificar revogação, especialmente no plano vitalício; não há desativação remota instantânea. Checkout creating/uncertain e bloqueio administrativo exigem resolução antes da troca.
+
+A agenda é transferida separadamente por exportação/restauração local. A confirmação remove vínculos locais de conversas e desativa consentimento operacional; os agendamentos locais são preservados. Confira a agenda antes de vincular clientes e autorizar novamente. Use “Retomar checkout existente” para abrir o mesmo recurso pronto no Mercado Pago, inclusive quando iniciado no aparelho anterior, sem criar outra intenção. Um resultado sem checkout pronto não prova ausência de operação incerta no provedor.
 
 ## Evidência ainda necessária
 

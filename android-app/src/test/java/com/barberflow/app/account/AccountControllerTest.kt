@@ -13,6 +13,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -53,9 +54,9 @@ class AccountControllerTest {
     private fun auth(id: String = user, refresh: String = "refresh-secret") = ApiReply(200,
         JSONObject().put("access_token", "access-secret").put("refresh_token", refresh).put("expires_in", 3600)
             .put("user", JSONObject().put("id", id).put("email", "owner@example.test")).toString())
-    private fun signed(plan: String = "trial", bind: String = business): String {
+    private fun signed(plan: String = "trial", bind: String = business, bindDevice: String = device): String {
         val body = JSONObject().put("version", 1).put("licenseId", "33333333-3333-4333-8333-333333333333")
-            .put("businessId", bind).put("deviceId", device).put("plan", plan).put("status", if (plan == "trial") "trialing" else "active")
+            .put("businessId", bind).put("deviceId", bindDevice).put("plan", plan).put("status", if (plan == "trial") "trialing" else "active")
             .put("issuedAt", instant.minusSeconds(10).toString()).put("expiresAt", if (plan == "lifetime") JSONObject.NULL else instant.plusSeconds(7200).toString())
         fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
         val head = JSONObject().put("alg", "ES256").put("typ", "JWT").put("kid", "fixture")
@@ -225,5 +226,77 @@ class AccountControllerTest {
         assertFalse(first.view().automationAllowed); assertTrue(first.view().signedIn)
         handler = { ApiReply(401, "{}") }; failure { first.refreshLicense() }
         assertFalse(first.view().signedIn)
+    }
+    @Test fun transferPersistsRequestBeforeUncertainNetworkAndInvalidatesOldCache() = runBlocking {
+        val first = controller(); ready(first)
+        val original = handler
+        handler = { if (it.url.endsWith("/transfer_device")) throw IllegalStateException("lost response") else original(it) }
+        failure { first.transferTo(UUID.fromString(business)) }
+        assertFalse(first.view().automationAllowed)
+        failure { first.refreshLicense() }
+        failure { first.provisionAndActivate("Loja", "America/Sao_Paulo") }
+        failure { first.checkout("monthly") }
+        val request = calls.last { it.url.endsWith("/transfer_device") }
+        val key = JSONObject(request.body).getString("p_request_key")
+        assertTrue(storage.value!!.contains(key))
+        val second = controller(); second.initialize()
+        failure { second.transferTo(UUID.randomUUID()) }
+        assertEquals(1, calls.count { it.url.endsWith("/transfer_device") })
+        handler = { when {
+            it.url.endsWith("/transfer_device") -> ApiReply(200, """{"business_id":"$business","device_id":"$device","request_key":"$key","name":"Loja transferida","timezone":"America/Sao_Paulo"}""")
+            else -> original(it)
+        } }
+        assertTrue(second.transferTo(UUID.fromString(business)))
+        assertEquals(listOf(key, key), calls.filter { it.url.endsWith("/transfer_device") }.map { JSONObject(it.body).getString("p_request_key") })
+        assertEquals("Loja transferida", second.view().businessName)
+        assertEquals(1, calls.count { it.url.endsWith("/activate_trial") }) // Only the setup activated trial.
+    }
+    @Test fun transferBeforeFirstLicensePreservesIdentityWithoutStartingTrial() = runBlocking {
+        val first = controller(); first.initialize(); first.signIn("owner@example.test", "password")
+        handler = { when {
+            it.url.endsWith("/transfer_device") -> ApiReply(200, """{"business_id":"$business","device_id":"$device","request_key":"${JSONObject(it.body).getString("p_request_key")}","name":"Loja","timezone":"America/Sao_Paulo"}""")
+            it.url.endsWith("/license-cache") -> ApiReply(404, """{"error":"license_not_found"}""")
+            else -> error("Unexpected remote call")
+        } }
+        assertFalse(first.transferTo(UUID.fromString(business)))
+        assertTrue(first.view().hasBusiness)
+        val second = controller(); second.initialize()
+        assertTrue(second.view().hasBusiness)
+        assertFalse(second.view().automationAllowed)
+        assertEquals(0, calls.count { it.url.endsWith("/activate_trial") || it.url.endsWith("/register_business") })
+    }
+    @Test fun recoveredCheckoutReadsExistingResourceWithoutCreatingAnotherIntent() = runBlocking {
+        val first = controller(); ready(first)
+        val original = handler
+        handler = { if (it.url.endsWith("/recover_checkout")) ApiReply(200, """{"found":true,"state":"ready","checkoutUrl":"https://www.mercadopago.com.br/existing"}""") else original(it) }
+        assertEquals("https://www.mercadopago.com.br/existing", first.recoverCheckout()?.url)
+        assertEquals(0, calls.count { it.url.endsWith("/checkout") })
+    }
+    @Test fun protectedVersionOneMigratesWithoutDiscardingIdentityOrLicense() = runBlocking {
+        val first = controller(); ready(first)
+        val legacy = JSONObject(storage.value!!).put("version", 1)
+        legacy.remove("transferKey"); legacy.remove("transferBusiness")
+        storage.value = legacy.toString()
+        calls.clear()
+        val second = controller(); second.initialize()
+        assertTrue(second.view().automationAllowed)
+        assertTrue(second.view().hasBusiness)
+        assertTrue(calls.isEmpty())
+        second.signOut()
+        assertEquals(2, JSONObject(storage.value!!).getInt("version"))
+    }
+    @Test fun transferredIdentityRejectsOldDeviceTokenAndRequiresDestinationSignature() = runBlocking {
+        val first = controller(); ready(first)
+        val newDevice = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+        val original = handler
+        handler = { if (it.url.endsWith("/transfer_device")) ApiReply(200,
+            """{"business_id":"$business","device_id":"$newDevice","request_key":"${JSONObject(it.body).getString("p_request_key")}","name":"Loja","timezone":"America/Sao_Paulo"}""") else original(it) }
+        failure { first.transferTo(UUID.fromString(business)) }
+        assertFalse(first.view().automationAllowed)
+        assertEquals(newDevice, JSONObject(calls.last { it.url.endsWith("/license-cache") }.body).getString("deviceId"))
+        val second = controller(); second.initialize()
+        handler = { ApiReply(200, JSONObject().put("token", signed(bindDevice = newDevice)).toString()) }
+        second.refreshLicense()
+        assertTrue(second.view().automationAllowed)
     }
 }

@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.messaging.ConversationBindings
+import kotlinx.coroutines.flow.first
 
 @Composable fun AccountPanel() {
     val context = LocalContext.current
@@ -28,6 +31,8 @@ import kotlinx.coroutines.withContext
     var name by remember { mutableStateOf("") }
     var timezone by remember { mutableStateOf("America/Sao_Paulo") }
     var resetDialog by remember { mutableStateOf(false) }
+    var ownedBusinesses by remember { mutableStateOf<List<OwnedBusiness>?>(null) }
+    var transferTarget by remember { mutableStateOf<OwnedBusiness?>(null) }
     LaunchedEffect(Unit) {
         try {
             val account = withContext(Dispatchers.IO) { AccountRuntime.get(context).also { it.initialize() } }
@@ -58,6 +63,7 @@ import kotlinx.coroutines.withContext
     if (feedback.isNotBlank()) Text(feedback)
     val state = view
     if (state == null) return
+    LaunchedEffect(state.signedIn, state.email) { ownedBusinesses = null; transferTarget = null }
     if (!state.configured) {
         Text("Este APK não tem um servidor configurado. Os recursos locais funcionam; cadastro e pagamentos precisam de uma versão configurada pelo responsável pelo aplicativo.")
         return
@@ -82,20 +88,21 @@ import kotlinx.coroutines.withContext
         Text(if (state.automationAllowed) "Licença verificada: ${state.plan}" else "Licença comercial não está válida neste aparelho.")
         state.expiresAt?.let { Text("Validade: $it") }
         if (state.requiresOnline) Text("Conecte à internet e atualize a licença para continuar.")
+        if (state.pendingTransferBusiness != null) Text("Há uma troca de aparelho pendente. Reabra a lista abaixo e repita a mesma solicitação para consultar o resultado.")
         if (!state.hasBusiness || state.pendingRegistration) {
             val fixed = state.pendingRegistration
             OutlinedTextField(if (fixed) state.businessName else name, { name = it }, label = { Text("Nome da barbearia") }, enabled = !busy && !fixed, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(if (fixed) state.timezone else timezone, { timezone = it }, label = { Text("Fuso horário") }, enabled = !busy && !fixed, modifier = Modifier.fillMaxWidth())
         } else Text("Barbearia: ${state.businessName}")
-        Button(enabled = !busy, onClick = { action {
+        Button(enabled = !busy && state.pendingTransferBusiness == null, onClick = { action {
             it.provisionAndActivate(if (state.pendingRegistration || state.hasBusiness) state.businessName else name,
                 if (state.pendingRegistration || state.hasBusiness) state.timezone else timezone)
             "Licença consultada. O teste grátis começa na primeira ativação aceita pelo servidor."
         } }) { Text(if (state.hasBusiness) "Consultar ativação" else "Ativar 7 dias grátis") }
-        OutlinedButton(enabled = !busy && state.hasBusiness, onClick = { action { it.refreshLicense(); "Licença atualizada e assinatura verificada." } }) { Text("Atualizar licença") }
+        OutlinedButton(enabled = !busy && state.hasBusiness && state.pendingTransferBusiness == null, onClick = { action { it.refreshLicense(); "Licença atualizada e assinatura verificada." } }) { Text("Atualizar licença") }
         Text("Checkout abre no navegador. Pagamento e liberação comercial ainda dependem da validação da integração pelo responsável.")
         for ((plan, label) in listOf("monthly" to "Assinatura mensal", "lifetime" to "Licença vitalícia")) {
-            OutlinedButton(enabled = !busy && state.hasBusiness, onClick = { action { account ->
+            OutlinedButton(enabled = !busy && state.hasBusiness && state.pendingTransferBusiness == null, onClick = { action { account ->
                 val result = account.checkout(plan)
                 if (result.state == "ready" && result.url != null && CommercialApi.safeCheckoutUrl(result.url)) {
                     withContext(Dispatchers.Main) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.url))) }
@@ -106,12 +113,46 @@ import kotlinx.coroutines.withContext
                 }
             } }) { Text(label) }
         }
+        OutlinedButton(enabled = !busy && state.hasBusiness && state.pendingTransferBusiness == null, onClick = { action { account ->
+            val existing = account.recoverCheckout()
+            if (existing?.url != null && CommercialApi.safeCheckoutUrl(existing.url)) {
+                withContext(Dispatchers.Main) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(existing.url))) }
+                "Checkout existente aberto. Nenhuma nova cobrança foi criada."
+            } else "Nenhum checkout pronto disponível. Pedidos incertos precisam de conferência pelo suporte."
+        } }) { Text("Retomar checkout existente") }
+        Text("Troca de aparelho: use sua conta de proprietário no novo celular. A agenda deve ser transferida por backup local, separadamente da licença.")
+        OutlinedButton(enabled = !busy, onClick = { action { account ->
+            val businesses = account.ownedBusinesses()
+            withContext(Dispatchers.Main) { ownedBusinesses = businesses }
+            if (businesses.isEmpty()) "Nenhum estabelecimento em que esta conta seja proprietária." else "Selecione a barbearia para conferir a troca."
+        } }) { Text("Consultar minhas barbearias") }
+        ownedBusinesses?.forEach { business ->
+            OutlinedButton(enabled = !busy && (state.pendingTransferBusiness == null || state.pendingTransferBusiness == business.businessId),
+                onClick = { transferTarget = business }) { Text("Usar este aparelho: ${business.name}") }
+        }
         Spacer(Modifier.height(8.dp))
         TextButton(enabled = !busy, onClick = { action {
             MessagingSettings(context).paused = true
             if (it.signOut()) "Sessão encerrada. Agenda preservada; teste de mensagens pausado."
             else "Sessão removida deste aparelho. Sem confirmação de revogação no servidor; agenda preservada e teste de mensagens pausado."
         } }) { Text("Sair da conta") }
+    }
+    transferTarget?.let { target ->
+        AlertDialog(onDismissRequest = { transferTarget = null }, title = { Text("Transferir ${target.name} para este aparelho?") },
+            text = { Text("Os outros aparelhos serão revogados no servidor. Um cache já emitido pode continuar válido offline até expirar ou verificar a revogação. O teste grátis não será reiniciado. A agenda local será preservada, mas os vínculos de conversas serão removidos e a automação ficará sem consentimento; confira seus dados antes de autorizar novamente. Nenhum backup será transferido pela rede.") },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                transferTarget = null
+                action { account ->
+                    MessagingSettings(context).operationalEnabled = false
+                    val db = AppDatabase.open(context)
+                    val bindings = ConversationBindings(db)
+                    db.dao().messagingBindings().first().forEach { bindings.unlink(it.conversationId) }
+                    val licensed = account.transferTo(target.businessId)
+                    if (licensed) "Aparelho transferido e licença verificada. Automação permanece pausada e precisa de nova configuração."
+                    else "Aparelho transferido. A licença ainda precisa de ativação ou atualização; agenda local preservada e automação pausada."
+                }
+            }) { Text("Confirmar troca de aparelho") } },
+            dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancelar") } })
     }
     if (resetDialog) AlertDialog(onDismissRequest = { resetDialog = false }, title = { Text("Remover sessão protegida?") },
         text = { Text("Remove apenas a sessão e a licença em cache. A conta no servidor e a agenda local permanecem. Será necessário entrar novamente.") },

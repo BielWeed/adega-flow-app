@@ -14,7 +14,7 @@ Planejado, ainda não implementado: consultar metadados assinados via HTTPS e av
 
 ## Exportação diagnóstica
 
-O painel apresenta diagnóstico redigido do teste de notificações. Um arquivo dedicado de diagnóstico sem dados pessoais ainda está pendente. A exportação JSON do Painel contém dados comerciais e respostas: **não deve ser tratada como diagnóstico anonimizado** nem enviada integralmente ao suporte.
+A aba Saúde apresenta permissões, licença local, estado da automação e contagens da outbox, incluindo o simulador. “Salvar diagnóstico sem dados pessoais” grava somente versões, estados booleanos e contagens, sem conteúdo, nomes, telefones, identificadores ou tokens. O destino é escolhido pelo operador; nenhum upload é feito. A exportação JSON do Painel contém dados comerciais e respostas: **não deve ser tratada como diagnóstico anonimizado** nem enviada integralmente ao suporte.
 
 ## Limpeza
 

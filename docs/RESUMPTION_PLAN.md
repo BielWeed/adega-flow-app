@@ -18,11 +18,12 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Componentes comerciais isolados: verificador ES256 Android e criação privilegiada/idempotente de checkout backend, com testes locais. Não equivalem à operação comercial integrada.
 - [x] Conta Android: cadastro/login/refresh/logout, sessão cifrada, recuperação de barbearia/dispositivo, ativação de trial, cache verificado e tela de checkout; contratos e falhas testados localmente.
 - [x] Reconciliação local: recursos autenticados normalizados, contribuição por pagamento, licença transacional, estornos, eventos fora de ordem, concorrência e operador de pendências sem nova cobrança.
-- [ ] Comercial integrado: autorização do motor conectada localmente; troca de aparelho na interface e validação sandbox permanecem pendentes. Checkout sem recurso persistido ainda exige investigação privilegiada.
+- [ ] Comercial integrado: autorização do motor, transferência idempotente de aparelho e recuperação de checkout pronto implementadas e testadas localmente; validação sandbox permanece pendente. Checkout sem recurso persistido ainda exige investigação privilegiada.
 - [x] Backup: restauração transacional de catálogo/agenda, rejeição de arquivos inválidos, preservação histórica e automação pausada; exportação completa com aviso de limites.
 - [x] Recuperação local: retry limitado de ausência comprovada de efeito, prazo persistido e retomada com novo snapshot sem repetir transição; não há garantia de bombeamento autônomo após reboot.
 - [x] Onboarding local: primeira abertura, prontidão de cadastros, atalhos, término persistido e reabertura; agenda continua acessível sem conta ou automação. Inspeção visual física pendente.
-- [ ] Operação restante: diagnóstico exportável sem dados pessoais, métricas locais consentidas, atualização segura e configuração de mensagens/timeout.
+- [x] Diagnóstico local: tela Saúde e exportação agregada sem dados pessoais, com testes de conteúdo e estados. SAF físico pendente.
+- [ ] Operação restante: métricas locais consentidas, atualização segura e configuração de mensagens/timeout.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
 
 ## Separação de trabalho

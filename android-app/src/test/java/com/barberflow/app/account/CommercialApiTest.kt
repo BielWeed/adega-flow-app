@@ -116,4 +116,32 @@ class CommercialApiTest {
         assertFalse(caught.toString().contains("fictional-password"))
         return (caught as CommercialException).failure
     }
+    @Test fun `owned business listing accepts validated metadata only`() = runBlocking {
+        reply = ApiReply(200, """{"businesses":[{"business_id":"$business","name":"Loja","timezone":"America/Sao_Paulo"}]}""")
+        assertEquals(listOf(OwnedBusiness(business, "Loja", "America/Sao_Paulo")), api.ownedBusinesses(session))
+        assertEquals("Bearer access-fixture", requests.last().headers["Authorization"])
+        reply = ApiReply(200, """{"businesses":[{"business_id":"$business","name":"Loja","timezone":"bad/zone"}]}""")
+        assertEquals(ApiFailure.INVALID_RESPONSE, failure { api.ownedBusinesses(session) })
+    }
+    @Test fun `transfer is scoped to requested business and durable request key`() = runBlocking {
+        val key = UUID.randomUUID()
+        reply = ApiReply(200, """{"business_id":"$business","device_id":"$device","request_key":"$key","name":"Loja","timezone":"America/Sao_Paulo"}""")
+        assertEquals(RecoveredBusiness(identity, key, "Loja", "America/Sao_Paulo"), api.transferDevice(session, business, key, "a".repeat(64)))
+        val request = requests.last()
+        assertEquals(setOf("p_business", "p_request_key", "p_installation_hash"), JSONObject(request.body).keys().asSequence().toSet())
+        assertEquals(key.toString(), JSONObject(request.body).getString("p_request_key"))
+        assertEquals(ApiFailure.INVALID_RESPONSE, failure { api.transferDevice(session, UUID.randomUUID(), key, "a".repeat(64)) })
+        assertEquals(ApiFailure.INVALID_RESPONSE, failure { api.transferDevice(session, business, UUID.randomUUID(), "a".repeat(64)) })
+    }
+    @Test fun `recover checkout never creates payment and rejects unsafe link`() = runBlocking {
+        reply = ApiReply(200, """{"found":true,"state":"ready","checkoutUrl":"https://www.mercadopago.com.br/checkout/existing"}""")
+        assertEquals("https://www.mercadopago.com.br/checkout/existing", api.recoverCheckout(session, identity)?.url)
+        assertTrue(requests.last().url.endsWith("/rest/v1/rpc/recover_checkout"))
+        reply = ApiReply(200, """{"found":false}""")
+        assertNull(api.recoverCheckout(session, identity))
+        for (body in listOf("""{"found":"false"}""", """{"found":true,"state":"creating","checkoutUrl":"https://www.mercadopago.com.br/x"}""", """{"found":true,"state":"ready","checkoutUrl":"https://evil.invalid/checkout"}""")) {
+            reply = ApiReply(200, body)
+            assertEquals(ApiFailure.INVALID_RESPONSE, failure { api.recoverCheckout(session, identity) })
+        }
+    }
 }

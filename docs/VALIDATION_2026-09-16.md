@@ -91,3 +91,11 @@ Revisão independente encontrou e acompanhou correções de snapshot antes de al
 Room v6, migrações legadas e restauração até formato6 passaram. Revisão independente examinou snapshot, vínculo, limite de claims e guia inicial; nenhum bloqueante identificado. A orientação não inicia trial, cria dados fictícios ou autoriza mensagens. O reenvio é limitado a Unavailable comprovadamente sem efeito; o ADR0011 complementa a política anterior. Reinício precisa de nova notificação compatível, sem garantia de execução autônoma em segundo plano.
 
 `bash ./scripts/check.sh` continua sem aprovação integral: Android passa, conexão ao stack Supabase inativo na porta54322 falha. Backend permanece no checkpoint de testes descrito anteriormente. Nenhuma mensagem, login, email ou cobrança externa foi realizada.
+
+## Incremento seguinte: diagnóstico e transferência de aparelho
+
+Coordenador executou `./scripts/barber-flow.ps1 check`: **BUILD SUCCESSFUL in 23s**, **204 testes, zero falhas/erros**. APK SHA-256 `9360FAE80C8D84362EA2C8F53BD9C7D308166248CEEB3D276CB2C06C57E8F114`. Os novos testes cobrem diagnóstico sem conteúdo pessoal, contratos HTTP, persistência da transferência pendente, recuperação sem novo checkout, registro protegido v1 e recusa de token do aparelho anterior.
+
+PostgreSQL16 isolado: **180 asserções pgTAP aprovadas**, das quais59 novas. Passaram concorrência trial/checkout, reconciliação fora de ordem e transferência contra trial/checkout, outra transferência e pagamento. A nova suíte demonstra transferência primeiro; não demonstra a ordem inversa. Nenhum banco externo foi alterado. Contratos Python: quatro testes aprovados.
+
+Revisão independente sem bloqueantes remanescentes; texto de diagnóstico corrigido para indicar contagens que incluem simulador. Deno não mudou neste incremento; resultados anteriores não são nova execução. `bash scripts/check.sh` novamente passa Android e falha na conexão ao stack Supabase ausente em54322; não aprovado integralmente. Docker não foi reiniciado nem declarado corrigido. Validação hospedada, física e checkout sandbox continuam pendentes.

@@ -14,15 +14,43 @@ data class AccountTime(val wallMillis: Long, val elapsedMillis: Long, val bootCo
 data class AccountView(val configured: Boolean, val initialized: Boolean, val storageProblem: Boolean,
     val signedIn: Boolean, val email: String?, val businessName: String, val timezone: String,
     val hasBusiness: Boolean, val plan: String?, val expiresAt: String?, val automationAllowed: Boolean,
-    val requiresOnline: Boolean, val pendingRegistration: Boolean)
+    val requiresOnline: Boolean, val pendingRegistration: Boolean, val pendingTransferBusiness: UUID? = null)
 
 class AccountController(private val config: CommercialConfig, private val api: CommercialApi,
     private val storage: AccountStorage, private val verifier: LicenseVerifier,
     private val installationHash: String, private val time: () -> AccountTime) {
+    suspend fun ownedBusinesses(): List<OwnedBusiness> = mutex.withLock {
+        requireReady()
+        val session = currentSession()
+        remote { api.ownedBusinesses(session) }
+    }
+    suspend fun transferTo(businessId: UUID): Boolean = mutex.withLock {
+        requireReady()
+        val session = currentSession()
+        if (record.transferBusiness != null && record.transferBusiness != businessId) invalidInput()
+        if (record.transferKey == null) save(record.copy(transferKey = UUID.randomUUID(), transferBusiness = businessId, token = null, anchor = null))
+        val transferred = remote { api.transferDevice(session, businessId, record.transferKey!!, installationHash) }
+        save(record.copy(identity = transferred.identity, registrationKey = transferred.requestKey, name = transferred.name,
+            zone = transferred.timezone, token = null, anchor = null, checkoutKey = null, checkoutPlan = null,
+            transferKey = null, transferBusiness = null))
+        try { fetchLicense(session); true }
+        catch (failure: CommercialException) {
+            // Transfer already committed and is persisted locally. An unavailable cache does not undo it.
+            if (failure.failure in setOf(ApiFailure.NETWORK, ApiFailure.SERVER, ApiFailure.LICENSE_UNAVAILABLE,
+                    ApiFailure.FORBIDDEN, ApiFailure.AUTH_REQUIRED)) false else throw failure
+        }
+    }
+    suspend fun recoverCheckout(): CheckoutResult? = mutex.withLock {
+        requireReady(); requireNoPendingTransfer()
+        val identity = record.identity ?: invalidInput()
+        val session = currentSession()
+        remote { api.recoverCheckout(session, identity) }
+    }
     private data class Record(val origin: String, val owner: UUID? = null, val session: AuthSession? = null,
         val identity: BusinessIdentity? = null, val name: String = "", val zone: String = "America/Sao_Paulo",
         val token: String? = null, val anchor: AccountTime? = null, val registrationKey: UUID? = null,
-        val checkoutKey: UUID? = null, val checkoutPlan: String? = null)
+        val checkoutKey: UUID? = null, val checkoutPlan: String? = null,
+        val transferKey: UUID? = null, val transferBusiness: UUID? = null)
     private val mutex = Mutex()
     private val origin = CommercialApi.configuredOrigin(config)
     @Volatile private var record = Record(origin.orEmpty())
@@ -57,7 +85,7 @@ class AccountController(private val config: CommercialConfig, private val api: C
     }
 
     suspend fun provisionAndActivate(name: String, timezone: String): Unit = mutex.withLock {
-        requireReady()
+        requireReady(); requireNoPendingTransfer()
         val session = currentSession()
         recoverIdentity(session)
         if (record.identity == null) {
@@ -75,14 +103,14 @@ class AccountController(private val config: CommercialConfig, private val api: C
     }
 
     suspend fun refreshLicense(): Unit = mutex.withLock {
-        requireReady()
+        requireReady(); requireNoPendingTransfer()
         val session = currentSession()
         if (record.identity == null) invalidInput()
         fetchLicense(session)
     }
 
     suspend fun checkout(plan: String): CheckoutResult = mutex.withLock {
-        requireReady()
+        requireReady(); requireNoPendingTransfer()
         if (plan !in setOf("monthly", "lifetime") || record.identity == null) invalidInput()
         if (record.checkoutKey != null && record.checkoutPlan != plan) throw CommercialException(ApiFailure.CHECKOUT_PENDING)
         val session = currentSession()
@@ -125,7 +153,7 @@ class AccountController(private val config: CommercialConfig, private val api: C
         var plan: String? = null
         var expiry: String? = null
         var allowed = false
-        if (origin != null && initialized && !storageProblem && snapshot.session != null && identity != null && token != null && anchor != null) {
+        if (origin != null && initialized && !storageProblem && snapshot.transferKey == null && snapshot.session != null && identity != null && token != null && anchor != null) {
             try {
                 val now = time()
                 val verified = verifier.verify(token, identity.businessId, identity.deviceId, Instant.ofEpochMilli(anchor.wallMillis))
@@ -141,13 +169,15 @@ class AccountController(private val config: CommercialConfig, private val api: C
         }
         return AccountView(origin != null, initialized, storageProblem, snapshot.session != null, snapshot.session?.email,
             snapshot.name, snapshot.zone, identity != null, plan, expiry, allowed,
-            !allowed && snapshot.session != null && identity != null, snapshot.registrationKey != null && identity == null)
+            !allowed && snapshot.session != null && identity != null, snapshot.registrationKey != null && identity == null,
+            snapshot.transferBusiness)
     }
 
     private fun requireReady() {
         if (!initialized || storageProblem) throw AccountStorageException()
         if (origin == null) throw CommercialException(ApiFailure.NOT_CONFIGURED)
     }
+    private fun requireNoPendingTransfer() { if (record.transferKey != null) invalidInput() }
 
     private fun acceptSession(session: AuthSession) {
         val next = if (record.owner == session.userId) record else Record(origin.orEmpty())
@@ -206,10 +236,11 @@ class AccountController(private val config: CommercialConfig, private val api: C
             .put("access", it.accessToken).put("refresh", it.refreshToken).put("expires", it.expiresAt) }
         val identity = value.identity?.let { JSONObject().put("business", it.businessId.toString()).put("device", it.deviceId.toString()) }
         val anchor = value.anchor?.let { JSONObject().put("wall", it.wallMillis).put("elapsed", it.elapsedMillis).put("boot", it.bootCount) }
-        return JSONObject().put("version", 1).put("origin", value.origin).put("owner", nullable(value.owner?.toString()))
+        return JSONObject().put("version", 2).put("origin", value.origin).put("owner", nullable(value.owner?.toString()))
             .put("session", nullable(session)).put("identity", nullable(identity)).put("name", value.name).put("zone", value.zone)
             .put("token", nullable(value.token)).put("anchor", nullable(anchor)).put("registrationKey", nullable(value.registrationKey?.toString()))
-            .put("checkoutKey", nullable(value.checkoutKey?.toString())).put("checkoutPlan", nullable(value.checkoutPlan)).toString()
+            .put("checkoutKey", nullable(value.checkoutKey?.toString())).put("checkoutPlan", nullable(value.checkoutPlan))
+            .put("transferKey", nullable(value.transferKey?.toString())).put("transferBusiness", nullable(value.transferBusiness?.toString())).toString()
     }
 
     private fun decode(raw: String): Record {
@@ -217,8 +248,10 @@ class AccountController(private val config: CommercialConfig, private val api: C
         val parser = JSONTokener(raw)
         val json = parser.nextValue() as? JSONObject ?: error("Invalid record")
         require(parser.nextClean() == '\u0000')
-        require(json.keys().asSequence().toSet() == setOf("version", "origin", "owner", "session", "identity", "name", "zone", "token", "anchor", "registrationKey", "checkoutKey", "checkoutPlan"))
-        require(json.opt("version") == 1)
+        val version = json.opt("version")
+        require(version == 1 || version == 2)
+        val fields = setOf("version", "origin", "owner", "session", "identity", "name", "zone", "token", "anchor", "registrationKey", "checkoutKey", "checkoutPlan")
+        require(json.keys().asSequence().toSet() == fields + if (version == 2) setOf("transferKey", "transferBusiness") else emptySet())
         fun JSONObject.text(key: String) = (get(key) as? String) ?: error("Invalid record")
         fun JSONObject.uuid(key: String): UUID = text(key).let { UUID.fromString(it).also { uuid -> require(uuid.toString() == it) } }
         fun JSONObject.long(key: String): Long = get(key).let { require(it is Int || it is Long); (it as Number).toLong() }
@@ -243,12 +276,16 @@ class AccountController(private val config: CommercialConfig, private val api: C
         val registration = json.maybeUuid("registrationKey")
         val checkout = json.maybeUuid("checkoutKey")
         val plan = json.maybeText("checkoutPlan"); require(plan == null || plan in setOf("monthly", "lifetime"))
+        val transferKey = if (version == 2) json.maybeUuid("transferKey") else null
+        val transferBusiness = if (version == 2) json.maybeUuid("transferBusiness") else null
+        require((transferKey == null) == (transferBusiness == null))
+        require(transferKey == null || owner != null && token == null)
         require((checkout == null) == (plan == null))
         require((token == null) == (anchor == null))
         require(owner != null || (identity == null && registration == null && checkout == null))
         require(identity == null || (registration != null && name.isNotBlank()))
         require(token == null || (identity != null && session != null))
-        return Record(json.text("origin"), owner, session, identity, name, zone, token, anchor, registration, checkout, plan)
+        return Record(json.text("origin"), owner, session, identity, name, zone, token, anchor, registration, checkout, plan, transferKey, transferBusiness)
     }
 
     private fun invalidInput(): Nothing = throw CommercialException(ApiFailure.INVALID_INPUT)
