@@ -1,0 +1,40 @@
+# Arquitetura
+
+## Visão geral
+
+```text
+Compose UI -> ViewModels -> casos de uso -> interfaces de repositório
+                                      |-> motor de conversa puro
+                                      |-> MessagingAdapter
+Room/SQLite <- repositórios locais <- outbox/auditoria/deduplicação
+AndroidNotificationMessagingAdapter <- NotificationListenerService/RemoteInput
+Supabase client -> Auth/licença/dispositivo/pagamento (não dados operacionais)
+```
+
+## Limites
+
+- **Domínio:** Kotlin puro, datas inequívocas, fuso padrão `America/Sao_Paulo`, dinheiro em centavos, transições explícitas e sem dependência Android.
+- **Dados locais:** Room, transações e índices para impedir sobreposição por profissional; repositórios expostos como interfaces; migrations testadas.
+- **Mensageria:** `MessagingAdapter` possui implementação fake e Android. O listener filtra pacotes permitidos, normaliza, deduplica, localiza `RemoteInput` e responde via `PendingIntent`. Accessibility não integra o caminho primário.
+- **Entrega:** outbox persistente com chave idempotente, retry com backoff limitado, limite por conversa e circuit breaker.
+- **Backend:** Supabase Auth/PostgreSQL com RLS e Edge Functions para privilégios/webhooks. Agenda, clientes e conversas não dependem da rede.
+
+## Modelo operacional
+
+O evento recebido é redigido antes de diagnóstico, deduplicado e rejeitado se globalmente pausado, em conversa humana ou reconhecido como resposta própria. O motor carrega estado, aplica uma transição determinística, persiste estado e mensagens da outbox na mesma fronteira transacional. O worker despacha mensagens e registra somente metadados seguros.
+
+## Segurança
+
+- `service_role`, token do Mercado Pago e chave privada de licença ficam exclusivamente no backend.
+- Licença é um documento assinado; o APK contém somente chave pública. Mensal possui tolerância offline configurável; vitalícia pode verificar revogação quando online.
+- Deep links aceitam somente esquema/host/caminhos declarados e não concedem licença por parâmetros locais.
+- Webhooks validam autenticidade, armazenam hash/chave única e reconciliam eventos fora de ordem.
+- Exportação e exclusão continuam disponíveis com licença expirada.
+
+## Restrições conhecidas
+
+A forma das notificações e a disponibilidade de `RemoteInput` são controladas pelo WhatsApp Business e pelo fabricante Android. A validação em aparelho real permanece obrigatória e o adaptador deve continuar substituível.
+
+## Decisões
+
+Consulte [`decisions/0001-offline-first.md`](decisions/0001-offline-first.md), [`decisions/0002-messaging-boundary.md`](decisions/0002-messaging-boundary.md) e [`decisions/0003-backend-boundary.md`](decisions/0003-backend-boundary.md).

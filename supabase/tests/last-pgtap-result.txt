@@ -1,0 +1,40 @@
+BEGIN
+1..24
+ok 1 - licenses exists
+ok 2 - payment events exists
+ok 3 - licenses RLS enabled
+ok 4 - payments RLS enabled
+ok 5 - webhook events idempotent
+ok 6 - one active license per device
+ok 7 - clients cannot mutate commercial state
+ok 8 - cannot reset user trial
+ok 9 - cannot reset business trial
+ok 10 - cannot replace device fingerprint
+ok 11 - cannot promote membership
+ok 12 - raw payment payload private
+ok 13 - payment mutation backend only
+INSERT 0 2
+INSERT 0 2
+INSERT 0 2
+INSERT 0 1
+SET
+11111111-1111-4111-8111-111111111111
+ok 14 - RLS limits business visibility
+ok 15 - trial marker cannot be reset
+ok 16 - first trial activation succeeds
+ok 17 - trial lasts exactly seven days
+ok 18 - trial cannot be repeated
+22222222-2222-4222-8222-222222222222
+ok 19 - other user cannot read trial license
+RESET
+INSERT 0 1
+UPDATE 1
+INSERT 0 1
+INSERT 0 3
+ok 20 - bound payment processed
+ok 21 - payment updates linked license
+ok 22 - duplicate event is no-op
+
+ok 23 - out of order event cannot overwrite newer state
+ok 24 - unbound payment cannot grant license
+ROLLBACK

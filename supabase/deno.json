@@ -1,0 +1,10 @@
+{
+  "nodeModulesDir": "none",
+  "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.57.4"
+  },
+  "tasks": {
+    "test": "deno test functions/_shared/security_test.ts",
+    "check": "deno check functions/license-cache/index.ts functions/mercado-pago-webhook/index.ts"
+  }
+}

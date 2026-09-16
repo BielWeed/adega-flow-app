@@ -1,0 +1,21 @@
+# Instalação e teste do APK
+
+## Via ADB (desenvolvimento)
+
+1. Gere o APK pelo script/comando documentado no README.
+2. Confira o hash: `sha256sum <caminho-do-apk>`.
+3. Conecte um aparelho de teste com depuração USB autorizada.
+4. Execute `adb devices` e depois `adb install -r <caminho-do-apk>`.
+5. Abra o app manualmente. Nunca automatize concessão ou contorne a tela oficial de acesso às notificações.
+
+## Instalação comercial
+
+Baixe somente do canal informado pela empresa, compare o SHA-256 publicado e permita instalação dessa fonte apenas durante o procedimento. Instale o APK assinado; em seguida, remova a permissão da fonte. Atualizações devem usar a mesma chave de assinatura. Android pode rejeitar downgrade ou assinatura divergente; não desinstale sem exportar, pois isso pode apagar dados locais.
+
+## Configuração inicial
+
+Conclua onboarding, fuso, estabelecimento, profissionais, serviços e jornada. Leia o consentimento, abra a configuração oficial do Android, habilite acesso às notificações e retorne para conferir o diagnóstico. Inicie pausado e siga `PHYSICAL_TEST_PLAN.md` antes de uso real.
+
+## Desinstalação
+
+Exporte dados se necessário, revogue o dispositivo/licença quando online, revogue acesso às notificações e então desinstale. A exclusão de dados locais é irreversível sem backup válido.

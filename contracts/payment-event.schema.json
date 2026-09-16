@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://barberflow.local/contracts/payment-event.schema.json",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["id", "type", "data"],
+  "properties": {
+    "id": { "oneOf": [{"type":"string"},{"type":"integer"}] },
+    "type": { "type": "string", "minLength": 1 },
+    "action": { "type": "string" },
+    "date_created": { "type": "string" },
+    "data": {
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "oneOf": [{"type":"string"},{"type":"integer"}] } }
+    }
+  }
+}

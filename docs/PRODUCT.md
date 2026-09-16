@@ -1,0 +1,33 @@
+# Barber Flow — Produto
+
+## Visão
+
+Barber Flow é um aplicativo Android, em português brasileiro, para automatizar de forma determinística o agendamento de barbearias a partir de notificações do WhatsApp Business. O processamento operacional e os dados de agenda permanecem no aparelho; o backend é restrito a identidade, licença, dispositivos, pagamentos e, futuramente, backup opcional.
+
+## Público e proposta
+
+- Barbearias pequenas que usam um celular do estabelecimento.
+- Teste grátis de sete dias após a ativação real.
+- Plano mensal configurável (preço fundador sugerido: R$ 19,90) e licença vitalícia opcional.
+- Uma licença ativa por estabelecimento e dispositivo, com troca ou revogação explícita.
+- Distribuição inicial por APK assinado, sem envio em massa e sem iniciar conversas.
+
+## Escopo do MVP
+
+Cadastro de serviços, profissionais, jornada, intervalos e folgas; clientes; agenda diária/semanal/lista; agendamento manual; consulta, criação, cancelamento e reagendamento por uma máquina de estados; transferência ao atendente; diagnóstico redigido; exportação e exclusão local; autenticação e licença; checkout externo do Mercado Pago.
+
+## Fora do escopo
+
+Restaurantes, delivery, clínicas, lojas, campanhas, spam, IA generativa, instalação silenciosa, API oficial do WhatsApp e automação por Accessibility como estratégia primária.
+
+## Princípios
+
+1. Offline-first e operação local.
+2. Consentimento explícito e menor privilégio.
+3. Mensageria substituível; domínio independente de Android/WhatsApp.
+4. Idempotência, prevenção de reserva dupla e recuperação após reinício.
+5. Nenhum segredo no APK e nenhum conteúdo sensível em logs de produção.
+
+## Métricas locais e consentidas
+
+Contar apenas agendamentos iniciados/concluídos, falhas e transferências humanas. Não coletar conteúdo desnecessário de mensagens. A ativação de telemetria futura exige consentimento e documentação própria.

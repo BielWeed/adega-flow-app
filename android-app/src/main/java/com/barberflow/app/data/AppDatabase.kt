@@ -1,0 +1,166 @@
+package com.barberflow.app.data
+
+import androidx.room.*
+import android.content.Context
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
+import java.time.Instant
+import java.time.ZoneId
+
+@Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
+data class AppointmentEntity(@PrimaryKey val id: String, val clientId: String, val professionalId: String, val serviceId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val status: String)
+
+@Entity(tableName = "inbound_events")
+data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: Long)
+
+@Entity(tableName = "outbox", indices = [Index(value=["deduplicationKey"], unique=true)])
+data class OutboxEntity(@PrimaryKey val id: String, val conversationId: String, val body: String, val deduplicationKey: String, val state: String = "PENDING", val attempts: Int = 0)
+
+@Entity(tableName = "bot_settings")
+data class BotSettingsEntity(@PrimaryKey val singleton: Int = 1, val paused: Boolean = true, val timezone: String = "America/Sao_Paulo")
+
+@Entity(tableName = "services")
+data class ServiceEntity(@PrimaryKey val id: String, val name: String, val durationMinutes: Int, val priceCents: Long, val active: Boolean = true) {
+    init { com.barberflow.app.domain.Service(id, name, durationMinutes, priceCents) }
+}
+
+@Entity(tableName = "professionals")
+data class ProfessionalEntity(@PrimaryKey val id: String, val name: String, val active: Boolean = true) {
+    init { com.barberflow.app.domain.Professional(id, name, active) }
+}
+
+@Entity(tableName = "clients")
+data class ClientEntity(@PrimaryKey val id: String, val name: String, val phone: String) {
+    init { require(id.isNotBlank()); require(name.isNotBlank()) }
+}
+
+/** ISO weekday 1=Monday, 7=Sunday; intervals within a local business day. */
+@Entity(tableName = "working_hours", indices = [Index("professionalId")])
+data class WorkingHoursEntity(@PrimaryKey val id: String, val professionalId: String, val dayOfWeek: Int, val startMinute: Int, val endMinute: Int) {
+    init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(dayOfWeek in 1..7); require(startMinute in 0..1439); require(endMinute in 1..1440 && endMinute > startMinute) }
+}
+
+@Entity(tableName = "time_blocks", indices = [Index("professionalId")])
+data class TimeBlockEntity(@PrimaryKey val id: String, val professionalId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val reason: String) {
+    init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(endsAtEpochMs > startsAtEpochMs) }
+}
+
+@Entity(tableName = "booking_operations")
+data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long)
+
+@Dao interface BarberDao {
+    @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
+    suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int
+    @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAppointment(value: AppointmentEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(value: InboundEventEntity): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun enqueue(value: OutboxEntity): Long
+    @Query("SELECT * FROM bot_settings WHERE singleton=1") fun settings(): Flow<BotSettingsEntity?>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveSettings(value: BotSettingsEntity)
+    @Query("SELECT * FROM bot_settings WHERE singleton=1") suspend fun settingsValue(): BotSettingsEntity?
+    @Query("SELECT * FROM appointments ORDER BY startsAtEpochMs") fun appointments(): Flow<List<AppointmentEntity>>
+    @Query("SELECT * FROM appointments WHERE id=:id") suspend fun appointment(id: String): AppointmentEntity?
+    @Query("SELECT * FROM appointments WHERE clientId=:clientId AND status='CONFIRMED' AND startsAtEpochMs>=:now ORDER BY startsAtEpochMs") suspend fun upcoming(clientId: String, now: Long): List<AppointmentEntity>
+    @Query("SELECT COUNT(*) FROM appointments WHERE id != :exceptId AND professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun conflicting(professionalId: String, start: Long, end: Long, exceptId: String): Int
+    @Update suspend fun updateAppointment(value: AppointmentEntity)
+    @Query("SELECT * FROM services ORDER BY name") fun services(): Flow<List<ServiceEntity>>
+    @Query("SELECT * FROM professionals ORDER BY name") fun professionals(): Flow<List<ProfessionalEntity>>
+    @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
+    @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") fun workingHours(): Flow<List<WorkingHoursEntity>>
+    @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") fun timeBlocks(): Flow<List<TimeBlockEntity>>
+    @Query("SELECT * FROM services WHERE id=:id") suspend fun service(id: String): ServiceEntity?
+    @Query("SELECT * FROM professionals WHERE id=:id") suspend fun professional(id: String): ProfessionalEntity?
+    @Query("SELECT * FROM clients WHERE id=:id") suspend fun client(id: String): ClientEntity?
+    @Query("SELECT * FROM working_hours WHERE professionalId=:id AND dayOfWeek=:day") suspend fun workingHoursFor(id: String, day: Int): List<WorkingHoursEntity>
+    @Query("SELECT COUNT(*) FROM time_blocks WHERE professionalId=:id AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun blocked(id: String, start: Long, end: Long): Int
+    @Upsert suspend fun saveService(value: ServiceEntity)
+    @Upsert suspend fun saveProfessional(value: ProfessionalEntity)
+    @Upsert suspend fun saveClient(value: ClientEntity)
+    @Upsert suspend fun saveWorkingHours(value: WorkingHoursEntity)
+    @Upsert suspend fun saveTimeBlock(value: TimeBlockEntity)
+    @Query("DELETE FROM working_hours WHERE id=:id") suspend fun deleteWorkingHours(id: String)
+    @Query("DELETE FROM time_blocks WHERE id=:id") suspend fun deleteTimeBlock(id: String)
+    @Query("SELECT * FROM booking_operations WHERE id=:id") suspend fun bookingOperation(id: String): BookingOperationEntity?
+    @Insert suspend fun recordOperation(value: BookingOperationEntity)
+}
+
+@Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
+    ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
+    TimeBlockEntity::class, BookingOperationEntity::class], version=2, exportSchema=true)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun dao(): BarberDao
+    companion object {
+        @Volatile private var instance: AppDatabase? = null
+        fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
+                .addMigrations(MIGRATION_1_2).build().also { instance = it }
+        }
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS services (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, durationMinutes INTEGER NOT NULL, priceCents INTEGER NOT NULL, active INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS professionals (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS clients (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS working_hours (id TEXT NOT NULL PRIMARY KEY, professionalId TEXT NOT NULL, dayOfWeek INTEGER NOT NULL, startMinute INTEGER NOT NULL, endMinute INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_working_hours_professionalId ON working_hours(professionalId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS time_blocks (id TEXT NOT NULL PRIMARY KEY, professionalId TEXT NOT NULL, startsAtEpochMs INTEGER NOT NULL, endsAtEpochMs INTEGER NOT NULL, reason TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_time_blocks_professionalId ON time_blocks(professionalId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS booking_operations (id TEXT NOT NULL PRIMARY KEY, appointmentId TEXT NOT NULL, startsAtEpochMs INTEGER NOT NULL, endsAtEpochMs INTEGER NOT NULL)")
+                // v1 stored references without a catalog. Recover their IDs, never invent contact details.
+                db.execSQL("INSERT OR IGNORE INTO clients (id, name, phone) SELECT DISTINCT clientId, 'Cliente importado ' || clientId, '' FROM appointments")
+                db.execSQL("INSERT OR IGNORE INTO professionals (id, name, active) SELECT DISTINCT professionalId, 'Profissional importado ' || professionalId, 1 FROM appointments")
+                // Zero is an UNKNOWN legacy price, not a claim that the service is free. The name asks for review.
+                // Infer a valid editable default; each appointment retains its original exact interval.
+                db.execSQL("INSERT OR IGNORE INTO services (id, name, durationMinutes, priceCents, active) SELECT serviceId, 'Serviço importado (preço a definir) ' || serviceId, MAX(MAX(1, MIN(1440, CAST((endsAtEpochMs - startsAtEpochMs + 59999) / 60000 AS INTEGER)))), 0, 1 FROM appointments GROUP BY serviceId")
+                // Working hours remain empty: the owner must explicitly configure availability.
+            }
+        }
+    }
+}
+
+class BookingStore(private val db: AppDatabase) {
+    suspend fun reserve(value: AppointmentEntity): Boolean = db.withTransaction {
+        if (value.startsAtEpochMs >= value.endsAtEpochMs || value.status != "CONFIRMED") return@withTransaction false
+        val existing = db.dao().appointment(value.id)
+        if (existing != null) return@withTransaction existing == value
+        if (!eligible(value)) return@withTransaction false
+        if (db.dao().overlapCount(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) false
+        else { db.dao().insertAppointment(value); true }
+    }
+    suspend fun cancel(id: String): Boolean = db.withTransaction {
+        val current = db.dao().appointment(id) ?: return@withTransaction false
+        if (current.status == "CANCELLED") return@withTransaction true
+        if (current.status != "CONFIRMED") return@withTransaction false
+        db.dao().updateAppointment(current.copy(status = "CANCELLED"))
+        true
+    }
+
+    /** Persist the operation ID in the caller when retrying after process death. */
+    suspend fun reschedule(id: String, start: Long, end: Long, operationId: String = "$id:$start:$end"): Boolean = db.withTransaction {
+        if (operationId.isBlank()) return@withTransaction false
+        val operation = BookingOperationEntity(operationId, id, start, end)
+        db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
+        val current = db.dao().appointment(id) ?: return@withTransaction false
+        if (current.status != "CONFIRMED") return@withTransaction false
+        val next = current.copy(startsAtEpochMs = start, endsAtEpochMs = end)
+        if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
+        db.dao().updateAppointment(next)
+        db.dao().recordOperation(operation)
+        true
+    }
+
+    private suspend fun eligible(value: AppointmentEntity, bookedDurationMs: Long? = null): Boolean {
+        if (value.id.isBlank() || value.startsAtEpochMs >= value.endsAtEpochMs) return false
+        val dao = db.dao()
+        val service = dao.service(value.serviceId) ?: return false
+        if (!service.active || dao.professional(value.professionalId)?.active != true || dao.client(value.clientId) == null) return false
+        if (value.endsAtEpochMs - value.startsAtEpochMs != (bookedDurationMs ?: service.durationMinutes * 60_000L)) return false
+        if (dao.blocked(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) return false
+        val zone = try { ZoneId.of(dao.settingsValue()?.timezone ?: "America/Sao_Paulo") } catch (_: java.time.DateTimeException) { return false }
+        val date = Instant.ofEpochMilli(value.startsAtEpochMs).atZone(zone).toLocalDate()
+        return dao.workingHoursFor(value.professionalId, date.dayOfWeek.value).any { hours ->
+            val from = date.atStartOfDay().plusMinutes(hours.startMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
+            val until = date.atStartOfDay().plusMinutes(hours.endMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
+            value.startsAtEpochMs >= from && value.endsAtEpochMs <= until
+        }
+    }
+}

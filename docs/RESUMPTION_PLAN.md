@@ -1,0 +1,33 @@
+# Plano de retomada — 15/09/2026
+
+Autorização: execução direta e isolamento aprovados pelo proprietário nesta conversa.
+Origem preservada: `C:/Users/Gabriel/Documents/agente zcode`.
+O estado anterior era uma fundação incompleta, sem APK local e com conflitos de cópia.
+
+## Entregas e critérios
+
+- [x] Copiar somente Barber Flow para repositório próprio, sem alterar a origem.
+- [x] Resolver conflitos textuais e wrapper Windows na cópia.
+- [ ] Fundação: Gradle testDebugUnitTest, lintDebug e assembleDebug com SDK local.
+- [ ] Agendamento: catálogo persistente, intervalo válido, reserva idempotente, concorrência, cancelamento e reagendamento testados em Room.
+- [ ] Mensageria: parsing defensivo, dedupe persistente, consentimento e pausa persistentes, resposta de teste RemoteInput e diagnósticos seguros.
+- [ ] Motor: corrigir respostas durante pausa/atendimento humano e validação de datas; integrar transações de conversa, reserva e outbox antes de declarar operação automática.
+- [ ] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação.
+- [ ] Backend: impedir adulteração de trial, autenticar webhooks, processar eventos de modo idempotente e validar RLS em banco local.
+- [ ] Comercial: integração de licença no Android, ativação/dispositivo, checkout e validação sandbox.
+- [ ] Confiabilidade: recuperação, backup/restauração, retry limitado e atualização segura.
+- [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
+
+## Separação de trabalho
+
+Coordenador: isolamento, scripts/Gradle, motor, interface e validação integrada.
+Agente domínio: domain/data e testes correspondentes.
+Agente mensageria: messaging e seus testes.
+Agente backend: supabase/contracts e seus testes.
+Nenhum deploy, mensagem externa, cobrança ou instalação física nesta execução.
+
+## Verificação
+
+Windows: `./scripts/barber-flow.ps1 check` com JAVA_HOME compatível e SDK em local.properties.
+Backend: testes Deno e contratos Python; pgTAP requer PostgreSQL/Supabase local disponível.
+Cada requisito permanece pendente até evidência executada. Teste físico: PENDING_PHYSICAL_VALIDATION.

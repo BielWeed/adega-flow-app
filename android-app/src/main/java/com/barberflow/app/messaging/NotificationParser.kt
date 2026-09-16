@@ -1,0 +1,60 @@
+package com.barberflow.app.messaging
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Intent
+import android.os.Bundle
+import androidx.core.app.NotificationCompat
+import java.security.MessageDigest
+
+object NotificationParser {
+    /** Fail closed when a notification cannot distinguish inbound messages from our own replies. */
+    @Suppress("DEPRECATION", "UNUSED_PARAMETER")
+    fun parse(packageName: String, key: String, notification: Notification, postedAt: Long): IncomingMessage? {
+        if (packageName != "com.whatsapp.w4b" || key.isBlank()) return null
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification) ?: return null
+        if (style.isGroupConversation) return null
+        if (style.conversationTitle != null) return null
+        val latest = style.messages.lastOrNull() ?: return null
+        val sender = latest.sender?.toString()?.trim().orEmpty()
+        val body = latest.text?.toString()?.trim().orEmpty()
+        if (sender.isBlank() || body.isBlank() || latest.timestamp <= 0) return null
+        if (sender == style.userDisplayName?.toString()) return null
+        val conversation = notification.shortcutId?.takeIf { it.isNotBlank() } ?: key
+        // Length prefixes make the encoding unambiguous even if a message includes separators.
+        val identity = listOf(conversation, sender, body, latest.timestamp.toString())
+            .joinToString("") { "${it.length}:$it" }
+        return IncomingMessage(digest(identity), conversation, sender, body, latest.timestamp)
+    }
+
+    internal fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    fun replyAction(notification: Notification): Pair<Notification.Action, RemoteInput>? = notification.actions.orEmpty()
+        .asSequence().filter { it.actionIntent != null }
+        .flatMap { action -> action.remoteInputs.orEmpty().asSequence().map { action to it } }
+        .firstOrNull { (_, input) -> input.allowFreeFormInput }
+
+    fun reply(action: Notification.Action, input: RemoteInput, body: String): SendResult = try {
+        val intent = Intent()
+        RemoteInput.addResultsToIntent(arrayOf(input), intent, Bundle().apply { putCharSequence(input.resultKey, body) })
+        action.actionIntent.send(null, 0, intent)
+        SendResult.Sent
+    } catch (_: PendingIntent.CanceledException) {
+        SendResult.Failed("A ação de resposta expirou")
+    } catch (_: SecurityException) {
+        SendResult.Failed("A resposta não foi autorizada pelo Android")
+    }
+}
+
+/** A notification action is ephemeral; the caller must supply the current notification. */
+class AndroidMessagingAdapter(private val notificationFor: (String) -> Notification?) : MessagingAdapter {
+    override suspend fun send(conversationId: String, body: String): SendResult {
+        val notification = notificationFor(conversationId) ?: return SendResult.Unavailable("Notificação indisponível")
+        val (action, input) = NotificationParser.replyAction(notification)
+            ?: return SendResult.Unavailable("Sem ação de resposta")
+        return NotificationParser.reply(action, input, body)
+    }
+}
