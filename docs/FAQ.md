@@ -1,6 +1,6 @@
 # FAQ e solução de problemas
 
-**Estado atual:** versão de desenvolvimento. Agenda manual e simulador local estão implementados; WhatsApp real está limitado ao SPIKE de resposta de teste. Conta/licença/checkout no aplicativo e restauração ainda não estão disponíveis.
+**Estado atual:** versão de desenvolvimento. Agenda manual, simulador local e restauração de catálogo/agenda estão implementados; WhatsApp real está limitado ao SPIKE de resposta de teste. Conta/licença/checkout ainda não estão conectados ao aplicativo.
 
 ## O app lê todas as notificações?
 
@@ -24,8 +24,8 @@ Esse é o comportamento exigido do produto comercial: pausar automação e mante
 
 ## Posso trocar de aparelho?
 
-O fluxo comercial de troca e a restauração ainda estão pendentes. Atualmente é possível exportar os dados em JSON, mas isso não constitui uma transferência restaurável validada.
+O fluxo de troca da licença/dispositivo ainda está pendente. A exportação JSON e a restauração local de catálogo/agenda já têm testes automatizados; aceitam até 5 MiB e 10 mil registros. Conversas e respostas antigas não são reativadas. A transferência entre aparelhos físicos ainda precisa ser validada, e esse arquivo não transfere conta nem licença.
 
 ## Onde ficam meus dados?
 
-Dados operacionais permanecem localmente no MVP. Conta, licença e pagamento usam o backend conforme o aviso de privacidade.
+Os dados operacionais desta versão ficam no aparelho. O backend de conta, licença e pagamento está em desenvolvimento e ainda não está conectado ao aplicativo.

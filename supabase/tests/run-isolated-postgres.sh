@@ -31,5 +31,8 @@ SQL
 for migration in "$test_root"/migrations/*.sql; do
   psql -v ON_ERROR_STOP=1 -q -f "$migration"
 done
-psql -v ON_ERROR_STOP=1 -At -f "$test_root/tests/rls_and_trial.sql" | tee "$test_root/tests/last-pgtap-result.txt"
+for suite in "$test_root/tests/rls_and_trial.sql" "$test_root/tests/checkout.sql"; do
+  psql -v ON_ERROR_STOP=1 -At -f "$suite"
+done | tee "$test_root/tests/last-pgtap-result.txt"
 if grep -Eq '^not ok|^# Looks like' "$test_root/tests/last-pgtap-result.txt"; then exit 1; fi
+bash "$test_root/tests/checkout-concurrency.sh"
