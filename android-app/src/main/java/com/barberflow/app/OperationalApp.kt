@@ -70,7 +70,7 @@ fun OperationalApp() {
             Text("Barber Flow", style = MaterialTheme.typography.headlineMedium)
             Text("Agenda local • versão de desenvolvimento")
             ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta").forEachIndexed { index, label ->
+                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas").forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                 }
             }
@@ -266,6 +266,7 @@ fun OperationalApp() {
                     }
                     5 -> ConversationPanel(db)
                     6 -> com.barberflow.app.account.AccountPanel()
+                    7 -> OperationalConversationsPanel(db)
                 }
             }
         }

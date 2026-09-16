@@ -24,7 +24,7 @@ Executar e registrar: tela ligada; tela apagada; app em segundo plano; encerrame
 
 - Somente pacotes autorizados são processados.
 - Nenhum loop, duplicação ou resposta após pausa/transferência humana.
-- Recuperação preserva deduplicação do SPIKE. Persistência de conversa/outbox operacional ainda precisa ser implementada e validada separadamente.
+- Recuperação preserva deduplicação do SPIKE. Conversa/outbox operacional têm persistência local, mas a recuperação com notificações reais deve ser validada separadamente.
 - Falhas são visíveis e redigidas; conteúdo/telefone completo não aparece em logs.
 - Nenhuma Accessibility é solicitada.
 
@@ -35,3 +35,17 @@ A tentativa é persistida antes do RemoteInput. Isso evita repetição, mas uma 
 ## Registro
 
 Para cada cenário: `PASS/FAIL/BLOCKED`, horário, passos, captura/log redigido e issue. Uma falha de loop, envio a conversa errada ou vazamento é crítica e impede o Portão B.
+
+## Modo operacional — pendente em aparelho
+
+1. Configure conta/licença de teste conforme ACCOUNT_SETUP.md; sem backend/chave pública configurados, a automação operacional deve permanecer bloqueada. O SPIKE acima continua disponível separadamente.
+2. Na aba Conversas, autorize observação. Receba uma mensagem individual de teste; confirme que aparece sem vínculo e pausada. Grupos, remetentes sem chave/URI, perfis sem serial e Android anterior ao 9 não devem provocar envio operacional.
+3. Confira a conversa original, vincule cliente fictício cadastrado e confirme que vincular sozinho não ativa respostas. Retome explicitamente e ative a automação com licença válida. Envie mensagens novas para serviço, profissional, data, horário, revisão e confirmação; confira a agenda local e o recebimento real, separadamente.
+4. Repita com duas pessoas de mesmo nome e com mudança de nome. Nenhuma troca automática de cliente deve acontecer. Mudança do identificador deve exigir novo vínculo.
+5. Teste mensagem própria/manual e eco de resposta. A política atual pausa diante de mensagem própria inédita, podendo exigir retomada após eco; registre a compatibilidade observada. Pedido de atendente seguido de outra mensagem rápida deve permanecer em atendimento humano.
+6. Pause globalmente e receba uma confirmação. Reative e receba outra mensagem: a confirmação antiga não pode ser executada. Repita após pausa por conversa, desvinculação, troca de cliente e restauração.
+7. Atualize/remova a notificação enquanto um lote aguarda; nenhuma resposta pode usar a ação anterior. Verifique ausência de alteração de agenda por snapshot já superado e de envio para vínculo alterado.
+8. Desative a licença/consentimento entre processamento e envio. Confira pausa sem apagar agenda ou bloquear exportação. Após reinício, licença finita exige atualização online conforme a política de cache.
+9. Exceda 12 tentativas por minuto numa conversa de teste; confira bloqueio e independência de outra conversa. Três falhas consecutivas devem pausar globalmente. Não repetir automaticamente estado UNCERTAIN.
+
+Registrar também a existência de shortcut/Person key ou URI de forma redigida, sem copiar valores pessoais. Notificações não revelam necessariamente todas as mensagens: não alegar recuperação de conteúdo ausente. Backoff de ausência comprovada de ação ainda está pendente de implementação; este marco não reenvia automaticamente.

@@ -22,6 +22,39 @@ class MessagingSafetyTest {
         val settings = MessagingSettings(context)
         assertTrue(settings.paused)
         assertFalse(settings.testRepliesEnabled)
+        assertFalse(settings.operationalEnabled)
+    }
+
+    @Test fun `switching modes pauses and disables the previous consent`() {
+        val settings = enabled()
+        settings.operationalEnabled = true
+        assertTrue(settings.paused)
+        assertFalse(settings.testRepliesEnabled)
+        settings.paused = false
+        settings.testRepliesEnabled = true
+        assertTrue(settings.paused)
+        assertFalse(settings.operationalEnabled)
+        settings.clearLocalData()
+        assertFalse(settings.operationalEnabled)
+    }
+    @Test fun `operational rate limit persists across instances and isolates conversations`() {
+        val settings = MessagingSettings(context)
+        repeat(12) { assertTrue(settings.claimOperationalReply("chat", 1000L + it)) }
+        assertFalse(MessagingSettings(context).claimOperationalReply("chat", 2000))
+        assertTrue(settings.claimOperationalReply("other", 2000))
+        assertFalse(settings.claimOperationalReply("chat", 999))
+        assertTrue(settings.claimOperationalReply("chat", 61000))
+    }
+    @Test fun `operational repeated failures pause and successful send resets failures`() {
+        val settings = enabled()
+        repeat(2) { settings.recordOperationalResult(SendResult.Failed("internal detail")) }
+        assertFalse(settings.paused)
+        settings.recordOperationalResult(SendResult.Sent)
+        repeat(2) { settings.recordOperationalResult(SendResult.Failed("internal detail")) }
+        assertFalse(settings.paused)
+        settings.recordOperationalResult(SendResult.Failed("internal detail"))
+        assertTrue(settings.paused)
+        assertFalse(settings.lastDiagnostic.contains("internal detail"))
     }
 
     @Test fun `pause and consent each block replies`() = runTest {

@@ -20,6 +20,9 @@ data class OutboxEntity(@PrimaryKey val id: String, val conversationId: String, 
 @Entity(tableName = "bot_settings")
 data class BotSettingsEntity(@PrimaryKey val singleton: Int = 1, val paused: Boolean = true, val timezone: String = "America/Sao_Paulo")
 
+@Entity(tableName = "messaging_bindings")
+data class MessagingBindingEntity(@PrimaryKey val conversationId: String, val displayLabel: String, val clientId: String?, val paused: Boolean, val lastSeenAt: Long, val automationSince: Long = 0, val lastProcessedAt: Long = 0)
+
 @Entity(tableName = "services")
 data class ServiceEntity(@PrimaryKey val id: String, val name: String, val durationMinutes: Int, val priceCents: Long, val active: Boolean = true) {
     init { com.barberflow.app.domain.Service(id, name, durationMinutes, priceCents) }
@@ -58,6 +61,12 @@ data class ConversationSessionEntity(
 )
 
 @Dao interface BarberDao {
+    @Query("SELECT * FROM messaging_bindings WHERE conversationId=:id") suspend fun messagingBinding(id: String): MessagingBindingEntity?
+    @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
+    @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
+    @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)
+    @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
+    @Query("SELECT COUNT(*) FROM messaging_bindings WHERE clientId IS NULL") suspend fun unknownBindingCount(): Int
     @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
     suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAppointment(value: AppointmentEntity)
@@ -107,14 +116,19 @@ data class ConversationSessionEntity(
 
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
-    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class], version=4, exportSchema=true)
+    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class], version=5, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+        }
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS messaging_bindings (conversationId TEXT NOT NULL PRIMARY KEY, displayLabel TEXT NOT NULL, clientId TEXT, paused INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, automationSince INTEGER NOT NULL, lastProcessedAt INTEGER NOT NULL)")
+            }
         }
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {

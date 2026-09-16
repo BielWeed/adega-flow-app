@@ -10,14 +10,67 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import android.app.Notification
 import android.util.Log
+import android.os.UserManager
+import android.os.UserHandle
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.account.AccountRuntime
+import kotlinx.coroutines.CancellationException
 
 class WhatsAppNotificationService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = Channel<Pair<IncomingMessage, Notification>>(32)
     private val settings by lazy { MessagingSettings(this) }
+    private val operationalEvents = Channel<Pair<OperationalBatch, String>>(32)
+    private val db by lazy { AppDatabase.open(this) }
+    private fun serial(user: UserHandle): Long = try {
+        getSystemService(UserManager::class.java).getSerialNumberForUser(user)
+    } catch (_: RuntimeException) { -1 }
+    private suspend fun authorized(): Boolean {
+        if (settings.paused || !settings.operationalEnabled || !settings.listenerConnected) return false
+        val account = AccountRuntime.get(this)
+        account.initialize()
+        return account.view().automationAllowed
+    }
 
     override fun onCreate() {
         super.onCreate()
+        scope.launch {
+            for ((batch, notificationKey) in operationalEvents) {
+                try {
+                    if (!settings.operationalEnabled) continue
+                    val bindings = ConversationBindings(db)
+                    bindings.observe(batch.identityHash, batch.displayLabel, System.currentTimeMillis())
+                    val expectedBinding = bindings.get(batch.identityHash)
+                    fun currentNotification() = activeNotifications?.firstOrNull { it.key == notificationKey }
+                    fun currentMatches(): Boolean {
+                        val current = currentNotification() ?: return false
+                        val parsed = OperationalNotificationParser.parse(current.packageName, serial(current.user), current.notification)
+                        return parsed?.identityHash == batch.identityHash && parsed.events == batch.events
+                    }
+                    val allowed: suspend () -> Boolean = { authorized() && currentMatches() }
+                    val adapter = OperationalAndroidAdapter(batch, notificationKey,
+                        currentNotification = ::currentNotification,
+                        profileSerial = ::serial, authorized = allowed, deliver = { effect ->
+                            if (expectedBinding == null) SendResult.Unavailable("Conversa não vinculada")
+                            else bindings.deliverIfCurrent(expectedBinding, permitted = {
+                                settings.operationalEnabled && !settings.paused && settings.listenerConnected &&
+                                    AccountRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches() &&
+                                    settings.claimOperationalReply(batch.identityHash, System.currentTimeMillis()) &&
+                                    settings.operationalEnabled && !settings.paused && settings.listenerConnected &&
+                                    AccountRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches()
+                            }, effect = effect)
+                        })
+                    OperationalMessageProcessor(db, adapter, allowed).process(batch)?.let { settings.recordOperationalResult(it) }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    Log.e("BarberFlow", "Falha operacional; automação interrompida sem repetição de envio.")
+                    try { settings.paused = true; settings.diagnostic("Automação pausada após falha. Confira a conversa antes de retomar.") }
+                    catch (_: RuntimeException) { Log.e("BarberFlow", "Não foi possível persistir a pausa; serviço interrompido.") }
+                    operationalEvents.close()
+                    break
+                }
+            }
+        }
         scope.launch {
             for ((message, notification) in events) {
                 try {
@@ -41,6 +94,19 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val value = sbn ?: return
+        if (settings.operationalEnabled) {
+            val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
+            catch (_: RuntimeException) { null }
+            if (batch == null) {
+                if (value.packageName == "com.whatsapp.w4b") settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
+                return
+            }
+            if (operationalEvents.trySend(batch to value.key).isFailure) {
+                settings.paused = true
+                settings.diagnostic("Pausado: fila operacional indisponível ou cheia.")
+            }
+            return
+        }
         val parsed = try {
             NotificationParser.parse(value.packageName, value.key, value.notification, value.postTime)
         } catch (_: RuntimeException) {
@@ -56,6 +122,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onDestroy() {
         settings.setListenerConnected(false)
         events.close()
+        operationalEvents.close()
         scope.cancel()
         super.onDestroy()
     }

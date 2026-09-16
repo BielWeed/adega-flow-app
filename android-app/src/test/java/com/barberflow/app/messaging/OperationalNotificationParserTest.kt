@@ -1,0 +1,145 @@
+package com.barberflow.app.messaging
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Person
+import android.app.RemoteInput
+import android.content.Context
+import android.content.Intent
+import android.os.UserHandle
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowPendingIntent
+
+/** Robolectric 4.14 does not shadow this Binder-backed PendingIntent method. */
+@Implements(PendingIntent::class)
+class OperationalPendingIntentShadow : ShadowPendingIntent() {
+    @Implementation fun getCreatorUserHandle(): UserHandle = android.os.Process.myUserHandle()
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], shadows = [OperationalPendingIntentShadow::class])
+class OperationalNotificationParserTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+    private val self get() = person("Loja", "self")
+    private val peer get() = person("Cliente", "peer")
+    private fun person(name: String, key: String? = null, uri: String? = null): Person =
+        Person.Builder().setName(name).setKey(key).setUri(uri).build()
+    private fun message(body: String, at: Long, sender: Person? = peer) = Notification.MessagingStyle.Message(body, at, sender)
+    private fun notification(
+        messages: List<Notification.MessagingStyle.Message> = listOf(message("oi", 1000)),
+        shortcut: String? = "chat", group: Boolean = false,
+    ): Notification {
+        val style = Notification.MessagingStyle(self).setGroupConversation(group)
+        messages.forEach { style.addMessage(it) }
+        return Notification.Builder(context, "test").setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setShortcutId(shortcut).setStyle(style).build()
+    }
+    private fun parse(value: Notification, profile: Long = 7, pkg: String = "com.whatsapp.w4b") =
+        OperationalNotificationParser.parse(pkg, profile, value)
+    private fun requireBatch(value: Notification, profile: Long = 7): OperationalBatch {
+        val parsed = parse(value, profile)
+        assertNotNull("Expected eligible operational notification", parsed)
+        return parsed!!
+    }
+
+    @Test fun `ordered batch includes own messages without treating them as inbound`() {
+        val result = requireBatch(notification(listOf(message("terceiro", 3000), message("primeiro", 1000),
+            message("resposta", 2000, null), message("manual", 2000, self))))
+        assertEquals(listOf("primeiro", "resposta", "manual", "terceiro"), result.events.map { it.body })
+        assertEquals(listOf(false, true, true, false), result.events.map { it.own })
+        assertTrue(result.identityHash.matches(Regex("wa:[a-f0-9]{64}")))
+        assertEquals(OperationalIdentitySource.SHORTCUT, result.identitySource)
+    }
+
+    @Test fun `display name changes do not change conversation or event identity`() {
+        val first = requireBatch(notification())
+        val renamed = requireBatch(notification(listOf(message("oi", 1000, person("Outro nome", "peer")))))
+        assertEquals(first.identityHash, renamed.identityHash)
+        assertEquals(first.events.single().eventKey, renamed.events.single().eventKey)
+        assertEquals("Outro nome", renamed.displayLabel)
+        assertNotEquals(first.identityHash, requireBatch(notification(), profile = 8).identityHash)
+    }
+
+    @Test fun `person key then uri are fallback identities but names never are`() {
+        val byKey = requireBatch(notification(shortcut = null))
+        assertEquals(OperationalIdentitySource.PERSON_KEY, byKey.identitySource)
+        val byUri = requireBatch(notification(listOf(message("oi", 1000, person("Cliente", uri = "tel:+5511999999999"))), shortcut = null))
+        assertEquals(OperationalIdentitySource.PERSON_URI, byUri.identitySource)
+        assertNotEquals(byKey.identityHash, byUri.identityHash)
+        assertNull(parse(notification(listOf(message("oi", 1000, person("Cliente"))))))
+    }
+
+    @Test fun `same display name never merges peers and ambiguous batch is refused`() {
+        val other = person("Cliente", "other")
+        assertNotEquals(requireBatch(notification(shortcut = null)).identityHash,
+            requireBatch(notification(listOf(message("oi", 1000, other)), shortcut = null)).identityHash)
+        assertNull(parse(notification(listOf(message("oi", 1000), message("oi", 2000, other)))))
+    }
+
+    @Test fun `unsafe envelope and malformed messages are rejected`() {
+        assertNull(parse(notification(), pkg = "com.whatsapp"))
+        assertNull(parse(notification(), profile = -1))
+        assertNull(parse(notification(group = true)))
+        assertNull(parse(notification().apply { flags = flags or Notification.FLAG_GROUP_SUMMARY }))
+        assertNull(parse(Notification()))
+        assertNull(parse(notification(listOf(message("oi", 0)))))
+        assertNull(parse(notification(listOf(message(" ", 1000)))))
+        assertNull(parse(notification(listOf(message("oi", 1000), message("bad", 2000, person("Unknown"))))))
+    }
+
+    @Test fun `oversized payload and batch are refused instead of truncated`() {
+        assertNull(parse(notification(listOf(message("x".repeat(4097), 1000)))))
+        // The Android builder may retain only 25. Exercise an oversized incoming extras payload directly.
+        val oversized = notification((1..25).map { message("m$it", it.toLong()) })
+        val payload = oversized.extras.getParcelableArray(Notification.EXTRA_MESSAGES)!!
+        oversized.extras.putParcelableArray(Notification.EXTRA_MESSAGES, payload + payload.first())
+        assertNull(parse(oversized))
+        assertNull(parse(notification(shortcut = "x".repeat(1025))))
+        assertNotNull(parse(notification((1..25).map { message("m$it", it.toLong()) })))
+    }
+
+    @Test fun `duplicate events collapse and own only batch requires shortcut`() {
+        assertEquals(1, requireBatch(notification(listOf(message("oi", 1000), message("oi", 1000)))).events.size)
+        assertTrue(requireBatch(notification(listOf(message("manual", 1000, null)))).events.single().own)
+        assertNull(parse(notification(listOf(message("manual", 1000, null)), shortcut = null)))
+    }
+
+    private fun actionNotification(semantic: Int = Notification.Action.SEMANTIC_ACTION_REPLY,
+        freeForm: Boolean = true, creator: String = "com.whatsapp.w4b"): Notification {
+        val pending = PendingIntent.getBroadcast(context, semantic + creator.hashCode(),
+            Intent("test.operational.$creator.$semantic"), PendingIntent.FLAG_UPDATE_CURRENT)
+        shadowOf(pending).setCreatorPackage(creator)
+        assertEquals(creator, pending.creatorPackage)
+        val input = RemoteInput.Builder("reply").setAllowFreeFormInput(freeForm).setChoices(arrayOf("Sim")).build()
+        val action = Notification.Action.Builder(null, "Responder", pending)
+            .setSemanticAction(semantic).addRemoteInput(input).build()
+        return Notification.Builder(context, "test").addAction(action).build()
+    }
+
+    @Test fun `reply requires semantic reply and matching creator profile and package`() {
+        val value = actionNotification()
+        assertNotNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, value) { 7 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, value) { 8 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", -1, value) { -1 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp", 7, value) { 7 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, actionNotification(creator = "other.app")) { 7 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, actionNotification(semantic = 0)) { 7 })
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, actionNotification(freeForm = false)) { 7 })
+    }
+
+    @Test @Config(sdk = [26]) fun `android without semantic reply metadata fails closed`() {
+        val pending = PendingIntent.getBroadcast(context, 1, Intent("old.android"), PendingIntent.FLAG_UPDATE_CURRENT)
+        val action = Notification.Action.Builder(null, "Responder", pending)
+            .addRemoteInput(RemoteInput.Builder("reply").build()).build()
+        val value = Notification.Builder(context, "test").addAction(action).build()
+        assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, value) { 7 })
+    }
+}

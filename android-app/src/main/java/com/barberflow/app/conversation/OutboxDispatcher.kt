@@ -6,16 +6,26 @@ import com.barberflow.app.messaging.SendResult
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 
-class OutboxDispatcher(private val db: AppDatabase, private val adapter: MessagingAdapter) {
+class OutboxDispatcher(
+    private val db: AppDatabase,
+    private val adapter: MessagingAdapter,
+    private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false }
+) {
     suspend fun dispatch(id: String): SendResult? {
         val message = db.withTransaction {
             val dao = db.dao()
             val item = dao.outboxMessage(id) ?: return@withTransaction null
             val conversation = dao.conversation(item.conversationId)
-            if (dao.settingsValue()?.paused != false || conversation?.paused == true || conversation?.step == "HUMAN") return@withTransaction null
+            if (pauseGate(item.conversationId) || conversation?.paused == true || conversation?.step == "HUMAN") return@withTransaction null
             if (dao.claimOutbox(id) != 1) return@withTransaction null
             item
         } ?: return null
+        // Consent/license may have changed while the durable claim was being committed.
+        val conversation = db.dao().conversation(message.conversationId)
+        if (pauseGate(message.conversationId) || conversation?.paused == true || conversation?.step == "HUMAN") {
+            db.dao().finishOutbox(id, "CANCELLED")
+            return null
+        }
         // Claim before the external side effect. Process death or uncertain failure must never replay it.
         val result = try { adapter.send(message.conversationId, message.body) }
         catch (cancelled: CancellationException) { throw cancelled }

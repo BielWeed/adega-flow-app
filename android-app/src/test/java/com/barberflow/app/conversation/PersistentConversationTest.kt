@@ -214,6 +214,34 @@ class PersistentConversationTest {
         assertTrue(db.dao().pendingOutboxForConversation("chat").isEmpty())
         assertEquals("CANCELLED", db.dao().outboxMessage("other")!!.state)
     }
+    @Test fun `operational gate blocks confirmation independently of simulator switch`() = runBlocking {
+        review()
+        val operational = PersistentConversationCoordinator(db, pauseGate = { true })
+        val result = operational.process("operational-confirm", "chat", "client", "confirmar", now)
+        assertNull(result.reply)
+        assertEquals(Step.REVIEW, result.session.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+    }
+    @Test fun `simulator pause does not override separately authorized operational mode`() = runBlocking {
+        db.dao().saveSettings(BotSettingsEntity(paused = true))
+        val operational = PersistentConversationCoordinator(db, pauseGate = { false })
+        val result = operational.process("operational-start", "chat", "client", "oi", now)
+        assertNotNull(result.reply)
+        val fake = FakeMessagingAdapter()
+        assertEquals(SendResult.Sent, OutboxDispatcher(db, fake, pauseGate = { false }).dispatch(result.outboxId!!))
+        assertEquals(1, fake.sent.size)
+    }
+    @Test fun `revocation after claim cancels reply without sending`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("reply", "chat", "Olá", "reply"))
+        var checks = 0
+        val fake = FakeMessagingAdapter()
+        val dispatcher = OutboxDispatcher(db, fake, pauseGate = { ++checks > 1 })
+        assertNull(dispatcher.dispatch("reply"))
+        assertEquals(2, checks)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply")!!.state)
+        assertNull(dispatcher.dispatch("reply"))
+    }
     @Test fun `failed send retains reply with failed state`() = runBlocking {
         db.dao().enqueue(OutboxEntity("reply", "chat", "Olá", "reply"))
         assertTrue(OutboxDispatcher(db, FakeMessagingAdapter(fail = true)).dispatch("reply") is SendResult.Failed)

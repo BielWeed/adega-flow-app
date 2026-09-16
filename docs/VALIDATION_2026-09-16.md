@@ -71,3 +71,15 @@ Revisor independente reexecutou Deno, conferiu logs SQL e fluxo financeiro. Gitl
 Limites: sandbox, Supabase hospedado, Keystore/aparelho e WhatsApp reais continuam pendentes. Checkout cujo recurso nunca foi persistido exige investigação privilegiada; esta entrega não repete cobrança incerta. O motor operacional ainda não está conectado ao WhatsApp. Não é release comercial concluída.
 
 Gitleaks também verificou a árvore integral preparada para commit: nenhum segredo encontrado. A primeira análise confundiu a linha seguinte de variáveis vazias dos exemplos com valor secreto; comentários separaram esses campos, sem excluir regras ou arquivos da análise. Contratos Python continuam com quatro testes aprovados.
+
+## Incremento seguinte: integração operacional de conversas
+
+`./scripts/barber-flow.ps1 check`: **BUILD SUCCESSFUL in 32s**, **185 testes, zero falhas/erros**, lint **0 erros e 11 avisos**. APK SHA-256: `0A9E78C01795ABA7784F833418A4B040EF03F069490FD6F2AF1C696C3DFAB62F`. As 37 verificações adicionais cobrem parser (9), processamento operacional (15), vínculo/backup (5), adaptador Android (2), gates do motor/outbox (3) e consentimento/limite/circuit breaker (3).
+
+RED confirmado antes das correções: gates ignorados; parser ausente; vínculo ausente; processamento ausente; confirmações recebidas durante pausa reaproveitadas; rollback por snapshot alterado; confirmação fora de ordem; transferência humana desfeita por outra entrada do lote; resposta própria atrasada descartada pelo watermark; limite/circuit breaker ausentes. As correções passaram na suíte integrada. Dois erros de lint na conversão de Person foram corrigidos por API pública e guard de versão, sem baseline ou supressão da verificação.
+
+Migrações legadas até Room v5 e restauração foram executadas: novos vínculos não são restaurados; agenda e dados comerciais permanecem exportáveis. O teste de adaptador usa PendingIntent de broadcast local em Robolectric e um shadow explícito do Binder de perfil; não é prova de WhatsApp real. Nenhuma mensagem externa foi enviada.
+
+`bash ./scripts/check.sh` repetido: testes Android em cache aprovados, falha posterior de conexão ao stack Supabase ausente em `127.0.0.1:54322`, código 1. A verificação Bash completa segue não aprovada. Backend não foi alterado; resultados SQL/Deno do marco anterior não foram reexecutados nem apresentados como execução nova. `git diff --check` aprovado.
+
+Revisão independente encontrou e acompanhou correções de snapshot antes de alterar agenda, geração de vínculo até o efeito, watermark e atendimento humano. Persistem limitações explícitas no ADR0010: pausa diante de mensagem própria inédita, compatibilidade física pendente e ausência de retry automático. Roteiro físico atualizado para a integração. Ainda existem pendências internas de produto; não é release comercial concluída.

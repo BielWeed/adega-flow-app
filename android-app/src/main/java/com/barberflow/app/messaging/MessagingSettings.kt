@@ -12,7 +12,21 @@ class MessagingSettings(context: Context) {
         set(value) { check(preferences.edit().putBoolean("paused", value).commit()) }
     var testRepliesEnabled: Boolean
         get() = preferences.getBoolean("test_replies", false)
-        set(value) { check(preferences.edit().putBoolean("test_replies", value).commit()) }
+        set(value) {
+            val editor = preferences.edit().putBoolean("test_replies", value)
+            if (value) {
+                if (operationalEnabled) editor.putBoolean("paused", true)
+                editor.putBoolean("operational", false)
+            }
+            check(editor.commit())
+        }
+    var operationalEnabled: Boolean
+        get() = preferences.getBoolean("operational", false)
+        set(value) {
+            val editor = preferences.edit().putBoolean("operational", value).putBoolean("paused", true)
+            if (value) editor.putBoolean("test_replies", false)
+            check(editor.commit())
+        }
     val listenerConnected: Boolean get() = connected
     val lastDiagnostic: String get() = preferences.getString("diagnostic", "Nenhum evento") ?: "Nenhum evento"
 
@@ -49,7 +63,36 @@ class MessagingSettings(context: Context) {
 
     fun clearLocalData() { check(preferences.edit().clear().commit()) }
 
-    companion object { @Volatile private var connected = false }
+    internal fun claimOperationalReply(conversationId: String, now: Long): Boolean = synchronized(operationalLock) {
+        if (now < 0) return@synchronized false
+        val key = "op_window_${NotificationParser.digest(conversationId)}"
+        val countKey = "op_count_${NotificationParser.digest(conversationId)}"
+        val start = preferences.getLong(key, -1)
+        if (start >= 0 && now < start) return@synchronized false
+        val inWindow = start >= 0 && now - start < 60_000
+        val count = if (inWindow) preferences.getInt(countKey, 0) else 0
+        if (count >= 12) return@synchronized false
+        val editor = preferences.edit()
+        val windows = preferences.all.filterKeys { it.startsWith("op_window_") }
+        val expired = windows.filterValues { it is Long && now >= it && now - it >= 600_000 }.keys
+        expired.forEach { editor.remove(it).remove(it.replace("op_window_", "op_count_")) }
+        if (!preferences.contains(key) && windows.size - expired.size >= 2048) return@synchronized false
+        check(editor.putLong(key, if (inWindow) start else now).putInt(countKey, count + 1).commit())
+        true
+    }
+
+    internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
+        val failures = if (result == SendResult.Sent) 0 else (preferences.getInt("op_failures", 0) + 1).coerceAtMost(3)
+        val editor = preferences.edit().putInt("op_failures", failures)
+        if (failures >= 3) editor.putBoolean("paused", true)
+        check(editor.putString("diagnostic", when {
+            failures >= 3 -> "Automação pausada após três falhas. Confira notificações e conversas."
+            result == SendResult.Sent -> "Resposta encaminhada à ação Android; entrega não confirmada."
+            else -> "Resposta não concluída; confira a conversa. Nenhum reenvio incerto será feito."
+        }).commit())
+    }
+
+    companion object { @Volatile private var connected = false; private val operationalLock = Any() }
 }
 
 class TestReplyProcessor(

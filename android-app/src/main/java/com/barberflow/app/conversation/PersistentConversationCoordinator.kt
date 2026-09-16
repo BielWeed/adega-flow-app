@@ -14,7 +14,10 @@ import java.util.UUID
 
 data class ProcessResult(val session: Session, val reply: String? = null, val duplicate: Boolean = false, val bookingId: String? = null, val outboxId: String? = null)
 
-class PersistentConversationCoordinator(private val db: AppDatabase) {
+class PersistentConversationCoordinator(
+    private val db: AppDatabase,
+    private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false }
+) {
     private val engine = ConversationEngine()
     private val timeoutMs = 30 * 60_000L
 
@@ -32,7 +35,7 @@ class PersistentConversationCoordinator(private val db: AppDatabase) {
         }
         // A newer inbound event supersedes unsent prompts. Never erase evidence of an attempted send.
         dao.cancelPendingOutbox(conversationId)
-        if (paused || dao.settingsValue()?.paused != false || current.paused || current.step == Step.HUMAN) {
+        if (paused || pauseGate(conversationId) || current.paused || current.step == Step.HUMAN) {
             dao.saveConversation(current.toEntity(conversationId, clientId, now, bookingKey))
             return@withTransaction ProcessResult(current)
         }
