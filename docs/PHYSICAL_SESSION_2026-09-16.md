@@ -58,3 +58,33 @@ crash. Aceite do PendingIntent sozinho não comprova entrega.
 Mensagens já reivindicadas não devem ser reenviadas após atualização. A matriz de
 `PHYSICAL_TEST_PLAN.md` continua pendente. O último diagnóstico pode ser substituído
 por notificações posteriores; por isso o buffer de crash foi necessário nesta sessão.
+
+## Reteste posterior e diagnóstico da recepção
+
+Após atualizar, o listener ficou desconectado apesar da permissão concedida. O
+usuário desativou/reativou o acesso pelas configurações; serviço vinculado e live
+foram então verificados. Não houve novos crashes no buffer consultado. Mesmo assim,
+o usuário relatou ausência da resposta. Permaneciam apenas as duas claims anteriores
+à correção: não há evidência de nova tentativa de envio.
+
+As imagens fornecidas pelo usuário e a inspeção restrita da notificação confirmam
+o comando correto no WhatsApp Business, com ação Responder. Uma chamada simultânea
+pertencia ao WhatsApp comum, que o adapter ignora. O array Android continha sete
+mensagens, incluindo o comando exato; isso não comprova que o callback recebeu o
+mesmo payload ou que a extração AndroidX leu todos os elementos.
+
+O painel técnico agora mantém observação separada do resultado do processador:
+horário de recebimento, leitura aceita/recusada, quantidades Android/compat,
+reconhecimento booleano do comando e guardas de identidade. Não persiste texto,
+contato, chave de conversa ou conteúdo da exceção. Resumos e outros pacotes não
+substituem a observação individual. Essa mudança melhora o diagnóstico; não é
+declarada correção da causa ainda desconhecida nem prova de entrega.
+
+Validação deste incremento: 239 testes Android sem falhas; lint zero erros e 11
+avisos; teste/lint/assemble concluídos em 1m48s. Regressões reproduziram ausência
+de observação e divergência na normalização do remetente antes das correções.
+`scripts/check.sh` continua bloqueado no Supabase local (54322), após testes Android
+verdes. APK `BarberFlow-notification-diagnostics-debug.apk` verificado com apksigner
+e instalado com `install -r` (`Success`). A atividade abriu; o serviço não apareceu
+vinculado imediatamente após a atualização. Reativação pelo usuário e tentativa
+medida permanecem pendentes.

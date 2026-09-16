@@ -19,6 +19,8 @@ fun MessagingPanel() {
     var consent by remember { mutableStateOf(settings.testRepliesEnabled) }
     var connected by remember { mutableStateOf(settings.listenerConnected) }
     var diagnostic by remember { mutableStateOf(settings.lastDiagnostic) }
+    var observation by remember { mutableStateOf(settings.lastNotificationObservation) }
+    var observedAt by remember { mutableStateOf(settings.lastNotificationObservedAt) }
     var permission by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -26,6 +28,8 @@ fun MessagingPanel() {
             consent = settings.testRepliesEnabled
             connected = settings.listenerConnected
             diagnostic = settings.lastDiagnostic
+            observation = settings.lastNotificationObservation
+            observedAt = settings.lastNotificationObservedAt
             permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
             kotlinx.coroutines.delay(1500)
         }
@@ -43,6 +47,8 @@ fun MessagingPanel() {
             Button(enabled = paused.not() || (consent && permission), onClick = { paused = !paused; settings.paused = paused }) { Text(if (paused) "Ativar teste" else "Pausar agora") }
             OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Configurar permissão") }
             Text(diagnostic)
+            if (observedAt > 0) Text("Notificação avaliada em ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(observedAt))}")
+            Text(observation)
             Text("Validação física pendente. Nenhum dado de conversa é enviado ao backend.")
         }
     }

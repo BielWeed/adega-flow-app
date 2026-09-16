@@ -34,6 +34,26 @@ object NotificationParser {
     internal fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
+    /** Bounded support metadata only: never include text, names, keys or exception messages. */
+    @Suppress("DEPRECATION")
+    internal fun observation(notification: Notification, parsed: IncomingMessage?): String = try {
+        val raw = notification.extras?.getParcelableArray(Notification.EXTRA_MESSAGES).orEmpty()
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        val last = style?.messages?.lastOrNull()
+        fun command(value: CharSequence?) = value?.toString()?.trim()?.lowercase(java.util.Locale.ROOT) == "teste barber flow"
+        fun yes(value: Boolean) = if (value) "sim" else "não"
+        val rawLast = raw.lastOrNull() as? Bundle
+        val sender = last?.sender?.toString()?.trim().orEmpty()
+        "Leitura segura: ${if (parsed != null) "aceita" else "recusada"}. " +
+            "Comando reconhecido: ${yes(command(parsed?.body))}. " +
+            "Mensagens Android/compat: ${raw.size}/${style?.messages?.size ?: 0}. " +
+            "Último comando Android/compat: ${yes(command(rawLast?.get("text") as? CharSequence))}/${yes(command(last?.text))}. " +
+            "Grupo: ${yes(style?.isGroupConversation == true)}; título: ${yes(style?.conversationTitle != null)}; " +
+            "remetente ausente: ${yes(sender.isBlank())}; próprio: ${yes(sender.isNotBlank() && sender == style?.userDisplayName?.toString())}."
+    } catch (_: RuntimeException) {
+        "Metadados de notificação incompatíveis; conteúdo omitido."
+    }
+
     fun replyAction(notification: Notification): Pair<Notification.Action, RemoteInput>? = notification.actions.orEmpty()
         .asSequence().filter { it.actionIntent != null }
         .flatMap { action -> action.remoteInputs.orEmpty().asSequence().map { action to it } }

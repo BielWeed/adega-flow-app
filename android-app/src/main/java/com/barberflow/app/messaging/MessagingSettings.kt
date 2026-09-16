@@ -29,6 +29,13 @@ class MessagingSettings(context: Context) {
         }
     val listenerConnected: Boolean get() = connected
     val lastDiagnostic: String get() = preferences.getString("diagnostic", "Nenhum evento") ?: "Nenhum evento"
+    val lastNotificationObservation: String get() = preferences.getString("notification_observation", "Nenhuma notificação individual observada nesta versão.") ?: ""
+    val lastNotificationObservedAt: Long get() = preferences.getLong("notification_observed_at", 0)
+
+    internal fun recordNotificationObservation(value: String) {
+        check(preferences.edit().putString("notification_observation", value)
+            .putLong("notification_observed_at", System.currentTimeMillis()).commit())
+    }
 
     internal fun setListenerConnected(value: Boolean) { connected = value }
     internal fun diagnostic(value: String) { check(preferences.edit().putString("diagnostic", value).commit()) }

@@ -104,6 +104,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val value = sbn ?: return
+        if (value.packageName != "com.whatsapp.w4b") return
         if (settings.operationalEnabled) {
             val batch = try { OperationalNotificationParser.parse(value.packageName, serial(value.user), value.notification) }
             catch (_: RuntimeException) { null }
@@ -122,7 +123,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) {
             settings.diagnostic("Notificação inválida; conteúdo ignorado.")
             null
-        } ?: return
+        }
+        if (value.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0) {
+            settings.recordNotificationObservation(NotificationParser.observation(value.notification, parsed))
+        }
+        if (parsed == null) return
         if (events.trySend(parsed to value.notification).isFailure) {
             settings.paused = true
             settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
