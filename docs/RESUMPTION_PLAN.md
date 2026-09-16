@@ -24,8 +24,8 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Onboarding local: primeira abertura, prontidão de cadastros, atalhos, término persistido e reabertura; agenda continua acessível sem conta ou automação. Inspeção visual física pendente.
 - [x] Diagnóstico local: tela Saúde e exportação agregada sem dados pessoais, com testes de conteúdo e estados. SAF físico pendente.
 - [x] Operação local: métricas consentidas separadas do simulador, manifesto de atualização assinado e mensagens/timeout configuráveis, com testes e migração Room7. Canal e instalação físicos pendentes.
-- [ ] Entidades restantes: lembretes locais e eventos de auditoria de agendamento, identificados na revisão final do escopo.
-- [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
+- [x] Entidades restantes: lembretes locais e auditoria de agendamento, com transações, replay, migração Room8, restauração e acompanhamento testados. Lembretes são conferidos na tela, sem alarme ou envio proativo.
+- [x] Pacote local para validação: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas em FINAL_REPORT_2026-09-16.md. PortãoF comercial continua aberto.
 
 ## Separação de trabalho
 

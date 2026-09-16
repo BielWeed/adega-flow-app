@@ -12,7 +12,7 @@ supabase link --project-ref SEU_PROJECT_REF_DE_TESTE
 supabase db push --dry-run
 ```
 
-Revise as migrations 001–006 e o projeto mostrado pelo CLI. Depois de autorizar a aplicação ao projeto de teste:
+Revise as migrations 001–007 e o projeto mostrado pelo CLI. Depois de autorizar a aplicação ao projeto de teste:
 
 ```powershell
 supabase db push

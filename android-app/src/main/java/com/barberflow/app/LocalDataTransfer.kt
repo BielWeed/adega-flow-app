@@ -28,7 +28,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
     suspend fun exportReport(): ExportReport = db.withTransaction {
         val tables = JSONObject()
         var recordCount = 0L
-        val names = listOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings", "conversation_sessions", "outbox", "messaging_bindings", "conversation_preferences", "conversation_metrics")
+        val names = listOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings", "conversation_sessions", "outbox", "messaging_bindings", "conversation_preferences", "conversation_metrics", "reminders", "local_audit_events")
         for (name in names) {
             val rows = JSONArray()
             db.openHelper.readableDatabase.query("SELECT * FROM $name").use { cursor ->
@@ -65,12 +65,12 @@ class LocalDataTransfer(private val db: AppDatabase) {
             document
         } catch (_: JSONException) { throw IllegalArgumentException("Invalid backup document") }
         require(root.text("application") == "Barber Flow") { "Wrong backup application" }
-        require(root.integer("databaseVersion") in 2L..7L) { "Unsupported backup version" }
+        require(root.integer("databaseVersion") in 2L..8L) { "Unsupported backup version" }
         try { Instant.parse(root.text("exportedAt")) }
         catch (_: java.time.DateTimeException) { throw IllegalArgumentException("Invalid export timestamp") }
         val tables = root.opt("tables") as? JSONObject ?: throw IllegalArgumentException("Missing backup tables")
         val requiredTables = setOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings")
-        val allowedTables = requiredTables + setOf("conversation_sessions", "outbox", "messaging_bindings", "conversation_preferences", "conversation_metrics")
+        val allowedTables = requiredTables + setOf("conversation_sessions", "outbox", "messaging_bindings", "conversation_preferences", "conversation_metrics", "reminders", "local_audit_events")
         val names = tables.keys().asSequence().toSet()
         require(names.containsAll(requiredTables) && allowedTables.containsAll(names)) { "Invalid backup tables" }
         var count = 0
@@ -119,7 +119,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
 
         db.withTransaction {
             // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
-            for (name in listOf("conversation_metrics", "conversation_preferences", "messaging_bindings", "conversation_sessions", "outbox", "inbound_events", "booking_operations", "appointments", "working_hours", "time_blocks", "clients", "professionals", "services", "bot_settings")) {
+            for (name in listOf("reminders", "local_audit_events", "conversation_metrics", "conversation_preferences", "messaging_bindings", "conversation_sessions", "outbox", "inbound_events", "booking_operations", "appointments", "working_hours", "time_blocks", "clients", "professionals", "services", "bot_settings")) {
                 db.openHelper.writableDatabase.execSQL("DELETE FROM $name")
             }
             val dao = db.dao()

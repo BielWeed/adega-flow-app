@@ -22,9 +22,8 @@ import java.util.UUID
 
 /** Local administration. Messaging remains explicitly opt-in until physical validation. */
 @Composable
-fun OperationalApp() {
+fun OperationalApp(db: AppDatabase) {
     val context = LocalContext.current
-    val db = remember { AppDatabase.open(context) }
     val dao = db.dao()
     val scope = rememberCoroutineScope()
     val services by dao.services().collectAsState(emptyList())
@@ -72,7 +71,7 @@ fun OperationalApp() {
             Text("Barber Flow", style = MaterialTheme.typography.headlineMedium)
             Text("Agenda local • versão de desenvolvimento")
             ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas", "Saúde", "Atualizações", "Configurações").forEachIndexed { index, label ->
+                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas", "Saúde", "Atualizações", "Configurações", "Acompanhamento").forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index; showOnboarding = false }, text = { Text(label) })
                 }
             }
@@ -97,7 +96,7 @@ fun OperationalApp() {
                         Text("A exportação contém dados dos clientes e respostas locais. Escolha um local privado.")
                         OutlinedButton(enabled = !busy, onClick = { export.launch("barber-flow-dados.json") }) { Text("Exportar dados locais") }
                         OutlinedButton(enabled = !busy, onClick = { pickBackup.launch(arrayOf("application/json", "text/plain")) }) { Text("Restaurar catálogo e agenda") }
-                        if (restoreUri != null) AlertDialog(onDismissRequest = { restoreUri = null }, title = { Text("Substituir dados pelo backup?") }, text = { Text("Esta operação substitui catálogo e agenda locais. Conversas e respostas antigas não serão reativadas. O arquivo deve ser uma exportação Barber Flow de até 5 MB. Exporte os dados atuais antes se precisar preservá-los.") }, confirmButton = {
+                        if (restoreUri != null) AlertDialog(onDismissRequest = { restoreUri = null }, title = { Text("Substituir dados pelo backup?") }, text = { Text("Substitui catálogo e agenda locais. Apaga os lembretes, histórico de operações, métricas, vínculos, conversas e respostas atuais; esses registros não serão importados do arquivo. Mensagens e timeout voltam aos padrões, e consentimentos de automação e métricas ficam desligados. O arquivo deve ser uma exportação Barber Flow de até 5 MB. Exporte os dados atuais antes de continuar se precisar preservá-los.", Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) }, confirmButton = {
                             TextButton(onClick = {
                                 val uri = restoreUri ?: return@TextButton
                                 restoreUri = null
@@ -276,6 +275,7 @@ fun OperationalApp() {
                     8 -> HealthPanel(db)
                     9 -> com.barberflow.app.update.UpdatePanel()
                     10 -> SettingsPanel(db)
+                    11 -> OperationsHistoryPanel(db)
                 }
             }
         }

@@ -9,3 +9,5 @@ Lacunas da Fase2 confirmadas pelo diretor. Implementar após o marco Room7, em c
 5. Exportação inclui lembretes/auditoria; restauração aceita versão8 mas não reativa esses registros, substituindo somente catálogo/agenda como antes. Migrações antigas preservam dados. Testes de rollback, idempotência, prazo, cancelamento/reagendamento e migração7_8, seguidos de suíte completa e revisão independente.
 
 Agente: AppDatabase, LocalDataTransfer, Room8/schema e testes de dados. Coordenador: nova tela e integração em OperationalApp, testes/Gradle e documentação. Nenhum conflito de edição. Cronograma de lembretes externos não integra este incremento.
+
+Fechamento técnico obrigatório: coordenador integra Hilt no bootstrap Android, mantendo motor independente. Versão2.52 existe na release oficial e exige KSP mínimo1.9.24-1.0.20; projeto usa2.0.21-1.0.28. Compatibilidade concreta deve ser provada pelo Gradle, não presumida. Território separado: Gradle, Manifest, Application/Module, MainActivity e assinatura de OperationalApp. Não alterar dados pelo grafo.

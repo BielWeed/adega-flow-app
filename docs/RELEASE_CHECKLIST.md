@@ -28,3 +28,7 @@
 - [ ] Privacidade e termos revisados juridicamente e aceitos no onboarding.
 
 Não publicar, cobrar ou contatar clientes sem autorização explícita.
+
+## Leitura deste checklist na entrega local
+
+As caixas acima representam **release comercial 1.0.0**, não a compilação debug. Componentes locais têm testes registrados em `VALIDATION_2026-09-16.md`; nenhuma caixa de aparelho, serviço hospedado, pagamento real, assinatura ou revisão jurídica pode ser presumida a partir desses testes. Passos para assinatura controlada: `RELEASE_SIGNING.md`. A versão de desenvolvimento permanece0.1.0 até conclusão dos portões externos.

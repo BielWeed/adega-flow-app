@@ -7,9 +7,29 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 
 @Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
 data class AppointmentEntity(@PrimaryKey val id: String, val clientId: String, val professionalId: String, val serviceId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val status: String)
+
+@Entity(tableName = "reminders", foreignKeys = [ForeignKey(entity = AppointmentEntity::class,
+    parentColumns = ["id"], childColumns = ["appointmentId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("appointmentId"), Index(value = ["requestKey"], unique = true)])
+data class ReminderEntity(@PrimaryKey val id: String, val appointmentId: String, val dueAtEpochMs: Long,
+    val status: String, val requestKey: String) {
+    init {
+        require(id.isNotBlank() && appointmentId.isNotBlank() && dueAtEpochMs > 0)
+        require(status in setOf("PENDING", "DONE", "CANCELLED") && requestKey.isNotBlank() && requestKey.length <= 128)
+    }
+}
+
+@Entity(tableName = "local_audit_events", indices = [Index("appointmentId"), Index("occurredAt")])
+data class AuditEventEntity(@PrimaryKey val id: String, val kind: String, val appointmentId: String?, val occurredAt: Long) {
+    init {
+        require(id.isNotBlank() && kind in setOf("BOOKED", "CANCELLED", "RESCHEDULED") && occurredAt >= 0)
+        require(appointmentId == null || appointmentId.isNotBlank())
+    }
+}
 
 @Entity(tableName = "inbound_events")
 data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: Long)
@@ -76,6 +96,16 @@ data class ConversationSessionEntity(
 )
 
 @Dao interface BarberDao {
+    @Query("SELECT * FROM reminders ORDER BY dueAtEpochMs,id") fun reminders(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END,dueAtEpochMs,id LIMIT 101")
+    fun displayReminders(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders WHERE id=:id") suspend fun reminder(id: String): ReminderEntity?
+    @Query("SELECT * FROM reminders WHERE requestKey=:key") suspend fun reminderByKey(key: String): ReminderEntity?
+    @Insert suspend fun insertReminder(value: ReminderEntity)
+    @Query("UPDATE reminders SET status=:status WHERE id=:id AND status='PENDING'") suspend fun finishReminder(id: String, status: String): Int
+    @Query("UPDATE reminders SET status='CANCELLED' WHERE appointmentId=:id AND status='PENDING'") suspend fun cancelPendingReminders(id: String)
+    @Query("SELECT * FROM local_audit_events ORDER BY occurredAt DESC,id LIMIT 100") fun auditEvents(): Flow<List<AuditEventEntity>>
+    @Insert suspend fun insertAuditEvent(value: AuditEventEntity)
     @Query("SELECT * FROM conversation_preferences WHERE singleton=1") suspend fun conversationPreferences(): ConversationPreferencesEntity?
     @Query("SELECT * FROM conversation_preferences WHERE singleton=1") fun conversationPreferencesFlow(): Flow<ConversationPreferencesEntity?>
     @Upsert suspend fun saveConversationPreferences(value: ConversationPreferencesEntity)
@@ -140,14 +170,24 @@ data class ConversationSessionEntity(
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
-    ConversationPreferencesEntity::class, ConversationMetricsEntity::class], version=7, exportSchema=true)
+    ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class], version=8, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { instance = it }
+        }
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS reminders (id TEXT NOT NULL PRIMARY KEY, appointmentId TEXT NOT NULL, dueAtEpochMs INTEGER NOT NULL, status TEXT NOT NULL, requestKey TEXT NOT NULL, FOREIGN KEY(appointmentId) REFERENCES appointments(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_reminders_appointmentId ON reminders(appointmentId)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_reminders_requestKey ON reminders(requestKey)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS local_audit_events (id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, appointmentId TEXT, occurredAt INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audit_events_appointmentId ON local_audit_events(appointmentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audit_events_occurredAt ON local_audit_events(occurredAt)")
+            }
         }
         val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -214,20 +254,49 @@ class LocalConversationSettings(private val db: AppDatabase) {
     }
 }
 
-class BookingStore(private val db: AppDatabase) {
+class ReminderStore(private val db: AppDatabase) {
+    /** A reminder is only a local operator task. No alarm or outbound message is scheduled. */
+    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long): ReminderEntity? = db.withTransaction {
+        if (appointmentId.isBlank() || dueAtEpochMs <= 0 || now < 0 || requestKey.isBlank() || requestKey.length > 128) return@withTransaction null
+        val dao = db.dao()
+        dao.reminderByKey(requestKey)?.let { existing ->
+            return@withTransaction existing.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
+        }
+        val appointment = dao.appointment(appointmentId) ?: return@withTransaction null
+        if (appointment.status != "CONFIRMED" || appointment.startsAtEpochMs <= now || dueAtEpochMs <= now || dueAtEpochMs > appointment.startsAtEpochMs)
+            return@withTransaction null
+        ReminderEntity(UUID.randomUUID().toString(), appointmentId, dueAtEpochMs, "PENDING", requestKey).also { dao.insertReminder(it) }
+    }
+    suspend fun markDone(id: String): Boolean = finish(id, "DONE")
+    suspend fun cancel(id: String): Boolean = finish(id, "CANCELLED")
+    private suspend fun finish(id: String, target: String): Boolean = db.withTransaction {
+        val current = db.dao().reminder(id) ?: return@withTransaction false
+        if (current.status == target) return@withTransaction true
+        if (current.status != "PENDING") return@withTransaction false
+        db.dao().finishReminder(id, target) == 1
+    }
+}
+
+class BookingStore(private val db: AppDatabase, private val now: () -> Long = System::currentTimeMillis) {
     suspend fun reserve(value: AppointmentEntity): Boolean = db.withTransaction {
         if (value.startsAtEpochMs >= value.endsAtEpochMs || value.status != "CONFIRMED") return@withTransaction false
         val existing = db.dao().appointment(value.id)
         if (existing != null) return@withTransaction existing == value
         if (!eligible(value)) return@withTransaction false
         if (db.dao().overlapCount(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) false
-        else { db.dao().insertAppointment(value); true }
+        else {
+            db.dao().insertAppointment(value)
+            db.dao().insertAuditEvent(AuditEventEntity("book:${value.id}", "BOOKED", value.id, now()))
+            true
+        }
     }
     suspend fun cancel(id: String): Boolean = db.withTransaction {
         val current = db.dao().appointment(id) ?: return@withTransaction false
         if (current.status == "CANCELLED") return@withTransaction true
         if (current.status != "CONFIRMED") return@withTransaction false
         db.dao().updateAppointment(current.copy(status = "CANCELLED"))
+        db.dao().cancelPendingReminders(id)
+        db.dao().insertAuditEvent(AuditEventEntity("cancel:$id", "CANCELLED", id, now()))
         true
     }
 
@@ -242,6 +311,8 @@ class BookingStore(private val db: AppDatabase) {
         if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
         db.dao().updateAppointment(next)
         db.dao().recordOperation(operation)
+        db.dao().cancelPendingReminders(id)
+        db.dao().insertAuditEvent(AuditEventEntity("reschedule:$operationId", "RESCHEDULED", id, now()))
         true
     }
 

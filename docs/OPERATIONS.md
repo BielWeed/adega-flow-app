@@ -6,7 +6,7 @@ Estado de conversa, deduplicação, vínculo operacional e outbox são persistid
 
 ## Backup e restauração
 
-O backup local é versionado. Exporte para destino escolhido conscientemente pelo operador e proteja o arquivo, que contém dados pessoais. A restauração aceita formatos 2–7 com até 5 MiB e 10 mil registros, valida antes de gravar e substitui catálogo/agenda em uma transação. Vínculos, sessões e respostas não são reativados. Configurações de conversa voltam aos padrões e consentimento/contagens de métricas não são importados. Preserve uma exportação atual antes de substituir e confira a agenda antes de ativar novamente. Arquivos exportados acima dos limites continuam completos, mas a interface informa que esta versão não os restaura. Nunca edite o banco à mão.
+O backup local é versionado. Exporte para destino escolhido conscientemente pelo operador e proteja o arquivo, que contém dados pessoais. A restauração aceita formatos 2–8 com até 5 MiB e 10 mil registros, valida antes de gravar e substitui catálogo/agenda em uma transação. Vínculos, sessões, respostas, lembretes e auditoria local não são reativados. Configurações de conversa voltam aos padrões e consentimento/contagens de métricas não são importados. Preserve uma exportação atual antes de substituir e confira a agenda antes de ativar novamente. Arquivos exportados acima dos limites continuam completos, mas a interface informa que esta versão não os restaura. Nunca edite o banco à mão.
 
 ## Atualização segura
 
@@ -22,6 +22,12 @@ Métricas são locais e desligadas inicialmente. Consentimento habilita contagen
 
 A aba Saúde apresenta permissões, licença local, estado da automação e contagens da outbox, incluindo o simulador. “Salvar diagnóstico sem dados pessoais” grava somente versões, estados booleanos e contagens, sem conteúdo, nomes, telefones, identificadores ou tokens. O destino é escolhido pelo operador; nenhum upload é feito. A exportação JSON do Painel contém dados comerciais e respostas: **não deve ser tratada como diagnóstico anonimizado** nem enviada integralmente ao suporte.
 
-## Limpeza
+## Acompanhamento e histórico
+
+A aba Acompanhamento permite criar lembretes locais para agendamentos futuros. Eles são uma lista de conferência nesta tela: não disparam alarme nem iniciam mensagens. O operador atualiza a lista e marca conferido ou cancela. Repetir o mesmo pedido não duplica o lembrete nem reativa um registro encerrado. Cancelar ou reagendar a reserva cancela os lembretes pendentes; crie outro para o novo horário.
+
+Reserva, cancelamento e reagendamento geram auditoria local mínima na mesma transação, com tipo, referência interna e instante. Falha de auditoria reverte a operação inteira. A tela mostra até 100 eventos recentes; a exportação contém todos. Não há histórico retroativo de versões anteriores, comprovação de mensagem entregue ou importação de auditoria antiga na restauração.
+
+## Limpeza segura
 
 Use apenas scripts documentados que removam artefatos gerados. Backup, keystore, configuração do operador e bancos nunca devem ser alvos de limpeza automática.

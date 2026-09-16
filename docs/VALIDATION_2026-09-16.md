@@ -109,3 +109,17 @@ Configuração inválida de chave pública de atualização foi recusada pelo Gr
 `bash scripts/check.sh` novamente passa Android e falha no stack Supabase inativo54322; sem aprovação integral. Backend não foi alterado nem reexecutado neste incremento. Revisão do conjunto identificou entidades locais de lembrete/auditoria ainda necessárias, portanto o produto não foi declarado concluído.
 
 Revalidação final após texto de métricas e limite ASN.1 DER: BUILD SUCCESSFUL in33s, 222 testes verdes; revisão independente sem bloqueantes. APK final deste marco SHA-256: 25BF1C46C23D9F765C8917582BFC90A5D64128C5796520523F6457E3EC9639A2. Gitleaks na árvore integral preparada: nenhum segredo encontrado.
+
+## Fechamento local: lembretes, auditoria e Hilt
+
+Primeira integração Room8/Hilt passou em2m31s. Os9testes novos de dados foram observados em RED antes da implementação. Em seguida foram acrescentados consulta limitada de lembretes e verificação específica da identidade do banco injetado; o teste original de abertura da Activity API28 foi preservado, com novo teste API34.
+
+A tentativa conjunta debug/release falhou internamente no analisador Kotlin FIR do lint, em AccountControllerTest não alterado. Não foi ignorada nem suprimida. O coordenador separou variantes e executou `./gradlew.bat --no-daemon --max-workers=1 :android-app:testDebugUnitTest :android-app:lintDebug :android-app:assembleDebug`: **BUILD SUCCESSFUL in1m37s**, **233 testes, zero falhas/erros/ignorados**, lint **0 erros e11avisos**.
+
+APK debug SHA-256 `AACE1F1BB0C0C20323AA3190408C30F3D70F017770FA1DF1E1473050AE6DDF9F`. `apksigner verify --verbose` confirmou assinatura APKv2 com um signatário debug; isso não é assinatura comercial do proprietário. ADB novamente sem aparelhos. Revisor conferiu o resultado e encerrou os achados de aviso incompleto da restauração e consulta ilimitada de lembretes. Nenhum bloqueante conhecido remanescente nesse escopo.
+
+Auditoria e reserva compartilham transação; cancelamento/reagendamento cancelam lembretes pendentes. Repetição não duplica registro, estados terminais não reativam. Restauração aceita2–8 e não importa acompanhamento/auditoria; diálogo informa exclusões e reset de consentimentos. Hilt2.52 resolveu e compilou com as versões escolhidas; motor continua independente de Android.
+
+O comando separado `./gradlew.bat --no-daemon --max-workers=1 :android-app:assembleRelease` passou em1m2s e gerou APK **sem assinatura**; não é instalável/distribuível como release comercial. `bash scripts/check.sh` foi repetido antes do commit: Android em cache passou, stack Supabase54322 indisponível novamente, exit1. Não houve tentativa de reiniciar/resetar Docker. O diretor confirmou fechamento das duas lacunas da Fase2 e aprovou encerrar a entrega local com validações externas pendentes, mantendo o portão comercialF aberto.
+
+Gitleaks sobre a árvore integral preparada para o commit final: nenhum segredo encontrado (960031 bytes analisados). `git diff --check` aprovado. A revisão e o diretor encerraram sem nova pendência interna essencial identificada; as limitações externas estão reunidas no relatório final.

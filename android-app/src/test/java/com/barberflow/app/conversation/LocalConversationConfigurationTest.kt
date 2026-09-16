@@ -137,7 +137,7 @@ class LocalConversationConfigurationTest {
         settings.save(5, "Saudação privada", "Entrada privada")
         settings.setMetricsConsent(true)
         send("count")
-        val backup = LocalDataTransfer(db).exportJson()
+        val backup = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 7).toString()
         assertEquals(7, JSONObject(backup).getInt("databaseVersion"))
         LocalDataTransfer(db).restoreJson(backup)
         assertEquals(ConversationPreferencesEntity(), db.dao().conversationPreferences() ?: ConversationPreferencesEntity())

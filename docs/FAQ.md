@@ -1,6 +1,6 @@
 # FAQ e solução de problemas
 
-**Estado atual:** versão de desenvolvimento. Agenda manual, simulador e restauração são locais; WhatsApp real está limitado ao SPIKE de resposta de teste. Conta, licença, checkout e reconciliação financeira têm testes contratuais. Configuração, validação externa e licença no motor real ainda precisam ser concluídas.
+**Estado atual:** versão de desenvolvimento. Agenda, simulador, restauração, configuração e métricas são locais. Integração operacional de WhatsApp, conta, licença, checkout e troca de aparelho têm implementação e testes locais; ainda faltam validações físicas e dos serviços externos. O teste técnico de resposta permanece separado.
 
 ## O app lê todas as notificações?
 
@@ -20,11 +20,11 @@ Confira pausa, atendimento humano, acesso às notificações, bateria, licença 
 
 ## O que acontece ao vencer a licença?
 
-O controlador Android deixa de autorizar a licença vencida, preservando agenda e exportação. Essa autorização ainda precisa ser aplicada ao motor de mensagens reais; o SPIKE técnico é separado e não representa operação comercial.
+O controlador Android bloqueia a autorização operacional vencida, preservando agenda e exportação. O processador verifica a autorização antes de alterar o estado e novamente antes do envio. O teste técnico é separado e não representa operação comercial.
 
 ## Posso trocar de aparelho?
 
-O fluxo de troca da licença/dispositivo ainda está pendente. A exportação JSON e a restauração local de catálogo/agenda já têm testes automatizados; aceitam até 5 MiB e 10 mil registros. Conversas e respostas antigas não são reativadas. A transferência entre aparelhos físicos ainda precisa ser validada, e esse arquivo não transfere conta nem licença.
+A aba Conta lista estabelecimentos do proprietário autenticado e permite confirmar a transferência. Ela preserva o período da licença, sem reiniciar trial. O aparelho antigo pode conservar autorização offline até expirar seu cache ou consultar o servidor. Backup transfere catálogo/agenda separadamente e não transfere conta/licença; conversas antigas não são reativadas. Limites de restauração: 5 MiB e 10 mil registros. O fluxo tem testes locais; aparelhos e backend reais ainda precisam de validação.
 
 ## Onde ficam meus dados?
 

@@ -1,6 +1,6 @@
 # Tutorial de configuração da barbearia
 
-**Versão atual de desenvolvimento:** conta, cache, checkout e reconciliação financeira são testados por contratos locais. Precisa de build configurado e validação externa conforme `ACCOUNT_SETUP.md`. Licença no motor de mensagens reais e fluxos operacionais continuam pendentes; o roteiro comercial abaixo descreve o produto-alvo.
+**Versão atual de desenvolvimento:** conta, cache, checkout, transferência de aparelho e reconciliação financeira têm testes locais. A integração operacional usa licença, consentimento e vínculo explícito ao cliente. O comportamento real do WhatsApp permanece pendente; configure o build e valide serviços externos conforme `ACCOUNT_SETUP.md`.
 
 ## Testar agora, sem fornecedor externo
 
@@ -9,10 +9,11 @@
 3. Em Simulador, selecione Cliente DEMONSTRAÇÃO e ative o simulador local. Envie `oi`, `demo-service`, `demo-professional`, uma data futura em `DD/MM/AAAA`, horário disponível em `HH:mm` e `confirmar`. Essa confirmação grava na agenda local; não envia nada ao WhatsApp.
 4. Digite `agendamentos` para listar as reservas futuras do cliente selecionado. Use `cancelar ID` e depois `confirmar`, ou `reagendar ID`, nova data, novo horário e `confirmar`. Copie o identificador da lista. Um conflito mantém o agendamento original. `menu` abandona a ação; `voltar` permite rever a etapa antes de confirmar.
 5. Digite `atendente` para suspender a conversa; use o controle explícito de retomada na tela. Pausa do simulador e consentimento do teste de WhatsApp são controles separados e identificados.
-6. Exportação JSON, restauração e exclusão confirmada ficam no Painel. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restaurar substitui catálogo e agenda, limpa sessões/respostas e mantém automação pausada. Formatos 2–4, até 5 MiB e 10 mil registros são aceitos; a exportação permanece completa acima desses limites e avisa que o arquivo não poderá ser restaurado nesta versão. Exporte os dados atuais antes de substituir.
-7. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O adaptador real responde exclusivamente `teste barber flow`; ainda não usa o motor de agendamento.
+6. Exportação JSON, restauração e exclusão confirmada ficam no Painel. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restaurar substitui catálogo e agenda, limpa sessões/respostas e mantém automação pausada. Limites:5MiB e10milregistros; versões aceitas em `OPERATIONS.md`. A exportação permanece completa acima desses limites e avisa que não poderá ser restaurada nesta versão. Exporte os dados atuais antes de substituir.
+7. Em Configurações, ajuste saudação, entrada inválida e timeout. Métricas exigem consentimento separado e distinguem simulador de operação. Em Saúde, salve diagnóstico sem dados pessoais; ele é diferente do backup completo.
+8. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O teste técnico responde à frase de teste; o modo operacional separado fica em Conversas e exige vínculo explícito, licença e consentimento. Nunca deduza a identidade somente pelo nome exibido.
 
-## Roteiro comercial planejado — ainda incompleto
+## Roteiro de piloto — validações externas obrigatórias
 
 1. **Conta e licença:** entre/cadastre-se, ative o estabelecimento e confira os sete dias sem inserir credenciais diretamente no app.
 2. **Negócio:** informe nome, fuso (`America/Sao_Paulo` por padrão) e dados públicos usados nas respostas.

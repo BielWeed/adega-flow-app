@@ -43,7 +43,7 @@ class LocalSettingsMigrationTest {
             }).build())
         helper.writableDatabase
         helper.close()
-        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_6_7).build()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8).build()
         try {
             assertNotNull(db.dao().client("kept"))
             assertEquals("UNCERTAIN", db.dao().outboxMessage("e")!!.state)

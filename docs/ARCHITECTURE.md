@@ -3,9 +3,9 @@
 ## Visão geral
 
 ```text
-Compose UI -> ViewModels -> casos de uso -> interfaces de repositório
-                                      |-> motor de conversa puro
-                                      |-> MessagingAdapter
+Compose UI -> controladores/casos de uso -> Room e interfaces de domínio
+                                       |-> motor de conversa puro
+                                       |-> MessagingAdapter
 Room/SQLite <- repositórios locais <- outbox/auditoria/deduplicação
 AndroidNotificationMessagingAdapter <- NotificationListenerService/RemoteInput
 Supabase client -> Auth/licença/dispositivo/pagamento (não dados operacionais)
@@ -21,13 +21,13 @@ Supabase client -> Auth/licença/dispositivo/pagamento (não dados operacionais)
 
 ## Modelo operacional
 
-O evento recebido é redigido antes de diagnóstico, deduplicado e rejeitado se globalmente pausado, em conversa humana ou reconhecido como resposta própria. O motor carrega estado, aplica uma transição determinística, persiste estado e mensagens da outbox na mesma fronteira transacional. O worker despacha mensagens e registra somente metadados seguros.
+O evento recebido é redigido antes de diagnóstico, deduplicado e rejeitado se globalmente pausado, em conversa humana ou reconhecido como resposta própria. O motor carrega estado, aplica uma transição determinística, persiste estado e mensagens da outbox na mesma fronteira transacional. O processador do listener despacha usando snapshot atual e registra somente metadados seguros. Não existe worker autônomo com garantia de entrega após reboot: nova notificação compatível é necessária.
 
 ## Segurança
 
 - `service_role`, token do Mercado Pago e chave privada de licença ficam exclusivamente no backend.
 - Licença é um documento assinado; o APK contém somente chave pública. Mensal possui tolerância offline configurável; vitalícia pode verificar revogação quando online.
-- Deep links aceitam somente esquema/host/caminhos declarados e não concedem licença por parâmetros locais.
+- Checkout abre URL HTTPS validada no navegador; retorno não concede licença por parâmetros locais. O aplicativo consulta o backend explicitamente. Não há handler de deep link de autenticação/licença nesta versão.
 - Webhooks validam autenticidade, armazenam hash/chave única e reconciliam eventos fora de ordem.
 - Exportação e exclusão continuam disponíveis com licença expirada.
 
