@@ -8,12 +8,12 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 
 - [x] Copiar somente Barber Flow para repositório próprio, sem alterar a origem.
 - [x] Resolver conflitos textuais e wrapper Windows na cópia.
-- [ ] Fundação: Gradle testDebugUnitTest, lintDebug e assembleDebug com SDK local.
-- [ ] Agendamento: catálogo persistente, intervalo válido, reserva idempotente, concorrência, cancelamento e reagendamento testados em Room.
-- [ ] Mensageria: parsing defensivo, dedupe persistente, consentimento e pausa persistentes, resposta de teste RemoteInput e diagnósticos seguros.
+- [x] Fundação: Gradle testDebugUnitTest, lintDebug e assembleDebug com SDK local.
+- [x] Agendamento: catálogo persistente, intervalo válido, reserva idempotente, concorrência, cancelamento e reagendamento testados em Room.
+- [x] Mensageria: parsing defensivo, dedupe persistente, consentimento e pausa persistentes, resposta de teste RemoteInput e diagnósticos seguros. Teste físico permanece pendente.
 - [ ] Motor: corrigir respostas durante pausa/atendimento humano e validação de datas; integrar transações de conversa, reserva e outbox antes de declarar operação automática.
-- [ ] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação.
-- [ ] Backend: impedir adulteração de trial, autenticar webhooks, processar eventos de modo idempotente e validar RLS em banco local.
+- [x] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação. Validação visual externa pendente.
+- [x] Backend: impedir adulteração de trial, autenticar webhooks, processar eventos vinculados de modo idempotente e validar RLS em banco local. Checkout/vinculação comercial ainda pendentes.
 - [ ] Comercial: integração de licença no Android, ativação/dispositivo, checkout e validação sandbox.
 - [ ] Confiabilidade: recuperação, backup/restauração, retry limitado e atualização segura.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.

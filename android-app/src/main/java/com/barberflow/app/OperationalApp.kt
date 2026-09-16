@@ -31,6 +31,8 @@ fun OperationalApp() {
     val professionals by dao.professionals().collectAsState(emptyList())
     val clients by dao.clients().collectAsState(emptyList())
     val appointments by dao.appointments().collectAsState(emptyList())
+    val botSettings by dao.settings().collectAsState(null)
+    val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
     var tab by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -64,7 +66,7 @@ fun OperationalApp() {
             Text("Barber Flow", style = MaterialTheme.typography.headlineMedium)
             Text("Agenda local • versão de desenvolvimento")
             ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes").forEachIndexed { index, label ->
+                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador").forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                 }
             }
@@ -76,8 +78,12 @@ fun OperationalApp() {
                         MessagingPanel()
                         Text("${appointments.count { it.status == "CONFIRMED" }} agendamentos confirmados")
                         Text("Cadastre serviços, profissionais, expediente e clientes para criar agendamentos.")
+                        OutlinedButton(enabled = !busy, onClick = { execute { if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use o Simulador para agendar." else "Catálogo de demonstração já existe; seus dados foram mantidos." } }) { Text("Adicionar dados de demonstração") }
                         Text("Licenciamento e pagamentos ainda não estão conectados. Nenhum teste grátis foi ativado.")
-                        Text("Fuso horário da agenda: America/Sao_Paulo")
+                        Text("Fuso horário da agenda: ${zone.id}")
+                        var timezone by remember(zone) { mutableStateOf(zone.id) }
+                        Field("Fuso horário (ex.: America/Sao_Paulo)", timezone) { timezone = it }
+                        OutlinedButton(enabled = !busy, onClick = { execute { val validZone = ZoneId.of(timezone.trim()); dao.saveSettings((dao.settingsValue() ?: BotSettingsEntity()).copy(timezone = validZone.id)); "Fuso horário salvo. Instantes dos agendamentos foram preservados." } }) { Text("Salvar fuso horário") }
                         Text("A exportação contém dados dos clientes. Escolha um local privado. Restauração ainda não disponível.")
                         OutlinedButton(enabled = !busy, onClick = { export.launch("barber-flow-dados.json") }) { Text("Exportar dados locais") }
                         var eraseDialog by remember { mutableStateOf(false) }
@@ -97,7 +103,7 @@ fun OperationalApp() {
                         var clientId by remember { mutableStateOf("") }
                         var professionalId by remember { mutableStateOf("") }
                         var serviceId by remember { mutableStateOf("") }
-                        var date by remember { mutableStateOf(LocalDate.now(ZoneId.of("America/Sao_Paulo")).toString()) }
+                        var date by remember { mutableStateOf(LocalDate.now(zone).toString()) }
                         var time by remember { mutableStateOf("09:00") }
                         Text("Novo agendamento", style = MaterialTheme.typography.titleLarge)
                         Choice("Cliente", clients.map { it.id to it.name }, clientId) { clientId = it }
@@ -108,16 +114,27 @@ fun OperationalApp() {
                         Button(enabled = !busy && clientId.isNotEmpty() && professionalId.isNotEmpty() && serviceId.isNotEmpty(), onClick = {
                             execute {
                                 val service = services.first { it.id == serviceId }
-                                val start = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time)).atZone(ZoneId.of("America/Sao_Paulo")).toInstant()
+                                val start = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time)).atZone(zone).toInstant()
                                 val saved = BookingStore(db).reserve(AppointmentEntity(UUID.randomUUID().toString(), clientId, professionalId, serviceId, start.toEpochMilli(), start.plusSeconds(service.durationMinutes * 60L).toEpochMilli(), "CONFIRMED"))
                                 if (saved) "Agendamento salvo." else "Horário indisponível. Confira expediente e conflitos."
                             }
                         }) { Text("Agendar") }
-                        if (appointments.isEmpty()) Text("Nenhum agendamento cadastrado.")
-                        appointments.sortedBy { it.startsAtEpochMs }.forEach { appointment ->
+                        var view by remember { mutableStateOf("all") }
+                        var agendaDate by remember(zone) { mutableStateOf(LocalDate.now(zone).toString()) }
+                        Choice("Visualização", listOf("all" to "Todos", "day" to "Diária", "week" to "Semanal"), view) { view = it }
+                        if (view != "all") Field("Data de referência (AAAA-MM-DD)", agendaDate) { agendaDate = it }
+                        val reference = runCatching { LocalDate.parse(agendaDate) }.getOrNull()
+                        val weekStart = reference?.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                        val visibleAppointments = appointments.filter { appointment ->
+                            val date = Instant.ofEpochMilli(appointment.startsAtEpochMs).atZone(zone).toLocalDate()
+                            when (view) { "day" -> date == reference; "week" -> weekStart != null && date >= weekStart && date < weekStart.plusDays(7); else -> true }
+                        }.sortedBy { it.startsAtEpochMs }
+                        if (view != "all" && reference == null) Text("Informe uma data válida.")
+                        if (visibleAppointments.isEmpty()) Text("Nenhum agendamento neste período.")
+                        visibleAppointments.forEach { appointment ->
                             Card(Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp)) {
-                                    Text(Instant.ofEpochMilli(appointment.startsAtEpochMs).atZone(ZoneId.of("America/Sao_Paulo")).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")))
+                                    Text(Instant.ofEpochMilli(appointment.startsAtEpochMs).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")))
                                     Text("${clients.find { it.id == appointment.clientId }?.name ?: "Cliente"} • ${professionals.find { it.id == appointment.professionalId }?.name ?: "Profissional"}")
                                     Text(if (appointment.status == "CONFIRMED") "Confirmado" else "Cancelado")
                                     if (appointment.status == "CONFIRMED") {
@@ -131,7 +148,7 @@ fun OperationalApp() {
                                             reschedule = false
                                             val operationId = UUID.randomUUID().toString()
                                             execute {
-                                                val newStart = LocalDateTime.of(LocalDate.parse(newDate), LocalTime.parse(newTime)).atZone(ZoneId.of("America/Sao_Paulo")).toInstant().toEpochMilli()
+                                                val newStart = LocalDateTime.of(LocalDate.parse(newDate), LocalTime.parse(newTime)).atZone(zone).toInstant().toEpochMilli()
                                                 val duration = appointment.endsAtEpochMs - appointment.startsAtEpochMs
                                                 if (BookingStore(db).reschedule(appointment.id, newStart, newStart + duration, operationId)) "Agendamento atualizado." else "Horário indisponível; agendamento original preservado."
                                             }
@@ -165,9 +182,16 @@ fun OperationalApp() {
                         }
                     }
                     3 -> {
+                        var professionalEditing by remember { mutableStateOf<String?>(null) }
                         var name by remember { mutableStateOf("") }
                         Field("Nome do profissional", name) { name = it }
-                        Button(enabled = !busy, onClick = { execute { require(name.isNotBlank()); dao.saveProfessional(ProfessionalEntity(UUID.randomUUID().toString(), name.trim())); "Profissional salvo. Cadastre o expediente abaixo." } }) { Text("Adicionar profissional") }
+                        Button(enabled = !busy, onClick = { execute { require(name.isNotBlank()); dao.saveProfessional(ProfessionalEntity(professionalEditing ?: UUID.randomUUID().toString(), name.trim(), professionals.find { it.id == professionalEditing }?.active ?: true)); "Profissional salvo. Confira o expediente abaixo." } }) { Text(if (professionalEditing == null) "Adicionar profissional" else "Salvar profissional") }
+                        if (professionalEditing != null) TextButton(onClick = { professionalEditing = null; name = "" }) { Text("Novo profissional") }
+                        professionals.forEach { person ->
+                            Text("${person.name} • ${if (person.active) "Ativo" else "Inativo"}")
+                            TextButton(onClick = { professionalEditing = person.id; name = person.name }) { Text("Editar ${person.name}") }
+                            OutlinedButton(enabled = !busy, onClick = { execute { dao.saveProfessional(person.copy(active = !person.active)); "Profissional atualizado. Agendamentos existentes foram preservados." } }) { Text(if (person.active) "Desativar novas reservas" else "Ativar novas reservas") }
+                        }
                         var selected by remember { mutableStateOf("") }
                         var day by remember { mutableStateOf("1") }
                         var start by remember { mutableStateOf("09:00") }
@@ -194,24 +218,30 @@ fun OperationalApp() {
                         Field("Início (HH:mm)", blockStart) { blockStart = it }
                         Field("Fim (HH:mm)", blockEnd) { blockEnd = it }
                         Button(enabled = !busy && selected.isNotEmpty(), onClick = { execute {
-                            val date = LocalDate.parse(blockDate); val zone = ZoneId.of("America/Sao_Paulo")
+                            val date = LocalDate.parse(blockDate)
                             dao.saveTimeBlock(TimeBlockEntity(UUID.randomUUID().toString(), selected, date.atTime(LocalTime.parse(blockStart)).atZone(zone).toInstant().toEpochMilli(), date.atTime(LocalTime.parse(blockEnd)).atZone(zone).toInstant().toEpochMilli(), "Bloqueio manual"))
                             "Bloqueio cadastrado. Agendamentos anteriores devem ser conferidos e cancelados manualmente."
                         } }) { Text("Bloquear horário") }
                         val blocks by dao.timeBlocks().collectAsState(emptyList())
                         blocks.forEach { block ->
-                            Text("Bloqueio: ${professionals.find { person -> person.id == block.professionalId }?.name} • ${Instant.ofEpochMilli(block.startsAtEpochMs).atZone(ZoneId.of("America/Sao_Paulo")).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}")
+                            Text("Bloqueio: ${professionals.find { person -> person.id == block.professionalId }?.name} • ${Instant.ofEpochMilli(block.startsAtEpochMs).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}")
                             ConfirmRemoval("Remover bloqueio", "Este intervalo ficará disponível conforme o expediente cadastrado.", !busy) { execute { dao.deleteTimeBlock(block.id); "Bloqueio removido." } }
                         }
                     }
                     4 -> {
+                        var editing by remember { mutableStateOf<String?>(null) }
                         var name by remember { mutableStateOf("") }
                         var phone by remember { mutableStateOf("") }
                         Field("Nome do cliente", name) { name = it }
                         Field("Telefone", phone) { phone = it }
-                        Button(enabled = !busy, onClick = { execute { require(name.isNotBlank()); dao.saveClient(ClientEntity(UUID.randomUUID().toString(), name.trim(), phone.trim())); "Cliente salvo." } }) { Text("Adicionar cliente") }
-                        clients.forEach { Text("${it.name} • ${it.phone}") }
+                        Button(enabled = !busy, onClick = { execute { require(name.isNotBlank()); dao.saveClient(ClientEntity(editing ?: UUID.randomUUID().toString(), name.trim(), phone.trim())); "Cliente salvo." } }) { Text(if (editing == null) "Adicionar cliente" else "Salvar cliente") }
+                        if (editing != null) TextButton(onClick = { editing = null; name = ""; phone = "" }) { Text("Novo cliente") }
+                        clients.forEach { client ->
+                            Text("${client.name} • ${client.phone}")
+                            TextButton(onClick = { editing = client.id; name = client.name; phone = client.phone }) { Text("Editar ${client.name}") }
+                        }
                     }
+                    5 -> ConversationPanel(db)
                 }
             }
         }

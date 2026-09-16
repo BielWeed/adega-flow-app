@@ -49,6 +49,13 @@ data class TimeBlockEntity(@PrimaryKey val id: String, val professionalId: Strin
 @Entity(tableName = "booking_operations")
 data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long)
 
+@Entity(tableName = "conversation_sessions")
+data class ConversationSessionEntity(
+    @PrimaryKey val conversationId: String, val clientId: String, val step: String,
+    val service: String?, val professional: String?, val date: String?, val time: String?,
+    val paused: Boolean, val updatedAt: Long, val bookingKey: String
+)
+
 @Dao interface BarberDao {
     @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
     suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int
@@ -64,6 +71,8 @@ data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId:
     @Query("SELECT COUNT(*) FROM appointments WHERE id != :exceptId AND professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun conflicting(professionalId: String, start: Long, end: Long, exceptId: String): Int
     @Update suspend fun updateAppointment(value: AppointmentEntity)
     @Query("SELECT * FROM services ORDER BY name") fun services(): Flow<List<ServiceEntity>>
+    @Query("SELECT * FROM services WHERE active=1 ORDER BY name,id") suspend fun activeServices(): List<ServiceEntity>
+    @Query("SELECT * FROM professionals WHERE active=1 ORDER BY name,id") suspend fun activeProfessionals(): List<ProfessionalEntity>
     @Query("SELECT * FROM professionals ORDER BY name") fun professionals(): Flow<List<ProfessionalEntity>>
     @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
     @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") fun workingHours(): Flow<List<WorkingHoursEntity>>
@@ -82,18 +91,34 @@ data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId:
     @Query("DELETE FROM time_blocks WHERE id=:id") suspend fun deleteTimeBlock(id: String)
     @Query("SELECT * FROM booking_operations WHERE id=:id") suspend fun bookingOperation(id: String): BookingOperationEntity?
     @Insert suspend fun recordOperation(value: BookingOperationEntity)
+    @Query("SELECT * FROM conversation_sessions WHERE conversationId=:id") suspend fun conversation(id: String): ConversationSessionEntity?
+    @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC") fun conversations(): Flow<List<ConversationSessionEntity>>
+    @Upsert suspend fun saveConversation(value: ConversationSessionEntity)
+    @Query("SELECT * FROM outbox ORDER BY rowid") suspend fun outboxMessages(): List<OutboxEntity>
+    @Query("SELECT * FROM outbox WHERE conversationId=:id ORDER BY rowid DESC LIMIT MIN(MAX(:limit,0),100)") suspend fun outboxForConversation(id: String, limit: Int): List<OutboxEntity>
+    @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' ORDER BY rowid LIMIT 100") suspend fun pendingOutboxForConversation(id: String): List<OutboxEntity>
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
+    @Query("SELECT * FROM outbox WHERE id=:id") suspend fun outboxMessage(id: String): OutboxEntity?
+    @Query("UPDATE outbox SET state='UNCERTAIN', attempts=attempts+1 WHERE id=:id AND state='PENDING'") suspend fun claimOutbox(id: String): Int
+    @Query("UPDATE outbox SET state=:state WHERE id=:id AND state='UNCERTAIN'") suspend fun finishOutbox(id: String, state: String)
 }
 
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
-    TimeBlockEntity::class, BookingOperationEntity::class], version=2, exportSchema=true)
+    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class], version=3, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+        }
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_sessions (conversationId TEXT NOT NULL PRIMARY KEY, clientId TEXT NOT NULL, step TEXT NOT NULL, service TEXT, professional TEXT, date TEXT, time TEXT, paused INTEGER NOT NULL, updatedAt INTEGER NOT NULL, bookingKey TEXT NOT NULL)")
+            }
         }
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

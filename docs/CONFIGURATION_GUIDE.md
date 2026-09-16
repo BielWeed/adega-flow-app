@@ -1,5 +1,18 @@
 # Tutorial de configuração da barbearia
 
+**Versão atual de desenvolvimento:** conta, licença e checkout no aplicativo ainda não estão disponíveis. O roteiro comercial abaixo descreve o produto-alvo; não deve ser usado como afirmação de funcionalidade concluída.
+
+## Testar agora, sem fornecedor externo
+
+1. Instale o APK debug. Em Painel, adicione os dados de demonstração (nomes identificados como DEMONSTRAÇÃO), ou cadastre serviços, profissionais, expediente e clientes.
+2. Em Agenda, crie uma reserva manual usando cliente, profissional, serviço e data/horário dentro do expediente. Confira as visões diária, semanal e completa, cancelamento e reagendamento.
+3. Em Simulador, selecione Cliente DEMONSTRAÇÃO e ative o simulador local. Envie `oi`, `demo-service`, `demo-professional`, uma data futura em `DD/MM/AAAA`, horário disponível em `HH:mm` e `confirmar`. Essa confirmação grava na agenda local; não envia nada ao WhatsApp.
+4. Digite `atendente` para suspender a conversa; use o controle explícito de retomada na tela. Pausa do simulador e consentimento do teste de WhatsApp são controles separados e identificados.
+5. Exportação JSON e exclusão confirmada ficam no Painel. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restauração ainda está pendente.
+6. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O adaptador real responde exclusivamente `teste barber flow`; ainda não usa o motor de agendamento.
+
+## Roteiro comercial planejado — ainda incompleto
+
 1. **Conta e licença:** entre/cadastre-se, ative o estabelecimento e confira os sete dias sem inserir credenciais diretamente no app.
 2. **Negócio:** informe nome, fuso (`America/Sao_Paulo` por padrão) e dados públicos usados nas respostas.
 3. **Profissionais:** crie cada barbeiro, jornada, intervalos, folgas e bloqueios.

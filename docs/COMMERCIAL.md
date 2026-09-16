@@ -2,6 +2,8 @@
 
 > Valores e textos são configuráveis e exigem aprovação comercial/jurídica antes da venda.
 
+**Documento do produto-alvo.** Esta versão ainda não abre checkout, não possui autenticação/licença integrada ao Android e não está pronta para cobrança. Os testes locais de RLS/assinatura não substituem essas implementações.
+
 ## Plano fundador
 
 Preço inicial sugerido de **R$ 19,90/mês**, após teste grátis de sete dias iniciado na ativação real. A tela e o checkout devem mostrar preço, periodicidade, renovação, cancelamento e eventuais impostos sem ambiguidade. Uma licença cobre um estabelecimento em um dispositivo ativo; troca segue fluxo explícito.
@@ -10,7 +12,7 @@ Uma licença vitalícia pode ser oferecida separadamente, com preço a definir. 
 
 ## Checkout
 
-O aplicativo abre checkout externo seguro do Mercado Pago. Nenhum dado de cartão ou segredo do provedor é armazenado no APK. Status exibido no app vem de licença assinada emitida pelo backend, não de parâmetros do deep link.
+O aplicativo deverá abrir checkout externo seguro do Mercado Pago. Nenhum dado de cartão ou segredo do provedor deverá ser armazenado no APK. O status deverá vir de licença assinada emitida pelo backend, nunca de parâmetros do deep link. Esse fluxo permanece pendente.
 
 ## Limites da preparação
 

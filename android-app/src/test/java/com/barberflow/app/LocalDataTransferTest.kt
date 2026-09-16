@@ -21,7 +21,7 @@ class LocalDataTransferTest {
             db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
             db.dao().saveClient(ClientEntity("client", "Pessoa fictícia", "+5511999999999"))
             val json = JSONObject(LocalDataTransfer(db).exportJson())
-            assertEquals(2, json.getInt("databaseVersion"))
+            assertEquals(3, json.getInt("databaseVersion"))
             assertEquals(1990L, json.getJSONObject("tables").getJSONArray("services").getJSONObject(0).getLong("priceCents"))
             assertEquals("Pessoa fictícia", json.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
             assertFalse(json.getJSONObject("tables").has("room_master_table"))

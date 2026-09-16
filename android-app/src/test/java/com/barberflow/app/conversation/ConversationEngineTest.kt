@@ -12,7 +12,7 @@ class ConversationEngineTest {
         state = engine.handle(state, "20/09").session
         state = engine.handle(state, "14:30").session
         val result = engine.handle(state, "confirmar")
-        assertEquals(Step.COMPLETE, result.session.step)
+        assertEquals(Step.CONFIRMING, result.session.step)
         assertTrue(result.command is Command.ConfirmBooking)
         assertNull(engine.handle(result.session, "confirmar").command)
     }

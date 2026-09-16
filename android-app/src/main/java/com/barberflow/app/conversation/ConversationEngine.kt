@@ -1,6 +1,6 @@
 package com.barberflow.app.conversation
 
-enum class Step { START, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, COMPLETE, HUMAN }
+enum class Step { START, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, CONFIRMING, COMPLETE, HUMAN }
 data class Session(val step: Step = Step.START, val service: String? = null, val professional: String? = null, val date: String? = null, val time: String? = null, val paused: Boolean = false)
 data class Transition(val session: Session, val reply: String, val command: Command? = null)
 sealed interface Command { data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command }
@@ -23,8 +23,9 @@ class ConversationEngine {
             Step.REVIEW -> if (input == "confirmar") {
                 if (current.service.isNullOrBlank() || current.professional.isNullOrBlank() || current.date.isNullOrBlank() || current.time.isNullOrBlank()) return invalid(current)
                 val command = Command.ConfirmBooking(current.service!!, current.professional!!, current.date!!, current.time!!)
-                Transition(current.copy(step=Step.COMPLETE), "Agendamento confirmado!", command)
+                Transition(current.copy(step=Step.CONFIRMING), "", command)
             } else invalid(current)
+            Step.CONFIRMING -> Transition(current, "")
             Step.COMPLETE -> Transition(current, "Este agendamento já foi confirmado. Digite menu para começar novamente.")
             Step.HUMAN -> Transition(current, "Atendimento humano ativo.")
         }

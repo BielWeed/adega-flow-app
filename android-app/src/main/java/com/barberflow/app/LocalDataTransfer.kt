@@ -12,7 +12,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
     /** Explicit export contains customer data; caller must use a user-selected destination. */
     suspend fun exportJson(): String = db.withTransaction {
         val tables = JSONObject()
-        val names = listOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings")
+        val names = listOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings", "conversation_sessions", "outbox")
         for (name in names) {
             val rows = JSONArray()
             db.openHelper.readableDatabase.query("SELECT * FROM $name").use { cursor ->
@@ -32,7 +32,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
             }
             tables.put(name, rows)
         }
-        JSONObject().put("application", "Barber Flow").put("databaseVersion", 2)
+        JSONObject().put("application", "Barber Flow").put("databaseVersion", db.openHelper.readableDatabase.version)
             .put("exportedAt", java.time.Instant.now().toString()).put("tables", tables).toString(2)
     }
 

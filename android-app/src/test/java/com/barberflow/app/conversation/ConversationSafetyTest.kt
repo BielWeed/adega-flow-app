@@ -6,6 +6,13 @@ import org.junit.Test
 class ConversationSafetyTest {
     private val engine = ConversationEngine()
 
+    @Test fun `booking intent does not claim successful reservation`() {
+        val result = engine.handle(Session(Step.REVIEW, "cut", "barber", "16/09", "10:00"), "confirmar")
+        assertNotEquals(Step.COMPLETE, result.session.step)
+        assertFalse(result.reply.contains("confirmado", ignoreCase = true))
+        assertTrue(result.command is Command.ConfirmBooking)
+    }
+
     @Test fun `human handoff cannot be undone by inbound menu`() {
         val result = engine.handle(Session(step = Step.HUMAN), "menu")
         assertEquals(Step.HUMAN, result.session.step)
