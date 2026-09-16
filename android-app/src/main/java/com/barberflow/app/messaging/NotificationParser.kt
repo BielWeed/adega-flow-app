@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.Intent
+import android.content.Context
+import kotlinx.coroutines.CancellationException
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import java.security.MessageDigest
@@ -37,24 +39,30 @@ object NotificationParser {
         .flatMap { action -> action.remoteInputs.orEmpty().asSequence().map { action to it } }
         .firstOrNull { (_, input) -> input.allowFreeFormInput }
 
-    fun reply(action: Notification.Action, input: RemoteInput, body: String): SendResult = try {
+    fun reply(context: Context, action: Notification.Action, input: RemoteInput, body: String): SendResult = try {
         val intent = Intent()
         RemoteInput.addResultsToIntent(arrayOf(input), intent, Bundle().apply { putCharSequence(input.resultKey, body) })
-        action.actionIntent.send(null, 0, intent)
+        action.actionIntent.send(context, 0, intent)
         SendResult.Sent
     } catch (_: PendingIntent.CanceledException) {
         SendResult.Failed("A ação de resposta expirou")
     } catch (_: SecurityException) {
         SendResult.Failed("A resposta não foi autorizada pelo Android")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: RuntimeException) {
+        // Dispatch may already have started. Never retry an uncertain external effect.
+        SendResult.Failed("Falha na ação Android; resultado incerto, sem reenvio automático")
     }
 }
 
 /** A notification action is ephemeral; the caller must supply the current notification. */
-class AndroidMessagingAdapter(private val notificationFor: (String) -> Notification?) : MessagingAdapter {
+class AndroidMessagingAdapter(context: Context, private val notificationFor: (String) -> Notification?) : MessagingAdapter {
+    private val applicationContext = context.applicationContext
     override suspend fun send(conversationId: String, body: String): SendResult {
         val notification = notificationFor(conversationId) ?: return SendResult.Unavailable("Notificação indisponível")
         val (action, input) = NotificationParser.replyAction(notification)
             ?: return SendResult.Unavailable("Sem ação de resposta")
-        return NotificationParser.reply(action, input, body)
+        return NotificationParser.reply(applicationContext, action, input, body)
     }
 }

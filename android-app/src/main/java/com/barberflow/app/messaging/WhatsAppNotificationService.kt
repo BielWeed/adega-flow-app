@@ -49,7 +49,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         return parsed?.identityHash == batch.identityHash && parsed.events == batch.events
                     }
                     val allowed: suspend () -> Boolean = { authorized() && currentMatches() }
-                    val adapter = OperationalAndroidAdapter(batch, notificationKey,
+                    val adapter = OperationalAndroidAdapter(applicationContext, batch, notificationKey,
                         currentNotification = ::currentNotification,
                         profileSerial = ::serial, authorized = allowed, deliver = { effect ->
                             if (expectedBinding == null) SendResult.Unavailable("Conversa não vinculada")
@@ -84,7 +84,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         scope.launch {
             for ((message, notification) in events) {
                 try {
-                    val adapter = AndroidMessagingAdapter { conversation ->
+                    val adapter = AndroidMessagingAdapter(applicationContext) { conversation ->
                         if (conversation == message.conversationId) notification else null
                     }
                     TestReplyProcessor(settings, adapter).process(message)

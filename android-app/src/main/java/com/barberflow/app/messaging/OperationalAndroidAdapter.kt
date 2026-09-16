@@ -1,10 +1,12 @@
 package com.barberflow.app.messaging
 
 import android.os.UserHandle
+import android.content.Context
 import android.service.notification.StatusBarNotification
 
 /** Never retains a PendingIntent. Every effect resolves and validates the live notification again. */
 class OperationalAndroidAdapter(
+    context: Context,
     private val expected: OperationalBatch,
     private val notificationKey: String,
     private val currentNotification: () -> StatusBarNotification?,
@@ -13,6 +15,7 @@ class OperationalAndroidAdapter(
     private val deliver: suspend (() -> SendResult) -> SendResult,
     private val now: () -> Long = System::currentTimeMillis,
 ) : MessagingAdapter {
+    private val applicationContext = context.applicationContext
     override suspend fun send(conversationId: String, body: String): SendResult {
         if (conversationId != expected.identityHash || !authorized()) return SendResult.Unavailable("Automação pausada")
         val latest = expected.events.lastOrNull() ?: return SendResult.Unavailable("Evento indisponível")
@@ -27,6 +30,6 @@ class OperationalAndroidAdapter(
         val action = OperationalNotificationParser.replyAction(current.packageName, serial, current.notification, profileSerial)
             ?: return SendResult.Unavailable("Sem ação de resposta compatível")
         if (!authorized()) return SendResult.Unavailable("Automação pausada")
-        return deliver { NotificationParser.reply(action.first, action.second, body) }
+        return deliver { NotificationParser.reply(applicationContext, action.first, action.second, body) }
     }
 }

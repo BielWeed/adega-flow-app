@@ -33,8 +33,9 @@ class OperationalAndroidAdapterTest {
     @Test fun `current matching snapshot dispatches only through its reply action`() = runBlocking {
         val current = notification()
         val batch = OperationalNotificationParser.parse(current.packageName, 7, current.notification)!!
-        val adapter = OperationalAndroidAdapter(batch, current.key, { current }, { 7 }, { true }, { effect -> effect() }, { 2000 })
+        val adapter = OperationalAndroidAdapter(context, batch, current.key, { current }, { 7 }, { true }, { effect -> effect() }, { 2000 })
         assertEquals(SendResult.Sent, adapter.send(batch.identityHash, "Resposta local"))
+        assertSame(context.applicationContext, org.robolectric.shadow.api.Shadow.extract<OperationalPendingIntentShadow>(current.notification.actions[0].actionIntent).suppliedContext)
         assertEquals("Resposta local", RemoteInput.getResultsFromIntent(shadowOf(context).broadcastIntents.last()).getCharSequence("reply"))
     }
     @Test fun `updated removed stale and revoked snapshots never trigger a reply`() = runBlocking {
@@ -42,12 +43,12 @@ class OperationalAndroidAdapterTest {
         val batch = OperationalNotificationParser.parse(old.packageName, 7, old.notification)!!
         val updated = notification("nova mensagem", 1500)
         for (value in listOf(updated, null)) {
-            val adapter = OperationalAndroidAdapter(batch, old.key, { value }, { 7 }, { true }, { effect -> effect() }, { 2000 })
+            val adapter = OperationalAndroidAdapter(context, batch, old.key, { value }, { 7 }, { true }, { effect -> effect() }, { 2000 })
             assertTrue(adapter.send(batch.identityHash, "Resposta") is SendResult.Unavailable)
         }
-        assertTrue(OperationalAndroidAdapter(batch, old.key, { old }, { 7 }, { true }, { effect -> effect() }, { 400000 }).send(batch.identityHash, "Resposta") is SendResult.Unavailable)
+        assertTrue(OperationalAndroidAdapter(context, batch, old.key, { old }, { 7 }, { true }, { effect -> effect() }, { 400000 }).send(batch.identityHash, "Resposta") is SendResult.Unavailable)
         var gates = 0
-        assertTrue(OperationalAndroidAdapter(batch, old.key, { old }, { 7 }, { ++gates == 1 }, { effect -> effect() }, { 2000 }).send(batch.identityHash, "Resposta") is SendResult.Unavailable)
+        assertTrue(OperationalAndroidAdapter(context, batch, old.key, { old }, { 7 }, { ++gates == 1 }, { effect -> effect() }, { 2000 }).send(batch.identityHash, "Resposta") is SendResult.Unavailable)
         assertTrue(shadowOf(context).broadcastIntents.isEmpty())
     }
 }

@@ -59,7 +59,7 @@ class MessagingNotificationTest {
         val input = RemoteInput.Builder("answer").build()
         val action = Notification.Action.Builder(null, "Responder", pending).addRemoteInput(input).build()
         pending.cancel()
-        assertTrue(NotificationParser.reply(action, input, "teste") is SendResult.Failed)
+        assertTrue(NotificationParser.reply(context, action, input, "teste") is SendResult.Failed)
     }
 
     @Test fun `choice only input is not accepted for text reply`() {
@@ -71,8 +71,8 @@ class MessagingNotificationTest {
     }
 
     @Test fun `real adapter reports unavailable notification and missing action`() = runTest {
-        assertTrue(AndroidMessagingAdapter { null }.send("chat", "teste") is SendResult.Unavailable)
-        assertTrue(AndroidMessagingAdapter { notification() }.send("chat", "teste") is SendResult.Unavailable)
+        assertTrue(AndroidMessagingAdapter(context) { null }.send("chat", "teste") is SendResult.Unavailable)
+        assertTrue(AndroidMessagingAdapter(context) { notification() }.send("chat", "teste") is SendResult.Unavailable)
     }
 
     @Test fun `conversation group is not eligible for automatic reply`() {

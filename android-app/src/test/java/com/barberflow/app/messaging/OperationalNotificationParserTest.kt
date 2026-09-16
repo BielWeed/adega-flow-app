@@ -22,6 +22,12 @@ import org.robolectric.shadows.ShadowPendingIntent
 @Implements(PendingIntent::class)
 class OperationalPendingIntentShadow : ShadowPendingIntent() {
     @Implementation fun getCreatorUserHandle(): UserHandle = android.os.Process.myUserHandle()
+    var suppliedContext: Context? = null
+    @Implementation
+    public override fun send(context: Context?, code: Int, intent: Intent?) {
+        suppliedContext = checkNotNull(context)
+        super.send(context, code, intent)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
