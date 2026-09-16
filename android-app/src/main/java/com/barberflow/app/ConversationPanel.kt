@@ -59,7 +59,7 @@ fun ConversationPanel(db: AppDatabase) {
         }
     }
     val session = sessions.find { it.conversationId == conversationId }
-    Text(when (session?.step) { "HUMAN" -> "Atendimento humano ativo"; "COMPLETE" -> "Reserva concluída"; null -> "Digite oi para começar"; else -> "Conversa em andamento" })
+    Text(when (session?.step) { "HUMAN" -> "Atendimento humano ativo"; "COMPLETE" -> "Ação concluída"; null -> "Digite oi para começar"; else -> "Conversa em andamento" })
     if (session?.step == "HUMAN") {
         OutlinedButton(enabled = !busy, onClick = {
             scope.launch {

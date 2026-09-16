@@ -4,6 +4,8 @@ Sessão Room, deduplicação de entrada, reserva e criação de outbox compartil
 
 A migração 2→3 acrescenta sessões sem apagar catálogo, agenda ou filas. Pausa persistida é obrigatória e ausência de configuração significa pausado. Mensagens recebidas não podem reativar uma conversa sob atendimento humano.
 
+A migração 3→4 acrescenta modo de operação (reserva, cancelamento, reagendamento) e o identificador da reserva alvo. Consulta e alterações restringem-se ao cliente vinculado à conversa; a confirmação revalida titularidade e situação do agendamento dentro da transação. Reagendamento preserva duração original e somente substitui o intervalo quando o novo horário está disponível. A chave persistida da operação impede que repetição tardia reverta uma alteração posterior. Um comando de seleção inválido descarta a revisão anterior para impedir confirmação do alvo errado.
+
 O envio é separado da transação de negócio: a outbox muda de PENDING para UNCERTAIN antes do efeito externo. Sucesso aceito pelo adaptador vira SENT; falha conhecida vira FAILED; interrupção ou resultado desconhecido permanece UNCERTAIN, sem repetição automática. Isso evita duplicações inseguras mas não garante entrega. Retry automático, confirmação de entrega e reconciliação operacional permanecem pendentes.
 
 Cada entrada nova substitui respostas ainda PENDING da conversa na mesma transação; entradas duplicadas não invalidam sua resposta. Transferência humana e retomada cancelam pendências obsoletas, sem alterar evidências SENT/FAILED/UNCERTAIN. A transferência não enfileira confirmação automática enquanto HUMAN bloqueia o envio.

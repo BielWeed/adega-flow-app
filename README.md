@@ -1,6 +1,6 @@
 # Barber Flow
 
-**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda manual, catálogo, expediente, bloqueios, exportação e exclusão usam Room. Mensageria ainda é um teste técnico com consentimento explícito, não agendamento automático. Licença/checkout no aplicativo permanecem incompletos. Consulte `docs/RESUMPTION_PLAN.md`.
+**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda manual, catálogo, expediente, bloqueios, exportação, restauração e exclusão usam Room. O simulador local permite reservar, consultar, cancelar e reagendar. Mensageria real ainda é um teste técnico com consentimento explícito, não agendamento automático. Licença/checkout no aplicativo permanecem incompletos. Consulte `docs/RESUMPTION_PLAN.md`.
 
 Barber Flow is an offline-first Android application for deterministic barbershop scheduling through WhatsApp Business notification replies. Business scheduling data remains local; the minimal Supabase backend is reserved for authentication, licensing, devices, subscriptions, and payment events.
 

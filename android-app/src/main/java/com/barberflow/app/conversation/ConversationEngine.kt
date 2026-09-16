@@ -1,9 +1,15 @@
 package com.barberflow.app.conversation
 
 enum class Step { START, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, CONFIRMING, COMPLETE, HUMAN }
-data class Session(val step: Step = Step.START, val service: String? = null, val professional: String? = null, val date: String? = null, val time: String? = null, val paused: Boolean = false)
+enum class ConversationMode { BOOK, CANCEL, RESCHEDULE }
+data class Session(val step: Step = Step.START, val service: String? = null, val professional: String? = null, val date: String? = null, val time: String? = null, val paused: Boolean = false,
+    val mode: ConversationMode = ConversationMode.BOOK, val targetAppointmentId: String? = null)
 data class Transition(val session: Session, val reply: String, val command: Command? = null)
-sealed interface Command { data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command }
+sealed interface Command {
+    data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command
+    data class CancelBooking(val appointmentId: String): Command
+    data class RescheduleBooking(val appointmentId: String, val date: String, val time: String): Command
+}
 
 /** Pure, persistent-state-friendly state machine: no Android or messaging dependency. */
 class ConversationEngine {
@@ -21,12 +27,19 @@ class ConversationEngine {
             Step.DATE -> if (validDate(input)) selected(current.copy(step=Step.TIME, date=input), "Informe o horário (HH:mm):") else invalid(current)
             Step.TIME -> if (Regex("([01]\\d|2[0-3]):[0-5]\\d").matches(input)) selected(current.copy(step=Step.REVIEW, time=input), "Revise os dados e digite confirmar.") else invalid(current)
             Step.REVIEW -> if (input == "confirmar") {
+                if (current.mode == ConversationMode.CANCEL) {
+                    val target = current.targetAppointmentId?.takeIf { it.isNotBlank() } ?: return invalid(current)
+                    return Transition(current.copy(step = Step.CONFIRMING), "", Command.CancelBooking(target))
+                }
                 if (current.service.isNullOrBlank() || current.professional.isNullOrBlank() || current.date.isNullOrBlank() || current.time.isNullOrBlank()) return invalid(current)
-                val command = Command.ConfirmBooking(current.service!!, current.professional!!, current.date!!, current.time!!)
+                val command = if (current.mode == ConversationMode.RESCHEDULE) {
+                    val target = current.targetAppointmentId?.takeIf { it.isNotBlank() } ?: return invalid(current)
+                    Command.RescheduleBooking(target, current.date!!, current.time!!)
+                } else Command.ConfirmBooking(current.service!!, current.professional!!, current.date!!, current.time!!)
                 Transition(current.copy(step=Step.CONFIRMING), "", command)
             } else invalid(current)
             Step.CONFIRMING -> Transition(current, "")
-            Step.COMPLETE -> Transition(current, "Este agendamento já foi confirmado. Digite menu para começar novamente.")
+            Step.COMPLETE -> Transition(current, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.")
             Step.HUMAN -> Transition(current, "Atendimento humano ativo.")
         }
     }
@@ -41,6 +54,12 @@ class ConversationEngine {
     private fun selected(session: Session, reply: String) = Transition(session, reply)
     private fun invalid(session: Session) = Transition(session, "Não entendi. Tente novamente, digite voltar ou atendente.")
     private fun back(session: Session): Transition {
+        if (session.step == Step.COMPLETE) return Transition(session, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.")
+        if (session.mode == ConversationMode.CANCEL) return menu(Session())
+        if (session.mode == ConversationMode.RESCHEDULE) {
+            val step = when (session.step) { Step.REVIEW -> Step.TIME; Step.TIME -> Step.DATE; else -> session.step }
+            return Transition(session.copy(step = step), if (step == Step.DATE) "Informe a nova data, ou digite menu para sair." else "Informe o novo horário.")
+        }
         val step = when(session.step) { Step.SERVICE -> Step.START; Step.PROFESSIONAL -> Step.SERVICE; Step.DATE -> Step.PROFESSIONAL; Step.TIME -> Step.DATE; Step.REVIEW -> Step.TIME; else -> session.step }
         return Transition(session.copy(step=step), "Voltamos uma etapa. Continue por favor.")
     }

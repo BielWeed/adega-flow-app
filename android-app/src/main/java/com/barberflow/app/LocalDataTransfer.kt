@@ -1,17 +1,33 @@
 package com.barberflow.app
 
-import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.*
 import androidx.room.withTransaction
 import android.database.Cursor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONException
+import org.json.JSONTokener
+import java.time.Instant
+import java.time.ZoneId
 
 class LocalDataTransfer(private val db: AppDatabase) {
+    companion object {
+        const val MAX_RESTORE_BYTES = 5 * 1024 * 1024
+        const val MAX_RESTORE_RECORDS = 10_000
+    }
+
+    /** Size/record eligibility only; restore still validates row contents before changing any data. */
+    data class ExportReport(val json: String, val supportsRestore: Boolean)
+
     /** Explicit export contains customer data; caller must use a user-selected destination. */
-    suspend fun exportJson(): String = db.withTransaction {
+    suspend fun exportJson(): String = exportReport().json
+
+    /** Exports all data even when the report must warn that restoration limits are exceeded. */
+    suspend fun exportReport(): ExportReport = db.withTransaction {
         val tables = JSONObject()
+        var recordCount = 0L
         val names = listOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings", "conversation_sessions", "outbox")
         for (name in names) {
             val rows = JSONArray()
@@ -31,9 +47,121 @@ class LocalDataTransfer(private val db: AppDatabase) {
                 }
             }
             tables.put(name, rows)
+            recordCount += rows.length()
         }
-        JSONObject().put("application", "Barber Flow").put("databaseVersion", db.openHelper.readableDatabase.version)
+        val json = JSONObject().put("application", "Barber Flow").put("databaseVersion", db.openHelper.readableDatabase.version)
             .put("exportedAt", java.time.Instant.now().toString()).put("tables", tables).toString(2)
+        ExportReport(json, supportsRestore = recordCount <= MAX_RESTORE_RECORDS &&
+            json.length <= MAX_RESTORE_BYTES && json.toByteArray(Charsets.UTF_8).size <= MAX_RESTORE_BYTES)
+    }
+
+    /** Replaces business data atomically. Runtime delivery state is never replayed from a backup. */
+    suspend fun restoreJson(json: String) = withContext(Dispatchers.IO) {
+        require(json.length <= MAX_RESTORE_BYTES && json.toByteArray(Charsets.UTF_8).size <= MAX_RESTORE_BYTES) { "Backup exceeds 5 MiB" }
+        val root = try {
+            val parser = JSONTokener(json)
+            val document = parser.nextValue() as? JSONObject ?: throw IllegalArgumentException("Invalid backup document")
+            require(parser.nextClean() == '\u0000') { "Unexpected content after backup" }
+            document
+        } catch (_: JSONException) { throw IllegalArgumentException("Invalid backup document") }
+        require(root.text("application") == "Barber Flow") { "Wrong backup application" }
+        require(root.integer("databaseVersion") in 2L..4L) { "Unsupported backup version" }
+        try { Instant.parse(root.text("exportedAt")) }
+        catch (_: java.time.DateTimeException) { throw IllegalArgumentException("Invalid export timestamp") }
+        val tables = root.opt("tables") as? JSONObject ?: throw IllegalArgumentException("Missing backup tables")
+        val requiredTables = setOf("services", "professionals", "clients", "working_hours", "time_blocks", "appointments", "bot_settings")
+        val allowedTables = requiredTables + setOf("conversation_sessions", "outbox")
+        val names = tables.keys().asSequence().toSet()
+        require(names.containsAll(requiredTables) && allowedTables.containsAll(names)) { "Invalid backup tables" }
+        var count = 0
+        for (name in names) {
+            val rows = tables.opt(name) as? JSONArray ?: throw IllegalArgumentException("Invalid backup table")
+            count += rows.length()
+            require(count <= MAX_RESTORE_RECORDS) { "Backup exceeds 10000 records" }
+        }
+        fun rows(name: String): List<JSONObject> {
+            val values = tables.opt(name) as JSONArray
+            return (0 until values.length()).map { values.opt(it) as? JSONObject ?: throw IllegalArgumentException("Invalid backup row") }
+        }
+        val services = rows("services").map { ServiceEntity(it.text("id"), it.text("name"), it.intValue("durationMinutes"), it.integer("priceCents"), it.flag("active")) }
+        val professionals = rows("professionals").map { ProfessionalEntity(it.text("id"), it.text("name"), it.flag("active")) }
+        val clients = rows("clients").map { ClientEntity(it.text("id"), it.text("name"), it.text("phone", allowBlank = true)) }
+        val hours = rows("working_hours").map { WorkingHoursEntity(it.text("id"), it.text("professionalId"), it.intValue("dayOfWeek"), it.intValue("startMinute"), it.intValue("endMinute")) }
+        val blocks = rows("time_blocks").map { TimeBlockEntity(it.text("id"), it.text("professionalId"), it.integer("startsAtEpochMs"), it.integer("endsAtEpochMs"), it.text("reason", allowBlank = true)) }
+        val appointments = rows("appointments").map { AppointmentEntity(it.text("id"), it.text("clientId"), it.text("professionalId"), it.text("serviceId"), it.integer("startsAtEpochMs"), it.integer("endsAtEpochMs"), it.text("status")) }
+        val settingsRows = rows("bot_settings")
+        require(settingsRows.size <= 1) { "Duplicate bot settings" }
+        val settings = settingsRows.singleOrNull()?.let {
+            require(it.integer("singleton") == 1L) { "Invalid settings identity" }
+            it.flag("paused") // Validate the stored value even though restored automation always stays paused.
+            val timezone = it.text("timezone")
+            try { ZoneId.of(timezone) }
+            catch (_: java.time.DateTimeException) { throw IllegalArgumentException("Invalid business timezone") }
+            BotSettingsEntity(paused = true, timezone = timezone)
+        } ?: BotSettingsEntity(paused = true)
+
+        val serviceIds = uniqueIds(services.map { it.id })
+        val professionalIds = uniqueIds(professionals.map { it.id })
+        val clientIds = uniqueIds(clients.map { it.id })
+        uniqueIds(hours.map { it.id })
+        uniqueIds(blocks.map { it.id })
+        uniqueIds(appointments.map { it.id })
+        require(hours.all { it.professionalId in professionalIds } && blocks.all { it.professionalId in professionalIds }) { "Missing professional reference" }
+        for (appointment in appointments) {
+            require(appointment.clientId in clientIds && appointment.professionalId in professionalIds && appointment.serviceId in serviceIds) { "Missing appointment reference" }
+            require(appointment.endsAtEpochMs > appointment.startsAtEpochMs) { "Invalid appointment interval" }
+            require(appointment.status in setOf("CONFIRMED", "CANCELLED")) { "Invalid appointment status" }
+        }
+        appointments.filter { it.status == "CONFIRMED" }.groupBy { it.professionalId }.values.forEach { bookings ->
+            val sorted = bookings.sortedBy { it.startsAtEpochMs }
+            require(sorted.zipWithNext().all { (first, second) -> first.endsAtEpochMs <= second.startsAtEpochMs }) { "Overlapping confirmed appointments" }
+        }
+
+        db.withTransaction {
+            // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
+            for (name in listOf("conversation_sessions", "outbox", "inbound_events", "booking_operations", "appointments", "working_hours", "time_blocks", "clients", "professionals", "services", "bot_settings")) {
+                db.openHelper.writableDatabase.execSQL("DELETE FROM $name")
+            }
+            val dao = db.dao()
+            services.forEach { dao.saveService(it) }
+            professionals.forEach { dao.saveProfessional(it) }
+            clients.forEach { dao.saveClient(it) }
+            hours.forEach { dao.saveWorkingHours(it) }
+            blocks.forEach { dao.saveTimeBlock(it) }
+            // Historical intervals survive changes to service duration, active flags and working hours.
+            appointments.forEach { dao.insertAppointment(it) }
+            dao.saveSettings(settings)
+        }
+    }
+
+    private fun uniqueIds(ids: List<String>): Set<String> = ids.toSet().also {
+        require(it.size == ids.size) { "Duplicate backup identity" }
+    }
+
+    private fun JSONObject.text(name: String, allowBlank: Boolean = false): String {
+        val value = opt(name)
+        require(value is String && (allowBlank || value.isNotBlank())) { "Invalid text field: $name" }
+        return value
+    }
+
+    private fun JSONObject.integer(name: String): Long {
+        val value = opt(name)
+        require(value is Int || value is Long) { "Invalid integer field: $name" }
+        return (value as Number).toLong()
+    }
+
+    private fun JSONObject.intValue(name: String): Int {
+        val value = integer(name)
+        require(value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) { "Integer out of range: $name" }
+        return value.toInt()
+    }
+
+    private fun JSONObject.flag(name: String): Boolean {
+        val value = opt(name)
+        if (value is Boolean) return value
+        val number = integer(name)
+        require(number == 0L || number == 1L) { "Invalid boolean field: $name" }
+        return number == 1L
     }
 
     suspend fun erase() = withContext(Dispatchers.IO) { db.clearAllTables() }

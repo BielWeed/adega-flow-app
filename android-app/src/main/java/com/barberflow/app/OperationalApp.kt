@@ -36,16 +36,20 @@ fun OperationalApp() {
     var tab by remember { mutableIntStateOf(0) }
     var feedback by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var restoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUri = uri }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             busy = true
             try {
-                withContext(Dispatchers.IO) {
-                    val json = LocalDataTransfer(db).exportJson()
+                val supportsRestore = withContext(Dispatchers.IO) {
+                    val report = LocalDataTransfer(db).exportReport()
                     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("Destination unavailable")
-                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+                    stream.bufferedWriter(Charsets.UTF_8).use { it.write(report.json) }
+                    report.supportsRestore
                 }
-                feedback = "Dados exportados no arquivo escolhido."
+                feedback = if (supportsRestore) "Dados exportados no arquivo escolhido."
+                    else "Todos os dados foram exportados. Este arquivo excede 5 MB ou 10 mil registros e não pode ser restaurado nesta versão. Guarde-o para consulta ou migração assistida."
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { feedback = "Exportação não concluída. Seus dados locais permanecem disponíveis." }
             finally { busy = false }
@@ -84,8 +88,27 @@ fun OperationalApp() {
                         var timezone by remember(zone) { mutableStateOf(zone.id) }
                         Field("Fuso horário (ex.: America/Sao_Paulo)", timezone) { timezone = it }
                         OutlinedButton(enabled = !busy, onClick = { execute { val validZone = ZoneId.of(timezone.trim()); dao.saveSettings((dao.settingsValue() ?: BotSettingsEntity()).copy(timezone = validZone.id)); "Fuso horário salvo. Instantes dos agendamentos foram preservados." } }) { Text("Salvar fuso horário") }
-                        Text("A exportação contém dados dos clientes. Escolha um local privado. Restauração ainda não disponível.")
+                        Text("A exportação contém dados dos clientes e respostas locais. Escolha um local privado.")
                         OutlinedButton(enabled = !busy, onClick = { export.launch("barber-flow-dados.json") }) { Text("Exportar dados locais") }
+                        OutlinedButton(enabled = !busy, onClick = { pickBackup.launch(arrayOf("application/json", "text/plain")) }) { Text("Restaurar catálogo e agenda") }
+                        if (restoreUri != null) AlertDialog(onDismissRequest = { restoreUri = null }, title = { Text("Substituir dados pelo backup?") }, text = { Text("Esta operação substitui catálogo e agenda locais. Conversas e respostas antigas não serão reativadas. O arquivo deve ser uma exportação Barber Flow de até 5 MB. Exporte os dados atuais antes se precisar preservá-los.") }, confirmButton = {
+                            TextButton(onClick = {
+                                val uri = restoreUri ?: return@TextButton
+                                restoreUri = null
+                                execute {
+                                    val messaging = com.barberflow.app.messaging.MessagingSettings(context)
+                                    messaging.paused = true
+                                    val json = readBackup(context, uri)
+                                    when (restoreThenClearPreferences(
+                                        restore = { LocalDataTransfer(db).restoreJson(json) },
+                                        clearPreferences = { messaging.clearLocalData() }
+                                    )) {
+                                        RestoreCompletion.COMPLETE -> "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
+                                        RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> "Catálogo e agenda restaurados. O teste de mensagens permanece pausado, mas não foi possível limpar suas preferências. Confira o consentimento no Painel antes de reativar."
+                                    }
+                                }
+                            }) { Text("Validar e restaurar") }
+                        }, dismissButton = { TextButton(onClick = { restoreUri = null }) { Text("Manter dados atuais") } })
                         var eraseDialog by remember { mutableStateOf(false) }
                         TextButton(enabled = !busy, onClick = { eraseDialog = true }) { Text("Excluir todos os dados locais") }
                         if (eraseDialog) AlertDialog(onDismissRequest = { eraseDialog = false }, title = { Text("Excluir todos os dados?") }, text = { Text("Clientes, serviços, equipe, expediente e agendamentos serão apagados deste aparelho. Exporte antes se precisar guardá-los.") }, confirmButton = {
@@ -245,6 +268,21 @@ fun OperationalApp() {
                 }
             }
         }
+    }
+}
+
+private fun readBackup(context: android.content.Context, uri: android.net.Uri): String {
+    val input = context.contentResolver.openInputStream(uri) ?: error("Arquivo indisponível")
+    return input.use { stream ->
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = stream.read(buffer)
+            if (count == -1) break
+            require(bytes.size() + count <= LocalDataTransfer.MAX_RESTORE_BYTES) { "Arquivo maior que o limite" }
+            bytes.write(buffer, 0, count)
+        }
+        bytes.toString("UTF-8")
     }
 }
 

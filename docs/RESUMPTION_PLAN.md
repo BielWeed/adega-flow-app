@@ -11,11 +11,13 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Fundação: Gradle testDebugUnitTest, lintDebug e assembleDebug com SDK local.
 - [x] Agendamento: catálogo persistente, intervalo válido, reserva idempotente, concorrência, cancelamento e reagendamento testados em Room.
 - [x] Mensageria: parsing defensivo, dedupe persistente, consentimento e pausa persistentes, resposta de teste RemoteInput e diagnósticos seguros. Teste físico permanece pendente.
-- [ ] Motor: corrigir respostas durante pausa/atendimento humano e validação de datas; integrar transações de conversa, reserva e outbox antes de declarar operação automática.
+- [x] Motor local: pausa/atendimento humano, datas, transações de conversa/reserva/outbox, consulta, cancelamento e reagendamento no simulador; migrações Room até v4 testadas.
+- [ ] Mensageria operacional: integrar notificações reais ao motor com identificação segura de cliente, licenciamento e recuperação de envio antes de declarar operação automática.
 - [x] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação. Validação visual externa pendente.
 - [x] Backend: impedir adulteração de trial, autenticar webhooks, processar eventos vinculados de modo idempotente e validar RLS em banco local. Checkout/vinculação comercial ainda pendentes.
 - [ ] Comercial: integração de licença no Android, ativação/dispositivo, checkout e validação sandbox.
-- [ ] Confiabilidade: recuperação, backup/restauração, retry limitado e atualização segura.
+- [x] Backup: restauração transacional de catálogo/agenda, rejeição de arquivos inválidos, preservação histórica e automação pausada; exportação completa com aviso de limites.
+- [ ] Confiabilidade: recuperação operacional, retry limitado quando o não envio for certo e atualização segura.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
 
 ## Separação de trabalho

@@ -1,0 +1,31 @@
+# Evidência do incremento: ações de conversa e restauração
+
+Verificado localmente em 16/09/2026. Este é um marco de implementação, não uma versão comercial concluída.
+
+## Android
+
+Com JDK 21 do Android Studio e SDK local configurado:
+
+```powershell
+$env:JAVA_HOME='C:/Program Files/Android/Android Studio/jbr'
+./scripts/barber-flow.ps1 check
+```
+
+Resultado: `BUILD SUCCESSFUL in 27s`; **106 testes, zero falhas, erros ou ignorados**. Lint: zero erros e 11 avisos. APK debug gerado em `android-app/build/outputs/apk/debug/android-app-debug.apk`.
+
+SHA-256 deste APK: `5B9D8C1E17B24BC8BC39DCD33B41965C0BF9D23140FC3C92104774BC24FECEFC`.
+
+Testes cobrem ações restritas ao cliente, confirmação explícita, conflitos, repetição tardia de reagendamento, cancelamento anterior descartado após seleção inválida, migração Room 3→4, restauração atômica, limites, histórico, falha de inserção e distinção entre restauração concluída e falha posterior nas preferências. A revisão independente releu código e resultados antes do commit.
+
+## Limite do script Bash e do backend
+
+`bash ./scripts/check.sh` foi executado: a etapa Android passou, mas o script encontrou Supabase CLI e tentou conectar ao serviço completo em `127.0.0.1:54322`, que não estava ativo. O comando terminou com código 1 por conexão recusada. **Não é registrado como aprovado.**
+
+Antes deste incremento Android, o runner `supabase/tests/run-isolated-postgres.sh` executou as migrations e **24 testes pgTAP aprovados** em PostgreSQL 16 temporário no WSL. Não depende de Docker. Isso verifica banco e políticas com um esquema Auth mínimo; não é uma execução do stack Supabase completo. Docker Desktop falhou ao iniciar com acesso negado ao socket `sailor-ingest.sock`; não foi restaurado nem reiniciado.
+
+## Pendências separadas
+
+- Internas: integração de conta/licença/checkout no Android, reconciliação comercial, motor nas notificações reais, recuperação operacional e atualização segura.
+- Externas: teste físico WhatsApp Business (`PENDING_PHYSICAL_VALIDATION`), Supabase hospedado, Mercado Pago sandbox, chave de assinatura de release e revisão jurídica.
+
+Não houve envio real de mensagem, cobrança, deploy ou instalação em aparelho nesta verificação.

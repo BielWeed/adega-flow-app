@@ -27,3 +27,17 @@ Não conceda licença alterando banco local. Compare ID redigido, estado do disp
 ## Dados
 
 Antes de restaurar, exporte o estado atual, confira versão/formato e valide em cópia. Exclusão é irreversível e requer confirmação. Escale suspeita de vazamento, preserve evidência mínima e evite ampliar a exposição.
+
+## Ambiente de desenvolvimento: Docker Desktop não inicia
+
+Na retomada local, o Docker Desktop apresentou `sailor-ingest.sock: The file cannot be accessed by the system` ao iniciar. Isso bloqueou o Docker; não é evidência de falha do APK. A causa do acesso ao socket não foi diagnosticada. Feche pelo botão **Quit**. Não use **Reset to factory defaults** para executar os testes deste projeto.
+
+Os testes de migrations e RLS podem rodar em PostgreSQL temporário, sem iniciar Docker, com PostgreSQL 16 e ferramentas de download/descompactação disponíveis no WSL Ubuntu:
+
+```powershell
+# Na raiz do repositório, resolve o caminho Windows para WSL.
+$repoWsl = (wsl.exe -d Ubuntu -- wslpath -a $PWD.Path).Trim()
+wsl.exe -d Ubuntu -- bash "$repoWsl/supabase/tests/run-isolated-postgres.sh"
+```
+
+O script usa um diretório temporário próprio, socket privado e PostgreSQL sem TCP, aplica as migrations e executa pgTAP. Ao terminar, encerra somente o cluster que criou. Isso verifica o contrato de banco com um esquema Auth mínimo para testes; não substitui uma validação do Supabase completo, das Edge Functions hospedadas ou dos pagamentos sandbox. A saída fica em `supabase/tests/last-pgtap-result.txt`.

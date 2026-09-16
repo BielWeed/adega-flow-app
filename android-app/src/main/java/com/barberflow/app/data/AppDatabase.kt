@@ -53,7 +53,8 @@ data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId:
 data class ConversationSessionEntity(
     @PrimaryKey val conversationId: String, val clientId: String, val step: String,
     val service: String?, val professional: String?, val date: String?, val time: String?,
-    val paused: Boolean, val updatedAt: Long, val bookingKey: String
+    val paused: Boolean, val updatedAt: Long, val bookingKey: String,
+    @ColumnInfo(defaultValue = "'BOOK'") val mode: String = "BOOK", val targetAppointmentId: String? = null
 )
 
 @Dao interface BarberDao {
@@ -106,14 +107,20 @@ data class ConversationSessionEntity(
 
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
-    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class], version=3, exportSchema=true)
+    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class], version=4, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
+        }
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversation_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'BOOK'")
+                db.execSQL("ALTER TABLE conversation_sessions ADD COLUMN targetAppointmentId TEXT")
+            }
         }
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
