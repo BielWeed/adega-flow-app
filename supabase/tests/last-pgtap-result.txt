@@ -84,3 +84,67 @@ ok 28 - creating checkout prevents later trial activation
 UPDATE 1
 ok 29 - uncertain checkout prevents later trial activation
 ROLLBACK
+BEGIN
+1..22
+INSERT 0 2
+SET
+ok 1 - registration requires actor
+11111111-1111-4111-8111-111111111111
+ok 2 - null request rejected
+ok 3 - null name rejected
+ok 4 - blank name rejected
+ok 5 - long name rejected
+ok 6 - invalid timezone rejected
+ok 7 - nonhex hash rejected
+ok 8 - valid registration succeeds
+ok 9 - one business created
+ok 10 - owner membership created
+ok 11 - installation hash normalized
+ok 12 - replay returns original identifiers
+ok 13 - replay creates no duplicate business
+ok 14 - same key different payload rejected
+ok 15 - registration does not grant trial or license
+22222222-2222-4222-8222-222222222222
+ok 16 - other actor cannot read ledger
+RESET
+ok 17 - client cannot write ledger
+ok 18 - anonymous cannot register
+UPDATE 1
+SET
+11111111-1111-4111-8111-111111111111
+ok 19 - replay cannot reactivate device
+RESET
+CREATE FUNCTION
+CREATE TRIGGER
+SET
+ok 20 - late device failure is propagated
+ok 21 - late failure rolls back business and membership
+ok 22 - late failure leaves no ledger entry
+RESET
+ROLLBACK
+BEGIN
+1..9
+INSERT 0 2
+SET
+ok 1 - recovery requires actor
+11111111-1111-4111-8111-111111111111
+ok 2 - recovery validates installation
+ok 3 - new installation has no identity
+{"device_id": "0461fa5a-4ca0-4ee7-b68a-e591bdaf7f5c", "business_id": "56ef65d9-5d57-4ee8-87ff-4cfbfa2fbac4"}
+ok 4 - owner recovers original request and identity
+ok 5 - recovery grants no entitlement
+22222222-2222-4222-8222-222222222222
+ok 6 - other user cannot recover owner identity
+RESET
+ok 7 - anonymous cannot recover
+UPDATE 1
+SET
+11111111-1111-4111-8111-111111111111
+ok 8 - recovery cannot revive revoked device
+RESET
+UPDATE 1
+SET
+{"device_id": "7c9fc52e-d063-4d55-b255-00a61d0364d9", "business_id": "8cf8fe01-3aab-405e-87d7-acad16fe0d22"}
+ok 9 - ambiguous legacy registrations fail closed
+RESET
+ROLLBACK

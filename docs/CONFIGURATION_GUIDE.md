@@ -1,6 +1,6 @@
 # Tutorial de configuração da barbearia
 
-**Versão atual de desenvolvimento:** conta, licença e checkout no aplicativo ainda não estão disponíveis. O roteiro comercial abaixo descreve o produto-alvo; não deve ser usado como afirmação de funcionalidade concluída.
+**Versão atual de desenvolvimento:** a aba Conta implementa autenticação, cache de licença e abertura de checkout, testados por contratos locais. Precisa de build configurado e validação externa conforme `ACCOUNT_SETUP.md`. Reconciliação de pagamento e licença no motor de mensagens reais continuam pendentes; o roteiro comercial abaixo descreve o produto-alvo.
 
 ## Testar agora, sem fornecedor externo
 

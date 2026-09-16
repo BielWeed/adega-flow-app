@@ -1,6 +1,6 @@
 # FAQ e solução de problemas
 
-**Estado atual:** versão de desenvolvimento. Agenda manual, simulador local e restauração de catálogo/agenda estão implementados; WhatsApp real está limitado ao SPIKE de resposta de teste. Conta/licença/checkout ainda não estão conectados ao aplicativo.
+**Estado atual:** versão de desenvolvimento. Agenda manual, simulador e restauração são locais; WhatsApp real está limitado ao SPIKE de resposta de teste. A aba Conta implementa autenticação, licença e checkout com testes contratuais. Configuração, validação externa, reconciliação comercial e licença no motor real ainda precisam ser concluídas.
 
 ## O app lê todas as notificações?
 
@@ -20,7 +20,7 @@ Confira pausa, atendimento humano, acesso às notificações, bateria, licença 
 
 ## O que acontece ao vencer a licença?
 
-Esse é o comportamento exigido do produto comercial: pausar automação e manter dados/exportação. A fiscalização de licença ainda não está integrada ao Android; portanto não está validada nesta versão.
+O controlador Android deixa de autorizar a licença vencida, preservando agenda e exportação. Essa autorização ainda precisa ser aplicada ao motor de mensagens reais; o SPIKE técnico é separado e não representa operação comercial.
 
 ## Posso trocar de aparelho?
 
@@ -28,4 +28,4 @@ O fluxo de troca da licença/dispositivo ainda está pendente. A exportação JS
 
 ## Onde ficam meus dados?
 
-Os dados operacionais desta versão ficam no aparelho. O backend de conta, licença e pagamento está em desenvolvimento e ainda não está conectado ao aplicativo.
+Agenda, catálogo e conversas ficam no aparelho. Em um build configurado, a aba Conta usa o backend para autenticação, estabelecimento, dispositivo, licença e checkout. O APK sem configuração não faz essas chamadas. Consulte `ACCOUNT_SETUP.md` para limites e validações pendentes.

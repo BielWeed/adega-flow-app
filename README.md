@@ -78,6 +78,8 @@ The reset command is intentionally local. Review `.env.example` for variable nam
 
 ## Mercado Pago and licensing
 
+The Android **Conta** tab now implements authenticated account and signed-cache flows. See [`docs/ACCOUNT_SETUP.md`](docs/ACCOUNT_SETUP.md) for public build configuration and honest integration limits. Empty configuration preserves local use. Commercial scheduling is not yet connected to real WhatsApp messages; the consented technical notification test remains separate.
+
 Production and sandbox integration require externally issued credentials. Configure Edge Function secrets according to the backend documentation rather than committing an `.env`. Webhook processing must validate authenticity, be idempotent, and reconcile out-of-order events. A seven-day trial begins on actual business activation; license expiry pauses automation without deleting local business data or blocking export.
 
 ## Safety and product scope

@@ -23,7 +23,7 @@ Testes cobrem ações restritas ao cliente, confirmação explícita, conflitos,
 
 Antes deste incremento Android, o runner `supabase/tests/run-isolated-postgres.sh` executou as migrations e **24 testes pgTAP aprovados** em PostgreSQL 16 temporário no WSL. Não depende de Docker. Isso verifica banco e políticas com um esquema Auth mínimo; não é uma execução do stack Supabase completo. Docker Desktop falhou ao acessar/remover o socket `sailor-ingest.sock`; a causa é indeterminada. Não foi restaurado nem reiniciado.
 
-## Pendências separadas
+## Pendências naquele incremento de 106 testes (histórico)
 
 - Internas: integração de conta/licença/checkout no Android, reconciliação comercial, motor nas notificações reais, recuperação operacional e atualização segura.
 - Externas: teste físico WhatsApp Business (`PENDING_PHYSICAL_VALIDATION`), Supabase hospedado, Mercado Pago sandbox, chave de assinatura de release e revisão jurídica.
@@ -43,3 +43,17 @@ O coordenador executou `deno task check`, `deno task test` e `deno lint` a parti
 O runner isolado passou **53 asserções pgTAP** (24 da base e 29 de checkout) e um teste de concorrência com duas conexões PostgreSQL reais: `PASS concurrent trial and checkout: no deadlock, trial active, no provider claim`. A revisão encontrou ativação de trial após checkout aberto e um deadlock por ordem de locks; ambos foram reproduzidos antes da correção. As guardas agora cobrem ambas as ordens, e os locks seguem perfil antes de estabelecimento. O script de concorrência recusa execução fora do cluster temporário configurado pelo runner; a recusa foi exercitada antes de qualquer `psql`.
 
 Esses testes não chamam Mercado Pago nem Supabase hospedado. O endpoint entrega somente intenção/link de checkout: não vincula webhook, não concede licença e não confirma pagamento. Trial vigente impede criação de checkout pago. Recuperação de resultado incerto é manual e privilegiada; não há repetição automática do POST ao provedor. Detalhes e configuração: `contracts/CHECKOUT.md`.
+
+## Incremento seguinte: conta Android e recuperação
+
+`./scripts/barber-flow.ps1 check`: `BUILD SUCCESSFUL in 40s`, **148 testes, zero falhas/erros/ignorados**; lint **0 erros e 11 avisos**; APK SHA-256 `6A9241886B4EDEBBEAB5A00CA8E9486ACD168CBEAE16535277C062499C848E70`. Inclui 17 testes de controlador, 10 de contrato HTTP e 10 de armazenamento. Os demais testes anteriores continuam aprovados.
+
+Regressões reproduzidas antes de corrigir: publicação de arquivo que indicava sucesso sem gravar no SDK34; licença vitalícia que sobrevivia à resposta definitiva de revogação/ausência; perda de identidade ao limpar sessão ou trocar A→B→A; plano indisponível que bloqueava outra escolha sem haver intenção criada. Criptografia dos testes usa chave AES efêmera JVM; Android Keystore físico permanece pendente.
+
+PostgreSQL 16 isolado: **84 asserções pgTAP** (24 base, 29 checkout, 22 cadastro, 9 recuperação) e concorrência real aprovadas pelo coordenador. Uma primeira tentativa falhou na preparação do download de pgTAP; nenhuma asserção rodou nela. A execução seguinte reproduziu o RED da recuperação ainda ausente; após implementar a função, a suíte passou. Docker Desktop não foi iniciado nem restaurado por este incremento.
+
+`deno task check`, `deno task test` (9 aprovados), `deno lint functions` (8 arquivos) e contratos Python (4 aprovados) passaram. Configuração sintética inválida de chave de licença foi recusada pelo Gradle antes de gerar código. `git diff --check` passou.
+
+`bash ./scripts/check.sh` foi repetido: Android aprovado, stack Supabase local indisponível em 54322, código 1. Essa verificação completa continua **não aprovada**; os 84 testes isolados têm escopo distinto e não equivalem ao stack Supabase completo. Nenhuma chamada real de cadastro, email, checkout ou webhook foi realizada.
+
+Revisão independente cobriu os arquivos da conta, build público, armazenamento e RPCs. A aba Conta compila e trata estados de configuração, autenticação, erro, recuperação e checkout; ainda não houve inspeção visual em aparelho. Configuração e limitações: `ACCOUNT_SETUP.md`. Permanecem trabalho interno de reconciliação comercial/mensageria operacional e validações externas, não apenas bloqueios externos.

@@ -2,7 +2,7 @@
 
 > Valores e textos são configuráveis e exigem aprovação comercial/jurídica antes da venda.
 
-**Documento do produto-alvo.** Esta versão ainda não abre checkout, não possui autenticação/licença integrada ao Android e não está pronta para cobrança. Os testes locais de RLS/assinatura não substituem essas implementações.
+**Documento do produto-alvo.** A aba Conta implementa autenticação, cache de licença e abertura de checkout, com testes contratuais locais. Ainda não está pronta para cobrança: faltam reconciliação comercial, licença no motor real e validação sandbox/física.
 
 ## Plano fundador
 
@@ -12,7 +12,7 @@ Uma licença vitalícia pode ser oferecida separadamente, com preço a definir. 
 
 ## Checkout
 
-O aplicativo deverá abrir checkout externo seguro do Mercado Pago. Nenhum dado de cartão ou segredo do provedor deverá ser armazenado no APK. O status deverá vir de licença assinada emitida pelo backend, nunca de parâmetros do deep link. Esse fluxo permanece pendente.
+A aba Conta abre checkout externo em domínio HTTPS permitido do Mercado Pago. Nenhum dado de cartão ou segredo do provedor entra no APK; a licença vem de cache assinado, nunca de parâmetro de deep link. A configuração e validação real do fluxo, incluindo concessão de licença após pagamento, permanecem pendentes.
 
 ## Limites da preparação
 

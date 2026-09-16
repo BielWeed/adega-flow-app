@@ -70,7 +70,7 @@ fun OperationalApp() {
             Text("Barber Flow", style = MaterialTheme.typography.headlineMedium)
             Text("Agenda local • versão de desenvolvimento")
             ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador").forEachIndexed { index, label ->
+                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta").forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                 }
             }
@@ -83,7 +83,7 @@ fun OperationalApp() {
                         Text("${appointments.count { it.status == "CONFIRMED" }} agendamentos confirmados")
                         Text("Cadastre serviços, profissionais, expediente e clientes para criar agendamentos.")
                         OutlinedButton(enabled = !busy, onClick = { execute { if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use o Simulador para agendar." else "Catálogo de demonstração já existe; seus dados foram mantidos." } }) { Text("Adicionar dados de demonstração") }
-                        Text("Licenciamento e pagamentos ainda não estão conectados. Nenhum teste grátis foi ativado.")
+                        Text("Consulte conta e licença na aba Conta. O teste técnico de mensagens precisa de validação em aparelho físico.")
                         Text("Fuso horário da agenda: ${zone.id}")
                         var timezone by remember(zone) { mutableStateOf(zone.id) }
                         Field("Fuso horário (ex.: America/Sao_Paulo)", timezone) { timezone = it }
@@ -265,6 +265,7 @@ fun OperationalApp() {
                         }
                     }
                     5 -> ConversationPanel(db)
+                    6 -> com.barberflow.app.account.AccountPanel()
                 }
             }
         }

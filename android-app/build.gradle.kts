@@ -1,3 +1,11 @@
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
+import java.security.interfaces.ECPublicKey
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,6 +14,33 @@ plugins {
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+fun publicBuildValue(name: String): String = providers.environmentVariable(name).orElse("").get()
+fun javaLiteral(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
+val publicSupabaseKey = publicBuildValue("BARBER_FLOW_PUBLIC_SUPABASE_KEY")
+require(publicSupabaseKey.isEmpty() || (publicSupabaseKey.startsWith("sb_publishable_") && publicSupabaseKey.length in 16..1024 && publicSupabaseKey.none { it.isWhitespace() })) {
+    "BARBER_FLOW_PUBLIC_SUPABASE_KEY must be a public sb_publishable_ key."
+}
+val publicLicenseKeys = publicBuildValue("BARBER_FLOW_LICENSE_KEYS_JSON").let { raw ->
+    if (raw.isEmpty()) "" else try {
+        require(raw.length <= 16_384)
+        val values = groovy.json.JsonSlurper().parseText(raw) as Map<*, *>
+        require(values.size in 1..16)
+        val curve = AlgorithmParameters.getInstance("EC").apply {
+            init(ECGenParameterSpec("secp256r1"))
+        }.getParameterSpec(ECParameterSpec::class.java)
+        val canonical = values.entries.associate { (id, value) ->
+            require(id is String && id.length in 1..128 && value is String)
+            val key = KeyFactory.getInstance("EC").generatePublic(
+                X509EncodedKeySpec(Base64.getDecoder().decode(value))) as ECPublicKey
+            require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
+            id to Base64.getEncoder().encodeToString(key.encoded)
+        }
+        groovy.json.JsonOutput.toJson(canonical)
+    } catch (_: Exception) {
+        throw GradleException("BARBER_FLOW_LICENSE_KEYS_JSON must contain only kid -> base64 SPKI public EC P-256 keys.")
+    }
+}
 
 android {
     namespace = "com.barberflow.app"
@@ -17,6 +52,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SUPABASE_URL", javaLiteral(publicBuildValue("BARBER_FLOW_SUPABASE_URL")))
+        buildConfigField("String", "SUPABASE_PUBLIC_KEY", javaLiteral(publicSupabaseKey))
+        buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
     }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {

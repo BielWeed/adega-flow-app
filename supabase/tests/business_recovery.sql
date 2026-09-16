@@ -1,0 +1,28 @@
+begin;
+select plan(9);
+insert into auth.users(id,raw_user_meta_data) values
+('11111111-1111-4111-8111-111111111111','{}'),('22222222-2222-4222-8222-222222222222','{}');
+set local role authenticated;
+select throws_ok($$select recover_business(repeat('a',64))$$,'P0001','not authenticated','recovery requires actor');
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+select throws_ok($$select recover_business('bad')$$,'P0001','invalid input','recovery validates installation');
+select is(recover_business(repeat('a',64)), '{"found":false}'::jsonb,'new installation has no identity');
+select register_business('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','Loja','America/Sao_Paulo',repeat('a',64));
+select is(recover_business(repeat('A',64)),(select jsonb_build_object('found',true,'business_id',business_id,'device_id',device_id,'request_key',request_key,'name',name,'timezone',timezone) from business_registration_requests),'owner recovers original request and identity');
+select is((select count(*) from licenses),0::bigint,'recovery grants no entitlement');
+select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
+select is(recover_business(repeat('a',64)), '{"found":false}'::jsonb,'other user cannot recover owner identity');
+reset role;
+select ok(not has_function_privilege('anon','public.recover_business(text)','EXECUTE'),'anonymous cannot recover');
+update devices set revoked_at=now();
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+select throws_ok($$select recover_business(repeat('a',64))$$,'P0001','device revoked','recovery cannot revive revoked device');
+reset role;
+update devices set revoked_at=null;
+set local role authenticated;
+select register_business('ffffffff-ffff-4fff-8fff-ffffffffffff','Outra','America/Sao_Paulo',repeat('a',64));
+select throws_ok($$select recover_business(repeat('a',64))$$,'P0001','ambiguous registration','ambiguous legacy registrations fail closed');
+reset role;
+select * from finish();
+rollback;
