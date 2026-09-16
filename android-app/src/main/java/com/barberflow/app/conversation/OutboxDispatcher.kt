@@ -9,7 +9,9 @@ import kotlinx.coroutines.CancellationException
 class OutboxDispatcher(
     private val db: AppDatabase,
     private val adapter: MessagingAdapter,
-    private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false }
+    private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false },
+    private val retryUnavailable: Boolean = false,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun dispatch(id: String): SendResult? {
         val message = db.withTransaction {
@@ -17,7 +19,7 @@ class OutboxDispatcher(
             val item = dao.outboxMessage(id) ?: return@withTransaction null
             val conversation = dao.conversation(item.conversationId)
             if (pauseGate(item.conversationId) || conversation?.paused == true || conversation?.step == "HUMAN") return@withTransaction null
-            if (dao.claimOutbox(id) != 1) return@withTransaction null
+            if (dao.claimOutbox(id, now()) != 1) return@withTransaction null
             item
         } ?: return null
         // Consent/license may have changed while the durable claim was being committed.
@@ -30,7 +32,11 @@ class OutboxDispatcher(
         val result = try { adapter.send(message.conversationId, message.body) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.") }
-        db.dao().finishOutbox(id, if (result is SendResult.Sent) "SENT" else "FAILED")
+        if (retryUnavailable && result is SendResult.Unavailable && message.attempts < 2) {
+            val delay = if (message.attempts == 0) 1_000L else 5_000L
+            val next = Math.addExact(now(), delay)
+            db.dao().retryOutbox(id, next)
+        } else db.dao().finishOutbox(id, if (result is SendResult.Sent) "SENT" else "FAILED")
         return result
     }
 }

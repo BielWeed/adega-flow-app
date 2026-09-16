@@ -48,4 +48,6 @@ Para cada cenário: `PASS/FAIL/BLOCKED`, horário, passos, captura/log redigido 
 8. Desative a licença/consentimento entre processamento e envio. Confira pausa sem apagar agenda ou bloquear exportação. Após reinício, licença finita exige atualização online conforme a política de cache.
 9. Exceda 12 tentativas por minuto numa conversa de teste; confira bloqueio e independência de outra conversa. Três falhas consecutivas devem pausar globalmente. Não repetir automaticamente estado UNCERTAIN.
 
-Registrar também a existência de shortcut/Person key ou URI de forma redigida, sem copiar valores pessoais. Notificações não revelam necessariamente todas as mensagens: não alegar recuperação de conteúdo ausente. Backoff de ausência comprovada de ação ainda está pendente de implementação; este marco não reenvia automaticamente.
+10. Retire temporariamente a ação de resposta quando reproduzível e restaure-a no mesmo snapshot. Verifique até três claims totais, esperas de 1 e 5 segundos, frescor de cinco minutos e ausência de transições/reservas repetidas. Remoção ou alteração do snapshot deve impedir a recuperação. Mate o processo com PENDING e com UNCERTAIN separadamente: somente PENDING com nova notificação compatível pode ser retomado.
+
+Registrar também a existência de shortcut/Person key ou URI de forma redigida, sem copiar valores pessoais. Notificações não revelam necessariamente todas as mensagens: não alegar recuperação de conteúdo ausente. ADR0011 descreve o backoff limitado; resultado incerto nunca é repetido.

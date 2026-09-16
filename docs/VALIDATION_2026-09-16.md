@@ -83,3 +83,11 @@ Migrações legadas até Room v5 e restauração foram executadas: novos víncul
 `bash ./scripts/check.sh` repetido: testes Android em cache aprovados, falha posterior de conexão ao stack Supabase ausente em `127.0.0.1:54322`, código 1. A verificação Bash completa segue não aprovada. Backend não foi alterado; resultados SQL/Deno do marco anterior não foram reexecutados nem apresentados como execução nova. `git diff --check` aprovado.
 
 Revisão independente encontrou e acompanhou correções de snapshot antes de alterar agenda, geração de vínculo até o efeito, watermark e atendimento humano. Persistem limitações explícitas no ADR0010: pausa diante de mensagem própria inédita, compatibilidade física pendente e ausência de retry automático. Roteiro físico atualizado para a integração. Ainda existem pendências internas de produto; não é release comercial concluída.
+
+## Incremento seguinte: backoff limitado e onboarding
+
+`./scripts/barber-flow.ps1 check`: **BUILD SUCCESSFUL in 34s**, **192 testes, zero falhas/erros/ignorados**, lint **0 erros e 11 avisos**. APK SHA-256 `E63BE1E4E9F09DC1ADD8835F2BADBD83BB612F029C34584E1900B3699C898924`. Novos testes: dois de dispatcher (backoff/limite e proibição de repetir falha incerta), um de reabertura Room/recuperação sem repetir transição e quatro de prontidão do onboarding. RED reproduzido nos comportamentos novos antes de implementar; suíte integrada GREEN.
+
+Room v6, migrações legadas e restauração até formato6 passaram. Revisão independente examinou snapshot, vínculo, limite de claims e guia inicial; nenhum bloqueante identificado. A orientação não inicia trial, cria dados fictícios ou autoriza mensagens. O reenvio é limitado a Unavailable comprovadamente sem efeito; o ADR0011 complementa a política anterior. Reinício precisa de nova notificação compatível, sem garantia de execução autônoma em segundo plano.
+
+`bash ./scripts/check.sh` continua sem aprovação integral: Android passa, conexão ao stack Supabase inativo na porta54322 falha. Backend permanece no checkpoint de testes descrito anteriormente. Nenhuma mensagem, login, email ou cobrança externa foi realizada.

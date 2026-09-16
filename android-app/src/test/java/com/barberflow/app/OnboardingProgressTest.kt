@@ -1,0 +1,42 @@
+package com.barberflow.app
+
+import com.barberflow.app.data.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class OnboardingProgressTest {
+    private val service = ServiceEntity("cut", "Corte", 30, 1990)
+    private val professional = ProfessionalEntity("barber", "Barbeiro")
+    private val hours = WorkingHoursEntity("hours", "barber", 3, 540, 1080)
+    private val client = ClientEntity("client", "Cliente", "")
+
+    @Test fun `local scheduling readiness needs catalog hours and client but no account`() {
+        val progress = OnboardingProgress.from(listOf(service), listOf(professional), listOf(hours), listOf(client))
+        assertTrue(progress.localSchedulingReady)
+        assertFalse(OnboardingProgress.from(listOf(service), listOf(professional), listOf(hours), emptyList()).localSchedulingReady)
+    }
+
+    @Test fun `inactive services never satisfy catalog preparation`() {
+        val progress = OnboardingProgress.from(listOf(service.copy(active = false)), listOf(professional), listOf(hours), listOf(client))
+        assertFalse(progress.servicesReady)
+        assertTrue(progress.professionalsReady)
+        assertFalse(progress.localSchedulingReady)
+    }
+
+    @Test fun `hours for missing or inactive professionals never imply availability`() {
+        val progress = OnboardingProgress.from(listOf(service), listOf(professional.copy(active = false)), listOf(hours), listOf(client))
+        assertFalse(progress.professionalsReady)
+        assertFalse(progress.hoursReady)
+        val orphan = OnboardingProgress.from(listOf(service), listOf(professional), listOf(hours.copy(professionalId = "other")), listOf(client))
+        assertTrue(orphan.professionalsReady)
+        assertFalse(orphan.hoursReady)
+        assertFalse(orphan.localSchedulingReady)
+    }
+
+    @Test fun `one scheduled active professional is enough without requiring all staff`() {
+        val progress = OnboardingProgress.from(listOf(service), listOf(professional, ProfessionalEntity("new", "Novo")), listOf(hours), listOf(client))
+        assertTrue(progress.hoursReady)
+        assertTrue(progress.localSchedulingReady)
+        assertFalse(OnboardingProgress.from(emptyList(), emptyList(), emptyList(), emptyList()).localSchedulingReady)
+    }
+}

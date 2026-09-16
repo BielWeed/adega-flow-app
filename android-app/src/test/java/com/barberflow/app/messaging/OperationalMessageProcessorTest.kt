@@ -46,6 +46,27 @@ class OperationalMessageProcessorTest {
     }
     @After fun teardown() { db.close(); context.deleteDatabase("operational-processor-test.db") }
 
+    @Test fun `pending unavailable reply survives restart without replaying booking transition`() = runBlocking {
+        var time = clock
+        val unavailable = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("No current action")
+        }
+        val snapshot = batch(event("retry-start"))
+        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, { time }).process(snapshot) is SendResult.Unavailable)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:retry-start")!!.state)
+        val session = db.dao().conversation(chat)!!
+        db.close()
+        db = open()
+        bindings = ConversationBindings(db)
+        assertNull(OperationalMessageProcessor(db, fake, { true }, { time }).process(snapshot))
+        time += 1000
+        assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, { time }).process(snapshot))
+        assertEquals(session, db.dao().conversation(chat))
+        assertEquals(1, db.dao().outboxMessages().size)
+        assertEquals(2, db.dao().outboxMessage("reply:retry-start")!!.attempts)
+        assertEquals(1, fake.sent.size)
+    }
+
     @Test fun `ordered batch advances all transitions but dispatches only last reply`() = runBlocking {
         assertEquals(SendResult.Sent, processor().process(batch(event("e2", "cut", time = clock), event("e1", time = clock - 1))))
         assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)

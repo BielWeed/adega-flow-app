@@ -29,6 +29,7 @@ class OperationalMessageProcessor(
             val binding = bindings.get(batch.identityHash)
             val clientId = binding?.clientId
             if (binding == null || clientId == null || binding.paused || dao.client(clientId) == null || !enabled()) {
+                dao.cancelPendingOutbox(batch.identityHash)
                 var ownSeen = false
                 for (event in events) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L && event.own) ownSeen = true
@@ -47,7 +48,13 @@ class OperationalMessageProcessor(
                 bindings.pause(batch.identityHash)
                 return@withTransaction null
             }
-            if (eligible.isEmpty()) return@withTransaction null
+            if (eligible.isEmpty()) {
+                val latest = events.lastOrNull { !it.own } ?: return@withTransaction null
+                if (latest.timestamp != binding.lastProcessedAt || latest.timestamp <= binding.automationSince) return@withTransaction null
+                val pending = dao.outboxMessage("reply:${latest.eventKey}") ?: return@withTransaction null
+                if (pending.conversationId != batch.identityHash || pending.state != "PENDING" || pending.attempts >= 3) return@withTransaction null
+                return@withTransaction Triple(clientId, pending.id, binding.automationSince)
+            }
             val coordinator = PersistentConversationCoordinator(db) { id -> blocked(id, clientId, binding.automationSince) }
             var lastReply: String? = null
             for (event in eligible.filterNot { it.own }) {
@@ -76,7 +83,8 @@ class OperationalMessageProcessor(
                 null
             } else Triple(clientId, lastReply, binding.automationSince)
         } } catch (_: StaleBatchException) { null } ?: return@withLock null
-        OutboxDispatcher(db, adapter) { id -> blocked(id, candidate.first, candidate.third) }.dispatch(candidate.second)
+        OutboxDispatcher(db, adapter, pauseGate = { id -> blocked(id, candidate.first, candidate.third) },
+            retryUnavailable = true, now = now).dispatch(candidate.second)
     }
 
     private suspend fun blocked(conversationId: String, expectedClient: String, generation: Long): Boolean {

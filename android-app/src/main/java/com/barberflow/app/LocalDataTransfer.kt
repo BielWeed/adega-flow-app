@@ -65,7 +65,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
             document
         } catch (_: JSONException) { throw IllegalArgumentException("Invalid backup document") }
         require(root.text("application") == "Barber Flow") { "Wrong backup application" }
-        require(root.integer("databaseVersion") in 2L..5L) { "Unsupported backup version" }
+        require(root.integer("databaseVersion") in 2L..6L) { "Unsupported backup version" }
         try { Instant.parse(root.text("exportedAt")) }
         catch (_: java.time.DateTimeException) { throw IllegalArgumentException("Invalid export timestamp") }
         val tables = root.opt("tables") as? JSONObject ?: throw IllegalArgumentException("Missing backup tables")

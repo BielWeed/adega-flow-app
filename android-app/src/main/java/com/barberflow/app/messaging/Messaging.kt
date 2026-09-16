@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 
 data class IncomingMessage(val eventKey: String, val conversationId: String, val sender: String, val body: String, val timestamp: Long)
+/** Unavailable guarantees no external effect. Use Failed/exception whenever delivery may have happened. */
 sealed interface SendResult { data object Sent: SendResult; data class Unavailable(val reason: String): SendResult; data class Failed(val reason: String): SendResult }
 interface MessagingAdapter { suspend fun send(conversationId: String, body: String): SendResult }
 

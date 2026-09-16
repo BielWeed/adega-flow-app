@@ -15,6 +15,7 @@ import android.os.UserHandle
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.account.AccountRuntime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 class WhatsAppNotificationService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,7 +61,16 @@ class WhatsAppNotificationService : NotificationListenerService() {
                                     AccountRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches()
                             }, effect = effect)
                         })
-                    OperationalMessageProcessor(db, adapter, allowed).process(batch)?.let { settings.recordOperationalResult(it) }
+                    val processor = OperationalMessageProcessor(db, adapter, allowed)
+                    for (attempt in 0 until 3) {
+                        val result = processor.process(batch)
+                        if (result != null) settings.recordOperationalResult(result)
+                        val latest = batch.events.lastOrNull { !it.own }
+                        val pending = latest?.let { db.dao().outboxMessage("reply:${it.eventKey}") }
+                        if (pending == null || pending.state != "PENDING" || pending.attempts >= 3 || !allowed() || attempt == 2) break
+                        val wait = (pending.nextAttemptAt - System.currentTimeMillis()).coerceIn(1L, 5_000L)
+                        delay(wait)
+                    }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
                     Log.e("BarberFlow", "Falha operacional; automação interrompida sem repetição de envio.")

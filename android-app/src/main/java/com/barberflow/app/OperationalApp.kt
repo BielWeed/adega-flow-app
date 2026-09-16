@@ -34,6 +34,8 @@ fun OperationalApp() {
     val botSettings by dao.settings().collectAsState(null)
     val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
     var tab by remember { mutableIntStateOf(0) }
+    val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
+    var showOnboarding by remember { mutableStateOf(!onboardingPreferences.getBoolean("completed", false)) }
     var feedback by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var restoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -71,14 +73,18 @@ fun OperationalApp() {
             Text("Agenda local • versão de desenvolvimento")
             ScrollableTabRow(selectedTabIndex = tab) {
                 listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas").forEachIndexed { index, label ->
-                    Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
+                    Tab(selected = tab == index, onClick = { tab = index; showOnboarding = false }, text = { Text(label) })
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (feedback.isNotEmpty()) Text(feedback, Modifier.padding(vertical = 8.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (tab) {
+                if (showOnboarding) OnboardingPanel(db, onNavigate = { tab = it; showOnboarding = false }, onFinish = {
+                    if (onboardingPreferences.edit().putBoolean("completed", true).commit()) { showOnboarding = false; tab = 1 }
+                    else feedback = "Não foi possível salvar a conclusão. Você pode continuar usando as abas."
+                }) else when (tab) {
                     0 -> {
+                        OutlinedButton(onClick = { showOnboarding = true }) { Text("Rever orientação inicial") }
                         MessagingPanel()
                         Text("${appointments.count { it.status == "CONFIRMED" }} agendamentos confirmados")
                         Text("Cadastre serviços, profissionais, expediente e clientes para criar agendamentos.")

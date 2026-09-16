@@ -247,6 +247,48 @@ class PersistentConversationTest {
         assertTrue(OutboxDispatcher(db, FakeMessagingAdapter(fail = true)).dispatch("reply") is SendResult.Failed)
         assertEquals("FAILED", db.dao().outboxMessage("reply")!!.state)
     }
+    @Test fun `proven unavailable retries with bounded backoff but not before due time`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("retry", "chat", "Olá", "retry"))
+        var time = 1000L
+        var sends = 0
+        val adapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult { sends++; return SendResult.Unavailable("Sem ação") }
+        }
+        val dispatcher = OutboxDispatcher(db, adapter, retryUnavailable = true, now = { time })
+        assertTrue(dispatcher.dispatch("retry") is SendResult.Unavailable)
+        assertEquals("PENDING", db.dao().outboxMessage("retry")!!.state)
+        time = 1999
+        assertNull(dispatcher.dispatch("retry"))
+        time = 2000
+        assertTrue(dispatcher.dispatch("retry") is SendResult.Unavailable)
+        time = 6999
+        assertNull(dispatcher.dispatch("retry"))
+        time = 7000
+        assertTrue(dispatcher.dispatch("retry") is SendResult.Unavailable)
+        assertEquals("FAILED", db.dao().outboxMessage("retry")!!.state)
+        time = 100000
+        assertNull(dispatcher.dispatch("retry"))
+        assertEquals(3, sends)
+    }
+    @Test fun `retry option cannot replay an uncertain or explicit failed send`() = runBlocking {
+        for (throws in listOf(false, true)) {
+            val id = "failure:$throws"
+            db.dao().enqueue(OutboxEntity(id, "chat", "Olá", id))
+            var sends = 0
+            val adapter = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String): SendResult {
+                    sends++
+                    if (throws) throw IllegalStateException("Uncertain effect")
+                    return SendResult.Failed("Failed")
+                }
+            }
+            val dispatcher = OutboxDispatcher(db, adapter, retryUnavailable = true)
+            assertTrue(dispatcher.dispatch(id) is SendResult.Failed)
+            assertNull(dispatcher.dispatch(id))
+            assertEquals(1, sends)
+            assertEquals(if (throws) "UNCERTAIN" else "FAILED", db.dao().outboxMessage(id)!!.state)
+        }
+    }
     @Test fun `dispatcher respects global pause even for already queued replies`() = runBlocking {
         db.dao().enqueue(OutboxEntity("reply", "chat", "Olá", "reply"))
         db.dao().saveSettings(BotSettingsEntity(paused = true))

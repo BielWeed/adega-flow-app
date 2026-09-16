@@ -12,7 +12,7 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Agendamento: catálogo persistente, intervalo válido, reserva idempotente, concorrência, cancelamento e reagendamento testados em Room.
 - [x] Mensageria: parsing defensivo, dedupe persistente, consentimento e pausa persistentes, resposta de teste RemoteInput e diagnósticos seguros. Teste físico permanece pendente.
 - [x] Motor local: pausa/atendimento humano, datas, transações de conversa/reserva/outbox, consulta, cancelamento e reagendamento no simulador; migrações Room até v4 testadas.
-- [ ] Mensageria operacional: integração local implementada com vínculo explícito, gates de licença/consentimento, snapshot atual, outbox e limite persistente. Restam backoff sem efeito e validação física; não declarar operação automática comprovada no WhatsApp.
+- [ ] Mensageria operacional: integração local e backoff sem efeito implementados com vínculo explícito, gates de licença/consentimento, snapshot atual, outbox e limite persistente. Resta validação física; não declarar operação automática comprovada no WhatsApp.
 - [x] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação. Validação visual externa pendente.
 - [x] Backend: impedir adulteração de trial, autenticar webhooks, processar pagamentos de modo idempotente e validar RLS em banco local. Checkout e vínculo financeiro têm testes locais; validação externa e recuperação de checkout sem recurso persistido permanecem pendentes.
 - [x] Componentes comerciais isolados: verificador ES256 Android e criação privilegiada/idempotente de checkout backend, com testes locais. Não equivalem à operação comercial integrada.
@@ -20,7 +20,9 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Reconciliação local: recursos autenticados normalizados, contribuição por pagamento, licença transacional, estornos, eventos fora de ordem, concorrência e operador de pendências sem nova cobrança.
 - [ ] Comercial integrado: autorização do motor conectada localmente; troca de aparelho na interface e validação sandbox permanecem pendentes. Checkout sem recurso persistido ainda exige investigação privilegiada.
 - [x] Backup: restauração transacional de catálogo/agenda, rejeição de arquivos inválidos, preservação histórica e automação pausada; exportação completa com aviso de limites.
-- [ ] Confiabilidade: recuperação operacional, retry limitado quando o não envio for certo e atualização segura.
+- [x] Recuperação local: retry limitado de ausência comprovada de efeito, prazo persistido e retomada com novo snapshot sem repetir transição; não há garantia de bombeamento autônomo após reboot.
+- [x] Onboarding local: primeira abertura, prontidão de cadastros, atalhos, término persistido e reabertura; agenda continua acessível sem conta ou automação. Inspeção visual física pendente.
+- [ ] Operação restante: diagnóstico exportável sem dados pessoais, métricas locais consentidas, atualização segura e configuração de mensagens/timeout.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
 
 ## Separação de trabalho
