@@ -29,3 +29,9 @@ Antes deste incremento Android, o runner `supabase/tests/run-isolated-postgres.s
 - Externas: teste físico WhatsApp Business (`PENDING_PHYSICAL_VALIDATION`), Supabase hospedado, Mercado Pago sandbox, chave de assinatura de release e revisão jurídica.
 
 Não houve envio real de mensagem, cobrança, deploy ou instalação em aparelho nesta verificação.
+
+## Incremento seguinte: verificador isolado de licença
+
+Após acrescentar o verificador ES256, o mesmo comando PowerShell terminou com `BUILD SUCCESSFUL in 27s`: **111 testes, zero falhas/erros/ignorados**, lint sem erros e APK recompilado. SHA-256 deste novo APK: `3D66FDB68AC1DED63B3D284B1F6E49243BC19844C61112EDBF6682574203A3FB`.
+
+O teste de assinatura usa o formato P1363 do provedor JVM; a revisão independente também confirmou em Deno que WebCrypto emite assinatura JOSE de 64 bytes. Ainda não foi executado um teste completo de Edge Function hospedada até Android físico. As integrações de conta/cache/automação continuam pendentes conforme ADR 0006.
