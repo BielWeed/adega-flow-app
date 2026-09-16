@@ -25,13 +25,17 @@ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
 $$;
 grant usage on schema public,auth to authenticated,anon,service_role;
 grant execute on function auth.uid() to authenticated,anon,service_role;
--- Supabase gives table access to API roles; RLS and hardening must restrict it.
-alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
+-- Do not emulate Supabase's optional automatic table exposure. Every permission
+-- required by the application must be explicitly established by migrations.
+-- Disabling hosted automatic exposure can retain non-CRUD default ACLs.
+-- Reproduce the PostgreSQL 16 subset (MAINTAIN exists only on newer versions).
+alter default privileges in schema public grant truncate,references,trigger on tables to anon,authenticated,service_role;
+alter default privileges in schema public grant update on sequences to service_role;
 SQL
 for migration in "$test_root"/migrations/*.sql; do
   psql -v ON_ERROR_STOP=1 -q -f "$migration"
 done
-for suite in "$test_root/tests/rls_and_trial.sql" "$test_root/tests/checkout.sql" "$test_root/tests/business_registration.sql" "$test_root/tests/business_recovery.sql" "$test_root/tests/payment_reconciliation.sql" "$test_root/tests/device_transfer.sql"; do
+for suite in "$test_root/tests/service_role_grants.sql" "$test_root/tests/rls_and_trial.sql" "$test_root/tests/checkout.sql" "$test_root/tests/business_registration.sql" "$test_root/tests/business_recovery.sql" "$test_root/tests/payment_reconciliation.sql" "$test_root/tests/device_transfer.sql"; do
   psql -v ON_ERROR_STOP=1 -At -f "$suite"
 done | tee "$test_root/tests/last-pgtap-result.txt"
 if grep -Eq '^not ok|^# Looks like' "$test_root/tests/last-pgtap-result.txt"; then exit 1; fi
