@@ -55,7 +55,7 @@ class OperationalMessageProcessor(
                 if (pending.conversationId != batch.identityHash || pending.state != "PENDING" || pending.attempts >= 3) return@withTransaction null
                 return@withTransaction Triple(clientId, pending.id, binding.automationSince)
             }
-            val coordinator = PersistentConversationCoordinator(db) { id -> blocked(id, clientId, binding.automationSince) }
+            val coordinator = PersistentConversationCoordinator(db, operational = true) { id -> blocked(id, clientId, binding.automationSince) }
             var lastReply: String? = null
             for (event in eligible.filterNot { it.own }) {
                 if (externallyBlocked(batch.identityHash, clientId, binding.automationSince)) throw StaleBatchException()

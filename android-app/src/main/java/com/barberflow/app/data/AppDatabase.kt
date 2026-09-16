@@ -20,6 +20,21 @@ data class OutboxEntity(@PrimaryKey val id: String, val conversationId: String, 
 @Entity(tableName = "bot_settings")
 data class BotSettingsEntity(@PrimaryKey val singleton: Int = 1, val paused: Boolean = true, val timezone: String = "America/Sao_Paulo")
 
+@Entity(tableName = "conversation_preferences")
+data class ConversationPreferencesEntity(@PrimaryKey val singleton: Int = 1, val timeoutMinutes: Int = 30,
+    val greeting: String = "Olá!", val invalidInput: String = "Não entendi.", val metricsConsent: Boolean = false) {
+    init {
+        require(singleton == 1 && timeoutMinutes in 1..120)
+        require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240)
+    }
+}
+
+@Entity(tableName = "conversation_metrics")
+data class ConversationMetricsEntity(@PrimaryKey val source: String, val started: Long = 0,
+    val completed: Long = 0, val failed: Long = 0, val human: Long = 0) {
+    init { require(source in setOf("simulator", "operational") && listOf(started, completed, failed, human).all { it >= 0 }) }
+}
+
 @Entity(tableName = "messaging_bindings")
 data class MessagingBindingEntity(@PrimaryKey val conversationId: String, val displayLabel: String, val clientId: String?, val paused: Boolean, val lastSeenAt: Long, val automationSince: Long = 0, val lastProcessedAt: Long = 0)
 
@@ -61,6 +76,13 @@ data class ConversationSessionEntity(
 )
 
 @Dao interface BarberDao {
+    @Query("SELECT * FROM conversation_preferences WHERE singleton=1") suspend fun conversationPreferences(): ConversationPreferencesEntity?
+    @Query("SELECT * FROM conversation_preferences WHERE singleton=1") fun conversationPreferencesFlow(): Flow<ConversationPreferencesEntity?>
+    @Upsert suspend fun saveConversationPreferences(value: ConversationPreferencesEntity)
+    @Query("SELECT * FROM conversation_metrics WHERE source=:source") suspend fun conversationMetrics(source: String): ConversationMetricsEntity?
+    @Query("SELECT * FROM conversation_metrics ORDER BY source") fun conversationMetricsFlow(): Flow<List<ConversationMetricsEntity>>
+    @Upsert suspend fun saveConversationMetrics(value: ConversationMetricsEntity)
+    @Query("DELETE FROM conversation_metrics") suspend fun clearConversationMetrics()
     @Query("SELECT * FROM messaging_bindings WHERE conversationId=:id") suspend fun messagingBinding(id: String): MessagingBindingEntity?
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
     @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
@@ -117,14 +139,21 @@ data class ConversationSessionEntity(
 
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
-    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class], version=6, exportSchema=true)
+    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
+    ConversationPreferencesEntity::class, ConversationMetricsEntity::class], version=7, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
+        }
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_preferences (singleton INTEGER NOT NULL PRIMARY KEY, timeoutMinutes INTEGER NOT NULL, greeting TEXT NOT NULL, invalidInput TEXT NOT NULL, metricsConsent INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_metrics (source TEXT NOT NULL PRIMARY KEY, started INTEGER NOT NULL, completed INTEGER NOT NULL, failed INTEGER NOT NULL, human INTEGER NOT NULL)")
+            }
         }
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -166,6 +195,22 @@ abstract class AppDatabase : RoomDatabase() {
                 // Working hours remain empty: the owner must explicitly configure availability.
             }
         }
+    }
+}
+
+class LocalConversationSettings(private val db: AppDatabase) {
+    suspend fun save(timeoutMinutes: Int, greeting: String, invalidInput: String) = db.withTransaction {
+        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+        db.dao().saveConversationPreferences(current.copy(timeoutMinutes = timeoutMinutes, greeting = greeting.trim(), invalidInput = invalidInput.trim()))
+    }
+    suspend fun setMetricsConsent(enabled: Boolean) = db.withTransaction {
+        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+        if (!enabled || !current.metricsConsent) db.dao().clearConversationMetrics()
+        db.dao().saveConversationPreferences(current.copy(metricsConsent = enabled))
+    }
+    suspend fun resetDefaults() = db.withTransaction {
+        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = current.metricsConsent))
     }
 }
 

@@ -5,6 +5,7 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.security.interfaces.ECPublicKey
 import java.util.Base64
+import java.net.URI
 
 plugins {
     id("com.android.application")
@@ -42,6 +43,21 @@ val publicLicenseKeys = publicBuildValue("BARBER_FLOW_LICENSE_KEYS_JSON").let { 
     }
 }
 
+val updateManifestUrl = publicBuildValue("BARBER_FLOW_UPDATE_MANIFEST_URL")
+val updatePublicKey = publicBuildValue("BARBER_FLOW_UPDATE_PUBLIC_KEY")
+require(updateManifestUrl.isEmpty() == updatePublicKey.isEmpty()) { "Configure both public update inputs or neither." }
+if (updateManifestUrl.isNotEmpty()) {
+    try {
+        val uri = URI(updateManifestUrl)
+        require(updateManifestUrl.length <= 2048 && updateManifestUrl.none { it.isWhitespace() || it.code < 32 })
+        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null && uri.port in listOf(-1, 443))
+        require(updatePublicKey.length <= 1024)
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(updatePublicKey))) as ECPublicKey
+        val curve = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
+        require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
+    } catch (_: Exception) { throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.") }
+}
+
 android {
     namespace = "com.barberflow.app"
     compileSdk = 35
@@ -55,6 +71,8 @@ android {
         buildConfigField("String", "SUPABASE_URL", javaLiteral(publicBuildValue("BARBER_FLOW_SUPABASE_URL")))
         buildConfigField("String", "SUPABASE_PUBLIC_KEY", javaLiteral(publicSupabaseKey))
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
+        buildConfigField("String", "UPDATE_MANIFEST_URL", javaLiteral(updateManifestUrl))
+        buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(updatePublicKey))
     }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {

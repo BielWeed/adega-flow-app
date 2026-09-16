@@ -23,7 +23,8 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Recuperação local: retry limitado de ausência comprovada de efeito, prazo persistido e retomada com novo snapshot sem repetir transição; não há garantia de bombeamento autônomo após reboot.
 - [x] Onboarding local: primeira abertura, prontidão de cadastros, atalhos, término persistido e reabertura; agenda continua acessível sem conta ou automação. Inspeção visual física pendente.
 - [x] Diagnóstico local: tela Saúde e exportação agregada sem dados pessoais, com testes de conteúdo e estados. SAF físico pendente.
-- [ ] Operação restante: métricas locais consentidas, atualização segura e configuração de mensagens/timeout.
+- [x] Operação local: métricas consentidas separadas do simulador, manifesto de atualização assinado e mensagens/timeout configuráveis, com testes e migração Room7. Canal e instalação físicos pendentes.
+- [ ] Entidades restantes: lembretes locais e eventos de auditoria de agendamento, identificados na revisão final do escopo.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.
 
 ## Separação de trabalho

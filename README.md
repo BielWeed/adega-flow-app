@@ -1,6 +1,6 @@
 # Barber Flow
 
-**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda manual, catálogo, expediente, bloqueios, exportação, restauração e exclusão usam Room. O simulador local permite reservar, consultar, cancelar e reagendar. Mensageria real ainda é um teste técnico com consentimento explícito, não agendamento automático. Licença/checkout no aplicativo permanecem incompletos. Consulte `docs/RESUMPTION_PLAN.md`.
+**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda, catálogo, expediente, bloqueios, backup e simulador usam Room. A integração operacional conecta o motor às notificações por vínculo explícito, consentimento e licença; seu funcionamento no WhatsApp continua **PENDING_PHYSICAL_VALIDATION**. Conta, trial, licença assinada, checkout e transferência de aparelho têm implementação e testes locais, ainda sem validação hospedada/sandbox. Consulte `docs/RESUMPTION_PLAN.md` e `docs/VALIDATION_2026-09-16.md`.
 
 Barber Flow is an offline-first Android application for deterministic barbershop scheduling through WhatsApp Business notification replies. Business scheduling data remains local; the minimal Supabase backend is reserved for authentication, licensing, devices, subscriptions, and payment events.
 
@@ -52,7 +52,7 @@ On Windows PowerShell:
 ./scripts/clean.sh                 # remove generated build/report outputs only
 ```
 
-Use the equivalent PowerShell command, for example `.\scripts\barber-flow.ps1 check`. CI runs the same unit-test, lint, and debug-build path and uploads reports plus the debug APK. It separately scans the repository history for secrets.
+PowerShell `.\scripts\barber-flow.ps1 check` runs Android unit tests, lint and debug build. Bash `check.sh` also invokes Supabase database tests when its CLI is installed: it fails when the local stack is unavailable. The isolated PostgreSQL runner below is separate evidence, not a substitute claim that the full Supabase stack passed. CI has separate backend and Android jobs and uploads reports/APKs; remote CI execution has not been demonstrated in this local checkout.
 
 ## Install and physically validate
 
@@ -78,7 +78,7 @@ The reset command is intentionally local. Review `.env.example` for variable nam
 
 ## Mercado Pago and licensing
 
-The Android **Conta** tab now implements authenticated account and signed-cache flows. See [`docs/ACCOUNT_SETUP.md`](docs/ACCOUNT_SETUP.md) for public build configuration and honest integration limits. Empty configuration preserves local use. Commercial scheduling is not yet connected to real WhatsApp messages; the consented technical notification test remains separate.
+The Android **Conta** tab implements authentication, signed-cache flows, device transfer and recovery of an existing ready checkout. See [`docs/ACCOUNT_SETUP.md`](docs/ACCOUNT_SETUP.md) for public build configuration and integration limits. Empty configuration preserves local use. The **Conversas** tab connects notification events to the scheduling engine only with explicit client binding, consent and a valid license. The technical notification test remains separate; neither mode has physical WhatsApp validation yet.
 
 Production and sandbox integration require externally issued credentials. Configure Edge Function secrets according to the backend documentation rather than committing an `.env`. Webhook processing must validate authenticity, be idempotent, and reconcile out-of-order events. A seven-day trial begins on actual business activation; license expiry pauses automation without deleting local business data or blocking export.
 

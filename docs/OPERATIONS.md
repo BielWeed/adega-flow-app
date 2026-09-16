@@ -6,11 +6,17 @@ Estado de conversa, deduplicação, vínculo operacional e outbox são persistid
 
 ## Backup e restauração
 
-O backup local é versionado. Exporte para destino escolhido conscientemente pelo operador e proteja o arquivo, que contém dados pessoais. A restauração aceita formatos 2–6 com até 5 MiB e 10 mil registros, valida antes de gravar e substitui catálogo/agenda em uma transação. Vínculos, sessões e respostas não são reativados. Preserve uma exportação atual antes de substituir e confira a agenda antes de ativar novamente. Arquivos exportados acima dos limites continuam completos, mas a interface informa que esta versão não os restaura. Nunca edite o banco à mão.
+O backup local é versionado. Exporte para destino escolhido conscientemente pelo operador e proteja o arquivo, que contém dados pessoais. A restauração aceita formatos 2–7 com até 5 MiB e 10 mil registros, valida antes de gravar e substitui catálogo/agenda em uma transação. Vínculos, sessões e respostas não são reativados. Configurações de conversa voltam aos padrões e consentimento/contagens de métricas não são importados. Preserve uma exportação atual antes de substituir e confira a agenda antes de ativar novamente. Arquivos exportados acima dos limites continuam completos, mas a interface informa que esta versão não os restaura. Nunca edite o banco à mão.
 
 ## Atualização segura
 
-Planejado, ainda não implementado: consultar metadados assinados via HTTPS e avisar sobre versão, notas, hash e URL permitida. Não há instalador automático. Atualmente a instalação é manual por APK/ADB, conforme `INSTALLATION.md`. Migrações Room são aplicadas ao abrir o banco; upgrades até versão 6 têm testes locais.
+A aba Atualizações permite consulta manual de manifesto assinado por chave pública independente via HTTPS. Configuração e formato estão em `UPDATE_CHANNEL.md`; sem chave/endereço configurados não há consulta. Versão, pacote, validade, assinatura e origem do link são verificados. O app mostra hash publicado, mas não baixa/verifica bytes do APK; abre navegador por toque. Não há instalador automático. Instalação manual segue `INSTALLATION.md`. Migrações Room são aplicadas ao abrir o banco.
+
+## Configuração e métricas
+
+A aba Configurações salva timeout de1a120minutos, saudação e texto de entrada inválida (até240caracteres cada). O motor preserva instruções necessárias; alterações valem para a próxima entrada. Restaurar padrões desses campos não ativa automação nem altera consentimento.
+
+Métricas são locais e desligadas inicialmente. Consentimento habilita contagens agregadas de início, confirmação/recusa de nova reserva e transferência humana, separadas entre operação e simulador. Dedupe e pausa não contam; cancelamento/reagendamento não são novas reservas. As contagens não provam entrega de resposta. Revogar consentimento apaga ambas as fontes, com confirmação; restaurar backup não reativa coleta. Nenhum upload de métricas existe.
 
 ## Exportação diagnóstica
 

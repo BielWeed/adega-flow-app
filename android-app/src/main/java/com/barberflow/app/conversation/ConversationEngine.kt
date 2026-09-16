@@ -12,7 +12,8 @@ sealed interface Command {
 }
 
 /** Pure, persistent-state-friendly state machine: no Android or messaging dependency. */
-class ConversationEngine {
+class ConversationEngine(private val greeting: String = "Olá!", private val invalidInput: String = "Não entendi.") {
+    init { require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240) }
     fun handle(current: Session, raw: String): Transition {
         val input = raw.trim().lowercase().replace(Regex("\\s+"), " ")
         if (current.paused || current.step == Step.HUMAN) return Transition(current, "")
@@ -50,9 +51,9 @@ class ConversationEngine {
             true
         } catch (_: java.time.DateTimeException) { false }
     }
-    private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "Olá! Qual serviço você deseja?")
+    private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting Qual serviço você deseja?")
     private fun selected(session: Session, reply: String) = Transition(session, reply)
-    private fun invalid(session: Session) = Transition(session, "Não entendi. Tente novamente, digite voltar ou atendente.")
+    fun invalid(session: Session, instructions: String = "Tente novamente, digite voltar ou atendente.") = Transition(session, "$invalidInput $instructions")
     private fun back(session: Session): Transition {
         if (session.step == Step.COMPLETE) return Transition(session, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.")
         if (session.mode == ConversationMode.CANCEL) return menu(Session())

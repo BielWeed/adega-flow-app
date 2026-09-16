@@ -99,3 +99,13 @@ Coordenador executou `./scripts/barber-flow.ps1 check`: **BUILD SUCCESSFUL in 23
 PostgreSQL16 isolado: **180 asserções pgTAP aprovadas**, das quais59 novas. Passaram concorrência trial/checkout, reconciliação fora de ordem e transferência contra trial/checkout, outra transferência e pagamento. A nova suíte demonstra transferência primeiro; não demonstra a ordem inversa. Nenhum banco externo foi alterado. Contratos Python: quatro testes aprovados.
 
 Revisão independente sem bloqueantes remanescentes; texto de diagnóstico corrigido para indicar contagens que incluem simulador. Deno não mudou neste incremento; resultados anteriores não são nova execução. `bash scripts/check.sh` novamente passa Android e falha na conexão ao stack Supabase ausente em54322; não aprovado integralmente. Docker não foi reiniciado nem declarado corrigido. Validação hospedada, física e checkout sandbox continuam pendentes.
+
+## Incremento seguinte: configuração, métricas e atualização
+
+`./scripts/barber-flow.ps1 check`: **BUILD SUCCESSFUL in45s**, **222 testes Android sem falhas/erros**, lint **0 erros e11avisos**. SHA-256 APK `D5CD130391216BFAFC9FEC27B5C8B71FF0333CF3792C1C74354CBECE14CD1731`. As18adições cobrem9cenários de configuração/métrica/migração e9de atualização/verificação/transporte. RED observado na ausência do verificador e nas9falhas das configurações antes de implementar; GREEN direcionado e integrado registrados. A camada HTTP usa conexão substituída, sem acesso a servidor real.
+
+Configuração inválida de chave pública de atualização foi recusada pelo Gradle antes do build, conforme esperado. Backup e migrações legadas atéRoom7 passaram na suíte. Métricas participam da transação e requerem consentimento; restauração não o reativa. Consulta de atualização não baixa APK e não compara seus bytes; limites explícitos em UPDATE_CHANNEL.md.
+
+`bash scripts/check.sh` novamente passa Android e falha no stack Supabase inativo54322; sem aprovação integral. Backend não foi alterado nem reexecutado neste incremento. Revisão do conjunto identificou entidades locais de lembrete/auditoria ainda necessárias, portanto o produto não foi declarado concluído.
+
+Revalidação final após texto de métricas e limite ASN.1 DER: BUILD SUCCESSFUL in33s, 222 testes verdes; revisão independente sem bloqueantes. APK final deste marco SHA-256: 25BF1C46C23D9F765C8917582BFC90A5D64128C5796520523F6457E3EC9639A2. Gitleaks na árvore integral preparada: nenhum segredo encontrado.

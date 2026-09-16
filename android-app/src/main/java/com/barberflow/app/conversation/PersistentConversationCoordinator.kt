@@ -16,10 +16,9 @@ data class ProcessResult(val session: Session, val reply: String? = null, val du
 
 class PersistentConversationCoordinator(
     private val db: AppDatabase,
+    private val operational: Boolean = false,
     private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false }
 ) {
-    private val engine = ConversationEngine()
-    private val timeoutMs = 30 * 60_000L
 
     /** Inbound claim, state, reservation and reply commit together or all roll back. */
     suspend fun process(eventId: String, conversationId: String, clientId: String, text: String, now: Long, paused: Boolean = false): ProcessResult = db.withTransaction {
@@ -39,7 +38,9 @@ class PersistentConversationCoordinator(
             dao.saveConversation(current.toEntity(conversationId, clientId, now, bookingKey))
             return@withTransaction ProcessResult(current)
         }
-        val expired = stored != null && now - stored.updatedAt > timeoutMs
+        val preferences = dao.conversationPreferences() ?: ConversationPreferencesEntity()
+        val engine = ConversationEngine(preferences.greeting, preferences.invalidInput)
+        val expired = stored != null && now - stored.updatedAt > preferences.timeoutMinutes * 60_000L
         val restart = normalize(text) in setOf("menu", "reiniciar")
         if (expired || restart) {
             current = Session()
@@ -49,7 +50,8 @@ class PersistentConversationCoordinator(
         if (action != null && action.session != current) bookingKey = UUID.randomUUID().toString()
         var transition = if (expired) engine.handle(current, "menu").let {
             it.copy(reply = "A sessão expirou. Vamos começar novamente.\n${it.reply}")
-        } else action ?: validatedTransition(current, text, now)
+        } else action ?: validatedTransition(current, text, now, engine)
+        val bookingAttempt = transition.command is Command.ConfirmBooking
         transition = when (transition.command) {
             is Command.ConfirmBooking -> confirm(transition, clientId, bookingKey, now)
             is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, clientId, bookingKey, now)
@@ -57,6 +59,19 @@ class PersistentConversationCoordinator(
         }
         val next = transition.session
         dao.saveConversation(next.toEntity(conversationId, clientId, now, bookingKey))
+        if (preferences.metricsConsent) {
+            val started = action == null && current.step == Step.START && next.step == Step.SERVICE && next.mode == ConversationMode.BOOK
+            val completed = bookingAttempt && next.step == Step.COMPLETE
+            val failed = bookingAttempt && next.step != Step.COMPLETE
+            val human = current.step != Step.HUMAN && next.step == Step.HUMAN
+            if (started || completed || failed || human) {
+                val source = if (operational) "operational" else "simulator"
+                val metrics = dao.conversationMetrics(source) ?: ConversationMetricsEntity(source)
+                fun increment(value: Long, counted: Boolean) = if (counted && value < Long.MAX_VALUE) value + 1 else value
+                dao.saveConversationMetrics(metrics.copy(started = increment(metrics.started, started),
+                    completed = increment(metrics.completed, completed), failed = increment(metrics.failed, failed), human = increment(metrics.human, human)))
+            }
+        }
         val reply = transition.reply.takeIf { it.isNotBlank() && next.step != Step.HUMAN }
         val outboxId = reply?.let {
             val id = "reply:$eventId"
@@ -74,14 +89,14 @@ class PersistentConversationCoordinator(
         true
     }
 
-    private suspend fun validatedTransition(current: Session, text: String, now: Long): Transition {
+    private suspend fun validatedTransition(current: Session, text: String, now: Long, engine: ConversationEngine): Transition {
         val input = normalize(text)
         if (input in setOf("menu", "reiniciar")) return engine.handle(current, text).let { it.copy(reply = "${it.reply}\n${servicesMenu()}\nDigite agendamentos para consultar suas reservas.") }
         if (input in setOf("voltar", "atendente", "falar com atendente")) return engine.handle(current, text)
         return when (current.step) {
             Step.SERVICE -> {
                 val matches = db.dao().activeServices().filter { it.id == text.trim() || normalize(it.name) == input }
-                if (matches.size != 1) Transition(current, "Escolha um serviço cadastrado pelo nome ou identificador: ${servicesMenu()}")
+                if (matches.size != 1) engine.invalid(current, "Escolha um serviço cadastrado pelo nome ou identificador: ${servicesMenu()}")
                 else engine.handle(current, matches.single().id).copy(reply = "Escolha o profissional: ${professionalsMenu()}, ou digite qualquer.")
             }
             Step.PROFESSIONAL -> {
@@ -89,19 +104,19 @@ class PersistentConversationCoordinator(
                 when {
                     input == "qualquer" && db.dao().activeProfessionals().isNotEmpty() -> engine.handle(current, "qualquer")
                     matches.size == 1 -> engine.handle(current, matches.single().id)
-                    else -> Transition(current, "Escolha um profissional cadastrado: ${professionalsMenu()}, ou digite qualquer.")
+                    else -> engine.invalid(current, "Escolha um profissional cadastrado: ${professionalsMenu()}, ou digite qualquer.")
                 }
             }
             Step.DATE -> {
                 val zone = businessZone() ?: return Transition(current, "Configure um fuso horário válido no estabelecimento.")
                 val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                 val date = parseDate(text.trim(), today.year)
-                if (date == null || date < today) Transition(current, "Informe uma data válida, de hoje em diante (DD/MM ou DD/MM/AAAA).")
+                if (date == null || date < today) engine.invalid(current, "Informe uma data válida, de hoje em diante (DD/MM ou DD/MM/AAAA).")
                 else Transition(current.copy(step = Step.TIME, date = date.toString(), time = null), "Informe o horário (HH:mm):")
             }
             Step.TIME -> {
                 val start = slot(current.date, text.trim())
-                if (start == null || start <= now) Transition(current, "Informe um horário futuro válido (HH:mm).")
+                if (start == null || start <= now) engine.invalid(current, "Informe um horário futuro válido (HH:mm).")
                 else engine.handle(current, text.trim()).let { result ->
                     if (result.session.step != Step.REVIEW) result
                     else result.copy(reply = "${if (current.mode == ConversationMode.RESCHEDULE) "Reagendar ${current.targetAppointmentId}" else "Revise"}: ${db.dao().service(current.service.orEmpty())?.name}, ${if (current.professional == "qualquer") "qualquer disponível" else db.dao().professional(current.professional.orEmpty())?.name}, ${current.date} às ${text.trim()}. Digite confirmar.")
