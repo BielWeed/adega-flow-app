@@ -1,6 +1,6 @@
 # Tutorial de configuração da barbearia
 
-**Versão atual de desenvolvimento:** a aba Conta implementa autenticação, cache de licença e abertura de checkout, testados por contratos locais. Precisa de build configurado e validação externa conforme `ACCOUNT_SETUP.md`. Reconciliação de pagamento e licença no motor de mensagens reais continuam pendentes; o roteiro comercial abaixo descreve o produto-alvo.
+**Versão atual de desenvolvimento:** conta, cache, checkout e reconciliação financeira são testados por contratos locais. Precisa de build configurado e validação externa conforme `ACCOUNT_SETUP.md`. Licença no motor de mensagens reais e fluxos operacionais continuam pendentes; o roteiro comercial abaixo descreve o produto-alvo.
 
 ## Testar agora, sem fornecedor externo
 

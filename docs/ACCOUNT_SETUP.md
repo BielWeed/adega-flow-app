@@ -26,7 +26,7 @@ Tokens ficam em arquivo privado fora do backup Android, cifrados com AES-GCM e c
 
 O cache só autoriza após verificação ES256 com chave pública fixada e IDs esperados. Licenças finitas expiram usando relógio monotônico no mesmo boot; após reinício, exigem consulta online. Vitalícia válida pode continuar offline após boot, mas consulta que confirme revogação remove o cache. Relógio atrasado além da tolerância bloqueia a autorização. Essa política conservadora não protege aparelho comprometido/root nem substitui validação física.
 
-Checkout abre somente domínio HTTPS permitido do Mercado Pago e reaproveita a solicitação em caso de incerteza. **Ainda faltam reconciliação completa do pagamento com concessão de licença, validação sandbox e fluxo comercial de ponta a ponta.** Não distribuir esta versão para cobrar clientes.
+Checkout abre somente domínio HTTPS permitido do Mercado Pago e reaproveita a solicitação em caso de incerteza. A reconciliação já verifica recursos e concede licença contratualmente, com testes locais; um checkout cujo recurso se perdeu antes de persistir exige investigação privilegiada. **Validação sandbox, mensageria operacional e fluxo comercial físico de ponta a ponta continuam pendentes.** Não distribuir esta versão para cobrar clientes. Configuração: `BACKEND_SETUP.md`.
 
 O adaptador WhatsApp continua no teste técnico consentido `teste barber flow`; ele é separado do licenciamento e não executa a agenda comercial. O motor de agendamento funciona no simulador local. Conectar esse motor às mensagens reais com a licença como pré-condição permanece uma etapa explícita do projeto.
 

@@ -5,6 +5,6 @@
   },
   "tasks": {
     "test": "deno test functions/_shared/",
-    "check": "deno check functions/license-cache/index.ts functions/mercado-pago-webhook/index.ts functions/checkout/index.ts"
+    "check": "deno check functions/license-cache/index.ts functions/mercado-pago-webhook/index.ts functions/checkout/index.ts tools/reconcile-pending.ts"
   }
 }

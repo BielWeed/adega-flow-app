@@ -14,10 +14,11 @@ O estado anterior era uma fundação incompleta, sem APK local e com conflitos d
 - [x] Motor local: pausa/atendimento humano, datas, transações de conversa/reserva/outbox, consulta, cancelamento e reagendamento no simulador; migrações Room até v4 testadas.
 - [ ] Mensageria operacional: integrar notificações reais ao motor com identificação segura de cliente, licenciamento e recuperação de envio antes de declarar operação automática.
 - [x] Aplicativo: substituir controles decorativos por catálogo/agenda reais e estado persistente; exportação/exclusão com confirmação. Validação visual externa pendente.
-- [x] Backend: impedir adulteração de trial, autenticar webhooks, processar eventos vinculados de modo idempotente e validar RLS em banco local. Checkout/vinculação comercial ainda pendentes.
+- [x] Backend: impedir adulteração de trial, autenticar webhooks, processar pagamentos de modo idempotente e validar RLS em banco local. Checkout e vínculo financeiro têm testes locais; validação externa e recuperação de checkout sem recurso persistido permanecem pendentes.
 - [x] Componentes comerciais isolados: verificador ES256 Android e criação privilegiada/idempotente de checkout backend, com testes locais. Não equivalem à operação comercial integrada.
 - [x] Conta Android: cadastro/login/refresh/logout, sessão cifrada, recuperação de barbearia/dispositivo, ativação de trial, cache verificado e tela de checkout; contratos e falhas testados localmente.
-- [ ] Comercial integrado: aplicar autorização ao motor nas mensagens reais, reconciliação de pagamento/licença, troca de aparelho na interface e validação sandbox.
+- [x] Reconciliação local: recursos autenticados normalizados, contribuição por pagamento, licença transacional, estornos, eventos fora de ordem, concorrência e operador de pendências sem nova cobrança.
+- [ ] Comercial integrado: aplicar autorização ao motor nas mensagens reais, troca de aparelho na interface e validação sandbox. Checkout sem recurso persistido ainda exige investigação privilegiada.
 - [x] Backup: restauração transacional de catálogo/agenda, rejeição de arquivos inválidos, preservação histórica e automação pausada; exportação completa com aviso de limites.
 - [ ] Confiabilidade: recuperação operacional, retry limitado quando o não envio for certo e atualização segura.
 - [ ] RC: revisão independente, comandos/evidências, APK, hash e lista única de pendências externas.

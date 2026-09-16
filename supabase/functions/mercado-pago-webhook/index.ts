@@ -2,6 +2,8 @@ import { createClient } from "@supabase/supabase-js";
 import { json, requiredEnv } from "../_shared/http.ts";
 
 import { hex, validSignature } from "../_shared/security.ts";
+import { boundedJson } from "../_shared/provider-get.ts";
+import { reconcileStoredEvent } from "../_shared/reconcile-stored-event.ts";
 const encoder = new TextEncoder();
 
 Deno.serve(async (request) => {
@@ -9,7 +11,10 @@ Deno.serve(async (request) => {
     return json({ error: "method_not_allowed" }, 405);
   }
   try {
-    const payload = await request.json() as Record<string, unknown>;
+    const payload = await boundedJson(request, 65_536) as Record<
+      string,
+      unknown
+    >;
     const data = payload.data as { id?: string | number } | undefined;
     const resourceId = String(data?.id ?? "");
     if (
@@ -30,7 +35,13 @@ Deno.serve(async (request) => {
       { auth: { persistSession: false } },
     );
     const type = String(payload.type ?? "");
-    if (!["payment", "subscription_preapproval"].includes(type)) {
+    if (
+      ![
+        "payment",
+        "subscription_preapproval",
+        "subscription_authorized_payment",
+      ].includes(type)
+    ) {
       return json({ error: "unsupported_type" }, 400);
     }
     // The notification envelope ID/type is not covered by the provider MAC.
@@ -62,51 +73,19 @@ Deno.serve(async (request) => {
       eventRow = existing;
     }
 
-    // Never trust payment status or business ownership from the notification body.
-    const endpoint = type.includes("subscription")
-      ? `preapproval/${encodeURIComponent(resourceId)}`
-      : `v1/payments/${encodeURIComponent(resourceId)}`;
-    const response = await fetch(`https://api.mercadopago.com/${endpoint}`, {
-      headers: {
-        Authorization: `Bearer ${requiredEnv("MERCADO_PAGO_ACCESS_TOKEN")}`,
+    const result = await reconcileStoredEvent(
+      admin,
+      {
+        id: eventRow.id,
+        event_type: type,
+        resource_id: resourceId,
       },
-    });
-    if (!response.ok) {
-      throw new Error(`provider lookup failed: ${response.status}`);
+      requiredEnv("MERCADO_PAGO_ACCESS_TOKEN"),
+      requiredEnv("MERCADO_PAGO_COLLECTOR_ID"),
+    );
+    if (result === "deferred") {
+      return json({ error: "reconciliation_pending" }, 503);
     }
-    const resource = await response.json() as Record<string, unknown>;
-    if (String(resource.id).toLowerCase() !== resourceId.toLowerCase()) {
-      throw new Error("resource_mismatch");
-    }
-    const providerUpdated = resource.last_modified ??
-      resource.date_last_updated;
-    if (
-      typeof providerUpdated !== "string" ||
-      !Number.isFinite(Date.parse(providerUpdated))
-    ) throw new Error("invalid_provider_timestamp");
-    const normalized = ({
-      authorized: "active",
-      approved: "active",
-      pending: "past_due",
-      paused: "past_due",
-      cancelled: "expired",
-      canceled: "expired",
-      rejected: "blocked",
-      refunded: "revoked",
-      charged_back: "revoked",
-    } as Record<string, string>)[String(resource.status)];
-    if (!normalized) throw new Error("unsupported_provider_status");
-    // A privileged checkout must bind this exact resource to a subscription first.
-    // Never derive lifetime entitlement or ownership from unsigned notification fields.
-    const { error: completionError } = await admin.rpc("apply_payment_event", {
-      p_event: eventRow.id,
-      p_resource: resourceId,
-      p_type: type,
-      p_status: normalized,
-      p_updated: providerUpdated,
-      p_period_end: resource.next_payment_date ?? null,
-    });
-    if (completionError) throw completionError;
     return json({ accepted: true });
   } catch {
     console.error("mercado-pago webhook failure");

@@ -1,6 +1,6 @@
 # FAQ e solução de problemas
 
-**Estado atual:** versão de desenvolvimento. Agenda manual, simulador e restauração são locais; WhatsApp real está limitado ao SPIKE de resposta de teste. A aba Conta implementa autenticação, licença e checkout com testes contratuais. Configuração, validação externa, reconciliação comercial e licença no motor real ainda precisam ser concluídas.
+**Estado atual:** versão de desenvolvimento. Agenda manual, simulador e restauração são locais; WhatsApp real está limitado ao SPIKE de resposta de teste. Conta, licença, checkout e reconciliação financeira têm testes contratuais. Configuração, validação externa e licença no motor real ainda precisam ser concluídas.
 
 ## O app lê todas as notificações?
 

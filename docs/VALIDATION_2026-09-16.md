@@ -57,3 +57,17 @@ PostgreSQL 16 isolado: **84 asserções pgTAP** (24 base, 29 checkout, 22 cadast
 `bash ./scripts/check.sh` foi repetido: Android aprovado, stack Supabase local indisponível em 54322, código 1. Essa verificação completa continua **não aprovada**; os 84 testes isolados têm escopo distinto e não equivalem ao stack Supabase completo. Nenhuma chamada real de cadastro, email, checkout ou webhook foi realizada.
 
 Revisão independente cobriu os arquivos da conta, build público, armazenamento e RPCs. A aba Conta compila e trata estados de configuração, autenticação, erro, recuperação e checkout; ainda não houve inspeção visual em aparelho. Configuração e limitações: `ACCOUNT_SETUP.md`. Permanecem trabalho interno de reconciliação comercial/mensageria operacional e validações externas, não apenas bloqueios externos.
+
+## Incremento seguinte: reconciliação financeira
+
+Coordenador executou `deno task check` (três funções e operador), `deno task test` (**25 aprovados**) e `deno lint` (**15 arquivos**, sem achados). O normalizador foi testado inicialmente em RED pelo implementador e após correções de estorno de tentativa antiga e alias `canceled`. O adaptador compartilhado usa Supabase SDK real com fetch substituído nos testes; não conecta a serviço externo.
+
+PostgreSQL isolado: **121 asserções pgTAP aprovadas**, incluindo **37 financeiras**. Função/ledger ausentes foram observados em RED antes da implementação. Dois testes de conexões concorrentes terminaram com PASS: trial × checkout e pagamento aprovado mais novo × pendente antigo. O segundo verifica ledger, versão, licença única, vencimento e dois eventos processados no banco após commit.
+
+O mesmo comando Android `./scripts/barber-flow.ps1 check` terminou com `BUILD SUCCESSFUL in 1s` usando cache; não houve mudança Android neste incremento. Mantém evidência de 148 testes e APK SHA-256 `6A9241886B4EDEBBEAB5A00CA8E9486ACD168CBEAE16535277C062499C848E70`. O limite do `check.sh` com stack Supabase ausente continua o descrito acima.
+
+Revisor independente reexecutou Deno, conferiu logs SQL e fluxo financeiro. Gitleaks local sobre histórico: seis commits, nenhum segredo encontrado. Documentação de ambiente externo: `BACKEND_SETUP.md`; contrato: `contracts/PAYMENT_RECONCILIATION.md`. Ferramenta de evento pendente somente foi verificada por typecheck/ajuda/testes do adaptador; não foi aplicada a evento real.
+
+Limites: sandbox, Supabase hospedado, Keystore/aparelho e WhatsApp reais continuam pendentes. Checkout cujo recurso nunca foi persistido exige investigação privilegiada; esta entrega não repete cobrança incerta. O motor operacional ainda não está conectado ao WhatsApp. Não é release comercial concluída.
+
+Gitleaks também verificou a árvore integral preparada para commit: nenhum segredo encontrado. A primeira análise confundiu a linha seguinte de variáveis vazias dos exemplos com valor secreto; comentários separaram esses campos, sem excluir regras ou arquivos da análise. Contratos Python continuam com quatro testes aprovados.

@@ -130,7 +130,7 @@ ok 1 - recovery requires actor
 11111111-1111-4111-8111-111111111111
 ok 2 - recovery validates installation
 ok 3 - new installation has no identity
-{"device_id": "0461fa5a-4ca0-4ee7-b68a-e591bdaf7f5c", "business_id": "56ef65d9-5d57-4ee8-87ff-4cfbfa2fbac4"}
+{"device_id": "4d3b4426-75f7-4da2-93d2-99112dad4725", "business_id": "cca5f583-2c80-42e6-a817-86c66f9c1597"}
 ok 4 - owner recovers original request and identity
 ok 5 - recovery grants no entitlement
 22222222-2222-4222-8222-222222222222
@@ -144,7 +144,62 @@ ok 8 - recovery cannot revive revoked device
 RESET
 UPDATE 1
 SET
-{"device_id": "7c9fc52e-d063-4d55-b255-00a61d0364d9", "business_id": "8cf8fe01-3aab-405e-87d7-acad16fe0d22"}
+{"device_id": "506ef525-4f34-4416-ae8e-8fb9b4d380ad", "business_id": "f6cdcd02-e95b-4406-ae33-c9d634e9eec6"}
 ok 9 - ambiguous legacy registrations fail closed
 RESET
+ROLLBACK
+BEGIN
+1..37
+ok 1 - financial ledger exists
+ok 2 - reconciliation backend only
+ok 3 - legacy application disabled for API role
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+CREATE FUNCTION
+CREATE FUNCTION
+INSERT 0 1
+ok 4 - mandate authorization can be recorded
+ok 5 - authorized mandate alone creates no license
+ok 6 - mandate backend only
+ok 7 - approved creates commercial license
+ok 8 - license active from paid period
+ok 9 - expiry anchored to invoice not delivery
+ok 10 - duplicate resource no extension
+ok 11 - one financial contribution
+ok 12 - equal timestamp different state rejected
+ok 13 - older event safely ignored
+ok 14 - older pending cannot revoke paid period
+ok 15 - wrong price cannot grant
+ok 16 - failure rolls back ledger
+ok 17 - another approved resource recorded
+ok 18 - refund updates only its contribution
+ok 19 - other paid resource preserves license
+ok 20 - final refund applied
+ok 21 - no paid contribution disables license
+ok 22 - future period deferred rather than authorizing a gap
+ok 23 - older resource cannot change invoice period
+ok 24 - event resource must match normalized payment
+ok 25 - partial refund recorded
+ok 26 - partial refund does not grant entitlement
+UPDATE 1
+ok 27 - payment recorded during administrative hold
+ok 28 - payment cannot bypass administrative hold with another license
+ok 29 - raw financial ledger not exposed to authenticated clients
+UPDATE 1
+ok 30 - payment cannot reactivate device
+ok 31 - financial ledger RLS enabled
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+CREATE FUNCTION
+ok 32 - approved lifetime grants license
+ok 33 - lifetime active
+ok 34 - lifetime has no rolling expiry
+ok 35 - partial lifetime refund applied
+ok 36 - refunded lifetime cannot be signed
+UPDATE 2
+ok 37 - foreign checkout cannot hijack an old payment binding
 ROLLBACK

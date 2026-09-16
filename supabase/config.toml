@@ -3,5 +3,8 @@ project_id = "barber-flow-local"
 [functions.license-cache]
 verify_jwt = true
 
+[functions.checkout]
+verify_jwt = true
+
 [functions.mercado-pago-webhook]
 verify_jwt = false

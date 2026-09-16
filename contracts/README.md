@@ -33,20 +33,18 @@ usuário proprietário; e aplica eventos e estados comerciais na mesma transaç�
 de teste. Também há execução isolada via PostgreSQL 16 no Ubuntu WSL:
 `bash supabase/tests/run-isolated-postgres.sh`. O script cria cluster temporário,
 sem TCP, aplica migrations, executa pgTAP e encerra o servidor ao sair.
-Foram aprovadas 24 verificações reais, registradas em
+As verificações atuais estão registradas em
 `supabase/tests/last-pgtap-result.txt`: RLS, privilégios, trial exato de sete dias,
 repetição, duplicata de pagamento, ordenação e recusa de recurso não vinculado.
 A tabela `auth.users` e `auth.uid()` são bootstrap mínimo compatível; o serviço
-HTTP Supabase não foi exercitado. Concorrência entre conexões permanece pendente.
+HTTP Supabase não foi exercitado. O runner também verifica concorrência com conexões reais para trial/checkout e reconciliação financeira.
 
-O webhook só processa recursos previamente associados por código privilegiado
-na tabela `payment_resource_bindings`. Não infere licença vitalícia pelo tipo
-de notificação e não cria assinatura a partir de `external_reference`.
-Sem associação, retorna erro e mantém o evento pendente para reprocessamento.
-Não há checkout de produção que crie essas associações neste marco.
-Criação de checkout, validação de preço/moeda e estabelecimento de período pago
-permanecem pendentes. Autorização da assinatura isoladamente não estende uma
-licença mensal. Nenhum período pago é inventado a partir da notificação.
+O webhook usa o registro de pagamentos da migration 006. Confere a cadeia de
+recursos autenticados, intenção persistida, preço, moeda e recebedor antes de
+aplicar a contribuição paga. A RPC legada perdeu permissão para `service_role`.
+Sem vínculo comprovado, preserva a pendência. Autorização do mandato não concede
+período; a data da fatura determina o intervalo mensal. Detalhes em
+`PAYMENT_RECONCILIATION.md`; operação externa em `docs/BACKEND_SETUP.md`.
 
 Revogação impede emissão de novos tokens. Trial e mensal permanecem limitados
 pela expiração assinada. Uma licença vitalícia já assinada não possui prazo:

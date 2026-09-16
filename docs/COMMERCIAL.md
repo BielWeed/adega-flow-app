@@ -2,7 +2,7 @@
 
 > Valores e textos são configuráveis e exigem aprovação comercial/jurídica antes da venda.
 
-**Documento do produto-alvo.** A aba Conta implementa autenticação, cache de licença e abertura de checkout, com testes contratuais locais. Ainda não está pronta para cobrança: faltam reconciliação comercial, licença no motor real e validação sandbox/física.
+**Documento do produto-alvo.** Conta, cache, checkout e reconciliação financeira têm testes contratuais locais. Ainda não está pronta para cobrança: faltam licença no motor real, validação sandbox/física e conclusão dos fluxos operacionais.
 
 ## Plano fundador
 

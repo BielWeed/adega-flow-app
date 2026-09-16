@@ -31,16 +31,17 @@ localizar recurso no painel/API do provedor pela external_reference; verificar
 business/ator/dispositivo, plano, valor, BRL, retorno e estado do recurso;
 registrar evidência e então reconciliar no backend. Não apagar intenção nem
 alterar key para tentar novamente. Se não for possível provar ausência de
-recurso, manter bloqueada. Endpoint automatizado de recuperação, pagamento
-efetivo e vinculação ao webhook permanecem pendentes. Não alterar state para
+recurso, manter bloqueada. Recuperação automatizada de checkout sem recurso
+persistido permanece pendente. O webhook já aplica pagamentos comprovados por
+cadeia autenticada, conforme `PAYMENT_RECONCILIATION.md`. Não alterar state para
 closed antes de provar cancelamento/encerramento do recurso externo.
 
 Limites atuais: apenas checkout contratado e testado com fetch injetado;
 permissão e dispositivo são conferidos antes de criar o recurso remoto. Uma
 revogação concorrente após o claim não cancela um POST já em voo; exige
 conciliação/cancelamento do recurso, sem conceder licença automaticamente.
-sem UI Android, binding de webhook ou concessão/renovação de licença nesta
-entrega. URLs diferentes de mercadopago.com.br/www.mercadopago.com.br falham
+A aba Conta e a reconciliação de contribuições pagas têm testes locais; integração
+real e cobranças não foram executadas. URLs diferentes de mercadopago.com.br/www.mercadopago.com.br falham
 fechadas até evidência sandbox e revisão explícita. Não segue redirects de API.
 
 Testes: em `supabase`, `deno task check`, `deno task test`, `deno lint functions`;
