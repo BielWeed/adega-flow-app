@@ -30,6 +30,10 @@ Logs locais do coordenador em `../../work/`: messages-features-red.log, messages
 
 `bash scripts/check.sh` foi executado: Android passou, mas o script completo parou no Supabase local com conexão recusada em 127.0.0.1:54322. Não declarar esse comando integralmente aprovado. Nenhum arquivo SQL/backend foi alterado neste incremento; não há nova alegação de validação backend.
 
+## Correção posterior
+
+O usuário encontrou crash ao abrir Configurações na versão 0.2.0. A causa foi reproduzida no Android e corrigida na 0.2.1; consulte [registro da correção](MESSAGES_CRASH_FIX_2026-09-16.md). Os resultados abaixo são históricos e não comprovavam a abertura do editor.
+
 ## APK instalado
 
 Artefato entregue: `../BarberFlow-0.2.0-menus-debug.apk`.

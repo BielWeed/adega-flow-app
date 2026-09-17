@@ -66,8 +66,8 @@ android {
         applicationId = "com.barberflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", javaLiteral(publicBuildValue("BARBER_FLOW_SUPABASE_URL")))
         buildConfigField("String", "SUPABASE_PUBLIC_KEY", javaLiteral(publicSupabaseKey))

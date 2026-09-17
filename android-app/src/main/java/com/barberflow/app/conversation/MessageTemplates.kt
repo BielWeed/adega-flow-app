@@ -27,7 +27,7 @@ object MessageTemplates {
         MessageTemplateDefinition("unavailable", "Horário indisponível", "Esse horário não está mais disponível. Vamos escolher outro?", client),
         MessageTemplateDefinition("complete", "Ação já concluída", "Essa ação já foi concluída. Posso ajudar com mais alguma coisa?", client)
     )
-    private val token = Regex("\\{\\{([a-z]+)}}")
+    private val token = Regex("\\{\\{([a-z]+)\\}\\}")
     fun defaultBody(key: String): String = definitions.first { it.key == key }.body
     fun validate(key: String, body: String): Boolean {
         val definition = definitions.firstOrNull { it.key == key } ?: return false
