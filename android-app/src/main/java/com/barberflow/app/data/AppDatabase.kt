@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import com.barberflow.app.conversation.ConversationMenuEntity
+import com.barberflow.app.conversation.ConversationMenuDao
 
 @Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
 data class AppointmentEntity(@PrimaryKey val id: String, val clientId: String, val professionalId: String, val serviceId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val status: String)
@@ -170,14 +172,23 @@ data class ConversationSessionEntity(
 @Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
-    ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class], version=8, exportSchema=true)
+    ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
+    ConversationMenuEntity::class, MessageTemplateEntity::class], version=9, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
+    abstract fun menus(): ConversationMenuDao
+    abstract fun templates(): MessageTemplateDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { instance = it }
+        }
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_menus (conversationId TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, itemsJson TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS message_templates (`key` TEXT NOT NULL PRIMARY KEY, body TEXT NOT NULL)")
+            }
         }
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {

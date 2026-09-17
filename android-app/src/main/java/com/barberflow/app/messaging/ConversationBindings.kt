@@ -37,6 +37,7 @@ class ConversationBindings(private val db: AppDatabase) {
         db.dao().cancelPendingOutbox(id)
         // A deliberate operator restart cannot resurrect a previous customer's selections.
         db.dao().deleteConversation(id)
+        db.menus().delete(id)
         db.dao().saveMessagingBinding(current.copy(paused = false, automationSince = maxOf(now, current.automationSince + 1)))
         true
     }
@@ -54,6 +55,7 @@ class ConversationBindings(private val db: AppDatabase) {
         db.dao().saveMessagingBinding(current.copy(clientId = null, paused = true))
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
+        db.menus().delete(id)
         true
     }
 }

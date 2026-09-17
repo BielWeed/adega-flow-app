@@ -32,6 +32,7 @@ class PersistentConversationCoordinator(
         if (dao.insertEvent(InboundEventEntity(eventId, now)) == -1L) {
             return@withTransaction ProcessResult(current, duplicate = true, bookingId = current.completedAppointmentId(bookingKey))
         }
+        if (stored == null) db.menus().delete(conversationId)
         // A newer inbound event supersedes unsent prompts. Never erase evidence of an attempted send.
         dao.cancelPendingOutbox(conversationId)
         if (paused || pauseGate(conversationId) || current.paused || current.step == Step.HUMAN) {
@@ -45,19 +46,21 @@ class PersistentConversationCoordinator(
         if (expired || restart) {
             current = Session()
             bookingKey = UUID.randomUUID().toString()
+            db.menus().delete(conversationId)
         }
-        val action = if (expired) null else actionTransition(current, text, clientId, now)
+        val action = if (expired || restart) null else actionTransition(current, text, clientId, now, conversationId)
         if (action != null && action.session != current) bookingKey = UUID.randomUUID().toString()
-        var transition = if (expired) engine.handle(current, "menu").let {
-            it.copy(reply = "A sessão expirou. Vamos começar novamente.\n${it.reply}")
-        } else action ?: validatedTransition(current, text, now, engine)
+        var transition = if (expired) mainMenu(conversationId, now, engine).let {
+            it.copy(reply = "A sessão expirou. Vamos começar novamente.\n${it.reply}", messageKey = "expired")
+        } else action ?: validatedTransition(current, text, now, engine, conversationId, clientId)
         val bookingAttempt = transition.command is Command.ConfirmBooking
         transition = when (transition.command) {
-            is Command.ConfirmBooking -> confirm(transition, clientId, bookingKey, now)
-            is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, clientId, bookingKey, now)
+            is Command.ConfirmBooking -> confirm(transition, clientId, bookingKey, now, conversationId)
+            is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, clientId, bookingKey, now, conversationId)
             null -> transition
         }
         val next = transition.session
+        if (next.step in setOf(Step.HUMAN, Step.COMPLETE)) db.menus().delete(conversationId)
         dao.saveConversation(next.toEntity(conversationId, clientId, now, bookingKey))
         if (preferences.metricsConsent) {
             val started = action == null && current.step == Step.START && next.step == Step.SERVICE && next.mode == ConversationMode.BOOK
@@ -72,7 +75,9 @@ class PersistentConversationCoordinator(
                     completed = increment(metrics.completed, completed), failed = increment(metrics.failed, failed), human = increment(metrics.human, human)))
             }
         }
-        val reply = transition.reply.takeIf { it.isNotBlank() && next.step != Step.HUMAN }
+        val reply = transition.reply.takeIf { it.isNotBlank() && next.step != Step.HUMAN }?.let {
+            ConversationReplyFormatter(db).format(transition, clientId, preferences)
+        }
         val outboxId = reply?.let {
             val id = "reply:$eventId"
             check(dao.enqueue(OutboxEntity(id, conversationId, it, id)) != -1L) { "Reply key already exists" }
@@ -85,26 +90,64 @@ class PersistentConversationCoordinator(
     suspend fun resume(conversationId: String, now: Long): Boolean = db.withTransaction {
         val existing = db.dao().conversation(conversationId) ?: return@withTransaction false
         db.dao().cancelPendingOutbox(conversationId)
+        db.menus().delete(conversationId)
         db.dao().saveConversation(Session(step = Step.SERVICE).toEntity(conversationId, existing.clientId, now, UUID.randomUUID().toString()))
         true
     }
 
-    private suspend fun validatedTransition(current: Session, text: String, now: Long, engine: ConversationEngine): Transition {
+    private suspend fun validatedTransition(current: Session, text: String, now: Long, engine: ConversationEngine, conversationId: String, clientId: String): Transition {
         val input = normalize(text)
-        if (input in setOf("menu", "reiniciar")) return engine.handle(current, text).let { it.copy(reply = "${it.reply}\n${servicesMenu()}\nDigite agendamentos para consultar suas reservas.") }
-        if (input in setOf("voltar", "atendente", "falar com atendente")) return engine.handle(current, text)
+        val menu = MenuSnapshot.read(db.menus().get(conversationId))
+        if (input in setOf("menu", "reiniciar")) return mainMenu(conversationId, now, engine)
+        if (input in setOf("atendente", "falar com atendente")) return engine.handle(current, text)
+        if (input == "voltar") {
+            val back = engine.handle(current, text)
+            if (current.mode != ConversationMode.BOOK) return if (current.mode == ConversationMode.CANCEL) mainMenu(conversationId, now, engine) else back
+            return when (back.session.step) {
+                Step.START -> mainMenu(conversationId, now, engine)
+                Step.SERVICE -> servicesMenu(conversationId, now)
+                Step.PROFESSIONAL -> professionalsMenu(conversationId, now, back.session, menu?.service)
+                else -> back
+            }
+        }
         return when (current.step) {
             Step.SERVICE -> {
-                val matches = db.dao().activeServices().filter { it.id == text.trim() || normalize(it.name) == input }
-                if (matches.size != 1) engine.invalid(current, "Escolha um serviço cadastrado pelo nome ou identificador: ${servicesMenu()}")
-                else engine.handle(current, matches.single().id).copy(reply = "Escolha o profissional: ${professionalsMenu()}, ou digite qualquer.")
+                if (menu == null && input in setOf("oi", "ola", "inicio")) return mainMenu(conversationId, now, engine)
+                if (menu?.kind == "MAIN") {
+                    when (input) {
+                        "1", "agendar" -> return servicesMenu(conversationId, now)
+                        "2" -> return appointmentsMenu(conversationId, clientId, now)
+                        "3" -> return engine.handle(current, "atendente")
+                    }
+                }
+                val services = db.dao().activeServices()
+                val selected = if (text.trim().toIntOrNull() != null) {
+                    if (menu?.kind != "SERVICES") null else menu.choice(text)
+                } else services.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::serviceChoice)
+                if (selected == null) {
+                    val shown = if (menu?.kind == "SERVICES") menu.lines() else servicesMenu(conversationId, now).reply
+                    engine.invalid(current, "Escolha um serviço cadastrado pelo número ou nome:\n$shown")
+                } else if (services.none { serviceChoice(it) == selected }) {
+                    servicesMenu(conversationId, now).let { it.copy(reply = "Esse serviço mudou ou não está disponível. Confira a lista atualizada.\n${it.reply}") }
+                } else professionalsMenu(conversationId, now, engine.handle(current, selected.id).session, selected)
             }
             Step.PROFESSIONAL -> {
-                val matches = db.dao().activeProfessionals().filter { it.id == text.trim() || normalize(it.name) == input }
+                val professionals = db.dao().activeProfessionals()
+                val selected = if (text.trim().toIntOrNull() != null) {
+                    if (menu?.kind == "PROFESSIONALS") menu.choice(text) else null
+                } else if (input == "qualquer") MenuChoice("qualquer", "Qualquer disponível", "any")
+                else professionals.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::professionalChoice)
                 when {
-                    input == "qualquer" && db.dao().activeProfessionals().isNotEmpty() -> engine.handle(current, "qualquer")
-                    matches.size == 1 -> engine.handle(current, matches.single().id)
-                    else -> engine.invalid(current, "Escolha um profissional cadastrado: ${professionalsMenu()}, ou digite qualquer.")
+                    selected == null -> {
+                        val shown = if (menu?.kind == "PROFESSIONALS") menu.lines() else professionalsMenu(conversationId, now, current, menu?.service).reply
+                        engine.invalid(current, "Escolha um profissional pelo número ou nome:\n$shown")
+                    }
+                    (selected.id == "qualquer" && professionals.isEmpty()) || (selected.id != "qualquer" && professionals.none { professionalChoice(it) == selected }) ->
+                        professionalsMenu(conversationId, now, current, menu?.service).let { it.copy(reply = "Esse profissional mudou ou não está disponível.\n${it.reply}") }
+                    else -> {
+                        saveMenu(conversationId, now, MenuSnapshot("ACTIVE", service = menu?.service, professional = selected))
+                        engine.handle(current, selected.id)
+                    }
                 }
             }
             Step.DATE -> {
@@ -112,75 +155,111 @@ class PersistentConversationCoordinator(
                 val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                 val date = parseDate(text.trim(), today.year)
                 if (date == null || date < today) engine.invalid(current, "Informe uma data válida, de hoje em diante (DD/MM ou DD/MM/AAAA).")
-                else Transition(current.copy(step = Step.TIME, date = date.toString(), time = null), "Informe o horário (HH:mm):")
+                else Transition(current.copy(step = Step.TIME, date = date.toString(), time = null), "Informe o horário (HH:mm):", messageKey = "choose_time")
             }
             Step.TIME -> {
                 val start = slot(current.date, text.trim())
                 if (start == null || start <= now) engine.invalid(current, "Informe um horário futuro válido (HH:mm).")
                 else engine.handle(current, text.trim()).let { result ->
                     if (result.session.step != Step.REVIEW) result
-                    else result.copy(reply = "${if (current.mode == ConversationMode.RESCHEDULE) "Reagendar ${current.targetAppointmentId}" else "Revise"}: ${db.dao().service(current.service.orEmpty())?.name}, ${if (current.professional == "qualquer") "qualquer disponível" else db.dao().professional(current.professional.orEmpty())?.name}, ${current.date} às ${text.trim()}. Digite confirmar.")
+                    else result.copy(reply = "${if (current.mode == ConversationMode.RESCHEDULE) "Confira o novo horário" else "Confira seu agendamento"}: ${db.dao().service(current.service.orEmpty())?.name ?: "Serviço"}, ${if (current.professional == "qualquer") "qualquer disponível" else db.dao().professional(current.professional.orEmpty())?.name ?: "Profissional"}, ${displayDate(current.date)} às ${text.trim()}. Digite confirmar para concluir ou voltar para corrigir.", messageKey = "review")
                 }
             }
-            Step.START -> engine.handle(current, text).let { it.copy(reply = "${it.reply}\n${servicesMenu()}\nDigite agendamentos para consultar suas reservas.") }
+            Step.START -> mainMenu(conversationId, now, engine)
             else -> engine.handle(current, text)
         }
     }
 
-    private suspend fun actionTransition(current: Session, text: String, clientId: String, now: Long): Transition? {
+    private suspend fun actionTransition(current: Session, text: String, clientId: String, now: Long, conversationId: String): Transition? {
         val input = normalize(text)
         if (input in setOf("agendamentos", "meus agendamentos", "consultar")) {
-            val zone = businessZone() ?: return Transition(current, "Configure um fuso horário válido no estabelecimento.")
-            val bookings = db.dao().upcoming(clientId, now)
-            val lines = bookings.take(20).map { booking ->
-                val at = Instant.ofEpochMilli(booking.startsAtEpochMs).atZone(zone)
-                "${booking.id}: ${db.dao().service(booking.serviceId)?.name ?: "Serviço"}, ${at.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}"
+            return appointmentsMenu(conversationId, clientId, now)
+        }
+        if (input in setOf("menu", "reiniciar", "atendente", "falar com atendente")) return null
+        val snapshot = MenuSnapshot.read(db.menus().get(conversationId))
+        if (snapshot?.kind == "APPOINTMENTS") {
+            if (input == "voltar") return null
+            val choice = snapshot.choice(text)
+            if (choice != null) {
+                val booking = db.dao().appointment(choice.id)
+                if (!validBooking(booking, clientId, now) || bookingChoice(booking!!) != choice) return staleAppointment(conversationId)
+                saveMenu(conversationId, now, MenuSnapshot("ACTION", target = choice))
+                return Transition(Session(step = Step.SERVICE), "${choice.label}\n1 — Reagendar\n2 — Cancelar\nResponda com o número ou digite voltar.")
             }
-            val listing = if (lines.isEmpty()) "Você não tem próximos agendamentos." else "Seus próximos agendamentos:\n${lines.joinToString("\n")}" +
-                if (bookings.size > 20) "\nExibindo os primeiros 20. Consulte o estabelecimento para os demais." else ""
-            return Transition(Session(), "$listing\nDigite cancelar ID, reagendar ID ou menu.")
+            if (!input.startsWith("cancelar") && !input.startsWith("reagendar")) return Transition(Session(step = Step.SERVICE), "Escolha um número da lista:\n${snapshot.lines()}\nOu digite menu para sair.")
+        }
+        if (snapshot?.kind == "ACTION") {
+            if (input == "voltar") return appointmentsMenu(conversationId, clientId, now)
+            val action = when (input) { "1", "reagendar" -> "reagendar"; "2", "cancelar" -> "cancelar"; else -> null }
+            if (action != null) {
+                val target = snapshot.target
+                val booking = target?.let { db.dao().appointment(it.id) }
+                if (target == null || !validBooking(booking, clientId, now) || bookingChoice(booking!!) != target) return staleAppointment(conversationId)
+                saveMenu(conversationId, now, snapshot.copy(kind = "ACTIVE"))
+                return beginAction(action, booking!!, target)
+            }
+            if (!input.startsWith("cancelar ") && !input.startsWith("reagendar ")) return Transition(current, "Responda 1 para reagendar, 2 para cancelar ou voltar para consultar a lista.")
         }
         val parts = text.trim().split(Regex("\\s+"), limit = 2)
         val action = normalize(parts.first())
         if (action !in setOf("cancelar", "reagendar")) return null
         val id = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-            ?: return Transition(Session(step = Step.SERVICE), "Digite $action ID. Use agendamentos para consultar seus identificadores.")
+            ?: return appointmentsMenu(conversationId, clientId, now)
         val booking = db.dao().appointment(id)
-        if (booking == null || booking.clientId != clientId || booking.status != "CONFIRMED" || booking.startsAtEpochMs < now) {
-            return Transition(Session(step = Step.SERVICE), "Agendamento não encontrado ou indisponível. Digite agendamentos para consultar.")
-        }
-        if (action == "cancelar") {
-            return Transition(Session(step = Step.REVIEW, mode = ConversationMode.CANCEL, targetAppointmentId = id),
-                "Cancelar o agendamento $id? Digite confirmar para cancelar, ou menu para sair.")
-        }
-        return Transition(Session(step = Step.DATE, service = booking.serviceId, professional = booking.professionalId,
-            mode = ConversationMode.RESCHEDULE, targetAppointmentId = id), "Informe a nova data (DD/MM ou DD/MM/AAAA). O horário original será mantido até a confirmação.")
+        if (!validBooking(booking, clientId, now)) return staleAppointment(conversationId)
+        val target = bookingChoice(booking!!)
+        saveMenu(conversationId, now, MenuSnapshot("ACTIVE", target = target))
+        return beginAction(action, booking, target)
     }
 
-    private suspend fun confirmExisting(transition: Transition, clientId: String, operationId: String, now: Long): Transition {
+    private fun beginAction(action: String, booking: AppointmentEntity, target: MenuChoice): Transition {
+        if (action == "cancelar") {
+            return Transition(Session(step = Step.REVIEW, mode = ConversationMode.CANCEL, targetAppointmentId = booking.id),
+                "Cancelar ${target.label}? Digite confirmar para cancelar, ou menu para sair.", messageKey = "review")
+        }
+        return Transition(Session(step = Step.DATE, service = booking.serviceId, professional = booking.professionalId,
+            mode = ConversationMode.RESCHEDULE, targetAppointmentId = booking.id), "Informe a nova data (DD/MM ou DD/MM/AAAA). O horário original será mantido até a confirmação.", messageKey = "choose_date")
+    }
+
+    private suspend fun confirmExisting(transition: Transition, clientId: String, operationId: String, now: Long, conversationId: String): Transition {
         val session = transition.session
         val target = session.targetAppointmentId?.let { db.dao().appointment(it) }
+        val expected = MenuSnapshot.read(db.menus().get(conversationId))?.target
+        if (expected == null || target == null || bookingChoice(target) != expected) return staleAppointment(conversationId)
         if (target == null || target.clientId != clientId ||
             (target.status != "CONFIRMED" && !(session.mode == ConversationMode.CANCEL && target.status == "CANCELLED")) ||
             (target.status == "CONFIRMED" && target.startsAtEpochMs < now)) {
             return Transition(Session(step = Step.SERVICE), "Agendamento não encontrado ou indisponível. Digite agendamentos para consultar.")
         }
         if (session.mode == ConversationMode.CANCEL) {
-            if (BookingStore(db).cancel(target.id)) return Transition(session.copy(step = Step.COMPLETE), "Agendamento ${target.id} cancelado.")
+            if (BookingStore(db).cancel(target.id)) return Transition(session.copy(step = Step.COMPLETE), "Agendamento cancelado. Para marcar outro horário, digite menu.", messageKey = "cancelled")
             return Transition(Session(step = Step.SERVICE), "Não foi possível cancelar. Consulte seus agendamentos.")
         }
         val startsAt = slot(session.date, session.time)
         if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "Informe um horário futuro válido. O agendamento original foi mantido.")
         val endsAt = startsAt + (target.endsAtEpochMs - target.startsAtEpochMs)
         if (!BookingStore(db).reschedule(target.id, startsAt, endsAt, operationId)) {
-            return Transition(session.copy(step = Step.TIME, time = null), "Esse horário está indisponível. O agendamento original foi mantido. Escolha outro horário.")
+            return Transition(session.copy(step = Step.TIME, time = null), "Esse horário está indisponível. O agendamento original foi mantido. Escolha outro horário.", messageKey = "unavailable")
         }
-        return Transition(session.copy(step = Step.COMPLETE), "Agendamento ${target.id} reagendado para ${session.date} às ${session.time}.")
+        return Transition(session.copy(step = Step.COMPLETE), "Agendamento reagendado para ${displayDate(session.date)} às ${session.time}. Esperamos você!", messageKey = "rescheduled")
     }
 
-    private suspend fun confirm(transition: Transition, clientId: String, bookingKey: String, now: Long): Transition {
+    private suspend fun confirm(transition: Transition, clientId: String, bookingKey: String, now: Long, conversationId: String): Transition {
         val session = transition.session
         val service = db.dao().service(session.service.orEmpty())
+        val expected = MenuSnapshot.read(db.menus().get(conversationId))
+        if (expected?.service == null || expected.professional == null || expected.professional.id != session.professional) {
+            return servicesMenu(conversationId, now).let { it.copy(reply = "Vamos conferir suas escolhas novamente antes de confirmar.\n${it.reply}") }
+        }
+        if (expected?.service != null && (service == null || serviceChoice(service) != expected.service)) {
+            return servicesMenu(conversationId, now).let { it.copy(reply = "O serviço mudou. Confira novamente antes de confirmar.\n${it.reply}") }
+        }
+        if (expected?.professional != null && expected.professional.id != "qualquer") {
+            val professional = db.dao().professional(expected.professional.id)
+            if (professional == null || professionalChoice(professional) != expected.professional) {
+                return professionalsMenu(conversationId, now, session.copy(step = Step.PROFESSIONAL, professional = null, date = null, time = null), expected.service)
+            }
+        }
         val startsAt = slot(session.date, session.time)
         if (service == null || !service.active) return Transition(Session(step = Step.SERVICE), "O serviço não está disponível. Escolha outro serviço.")
         if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "Esse horário já passou ou é inválido. Escolha outro horário.")
@@ -188,13 +267,62 @@ class PersistentConversationCoordinator(
             else listOfNotNull(db.dao().professional(session.professional.orEmpty())).filter { it.active }
         for (professional in professionals) {
             val booking = AppointmentEntity(bookingKey, clientId, professional.id, service.id, startsAt, startsAt + service.durationMinutes * 60_000L, "CONFIRMED")
-            if (BookingStore(db).reserve(booking)) return Transition(session.copy(step = Step.COMPLETE, professional = professional.id), "Agendamento confirmado! ${service.name} com ${professional.name}, ${session.date} às ${session.time}.")
+            if (BookingStore(db).reserve(booking)) return Transition(session.copy(step = Step.COMPLETE, professional = professional.id), "Agendamento confirmado! ${service.name} com ${professional.name}, ${displayDate(session.date)} às ${session.time}.", messageKey = "confirmed")
         }
-        return Transition(session.copy(step = Step.TIME, time = null), "Esse horário está indisponível. Escolha outro horário ou digite voltar.")
+        return Transition(session.copy(step = Step.TIME, time = null), "Esse horário está indisponível. Escolha outro horário ou digite voltar.", messageKey = "unavailable")
     }
 
-    private suspend fun servicesMenu() = db.dao().activeServices().joinToString { "${it.name} (${it.id})" }.ifEmpty { "Nenhum serviço cadastrado; fale com o atendente." }
-    private suspend fun professionalsMenu() = db.dao().activeProfessionals().joinToString { "${it.name} (${it.id})" }.ifEmpty { "Nenhum profissional ativo" }
+    private suspend fun saveMenu(id: String, now: Long, menu: MenuSnapshot) = db.menus().save(menu.entity(id, now))
+    private suspend fun mainMenu(id: String, now: Long, engine: ConversationEngine): Transition {
+        saveMenu(id, now, MenuSnapshot("MAIN"))
+        return engine.handle(Session(), "menu").let { it.copy(reply = "${it.reply}\n1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção.", messageKey = "greeting") }
+    }
+    private suspend fun servicesMenu(id: String, now: Long): Transition {
+        val menu = MenuSnapshot("SERVICES", db.dao().activeServices().map(::serviceChoice))
+        saveMenu(id, now, menu)
+        val lines = menu.lines().ifEmpty { "Nenhum serviço disponível. Digite atendente para pedir ajuda." }
+        return Transition(Session(step = Step.SERVICE), "Qual serviço você deseja?\n$lines\nResponda com o número ou digite menu para voltar.", messageKey = "choose_service")
+    }
+    private suspend fun professionalsMenu(id: String, now: Long, current: Session, service: MenuChoice?): Transition {
+        val choices = db.dao().activeProfessionals().map(::professionalChoice)
+        val menu = MenuSnapshot("PROFESSIONALS", choices + if (choices.isEmpty()) emptyList() else listOf(MenuChoice("qualquer", "Qualquer disponível", "any")), service)
+        saveMenu(id, now, menu)
+        val lines = menu.lines().ifEmpty { "Nenhum profissional disponível. Digite atendente para pedir ajuda." }
+        return Transition(current.copy(step = Step.PROFESSIONAL, professional = null, date = null, time = null), "Com quem você quer agendar?\n$lines\nResponda com o número ou digite voltar.", messageKey = "choose_professional")
+    }
+    private suspend fun appointmentsMenu(id: String, clientId: String, now: Long): Transition {
+        if (businessZone() == null) {
+            db.menus().delete(id)
+            return Transition(Session(), "O estabelecimento precisa conferir seu fuso horário. Digite atendente para pedir ajuda.")
+        }
+        val bookings = db.dao().upcoming(clientId, now)
+        val menu = MenuSnapshot("APPOINTMENTS", bookings.take(20).map { bookingChoice(it) })
+        if (menu.items.isEmpty()) db.menus().delete(id) else saveMenu(id, now, menu)
+        val listing = if (menu.items.isEmpty()) "Você não tem próximos agendamentos. Digite menu para agendar."
+            else "Seus próximos agendamentos:\n${menu.lines()}\nResponda com o número para reagendar ou cancelar. Digite menu para voltar." +
+                if (bookings.size > 20) "\nExibindo os primeiros 20. Fale com o atendente para consultar os demais." else ""
+        return Transition(Session(step = Step.SERVICE), listing, messageKey = "appointments")
+    }
+    private fun validBooking(booking: AppointmentEntity?, clientId: String, now: Long) =
+        booking != null && booking.clientId == clientId && booking.status == "CONFIRMED" && booking.startsAtEpochMs >= now
+    private suspend fun staleAppointment(id: String): Transition {
+        db.menus().delete(id)
+        return Transition(Session(step = Step.SERVICE), "Esse agendamento mudou ou não está disponível. Digite agendamentos para consultar a lista atualizada.", messageKey = "unavailable")
+    }
+    private fun serviceChoice(value: ServiceEntity) = MenuChoice(value.id, value.name,
+        org.json.JSONArray(listOf(value.id, value.name, value.durationMinutes, value.priceCents, value.active)).toString())
+    private fun professionalChoice(value: ProfessionalEntity) = MenuChoice(value.id, value.name,
+        org.json.JSONArray(listOf(value.id, value.name, value.active)).toString())
+    private suspend fun bookingChoice(value: AppointmentEntity): MenuChoice {
+        val at = Instant.ofEpochMilli(value.startsAtEpochMs).atZone(businessZone() ?: ZoneId.of("America/Sao_Paulo"))
+        val service = db.dao().service(value.serviceId)?.name ?: "Serviço"
+        val professional = db.dao().professional(value.professionalId)?.name ?: "Profissional"
+        return MenuChoice(value.id, "$service com $professional, ${at.format(DateTimeFormatter.ofPattern("dd/MM/yyyy 'às' HH:mm"))}",
+            org.json.JSONArray(listOf(value.id, value.clientId, value.serviceId, value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs, value.status)).toString())
+    }
+    private fun displayDate(date: String?): String = try {
+        LocalDate.parse(date).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    } catch (_: java.time.DateTimeException) { "data a conferir" }
     private fun parseDate(input: String, year: Int): LocalDate? = try {
         val complete = if (Regex("\\d{2}/\\d{2}").matches(input)) "$input/$year" else input
         LocalDate.parse(complete, DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT))

@@ -2,6 +2,10 @@
 
 Estados são atualizados apenas com evidência de build/teste. Documentação criada não implica implementação.
 
+Atualização após os testes guiados de 16/09: [continuidade do produto atual](CURRENT_PRODUCT_FOLLOWUP.md) registra o trial exibido no aparelho e os relatos/capturas de agendamento, cancelamento e reagendamento. As pendências físicas abaixo descrevem o checkpoint anterior e não devem apagar essa evidência parcial. O próximo incremento é melhorar menus e mensagens com etiquetas visuais. A pesquisa de [mensageria por QR/enquetes](FUTURE_QR_MESSAGING.md) foi explicitamente adiada; não bloqueia o adaptador atual.
+
+Incremento 0.2.0: menus numerados e editor implementados, 269 testes Android e lint aprovados, APK instalado por atualização com hash conferido. [Relatório e pendências físicas do incremento](MESSAGES_VALIDATION_2026-09-16.md).
+
 | Fase | Entrega | Estado local em 16/09/2026 |
 |---|---|---|
 | 0 | Fundação, projeto, CI, scripts e documentação | Build local reproduzido; CI configurada, execução remota pendente |

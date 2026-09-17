@@ -50,8 +50,6 @@ fun SettingsPanel(db: AppDatabase) {
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var timeout by remember { mutableStateOf("30") }
-    var greeting by remember { mutableStateOf("Olá!") }
-    var invalidInput by remember { mutableStateOf("Não entendi.") }
     var confirmRevoke by remember { mutableStateOf(false) }
     LaunchedEffect(db, refresh) {
         loading = true
@@ -67,10 +65,8 @@ fun SettingsPanel(db: AppDatabase) {
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { readError = true; loading = false }
     }
-    LaunchedEffect(preferences.timeoutMinutes, preferences.greeting, preferences.invalidInput) {
+    LaunchedEffect(preferences.timeoutMinutes) {
         timeout = preferences.timeoutMinutes.toString()
-        greeting = preferences.greeting
-        invalidInput = preferences.invalidInput
     }
     fun execute(success: String, action: suspend () -> Unit) {
         scope.launch {
@@ -83,8 +79,6 @@ fun SettingsPanel(db: AppDatabase) {
         }
     }
     val timeoutValid = timeout.toIntOrNull() in 1..120
-    val greetingValid = greeting.isNotBlank() && greeting.length <= 240
-    val invalidValid = invalidInput.isNotBlank() && invalidInput.length <= 240
     val canEdit = !loading && !readError && !busy
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Configurações locais", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -98,19 +92,14 @@ fun SettingsPanel(db: AppDatabase) {
         OutlinedTextField(value = timeout, onValueChange = { timeout = it }, label = { Text("Expiração da conversa, em minutos") },
             supportingText = { Text("De 1 a 120 minutos sem interação; padrão: 30.") }, isError = !timeoutValid,
             enabled = canEdit, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = greeting, onValueChange = { greeting = it }, label = { Text("Saudação") },
-            supportingText = { Text("${greeting.length}/240 caracteres. A pergunta sobre o serviço será acrescentada pelo motor.") },
-            isError = !greetingValid, enabled = canEdit, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = invalidInput, onValueChange = { invalidInput = it }, label = { Text("Texto para entrada inválida") },
-            supportingText = { Text("${invalidInput.length}/240 caracteres. A orientação da etapa permanece obrigatória.") },
-            isError = !invalidValid, enabled = canEdit, modifier = Modifier.fillMaxWidth())
-        Button(enabled = canEdit && timeoutValid && greetingValid && invalidValid, onClick = {
-            execute("Configuração salva neste aparelho.") { settings.save(requireNotNull(timeout.toIntOrNull()), greeting, invalidInput) }
+        Button(enabled = canEdit && timeoutValid, onClick = {
+            execute("Tempo salvo neste aparelho.") { settings.save(requireNotNull(timeout.toIntOrNull()), preferences.greeting, preferences.invalidInput) }
         }) { Text("Salvar configuração") }
         OutlinedButton(enabled = canEdit, onClick = {
-            execute("Tempo e mensagens restaurados para os padrões.") { settings.resetDefaults() }
-        }) { Text("Restaurar tempo e mensagens padrão") }
-        Text("Restaurar esses padrões preserva sua escolha sobre métricas.")
+            execute("Tempo restaurado para 30 minutos.") { settings.save(30, preferences.greeting, preferences.invalidInput) }
+        }) { Text("Restaurar tempo padrão") }
+        Text("Restaurar o tempo preserva suas mensagens e sua escolha sobre métricas.")
+        if (!loading && !readError) MessageTemplatesPanel(db, preferences.greeting, preferences.invalidInput)
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -1,0 +1,79 @@
+package com.barberflow.app.conversation
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.data.*
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class TemplateConversationTest {
+    private lateinit var db: AppDatabase
+    private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+    private var event = 0
+    private suspend fun send(text: String) = PersistentConversationCoordinator(db).process("custom-${event++}", "chat", "client", text, now)
+    @Before fun setup() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        db.dao().saveClient(ClientEntity("client", "Maria", ""))
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
+    }
+    @After fun cleanup() { db.close() }
+    private suspend fun review() {
+        listOf("oi", "1", "1", "1", "16/09", "10:00").forEach { send(it) }
+    }
+    @Test fun `custom greeting resolves client and cannot remove menu`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}! ✂️"))
+        val reply = send("oi").reply!!
+        assertTrue(reply.contains("Bem-vinda, Maria! ✂️"))
+        assertTrue(reply.contains("1 — Agendar"))
+        assertFalse(reply.contains("{{"))
+    }
+    @Test fun `legacy greeting remains literal until owner explicitly replaces it`() = runBlocking {
+        LocalConversationSettings(db).save(30, "Olá {amigo} {{client}}!", "Confira {resposta}")
+        val reply = send("oi").reply!!
+        assertTrue(reply.contains("Olá {amigo} {{client}}!"))
+        assertTrue(reply.contains("1 — Agendar"))
+    }
+    @Test fun `review remains explicit and successful reply uses saved customization`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("review", "Confira com carinho, {{client}}."))
+        db.templates().save(MessageTemplateEntity("confirmed", "Te esperamos, {{client}}, no dia {{date}} às {{time}}!"))
+        review()
+        val reviewBody = db.dao().outboxMessages().last().body
+        assertTrue(reviewBody.contains("Confira com carinho, Maria."))
+        assertTrue(reviewBody.contains("confirmar"))
+        assertTrue(reviewBody.contains("Corte"))
+        val result = send("confirmar")
+        assertEquals(Step.COMPLETE, result.session.step)
+        assertTrue(result.reply!!.contains("Te esperamos, Maria, no dia 16/09/2026 às 10:00!"))
+        assertTrue(result.reply.contains("Corte"))
+        assertTrue(result.reply.contains("João"))
+        assertEquals(result.reply, db.dao().outboxMessage(result.outboxId!!)!!.body)
+    }
+    @Test fun `invalid persisted template falls back without leaking markers or losing instructions`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("greeting", "Oi {{unsupported}}"))
+        val reply = send("oi").reply!!
+        assertFalse(reply.contains("{{"))
+        assertTrue(reply.contains("1 — Agendar"))
+    }
+    @Test fun `customization never sends while globally paused or after handoff`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("greeting", "Olá, {{client}}"))
+        db.dao().saveSettings(BotSettingsEntity(paused = true))
+        assertNull(send("oi").reply)
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        send("menu")
+        assertNull(send("3").reply)
+        assertNull(send("menu").reply)
+    }
+}
