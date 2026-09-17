@@ -203,7 +203,3 @@ fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, 
         confirmButton = { TextButton(enabled = enabled, onClick = { ask = false; remove() }) { Text("Remover") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancelar") } })
 }
-
-
-
-

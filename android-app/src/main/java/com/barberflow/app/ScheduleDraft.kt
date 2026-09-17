@@ -55,5 +55,3 @@ suspend fun saveScheduleDraft(db: AppDatabase, professional: String, draft: Sche
         proposed.forEach { dao.saveWorkingHours(it) }
     }
 }
-
-

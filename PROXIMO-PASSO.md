@@ -4,7 +4,7 @@
 
 Pasta local: `C:/Users/Gabriel/Documents/Codex/2026-09-15/prior-conversation-with-codex-conversation-role/outputs/barber-flow`.
 Branch de trabalho: `codex/jornada-navegacao`. O commit que contém este arquivo encerra a etapa; consulte `git log -1 --oneline`.
-Nenhum merge ou deploy. Nenhum remoto estava configurado nesta cópia ao preparar a entrega; envio remoto depende da URL do repositório. Não confundir commit local com push concluído.
+Nenhum merge ou deploy. Remoto origin: https://github.com/BielWeed/bgod.git, informado pelo Gabriel no fechamento. Branch de trabalho enviada. A main existente no remoto foi preservada; a branch local tem histórico próprio, não houve integração entre os históricos.
 
 ## Concluído nesta etapa
 
@@ -24,13 +24,20 @@ Nenhum merge ou deploy. Nenhum remoto estava configurado nesta cópia ao prepara
 3. A saudação com nome do cliente foi confirmada pelo usuário na 0.2.1. Repetir fluxo de reserva com catálogo/horários reais após validar a nova UI.
 4. Mensagem de seleção de serviço duplicada e orientação numérica sem opções foram observadas antes desta etapa; ainda pendentes.
 5. Mercado Pago sandbox, matriz física completa, assinatura de release, revisão jurídica e piloto continuam pendentes. Não declarar produto comercial pronto.
-6. Enviar a branch ao remoto quando informado; sem merge/deploy.
+6. Continuar somente na branch de trabalho; não integrar à main sem revisão dos históricos e autorização.
 
 ## Ambiente e execução — PowerShell
 
 Este é um aplicativo Android Kotlin/Compose. Não existe package.json, npm install nem npm run dev para iniciar o app. Node.js é opcional para executar a CLI do Supabase; não substitui JDK/Android SDK/Gradle. Nenhum frontend Node foi criado.
 
-Abra a pasta acima no ZCode. Nesta máquina:
+Abra a pasta acima no ZCode. Para obter outra cópia usando Git:
+
+```powershell
+git clone --branch codex/jornada-navegacao https://github.com/BielWeed/bgod.git barber-flow
+Set-Location barber-flow
+```
+
+Nesta máquina:
 
 ```powershell
 $env:JAVA_HOME = 'C:/Program Files/Android/Android Studio/jbr'
