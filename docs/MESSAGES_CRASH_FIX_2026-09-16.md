@@ -19,6 +19,6 @@ Correção: escapar explicitamente ambas as chaves finais, preservando os tokens
 
 SHA-256: `0FE0986D94EFF0524BBF6A205974B7225703D3ED1B8A1925B8E5A5058794881E`.
 
-Assinatura debug verificada; instalação `adb install -r` retornou Success, sem limpeza de dados. Package Manager confirmou 0.2.1/código 3.
+Assinatura debug verificada; instalação final `adb install -r` retornou Success. Package Manager confirmou 0.2.1/código 3. Correção posterior do relato: antes dessa instalação, o runner connectedDebugAndroidTest desinstalou com.barberflow.app (utp.0.log, uninstall_after_test:true e Uninstalling com.barberflow.app), apagando dados locais e permissões. Logo, NÃO houve preservação dos dados ao longo do procedimento. O usuário recuperou a licença pelo fluxo de troca de aparelho e recadastrou o cliente. Proibido repetir esse runner no aparelho de uso; testes instrumentados precisam de emulador ou aparelho descartável.
 
 O teste no aparelho verifica a causa do crash; não substitui a conferência manual de toda a tela, toque, arraste e persistência das mensagens. Esses passos continuam pendentes. A versão 0.2.0 é substituída por esta correção.

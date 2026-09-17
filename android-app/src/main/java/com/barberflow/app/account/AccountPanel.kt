@@ -19,9 +19,10 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.ConversationBindings
 import kotlinx.coroutines.flow.first
 
-@Composable fun AccountPanel() {
+@Composable fun AccountPanel(entryMode: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val operation = com.barberflow.app.LocalAccountUiOperation.current
     var controller by remember { mutableStateOf<AccountController?>(null) }
     var view by remember { mutableStateOf<AccountView?>(null) }
     var busy by remember { mutableStateOf(true) }
@@ -47,6 +48,9 @@ import kotlinx.coroutines.flow.first
     }
     fun action(block: suspend (AccountController) -> String) {
         val account = controller ?: return
+        if (operation?.busy == true || busy) return
+        operation?.busy = true
+        busy = true
         scope.launch {
             busy = true
             try { feedback = withContext(Dispatchers.IO) { block(account) } }
@@ -54,11 +58,16 @@ import kotlinx.coroutines.flow.first
             catch (failure: CommercialException) { feedback = accountError(failure.failure) }
             catch (_: AccountStorageException) { feedback = "Falha ao salvar a conta protegida. A licença não será usada até recuperar o armazenamento." }
             catch (_: Exception) { feedback = "Operação não concluída. Confira a conexão e tente novamente." }
-            finally { view = account.view(); busy = false }
+            finally {
+                view = account.view()
+                busy = false
+                operation?.feedback = feedback
+                operation?.busy = false
+            }
         }
     }
-    Text("Conta e licença", style = MaterialTheme.typography.titleLarge)
-    Text("Agenda, clientes e exportação permanecem disponíveis sem login. O teste técnico do Painel é separado da licença comercial.")
+    Text(if (entryMode) "Entre na sua conta" else "Conta e licença", style = MaterialTheme.typography.titleLarge)
+    if (!entryMode) Text("Agenda, clientes e exportação permanecem disponíveis sem login. O teste técnico do Painel é separado da licença comercial.")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (feedback.isNotBlank()) Text(feedback)
     val state = view

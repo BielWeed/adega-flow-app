@@ -32,7 +32,7 @@ fun OperationalApp(db: AppDatabase) {
     val appointments by dao.appointments().collectAsState(emptyList())
     val botSettings by dao.settings().collectAsState(null)
     val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
     var showOnboarding by remember { mutableStateOf(!onboardingPreferences.getBoolean("completed", false)) }
     var feedback by remember { mutableStateOf("") }
@@ -61,20 +61,14 @@ fun OperationalApp(db: AppDatabase) {
             busy = true
             try { feedback = withContext(Dispatchers.IO) { block() } }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: ScheduleInputException) { feedback = failure.message ?: "Confira os horários selecionados." }
             catch (_: IllegalArgumentException) { feedback = "Confira os campos: valores ou intervalo inválidos." }
             catch (_: Exception) { feedback = "Não foi possível salvar. Seus dados anteriores foram preservados." }
             finally { busy = false }
         }
     }
     MaterialTheme {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-            Text("Barber Flow", style = MaterialTheme.typography.headlineMedium)
-            Text("Agenda local • versão de desenvolvimento")
-            ScrollableTabRow(selectedTabIndex = tab) {
-                listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas", "Saúde", "Atualizações", "Configurações", "Acompanhamento").forEachIndexed { index, label ->
-                    Tab(selected = tab == index, onClick = { tab = index; showOnboarding = false }, text = { Text(label) })
-                }
-            }
+        AppNavigation(selected = tab, onSelect = { tab = it; showOnboarding = false; feedback = "" }) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (feedback.isNotEmpty()) Text(feedback, Modifier.padding(vertical = 8.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -220,41 +214,7 @@ fun OperationalApp(db: AppDatabase) {
                             TextButton(onClick = { professionalEditing = person.id; name = person.name }) { Text("Editar ${person.name}") }
                             OutlinedButton(enabled = !busy, onClick = { execute { dao.saveProfessional(person.copy(active = !person.active)); "Profissional atualizado. Agendamentos existentes foram preservados." } }) { Text(if (person.active) "Desativar novas reservas" else "Ativar novas reservas") }
                         }
-                        var selected by remember { mutableStateOf("") }
-                        var day by remember { mutableStateOf("1") }
-                        var start by remember { mutableStateOf("09:00") }
-                        var end by remember { mutableStateOf("18:00") }
-                        Choice("Expediente de", professionals.map { it.id to it.name }, selected) { selected = it }
-                        Field("Dia da semana (1 segunda a 7 domingo)", day) { day = it }
-                        Field("Início (HH:mm)", start) { start = it }
-                        Field("Fim (HH:mm)", end) { end = it }
-                        Button(enabled = !busy && selected.isNotEmpty(), onClick = { execute {
-                            val from = LocalTime.parse(start); val to = LocalTime.parse(end)
-                            dao.saveWorkingHours(WorkingHoursEntity(UUID.randomUUID().toString(), selected, day.toInt(), from.hour * 60 + from.minute, to.hour * 60 + to.minute))
-                            "Expediente salvo. Para intervalo, cadastre duas janelas separadas."
-                        } }) { Text("Adicionar expediente") }
-                        val hours by dao.workingHours().collectAsState(emptyList())
-                        hours.forEach { hoursItem ->
-                            Text("${professionals.find { person -> person.id == hoursItem.professionalId }?.name} • dia ${hoursItem.dayOfWeek} • ${hoursItem.startMinute / 60}:${(hoursItem.startMinute % 60).toString().padStart(2, '0')}–${hoursItem.endMinute / 60}:${(hoursItem.endMinute % 60).toString().padStart(2, '0')}")
-                            ConfirmRemoval("Remover expediente", "Novas reservas não usarão esta janela. Agendamentos existentes serão preservados.", !busy) { execute { dao.deleteWorkingHours(hoursItem.id); "Expediente removido." } }
-                        }
-                        Text("Folga ou bloqueio", style = MaterialTheme.typography.titleMedium)
-                        var blockDate by remember { mutableStateOf("") }
-                        var blockStart by remember { mutableStateOf("09:00") }
-                        var blockEnd by remember { mutableStateOf("18:00") }
-                        Field("Data (AAAA-MM-DD)", blockDate) { blockDate = it }
-                        Field("Início (HH:mm)", blockStart) { blockStart = it }
-                        Field("Fim (HH:mm)", blockEnd) { blockEnd = it }
-                        Button(enabled = !busy && selected.isNotEmpty(), onClick = { execute {
-                            val date = LocalDate.parse(blockDate)
-                            dao.saveTimeBlock(TimeBlockEntity(UUID.randomUUID().toString(), selected, date.atTime(LocalTime.parse(blockStart)).atZone(zone).toInstant().toEpochMilli(), date.atTime(LocalTime.parse(blockEnd)).atZone(zone).toInstant().toEpochMilli(), "Bloqueio manual"))
-                            "Bloqueio cadastrado. Agendamentos anteriores devem ser conferidos e cancelados manualmente."
-                        } }) { Text("Bloquear horário") }
-                        val blocks by dao.timeBlocks().collectAsState(emptyList())
-                        blocks.forEach { block ->
-                            Text("Bloqueio: ${professionals.find { person -> person.id == block.professionalId }?.name} • ${Instant.ofEpochMilli(block.startsAtEpochMs).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))}")
-                            ConfirmRemoval("Remover bloqueio", "Este intervalo ficará disponível conforme o expediente cadastrado.", !busy) { execute { dao.deleteTimeBlock(block.id); "Bloqueio removido." } }
-                        }
+                        TeamSchedulePanel(db, professionals, zone, busy, execute)
                     }
                     4 -> {
                         var editing by remember { mutableStateOf<String?>(null) }
