@@ -280,15 +280,19 @@ class PersistentConversationCoordinator(
     private suspend fun servicesMenu(id: String, now: Long): Transition {
         val menu = MenuSnapshot("SERVICES", db.dao().activeServices().map(::serviceChoice))
         saveMenu(id, now, menu)
-        val lines = menu.lines().ifEmpty { "Nenhum serviço disponível. Digite atendente para pedir ajuda." }
-        return Transition(Session(step = Step.SERVICE), "Qual serviço você deseja?\n$lines\nResponda com o número ou digite menu para voltar.", messageKey = "choose_service")
+        val lines = menu.lines()
+        val body = if (lines.isEmpty()) "Qual serviço você deseja?\nNenhum serviço disponível no momento. Digite atendente para pedir ajuda ou menu para voltar."
+        else "Qual serviço você deseja?\n$lines\nResponda com o número ou digite menu para voltar."
+        return Transition(Session(step = Step.SERVICE), body, messageKey = "choose_service")
     }
     private suspend fun professionalsMenu(id: String, now: Long, current: Session, service: MenuChoice?): Transition {
         val choices = db.dao().activeProfessionals().map(::professionalChoice)
         val menu = MenuSnapshot("PROFESSIONALS", choices + if (choices.isEmpty()) emptyList() else listOf(MenuChoice("qualquer", "Qualquer disponível", "any")), service)
         saveMenu(id, now, menu)
-        val lines = menu.lines().ifEmpty { "Nenhum profissional disponível. Digite atendente para pedir ajuda." }
-        return Transition(current.copy(step = Step.PROFESSIONAL, professional = null, date = null, time = null), "Com quem você quer agendar?\n$lines\nResponda com o número ou digite voltar.", messageKey = "choose_professional")
+        val lines = menu.lines()
+        val body = if (lines.isEmpty()) "Com quem você quer agendar?\nNenhum profissional disponível no momento. Digite atendente para pedir ajuda ou menu para voltar."
+        else "Com quem você quer agendar?\n$lines\nResponda com o número ou digite voltar."
+        return Transition(current.copy(step = Step.PROFESSIONAL, professional = null, date = null, time = null), body, messageKey = "choose_professional")
     }
     private suspend fun appointmentsMenu(id: String, clientId: String, now: Long): Transition {
         if (businessZone() == null) {

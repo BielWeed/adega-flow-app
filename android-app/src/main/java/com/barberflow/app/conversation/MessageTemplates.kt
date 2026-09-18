@@ -14,8 +14,8 @@ object MessageTemplates {
     val definitions = listOf(
         MessageTemplateDefinition("greeting", "Boas-vindas", "Olá! Que bom ter você por aqui. ✂️", client),
         MessageTemplateDefinition("invalid", "Resposta não reconhecida", "Não consegui entender sua escolha. Vamos tentar de novo?", client),
-        MessageTemplateDefinition("choose_service", "Escolha do serviço", "Qual serviço você gostaria de fazer?", client),
-        MessageTemplateDefinition("choose_professional", "Escolha do profissional", "Com quem você prefere agendar?", service),
+        MessageTemplateDefinition("choose_service", "Escolha do serviço", "Perfeito! Vamos agendar um horário.", client),
+        MessageTemplateDefinition("choose_professional", "Escolha do profissional", "Boa escolha! Agora o profissional.", service),
         MessageTemplateDefinition("choose_date", "Escolha da data", "Qual dia fica melhor para você?", professional),
         MessageTemplateDefinition("choose_time", "Escolha do horário", "Agora vamos escolher o horário.", professional + "date"),
         MessageTemplateDefinition("review", "Revisão antes de confirmar", "Confira os detalhes antes de confirmar:", all),

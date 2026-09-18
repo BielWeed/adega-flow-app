@@ -22,7 +22,7 @@ Nenhum merge ou deploy. Remoto origin: https://github.com/BielWeed/bgod.git, inf
 1. Validar visualmente menu, login, calendário, relógio, teclado, rotação e fonte ampliada. Não há declaração de teste visual completo.
 2. Conferir preservação de conta, licença e registros ao instalar o APK com `adb install -r`; se falhar, investigar, nunca desinstalar para contornar.
 3. A saudação com nome do cliente foi confirmada pelo usuário na 0.2.1. Repetir fluxo de reserva com catálogo/horários reais após validar a nova UI.
-4. Mensagem de seleção de serviço duplicada e orientação numérica sem opções foram observadas antes desta etapa; ainda pendentes.
+4. Mensagem de seleção de serviço duplicada e orientação numérica sem opções: CONSERTADO no código (18/09, causa: template padrão repetia a pergunta do menu; instrução "Responda com o número" permanecia com catálogo vazio — 4 testes novos em PromptDefectsTest, 284 testes JVM verdes, lint e build OK). Falta a confirmação visual do dono no aparelho; templates já editados pelo dono não são alterados.
 5. Mercado Pago sandbox, matriz física completa, assinatura de release, revisão jurídica e piloto continuam pendentes. Não declarar produto comercial pronto.
 6. Continuar somente na branch de trabalho; não integrar à main sem revisão dos históricos e autorização.
 
