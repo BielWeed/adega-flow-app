@@ -1,0 +1,16 @@
+{
+  "execucao": "d41eb1c14af640c68aa62f6e8d1e2ebc",
+  "resumo": "Instalada a arquitetura superpowers v6.3.0 (commit fixado b36e0829, hashes conferidos contra leitura-integral.md) no workspace existente do Barber Flow, a pedido do dono, sem criar plano.",
+  "modo": "somente-instalar",
+  "arquiteturas": [
+    {"slug": "superpowers", "como": "somente-instalar"}
+  ],
+  "plano_criado": false,
+  "passos": 0,
+  "git": {
+    "repositorio_criado": false,
+    "remoto": "https://github.com/BielWeed/bgod.git",
+    "branch": "codex/jornada-navegacao",
+    "commit": null
+  }
+}

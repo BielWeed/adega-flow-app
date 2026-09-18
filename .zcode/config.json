@@ -1,0 +1,10 @@
+{
+  "plugins": {
+    "enabledPlugins": {
+      "superpowers@inline": true
+    },
+    "dirs": [
+      "C:/Users/Gabriel/Documents/barber-flow/.zcode/galeria/plugins/superpowers"
+    ]
+  }
+}
