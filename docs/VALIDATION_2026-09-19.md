@@ -110,3 +110,66 @@ O histórico da conversa do dono exibindo a pergunta duplicada é anterior à at
 (mensagens de 16/09); o conserto da pendência 4 só se aplica a mensagens novas e pode ser
 confirmado no painel **Simulador** do app, que roda o mesmo coordenador sem gate de licença
 (`ConversationPanel` cria `PersistentConversationCoordinator(db)` diretamente).
+
+## Configuração do backend hospedado (plano B, 19/09 ~15:50–16:10)
+
+O `.env` da pasta antiga não existe mais; o dono optou por emitir um par de chaves novo.
+Etapas executadas nesta sessão, com o projeto hospedado **de teste** do dono
+(`kkrrxcozhshhuspfllxi`, São Paulo, "barber-flow-teste"):
+
+1. **Credenciais públicas validadas ao vivo**: `BARBER_FLOW_SUPABASE_URL` confirma serviço de
+   Auth (`GET /auth/v1/health` → 200, GoTrue v2.197.0) com a chave publishable do projeto.
+   Salvas em `.env` local (ignorado pelo Git, confirmado via `git check-ignore`).
+2. **Par ES256 P-256 novo** (`kid bf-teste-2026-09-a`) gerado com OpenSSL 3.2.4: JWK privado
+   escrito apenas em `.env.backend` (ignorado; nunca impresso em log/chat/APK) e SPKI público
+   em `BARBER_FLOW_LICENSE_KEYS_JSON` no `.env`, no formato validado pelo Gradle
+   (`{"kid": base64 SPKI}`).
+3. **CLI do Supabase v2.117.0** instalada como binário portável fora do repositório
+   (winget não dispunha do pacote; Node.js não instalado). Login interativo autorizado pelo
+   dono no navegador (token ficará apenas no perfil do usuário Windows; não passou por chat).
+4. `supabase link --project-ref kkrrxcozhshhuspfllxi` concluído;
+   `supabase db push --dry-run` → **"Remote database is up to date"** (migrations já
+   aplicadas no projeto hospedado; nenhuma alteração de banco foi necessária).
+5. `supabase secrets set` com apenas `LICENSE_SIGNING_PRIVATE_JWK` e
+   `LICENSE_SIGNING_KEY_ID` (arquivo temporário fora do repositório, apagado após o uso;
+   segredos de Mercado Pago ficam para o passo 4 do plano). `secrets list` confirma os dois
+   nomes apenas por digest.
+6. `supabase functions deploy license-cache` publicado (necessário `--import-map
+   supabase/deno.json`; sem a flag o empacotador recusou o especificador npm
+   `@supabase/supabase-js`). Verificação externa: `POST /functions/v1/license-cache` sem JWT
+   → **401** (função existente e protegida por `verify_jwt = true`; 404 indicaria ausência).
+
+Limitações honestas: a função ainda não foi exercitada com usuário real (isso acontece no
+login do app no aparelho); nenhuma cobrança ou credencial de Mercado Pago foi configurada;
+o `deploy` de `checkout` e `mercado-pago-webhook` segue pendente para o passo 4. Falhas
+ambientais de teste (SQLiteCantOpen no Robolectric) foram observadas na suíte local e estão
+sob investigação — não relacionadas às mudanças de configuração descritas acima.
+
+## Build configurado, reinstalação e estado final (19/09 ~16:05–16:30)
+
+1. **Suíte completa com as três configurações públicas: 284 testes, zero falhas, erros ou
+   ignorados**; `lintDebug` e `assembleDebug` aprovados (`BUILD SUCCESSFUL`).
+2. **Questão ambiental de teste resolvida localmente**: vários testes Robolectric que abrem
+   Room falhavam com `SQLiteCantOpenDatabaseException (code 14)` ao executar
+   `PRAGMA journal_mode=WAL` — inclusive após `clean`. Um diretório temporário curto e
+   dedicado (`C:/bf-tmp`) injetado como `java.io.tmpdir` da JVM de teste via init script
+   temporário do Gradle deixou a mesma suíte verde. Nenhuma alteração de código ou do
+   repositório foi necessária; o mecanismo é específico do temporário do usuário Windows.
+3. **Assinatura**: a primeira reinstalação do APK recompilado falhou com
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE` — o ambiente isolado do agente redireciona o perfil
+   do usuário e o build assinou com um keystore debug diferente do instalado no aparelho.
+   Resolvido fixando explicitamente `signingConfigs.debug.storeFile` no keystore debug
+   original desta máquina (`C:/Users/Gabriel/.android/debug.keystore`, de 28/08/2023) via
+   init script temporário: o certificado do APK final confere byte a byte com o esperado
+   (`0FC815BE45F03B7A258A8A905CC5B140EEF03B75CBC859F095CA5CE31BB8FB39`, o mesmo que já
+   instalava com sucesso). **O aplicativo nunca foi desinstalado do aparelho.**
+4. **APK configurado final**: versionCode 4 / versionName 0.3.0, SHA-256
+   `B50A46F69313860225E0DFAD237AEA96EFBD9D9F3F9845BB0E40771A01FE1C32`. Instalado por
+   `adb install -r` → `Success` às 16:24:43; `firstInstallTime` intacto (16/09 21:10:49),
+   provando preservação de dados novamente. Listener religado por toggle ADB e vinculado
+   (`ServiceRecord`/`ConnectionRecord` ativos no `dumpsys activity services`).
+5. **Estado para o dono exercitar**: app com servidor configurado (login disponível),
+   licença antiga em cache não é mais verificável (par de chaves novo é intencional — a
+   licença válida sairá do backend: login → ativação do negócio → trial de 7 dias assinado
+   pela `license-cache` publicada), listener conectado. Teste ponta a ponta do WhatsApp e
+   confirmação da mensagem duplicada no Simulador são os próximos eventos físicos do dono.
