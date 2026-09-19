@@ -33,6 +33,7 @@ fun OperationalConversationsPanel(db: AppDatabase) {
     var paused by remember { mutableStateOf(settings.paused) }
     var licensed by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(false) }
+    var serviceBound by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -52,6 +53,7 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             consent = settings.operationalEnabled
             paused = settings.paused
             permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+            serviceBound = settings.listenerConnected
             licensed = withContext(Dispatchers.IO) {
                 try { AccountRuntime.get(context).also { it.initialize() }.view().automationAllowed }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -69,7 +71,8 @@ fun OperationalConversationsPanel(db: AppDatabase) {
         } })
         Text("Autorizo observar conversas e automatizar agendamentos nas conversas que eu vincular e retomar.", Modifier.weight(1f))
     }
-    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Licença pendente na aba Conta"}")
+    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Licença pendente na aba Conta"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
+    if (permission && !serviceBound) Text("O serviço de notificações está desconectado. Feche e abra o app para reconectar; se persistir, religue o acesso nas configurações.", color = MaterialTheme.colorScheme.error)
     Button(enabled = !busy && (!paused || consent && permission && licensed), onClick = { execute {
         if (!settings.paused) {
             settings.paused = true

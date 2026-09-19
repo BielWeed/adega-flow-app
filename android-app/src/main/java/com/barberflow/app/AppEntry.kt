@@ -36,6 +36,7 @@ fun AppEntry(db: AppDatabase) {
         failed = false
         try {
             val controller = withContext(Dispatchers.IO) { AccountRuntime.get(context).also { it.initialize() } }
+            withContext(Dispatchers.IO) { AppStartup.recover(context) }
             while (true) { if (!operation.busy) account = controller.view(); delay(500) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
