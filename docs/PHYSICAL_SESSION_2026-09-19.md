@@ -1,0 +1,66 @@
+# Sessão física — Matriz WhatsApp (19/09/2026)
+
+Execução do passo 3 do plano (`docs/plano/plano.md`), conforme `docs/PHYSICAL_TEST_PLAN.md`.
+Aparelho: Xiaomi 2311DRK48G (Android 15/MIUI, targetSdk 35), WhatsApp `com.whatsapp` (pessoal)
++ `com.whatsapp.w4b` (Business) no mesmo aparelho; dono testa como cliente pelo pessoal.
+APK: 0.3.0/código 4 configurado, SHA-256 `B50A46...1FE1C32` + atualização com menus
+(`1c02eba`). Testador: dono (Gabriel) + agente via ADB (USB e Wi-Fi `192.168.1.188:5555`).
+
+Regras: nenhuma célula é aprovada sem evidência física datada; condição externa indisponível
+= BLOQUEADO com motivo; nada de desinstalar/resetar; sem Accessibility.
+
+## Bloco A — Pré-requisitos (evidência de hoje)
+
+| Célula | Estado | Evidência |
+|---|---|---|
+| A1 Acesso a notificações pela tela oficial, listener conectado | PASS | 15:18 e 16:24/17:1x — `enabled_notification_listeners` + `ServiceRecord` ativo (dumpsys); religamento ADB documentado |
+| A2 Licença válida autorizando automação (trial emitida pelo backend hospedado) | PASS | 16:29 — resposta operacional automática no WhatsApp real |
+| A3 Vínculo explícito da conversa com cliente | PASS | respostas operacionais só na conversa vinculada; saudação com nome do cliente |
+
+## Bloco B — Ciclos de mensagem
+
+| Célula | Estado | Evidência |
+|---|---|---|
+| B1 Resposta operacional com tela ligada | PASS | 16:29 ("opa" → saudação de retomada) e 17:00–17:08 (fluxo com menus) |
+| B2 Resposta com tela APAGADA / app em segundo plano | PENDENTE | executar hoje |
+| B3 Mensagens rápidas: intervalo mínimo de 60s por conversa | PENDENTE | executar hoje |
+| B4 "menu" reinicia sessão | PASS | 17:00 — "menu" → saudação + menu principal |
+| B5 Sessão expira pelo tempo configurado e recomeça | PASS | 16:29 — "Faz um tempinho..." após expiração; 16:58 — sessão viva com 26min responde como ativa |
+| B6 Horário fora do expediente é recusado sem reservar | PASS | 16:32 — domingo recusado; dono confirmou regra correta |
+
+## Bloco C — Vínculo, consentimento e pausa
+
+| Célula | Estado | Evidência |
+|---|---|---|
+| C1 Conversa SEM vínculo não recebe resposta | PENDENTE | exige segundo número/amigo |
+| C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PENDENTE | executar hoje |
+| C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | executar hoje |
+
+## Bloco D — Processo e bateria
+
+| Célula | Estado | Evidência |
+|---|---|---|
+| D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | PENDENTE | executar hoje |
+| D2 Reinício do aparelho → listener volta a funcionar | PENDENTE | custo alto; se inviável hoje, BLOQUEADO/adiado com motivo |
+| D3 Economia de bateria / otimização da MIUI | PENDENTE | executar hoje com economia ativada |
+| D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
+
+## Bloco E — Fluxo de reserva operacional (passo 2 concluído)
+
+| Célula | Estado | Evidência |
+|---|---|---|
+| E1 Agendar por menus numerados (dias com expediente + horários livres) | PASS | 17:07–17:08 — confirmação persistida (21/09 09:30) |
+| E2 Reagendar por menus | PASS | 17:1x — 09:30 → 10:30, confirmado pelo dono |
+| E3 Cancelar com confirmação explícita | PASS | 17:14 — cancelado com template do dono |
+| E4 Duplicação de pergunta corrigida | PASS | 16:31 — abridores novos, sem repetição (conserto 18/09) |
+
+## Pendências de polimento (não bloqueiam)
+
+Redundância template+corpo na revisão, no cancelamento e (resolvida) na sessão expirada;
+especificadas em `docs/plano/passos/02-fluxo-reserva-real.md`.
+
+## Resultado da sessão
+
+Em execução hoje: B2, B3, C1*, C2, C3, D1, D3 (D2 conforme viabilidade; C1 exige segundo
+número — sem ele, BLOQUEADO com motivo). Resultados serão anexados abaixo com horário e
+observação por célula.
