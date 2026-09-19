@@ -1,0 +1,16 @@
+---
+passo: 2
+titulo: Fluxo de reserva real com catálogo e horários reais
+arquitetura: feature-dev
+estado: pendente
+pedido: |
+  Após a UI da 0.3.0 ser validada (passo 1), executar no aparelho do dono o fluxo completo de
+  reserva com catálogo e horários reais: saudação com nome do cliente (já confirmada pelo dono
+  na 0.2.1), seleção de serviço com menu numérico sem duplicação, seleção de horário,
+  confirmação, cancelamento e reagendamento. Usar o modo Conversas somente com vínculo
+  explícito, consentimento e licença válida. Conferir que o agendamento aparece na agenda
+  local, que conflitos/sobreposições são rejeitados e que os estados de erro têm mensagem
+  clara. Registrar evidência datada (capturas/relato do dono) em `docs/` e ajustar
+  `PROXIMO-PASSO.md`. Defeitos de conversa devem ser corrigidos com o fluxo /feature-dev
+  (explorar, propor abordagens, implementar com testes, revisar) sem alterar o protocolo de
+  licença/autenticação. Concluído somente com o fluxo real executado e registrado pelo dono.
