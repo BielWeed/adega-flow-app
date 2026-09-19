@@ -1,5 +1,17 @@
 # Passagem para o ZCode — Barber Flow
 
+## Estado da instalação física (19/09/2026)
+
+APK 0.3.0/código 4 instalado no aparelho do dono por `adb install -r` (sem desinstalação;
+`firstInstallTime` de 16/09 intacto, dados preservados — confirmação do dono: "os dados estão
+lá, tá tudo certo"). Evidência completa, incluindo a divergência de SHA-256 do artefato frente
+ao hash antes documentado (artefato original removido do disco; binário verificado por aapt,
+apksigner e strings do conserto da pendência 4), em `docs/VALIDATION_2026-09-19.md`. Falta para
+fechar o passo 1 do plano (`docs/plano/plano.md`): confirmação do dono do conserto da mensagem
+de seleção duplicada em fluxo de reserva. O hash deste documento refere-se à cópia local em
+`Documents/Codex/...`, que não existe mais; o APK atual desta sessão tem SHA-256
+DD0BAEAB3512A994B486A9D7BBC11E1D7CEAC8A31013E43F792C3DAA4AC24E27.
+
 ## Repositório e branch
 
 Pasta local: `C:/Users/Gabriel/Documents/Codex/2026-09-15/prior-conversation-with-codex-conversation-role/outputs/barber-flow`.
