@@ -68,3 +68,45 @@ Instalação, preservação de dados e validação visual da UI: **confirmados c
 Passo 1 permanece **em andamento** apenas até a confirmação do dono no fluxo de reserva
 (mensagem duplicada). Nenhuma integração à `main`, nenhum deploy, nenhuma cobrança e nenhuma
 mensagem real enviada nesta etapa.
+
+## Diagnóstico: ausência de resposta no WhatsApp (19/09 ~15:31)
+
+Mensagem de teste do dono ("opa, quero cortar o cabelo", 15:31:59, chat do WhatsApp pessoal
+com o número comercial) não recebeu resposta após a atualização. Investigação com evidências
+do aparelho (dumpsys, run-as leitura-only, logcat, código-fonte):
+
+1. **Causa imediata — listener não religado após a atualização.** A notificação do
+   `com.whatsapp.w4b` foi postada pelo sistema às 15:31:59 (confirmada em
+   `dumpsys notification --noredact`, com botão "Responder"), o acesso a notificações seguia
+   habilitado nas configurações, mas o `WhatsAppNotificationService` **não estava vinculado**
+   (`dumpsys activity services` vazio): o Android/MIUI não reconectou o listener após o
+   `install -r` das 15:18. Prova de não entrega: banco Room sem escrita desde 16/09 22:06
+   (mtime do `.db`/`.wal`) e `messaging_safety.xml` sem alteração desde 16/09 22:03 — ou seja,
+   o diagnóstico "Notificação sem metadados seguros" registrado é antigo, da sessão de testes
+   de 16/09, e nenhuma notificação chegou ao app depois disso.
+2. **Causa estrutural — build local sem chaves públicas de licença.** Este APK foi compilado
+   sem `.env`: `BARBER_FLOW_LICENSE_KEYS_JSON` vazio faz `publicKeys()` retornar mapa vazio e
+   o `LicenseVerifier` rejeita qualquer licença em cache ("Untrusted key"), mantendo
+   `automationAllowed=false`; sem `BARBER_FLOW_SUPABASE_URL` também não há login. Assim, mesmo
+   com o listener vinculado, a automação operacional permanece pausada por design
+   ("Null is a rejected cache. Callers must keep automation paused"). Prefs do aparelho
+   confirmam estado saudável do restante: `paused=false`, `operational=true`,
+   `op_failures=0`.
+
+Ações executadas (reversíveis, sem perda de dados): religar o acesso de listener via
+`cmd notification disallow_listener` + `allow_listener` (estado final idêntico ao anterior:
+permitido). `dumpsys activity services` passou a mostrar o `ServiceRecord`/`ConnectionRecord`
+do `WhatsAppNotificationService` vinculados. O sistema não repassa notificações antigas a um
+listener recém-conectado; o teste de entrega exige mensagem nova.
+
+Regras extraídas para próximas atualizações: (a) após **todo** `adb install -r`, verificar o
+rebind do listener (`dumpsys activity services com.barberflow.app`); se ausente, religar o
+acesso por ADB ou manualmente nas configurações; (b) automação real do WhatsApp exige build
+configurado com os valores públicos `BARBER_FLOW_SUPABASE_URL`,
+`BARBER_FLOW_PUBLIC_SUPABASE_KEY` e `BARBER_FLOW_LICENSE_KEYS_JSON` — somente valores
+públicos/publishables vão no APK; segredos continuam fora.
+
+O histórico da conversa do dono exibindo a pergunta duplicada é anterior à atualização
+(mensagens de 16/09); o conserto da pendência 4 só se aplica a mensagens novas e pode ser
+confirmado no painel **Simulador** do app, que roda o mesmo coordenador sem gate de licença
+(`ConversationPanel` cria `PersistentConversationCoordinator(db)` diretamente).
