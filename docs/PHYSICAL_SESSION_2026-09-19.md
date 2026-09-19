@@ -114,6 +114,25 @@ valendo) e visibilidade no Painel de Conversas para renomear/desvincular/bloquea
 Enquanto não implementado, a matriz C1 valida o comportamento atual (número desconhecido
 sem resposta automática), que exige segundo número para execução física.
 
+## Reteste pós-correção AppStartup (19/09 ~18:19–19:45, commit aa22f25, 295 testes)
+
+Correção enviada: `AppStartup` (novo) pede `requestRebind` do listener e executa
+`refreshLicense()` automático na abertura do app quando a licença exige verificação online
+(boot novo); aba Conversas passa a mostrar "serviço de notificações conectado/desconectado"
+com aviso vermelho e instrução quando desconectado.
+
+| Cenário | Resultado com a correção |
+|---|---|
+| Após `install -r` (atualização do app) | **PASS** — abrir o app religa o listener sozinho (18:19: am start → ServiceRecord em 6s, sem toggle) |
+| Após reinício do aparelho — licença | **PASS** — 19:3x/19:4x: reboot → dono abriu o app uma vez → com o listener restaurado via toggle, "menu" foi respondido SEM tocar em Conta/"Atualizar licença": refresh automático confirmado fisicamente |
+| Após reinício do aparelho — listener | **PARCIAL/FAIL** — `requestRebind` ignorado pela MIUI pós-boot para app de terceiros (processo vivo, efeito executado, sem ServiceRecord; listeners de sistema como o do Google vinculam normalmente). Único passo manual remanescente: religar o acesso a notificações (toggle nas configurações, ou ADB). O aviso vermelho no painel Conversas orienta o dono |
+
+Redução do "manual pós-reinício": de **dois passos técnicos** (toggle de acesso + botão
+Atualizar licença) para **um passo guiado** (toggle de acesso, com aviso visível no app).
+O `requestRebind` permanece no código: cobre pós-instalação e casos onde a MIUI honra o
+pedido. D1 (fechar das recentes) com a correção: reabrir o app deve religar (mesmo
+mecanismo do pós-instalação) — reteste opcional pendente.
+
 ## Resultado da sessão (fechamento 19/09/2026 ~18:15)
 
 **16 células PASS, 2 FAIL (D1, D2 — limitações de plataforma MIUI, documentadas com causa e
