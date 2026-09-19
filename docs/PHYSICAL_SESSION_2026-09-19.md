@@ -34,14 +34,14 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 |---|---|---|
 | C1 Conversa SEM vínculo não recebe resposta | BLOQUEADO (condição externa) | exige segundo número/amigo não vinculado; indisponível nesta sessão. Nota de produto: o dono questionou o desenho — quer a opção de atender números novos automaticamente (ver Decisão de produto abaixo) |
 | C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PASS COM ISSUE-001 | 17:2x — desligada: sem resposta ✓, dados preservados ✓; religada: resposta só retornou após religamento ADB do listener (ver ISSUE-001) |
-| C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | executar hoje |
+| C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | iniciada a reserva até a revisão, desligar a automação, enviar "confirmar" (não deve reservar), religar e conferir que nada antigo executa |
 
 ## Bloco D — Processo e bateria
 
 | Célula | Estado | Evidência |
 |---|---|---|
 | D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001) |
-| D2 Reinício do aparelho → listener volta a funcionar | FAIL (1a tentativa) | 17:5x — após reiniciar: processo não iniciado, 0 ServiceRecord, permissão mantida; MIUI não religa sem a permissão "Início automático" (Autostart). Recuperação: abrir o app + toggle ADB (feito, 1 ServiceRecord). Reteste com Autostart ativado pendente |
+| D2 Reinício do aparelho → listener volta a funcionar | FAIL (confirmado) | 17:5x/18:0x — após reinício, com **Autostart ativo** (confirmado na tela do dono): processo não iniciado, 0 ServiceRecord, permissão mantida; o bot não respondeu sem intervenção. Recuperação: abrir o app + toggle ADB (feito; 1 ServiceRecord). Limitação de plataforma MIUI confirmada em duas tentativas |
 | D3 Economia de bateria / otimização da MIUI | PASS | 17:4x — economia de energia estava ATIVA durante os testes B2/C2/D1/D3; após religamento do listener, "menu" foi processado e respondido normalmente com economia ligada (falha do D1 foi força-parada, não economia) |
 | D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
 
@@ -100,8 +100,26 @@ valendo) e visibilidade no Painel de Conversas para renomear/desvincular/bloquea
 Enquanto não implementado, a matriz C1 valida o comportamento atual (número desconhecido
 sem resposta automática), que exige segundo número para execução física.
 
-## Resultado da sessão
+## Resultado da sessão (fechamento 19/09/2026 ~18:15)
 
-Em execução hoje: B2 ✓, B3 ✓, C2 ✓ (com ISSUE-001), C1*, C3, D1, D3 (D2 conforme
-viabilidade; C1 exige segundo número — sem ele, BLOQUEADO com motivo). Resultados serão
-anexados abaixo com horário e observação por célula.
+**16 células PASS, 2 FAIL (D1, D2 — limitações de plataforma MIUI, documentadas com causa e
+mitigação), 1 BLOQUEADA (C1 — exige segundo número), 1 PENDENTE (C3 — confirmação armada
+através de pausa/reativação).** A automação operacional funciona no WhatsApp real em todos
+os cenários cotidianos testados (tela ligada/apagada, segundo plano, economia de bateria,
+expiração de sessão, atualização do app); falha apenas após força-parada e reinício do
+aparelho, onde a MIUI exige intervenção manual (abrir o app + religar o acesso a
+notificações).
+
+Ações resultantes desta sessão:
+1. **ISSUE-001 (crítica de robustez)**: aviso visível de listener desconectado no
+   Painel/Conversas + religamento guiado pelo dono; retestar D1/D2 após a correção.
+2. **Decisão de produto (dono)**: feature "Atender números novos automaticamente" proposta;
+   ao implementar, executar C1 com o novo comportamento + cenário de número desconhecido.
+3. Mitigações imediatas do dono na MIUI: Autostart ativo ✓, cadeado nas recentes ✓, sem
+   restrição de bateria ✓; após reinício do aparelho: abrir o Barber Flow e religar o
+   acesso a notificações (Configurações → Notificações → Acesso a notificações).
+
+Estado do passo 3: matriz executada; passo permanece **em andamento** até (a) correção da
+ISSUE-001 com reteste de D1/D2, (b) execução de C1 (ou incorporação pela feature de
+números novos) e (c) execução de C3. O `PENDING_PHYSICAL_VALIDATION` da fase 1 fica
+tecnicamente superado para o fluxo operacional cotidiano, com ressalvas MIUI documentadas.
