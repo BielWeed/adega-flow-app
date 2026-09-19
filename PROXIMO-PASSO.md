@@ -1,6 +1,41 @@
 # Passagem para o ZCode — Barber Flow
 
-## Requisito de produto do dono (19/09/2026, sessão física)
+## FECHAMENTO DA SESSÃO 19/09/2026 (~20:05) — leia isto primeiro na próxima sessão
+
+Sessão física de ~5h com o dono e o celular dele conectado (USB + Wi-Fi). **13 commits na
+branch `codex/jornada-navegacao`** (de `2aae634` a `d4385aa`). Estado dos passos do plano
+(`docs/plano/plano.md`):
+
+1. **Passo 1 CONCLUÍDO** — APK 0.3.0 instalado por atualização (dados preservados,
+   `firstInstallTime` 16/09 intacto), UI validada pelo dono, conserto da mensagem duplicada
+   confirmado no WhatsApp real.
+2. **Passo 2 CONCLUÍDO** — fluxo real completo (agendar/reagendar/cancelar) com **menus
+   numerados de data e horários livres** (feature nova pedida pelo dono; commit `1c02eba`,
+   suíte 290→297 testes verdes). Aba Agenda confirmada pelo dono.
+3. **Passo 3 EM ANDAMENTO (matriz executada)** — `docs/PHYSICAL_SESSION_2026-09-19.md`:
+   16 células PASS, D1/D2 FAIL (limitação MIUI documentada com causa e mitigação), C1
+   BLOQUEADA (exige segundo número), C3 PENDENTE. Correções enviadas na sessão: auto-refresh
+   de licença pós-boot (confirmado fisicamente), aviso vermelho de listener desconectado,
+   `requestRebind` na abertura, auto-religamento via WRITE_SECURE_SETTINGS (inerte neste
+   aparelho — a HyperOS bloqueou até o `pm grant`; ver sessão física).
+4. Backend hospedado do dono configurado e no ar: projeto `kkrrxcozhshhuspfllxi`
+   (barber-flow-teste), migrations já aplicadas, `license-cache` deployada com
+   `--import-map supabase/deno.json`, segredos de assinatura do par novo
+   (`kid bf-teste-2026-09-a`) gravados. Trial emitida por esse backend autoriza a automação.
+
+### Pendências em ordem de valor (próxima sessão)
+
+1. C3 da matriz (confirmação armada através de pausa/reativação) e C1 (segundo número) ou
+   implementar a feature aprovada pelo dono "Atender números novos automaticamente"
+   (interruptor, desligado por padrão, com guardas existentes).
+2. Polimento de textos (redundância template+corpo na revisão e no cancelamento — mesma
+   família do que já corrigimos).
+3. D1-reteste com a correção (fechar das recentes → reabrir → mensagem).
+4. Alavanca opcional a critério do dono para D2 no Xiaomi dele: "Otimização MIUI" OFF.
+5. Onboarding guiado sem ADB (requisito de produto do dono, abaixo) — desenhar antes.
+6. Passos 4–7 do plano (Mercado Pago sandbox → assinatura release → jurídico → portão F).
+
+### Requisito de produto do dono (19/09/2026, sessão física)
 
 "Esse app deve ser totalmente instalado por um futuro barbeiro no celular dele; não haverá
 ADB. Tudo tem que ser configurado no celular do barbeiro pelo app: ao abrir pela primeira
@@ -31,13 +66,43 @@ na tela oficial do Android.
 **Próximo: passo 3 — matriz física completa das mensagens WhatsApp** (cc-sdd), seguindo
 `docs/PHYSICAL_TEST_PLAN.md`, encerrando `PENDING_PHYSICAL_VALIDATION`.
 
-Notas de ambiente desta sessão: ADB Wi-Fi ativo no aparelho (`192.168.1.188:5555`; reinício
-do aparelho desativa — reconectar cabo e `adb tcpip 5555`). O APK só atualiza com o keystore
-debug original (`C:/Users/Gabriel/.android/debug.keystore`, fixado por init script — o
-ambiente isolado do agente redireciona o perfil). Suíte Robolectric exige `java.io.tmpdir`
-curto (`C:/bf-tmp` via init script). Após **todo** `adb install -r`, religar o listener
-(toggle ADB) e verificar `dumpsys activity services com.barberflow.app`. Polimentos de texto
-pendentes (classe redundância template+corpo): revisão, cancelamento, saudação expirada ok.
+Notas de ambiente desta sessão: ADB Wi-Fi ativo no aparelho (`192.168.1.100:5555` no fim da
+sessão; IP muda a cada reboot — reconectar cabo e `adb tcpip 5555`). O APK só atualiza com o
+keystore debug original (`C:/Users/Gabriel/.android/debug.keystore`, fixado por init script
+— o ambiente isolado do agente redireciona o perfil). Suíte Robolectric exige `java.io.tmpdir`
+curto (`C:/bf-tmp` via init script). Após **todo** `adb install -r`, verificar o listener
+(`dumpsys activity services com.barberflow.app`) e religar se preciso.
+
+## Reconstrução do ambiente (gitignored/efêmero — NÃO está no Git)
+
+Se uma nova execução começar de uma cópia limpa do repositório, reconstruir assim:
+
+1. **`.env`** (na raiz; ignorado) — valores públicos, seguros de documentar:
+   `BARBER_FLOW_SUPABASE_URL=https://kkrrxcozhshhuspfllxi.supabase.co`,
+   `BARBER_FLOW_PUBLIC_SUPABASE_KEY=sb_publishable_ftRhEkrt9KofvgABAyU8wQ_6J8nCISp`,
+   `BARBER_FLOW_LICENSE_KEYS_JSON={"bf-teste-2026-09-a":"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuJt3+f74n0f6g6/dY6OolWEd+LF0AIbPNuGzNRW0KBilXpnnghviqCflMPxB76MgWqcaxXwseC4WZH/BuYtyjg=="}
+   (copiar de `.env.example` e preencher estas três linhas).
+2. **`.env.backend`** — o **JWK privado ES256** do par `bf-teste-2026-09-a`. NUNCA em
+   commit/chat/APK. A casa protegida dele é o **Supabase secrets** (já gravado nesta
+   sessão via `supabase secrets set`); se a cópia local se perder e for preciso trocar a
+   chave, gerar par novo e reemitir licença. O JWK local desta execução está em
+   `.env.backend` desta pasta, se ela for preservada.
+3. **Init scripts do Gradle** (efêmeros em /tmp; recriar se precisar de testes/build):
+   `bf-init.gradle`: `allprojects { tasks.withType(Test).configureEach { systemProperty "java.io.tmpdir", "C:/bf-tmp" } }` (criar `C:/bf-tmp` antes);
+   `bf-sign.gradle`: fixa `android.signingConfigs.debug.storeFile = file("C:/Users/Gabriel/.android/debug.keystore")`
+   em `afterEvaluate` do projeto com plugin com.android.application. Usar com
+   `--init-script` no `gradlew.bat`.
+4. **CLI do Supabase** portável em `../ferramentas/supabase.exe` (v2.117.0; fora do
+   repositório, recriável via release do GitHub). Login persiste no perfil do usuário do
+   Windows (`perfil/verificador/home`); se expirar, o dono roda `supabase login` no
+   PowerShell e autoriza no navegador.
+5. **Deploy da função** (se precisar republicar): `supabase functions deploy license-cache
+   --import-map supabase/deno.json` a partir da raiz, com o projeto linkado
+   (`supabase link --project-ref kkrrxcozhshhuspfllxi`).
+6. **Build do APK configurado**: exportar as três `BARBER_FLOW_*` (item 1) +
+   `JAVA_HOME='C:/Program Files/Android/Android Studio/jbr'` e
+   `ANDROID_HOME='C:/Users/Gabriel/Documents/android_RN14/android'` antes do
+   `./gradlew.bat :android-app:testDebugUnitTest :android-app:lintDebug :android-app:assembleDebug`.
 
 ## Repositório e branch
 
