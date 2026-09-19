@@ -32,7 +32,7 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 
 | Célula | Estado | Evidência |
 |---|---|---|
-| C1 Conversa SEM vínculo não recebe resposta | PENDENTE | exige segundo número/amigo |
+| C1 Conversa SEM vínculo não recebe resposta | BLOQUEADO (condição externa) | exige segundo número/amigo não vinculado; indisponível nesta sessão. Nota de produto: o dono questionou o desenho — quer a opção de atender números novos automaticamente (ver Decisão de produto abaixo) |
 | C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PASS COM ISSUE-001 | 17:2x — desligada: sem resposta ✓, dados preservados ✓; religada: resposta só retornou após religamento ADB do listener (ver ISSUE-001) |
 | C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | executar hoje |
 
@@ -41,7 +41,7 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 | Célula | Estado | Evidência |
 |---|---|---|
 | D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001) |
-| D2 Reinício do aparelho → listener volta a funcionar | PENDENTE | custo alto; se inviável hoje, BLOQUEADO/adiado com motivo |
+| D2 Reinício do aparelho → listener volta a funcionar | FAIL (1a tentativa) | 17:5x — após reiniciar: processo não iniciado, 0 ServiceRecord, permissão mantida; MIUI não religa sem a permissão "Início automático" (Autostart). Recuperação: abrir o app + toggle ADB (feito, 1 ServiceRecord). Reteste com Autostart ativado pendente |
 | D3 Economia de bateria / otimização da MIUI | PASS | 17:4x — economia de energia estava ATIVA durante os testes B2/C2/D1/D3; após religamento do listener, "menu" foi processado e respondido normalmente com economia ligada (falha do D1 foi força-parada, não economia) |
 | D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
 
@@ -84,6 +84,21 @@ ADB) reconecta. Estado observado: permissão concedida + 0 ServiceRecord + proce
 Consequência operacional: o dono deve manter o app fixado (cadeado) nas recentes e sem
 restrição de bateria; ao reabrir o app após um fechamento, deve conferir/religar o acesso.
 Reforça a correção de produto acima (aviso visível de listener desconectado na abertura).
+
+## Decisão de produto levantada — atendimento a números novos (C1)
+
+O desenho atual é conservador de propósito: automação só atua em conversa **explicitamente
+vinculada** a um cliente cadastrado, com consentimento e licença válidos (`docs/README.md`,
+`OPERATIONAL_MESSAGING_PLAN.md`). Motivos: controle determinístico do dono sobre quem é
+atendido, proteção contra desconhecidos/grupos/spam, e histórico de reservas amarrado a um
+cliente real. **O dono questionou esse desenho em 19/09**: para o negócio, número novo que
+escrito pra barbearia deveria receber o menu na hora, sem precisar de vínculo manual.
+Proposta registrada como feature para próxima cycles: interruptor "Atender números novos
+automaticamente" (desligado por padrão), que criaria/vincularia o cliente automaticamente
+com guardas já existentes (rate limit 60s, blocos de horário, pausa e licença continuam
+valendo) e visibilidade no Painel de Conversas para renomear/desvincular/bloquear.
+Enquanto não implementado, a matriz C1 valida o comportamento atual (número desconhecido
+sem resposta automática), que exige segundo número para execução física.
 
 ## Resultado da sessão
 
