@@ -4,16 +4,16 @@ titulo: Fluxo de reserva real com catálogo e horários reais
 arquitetura: feature-dev
 estado: em_andamento
 progresso: |
-  19/09/2026 17:0x — Menus numerados de data/horário implementados e publicados no aparelho
-  (commit 1c02eba; 290 testes verdes). Dono ampliou o expediente do profissional e o menu de
-  dias passou a oferecer os dias configurados. Fluxo real completo no WhatsApp: menu de dias
-  → menu de horários livres (09:00–13:30, expediente respeitado) → revisão → "confirmar" →
-  AGENDAMENTO CONFIRMADO E PERSISTIDO (corte do jaca, vilela maconhista, 21/09/2026 às 09:30,
-  com template editado pelo dono + resumo factual). Falta para fechar: dono confirmar o
-  agendamento na aba Agenda e exercitar reagendamento/cancelamento com os menus novos.
-  Achado menor registrado: na revisão, o intro do template ("Confira os detalhes antes de
-  confirmar:") soma-se ao corpo que já traz "Confira seu agendamento:" — mesma classe de
-  redundância já corrigida nas outras mensagens, a polir em ciclo futuro.
+  19/09/2026 17:14 — Fluxo real completo exercitado pelo dono no WhatsApp com menus numerados:
+  agendamento confirmado e persistido (21/09 09:30), REAGENDADO para 10:30 e depois
+  CANCELADO com confirmação explícita ("Confira os detalhes antes de confirmar: Cancelar
+  ...? Digite confirmar para cancelar" → "Seu agendamento foi cancelado."). Catálogo e
+  expediente reais; menu de dias só oferece dias com expediente. Falta para fechar: dono
+  confirmar a aba Agenda (agendamento reagendado/cancelado refletido) e confirmar que o
+  reagendamento foi feito pelos menus novos. Achados de polimento registrados (classe de
+  redundância template+corpo): revisão ("Confira os detalhes antes de confirmar:" +
+  "Confira seu agendamento:") e cancelamento (template do dono + "Agendamento cancelado.
+  Para marcar outro horário, digite menu." + resumo factual).
 pedido: |
   Após a UI da 0.3.0 ser validada (passo 1), executar no aparelho do dono o fluxo completo de
   reserva com catálogo e horários reais: saudação com nome do cliente (já confirmada pelo dono
