@@ -1,5 +1,21 @@
 # Passagem para o ZCode — Barber Flow
 
+## Requisito de produto do dono (19/09/2026, sessão física)
+
+"Esse app deve ser totalmente instalado por um futuro barbeiro no celular dele; não haverá
+ADB. Tudo tem que ser configurado no celular do barbeiro pelo app: ao abrir pela primeira
+vez, o app instala/configura tudo que precisa, de forma simples, com passo a passo
+certinho, para o barbeiro não ter dificuldades."
+
+Implicações registradas: o assistente de primeira configuração (onboarding guiado: conta,
+acesso a notificações, WhatsApp Business, licença/checkout) é requisito para o piloto; o
+auto-religamento via WRITE_SECURE_SETTINGS (decisão B, aplicada no aparelho do dono via
+`pm grant`) é um reforço **específico do aparelho do dono** — em aparelhos de futuros
+barbeiros a permissão não existirá e vale o rebind padrão do Android (que funciona na
+maioria dos fabricantes) + o aviso guiado no painel Conversas para OEMs problemáticos
+(MIUI). Nenhum bypass de consentimento: o acesso a notificações continua sendo concedido
+na tela oficial do Android.
+
 ## Estado atual (19/09/2026 ~17:25)
 
 **Passos 1 e 2 do plano CONCLUÍDOS** (`docs/plano/plano.md`):
