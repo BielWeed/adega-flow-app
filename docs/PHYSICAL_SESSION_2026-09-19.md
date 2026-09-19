@@ -83,7 +83,21 @@ dispara `onListenerConnected`; somente o toggle de acesso a notificações (Conf
 ADB) reconecta. Estado observado: permissão concedida + 0 ServiceRecord + processo ausente.
 Consequência operacional: o dono deve manter o app fixado (cadeado) nas recentes e sem
 restrição de bateria; ao reabrir o app após um fechamento, deve conferir/religar o acesso.
-Reforça a correção de produto acima (aviso visível de listener desconectado na abertura).
+
+Ampliação (D2, 17:5x–18:1x): o silêncio pós-reinício tem **duas causas independentes**,
+ambas exigindo ação manual na MIUI/UX atual:
+(a) listener não vinculado de volta (permissão mantida, 0 ServiceRecord; abrir o app +
+toggle de acesso resolve);
+(b) **licença trial finita exige verificação online após troca de boot** — política de
+segurança do `AccountController` (âncora monotônica com BOOT_COUNT): a automação fica
+`automationAllowed=false` até o dono abrir **Conta → "Atualizar licença"** (único chamador
+de `refreshLicense()`, `AccountPanel.kt:111`; não há auto-refresh na abertura do app).
+Evidência do banco puxado via ADB Wi-Fi: última resposta SENT às 17:44 (pré-reboot);
+pós-reboot, mensagens observadas (binding lastSeenAt 18:11) sem nenhuma entrada nova no
+outbox — processamento bloqueado pela licença, sem erro visível ao dono.
+Correção de produto a somar à ISSUE-001: na abertura do app/Painel, detectar âncora de
+boot defasada e (1) executar/offercer `refreshLicense()` automaticamente com sessão válida
+e (2) avisar sobre listener desconectado — ambos com diagnóstico datado.
 
 ## Decisão de produto levantada — atendimento a números novos (C1)
 
