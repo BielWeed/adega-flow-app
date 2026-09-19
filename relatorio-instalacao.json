@@ -1,9 +1,12 @@
 {
-  "execucao": "d41eb1c14af640c68aa62f6e8d1e2ebc",
-  "resumo": "Instalada a arquitetura superpowers v6.3.0 (commit fixado b36e0829, hashes conferidos contra leitura-integral.md) no workspace existente do Barber Flow, a pedido do dono, sem criar plano.",
+  "execucao": "1336ad74141e46a48403709f7e669eaf",
+  "resumo": "Modo somente-instalar a pedido do dono: verificada a integridade do feature-dev já presente e instaladas github-spec-kit (10 comandos), cc-sdd (12 comandos + 9 subagentes + .kiro/settings) e bmad-method (árvore completa de 282 skills + comando e 5 personas de entrada), todas em commits upstream fixados com hashes registrados.",
   "modo": "somente-instalar",
   "arquiteturas": [
-    {"slug": "superpowers", "como": "somente-instalar"}
+    {"slug": "github-spec-kit", "como": "somente-instalar"},
+    {"slug": "cc-sdd", "como": "somente-instalar"},
+    {"slug": "bmad-method", "como": "somente-instalar"},
+    {"slug": "feature-dev", "como": "somente-instalar"}
   ],
   "plano_criado": false,
   "passos": 0,
@@ -11,6 +14,6 @@
     "repositorio_criado": false,
     "remoto": "https://github.com/BielWeed/bgod.git",
     "branch": "codex/jornada-navegacao",
-    "commit": null
+    "commit": "bb0e88e6dfbc3673c261cd2a91417eaf926018c9"
   }
 }

@@ -1,0 +1,361 @@
+{
+  "resultado": "instalado",
+  "arquitetura": "cc-sdd",
+  "repositorio": "gotalab/cc-sdd",
+  "commit": "29aee950f4addc36f9aeecb9881c46540e71ecc9",
+  "carregado_no_zcode": false,
+  "idioma_conversa": "pt-BR",
+  "arquivos": [
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-design.md",
+      "destino": ".zcode/commands/spec-design.md",
+      "sha256_original": "efc1eded2ba3f4c35ec754add23620b4e95be0dc12a5eaad8a511c56dd1aa475",
+      "sha256_instalado": "e740ca9ccfddf12dc4752713e78cdb16516e3b67d84894d5861338005f245f36",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-impl.md",
+      "destino": ".zcode/commands/spec-impl.md",
+      "sha256_original": "ddf3a127bebda15a57d6e4e8c53a83359dd32e718704aafb7579153d8fda5bda",
+      "sha256_instalado": "36fb5e86837641eb2caa24ccd7dcae64ea5ecddfdccd070e7d0cf3d68d1b2437",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-init.md",
+      "destino": ".zcode/commands/spec-init.md",
+      "sha256_original": "15e41ae45b7c780edac884604b324d9367909d35f07e5ae3ba545045adc4f145",
+      "sha256_instalado": "fc404fedb2f21a59404889120f70bbf9adbd6a3f3b616e37d2fff0031d55532e",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-quick.md",
+      "destino": ".zcode/commands/spec-quick.md",
+      "sha256_original": "10d0656982f2b73e53fc14df6819ddeecd3253a14f8ae17d8f7759e54c76f07f",
+      "sha256_instalado": "c67f1a9eeffd4a0bad83fbbc1209fc551c137b83101dd0363c706f0c1038ea14",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-requirements.md",
+      "destino": ".zcode/commands/spec-requirements.md",
+      "sha256_original": "5f24380183493c537df9f222edb78cdaa9f95ff9907fb04ed0271f9fc2e73b2f",
+      "sha256_instalado": "7d0a98e4a9092be501ecd0f61dff5d4f73deae91c45c47da3c54f430c73437dd",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-status.md",
+      "destino": ".zcode/commands/spec-status.md",
+      "sha256_original": "c1038aab1d8319d8c9c6e518a17ee7fe388f7ab280c503a26dedf6d916623494",
+      "sha256_instalado": "76cfef85d3d1cac9a0e6243efdec9b529b8d241a345284881592533a3c47e8b9",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/spec-tasks.md",
+      "destino": ".zcode/commands/spec-tasks.md",
+      "sha256_original": "3484f78143fc2a6b44a730fcc980993551a67bb2a83779cc13efadb4fbf8bb70",
+      "sha256_instalado": "c6cd61e7dac2506471fa7a94804ea66973d9278ec18fba3b7e829d691e631e5d",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/steering.md",
+      "destino": ".zcode/commands/steering.md",
+      "sha256_original": "350b5c2ce0cb9adafe9a31783ceb2234df153d78d3980f66b041e07fe83c975e",
+      "sha256_instalado": "3f896d70262e9303274cc961a8e07301a58524ef0f77b0e41941e641c0e54e4d",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/steering-custom.md",
+      "destino": ".zcode/commands/steering-custom.md",
+      "sha256_original": "b670db5856c933e555ce7885ae6f96516fd9770141842a608b913e25c198326a",
+      "sha256_instalado": "c502cfadf006779c5234116637c5e779e36c89a137b234643831edd52826861d",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/validate-design.md",
+      "destino": ".zcode/commands/validate-design.md",
+      "sha256_original": "eef3c2dd4e258ea54aeda0052548606e2e3ee41ec3ca30ab09e8adc32d156286",
+      "sha256_instalado": "5363f42e58f8fcf7e6fc4e859d012a597746aae26a2110a8616a2a52bbb094df",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/validate-gap.md",
+      "destino": ".zcode/commands/validate-gap.md",
+      "sha256_original": "3d54c2bf952f3148868ac48612c79bd31f847090cfe6862dc6a45685ac5df1a1",
+      "sha256_instalado": "eaa69cdf7f7ac1961b363cf67294c5f58bef566be8342aef4366e334f3bb4ff4",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/commands/validate-impl.md",
+      "destino": ".zcode/commands/validate-impl.md",
+      "sha256_original": "6df4e0ebcd9d98e6efb64cd8c008f80e3c198a03bb6f61ec28629d5c169882e6",
+      "sha256_instalado": "39b731d5079952b79d73751061b026d3b3d3dd5cd632789643f1b069fe421e1e",
+      "transformado": "comando_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/spec-design.md",
+      "destino": ".zcode/agents/spec-design.md",
+      "sha256_original": "621e51e80c01c4e28702e172b6bdc8c1ff8f47c3336b3cb45e7c7ef67a66fc4b",
+      "sha256_instalado": "adfc41fee43e6f540d91d93c60b92ed71487d51571915824f73788901b321a05",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/spec-impl.md",
+      "destino": ".zcode/agents/spec-impl.md",
+      "sha256_original": "203929a3052dc987051d125d10c0040b75f6b56474e943c1453823ec5e7571b1",
+      "sha256_instalado": "ee50dfc394ed5c4dbbf021e5ac106228fd2e0fd7a68b232e3099cfde4653b4ab",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/spec-requirements.md",
+      "destino": ".zcode/agents/spec-requirements.md",
+      "sha256_original": "b1aa619b0927067a1035790ea5de5304d53972d132cac017f72809f046f02e78",
+      "sha256_instalado": "ef0977dff0c47151195aa663ada9eb479131db7b8bcf1c1efb8fe5dc679cb3af",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/spec-tasks.md",
+      "destino": ".zcode/agents/spec-tasks.md",
+      "sha256_original": "6df0f4363be026b8f3385330376d848bba34abdef672c368a5575c3fbcf60da9",
+      "sha256_instalado": "7b5954a44fe617da60a60a8fa6acca46ed0c11c8121e5b7ffcc5643a8f8ac1d1",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/steering.md",
+      "destino": ".zcode/agents/steering.md",
+      "sha256_original": "e8e1ad1e6247fbd72c0ce6935e1d74440284b17ad41479fe43fc85d6c7c30a2c",
+      "sha256_instalado": "7fd247b8e9802751ebfb2d9cb0f7c80e73d7134d87d5677d6dc9447816664bda",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/steering-custom.md",
+      "destino": ".zcode/agents/steering-custom.md",
+      "sha256_original": "85052697c0f5052ec853b98e124737b06c553bea408b3f9938854eff5b3e46e2",
+      "sha256_instalado": "7d02eb898aa13c66d066b4767e8993b9f8c1ac19483c3a1456fc9ad1b52c90cf",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/validate-design.md",
+      "destino": ".zcode/agents/validate-design.md",
+      "sha256_original": "095be6a2bd8ac0378bcd575c3638e6e535afa2131a84645de8cb3d5b5ad02afc",
+      "sha256_instalado": "2de13980e151672066f9b0687b04e22a322ce54503368913a2f79041f46730e2",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/validate-gap.md",
+      "destino": ".zcode/agents/validate-gap.md",
+      "sha256_original": "77a3e6af3d51de2a6363b88fc5d2ebe8a51663cbac8fa928de7020430c5dcf46",
+      "sha256_instalado": "7ca1588e7437d3bd07dbf95299284d300af65843cfd008345b8bfd6ed53721d5",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/agents/validate-impl.md",
+      "destino": ".zcode/agents/validate-impl.md",
+      "sha256_original": "a012e402b828a5ff1235d4f631fa68842e67686f5222d7bc34678789a981be36",
+      "sha256_instalado": "8b4ddb455ba6867822a22d387d0aa1d453e1df3aa0c316d46844ae75bd6db467",
+      "transformado": "agente_ccsdd"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-discovery-full.md",
+      "destino": ".kiro/settings/rules/design-discovery-full.md",
+      "sha256_original": "51a4386b8afeafddb32e2b115dafa05ffc09045beb092301deda5f656a7e4436",
+      "sha256_instalado": "51a4386b8afeafddb32e2b115dafa05ffc09045beb092301deda5f656a7e4436",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-discovery-light.md",
+      "destino": ".kiro/settings/rules/design-discovery-light.md",
+      "sha256_original": "cc96d009e42e2d4a030e24b72ba92025a520d35354684fa93a9d68e9a3e3947e",
+      "sha256_instalado": "cc96d009e42e2d4a030e24b72ba92025a520d35354684fa93a9d68e9a3e3947e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-principles.md",
+      "destino": ".kiro/settings/rules/design-principles.md",
+      "sha256_original": "5033327db3fc6b93d2381a1795b27e4bb6e9f73561e84128a83dca54671d1bfe",
+      "sha256_instalado": "5033327db3fc6b93d2381a1795b27e4bb6e9f73561e84128a83dca54671d1bfe",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-review-gate.md",
+      "destino": ".kiro/settings/rules/design-review-gate.md",
+      "sha256_original": "05f885b59a064cb236f511d159ea3452a06885ca97334283cf21e758d6a8d4dd",
+      "sha256_instalado": "05f885b59a064cb236f511d159ea3452a06885ca97334283cf21e758d6a8d4dd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-review.md",
+      "destino": ".kiro/settings/rules/design-review.md",
+      "sha256_original": "3917978761b6d94188abb3ee0d32a9885c77b2b956c37a22cfbea3c19d308a21",
+      "sha256_instalado": "3917978761b6d94188abb3ee0d32a9885c77b2b956c37a22cfbea3c19d308a21",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/design-synthesis.md",
+      "destino": ".kiro/settings/rules/design-synthesis.md",
+      "sha256_original": "e2b38d4a652973344ff5b69fab56798c8eebaecdf86df16024305e666ba0ba83",
+      "sha256_instalado": "e2b38d4a652973344ff5b69fab56798c8eebaecdf86df16024305e666ba0ba83",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/ears-format.md",
+      "destino": ".kiro/settings/rules/ears-format.md",
+      "sha256_original": "beacb49075f3e149e978e6793f437f3241475807fa0eb065b81aa97b96fc75c0",
+      "sha256_instalado": "beacb49075f3e149e978e6793f437f3241475807fa0eb065b81aa97b96fc75c0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/gap-analysis.md",
+      "destino": ".kiro/settings/rules/gap-analysis.md",
+      "sha256_original": "220c22c9cc8da70311ae9a8dff2a27b86623eb2f70197c4b9aff6cd4aec1d1a2",
+      "sha256_instalado": "220c22c9cc8da70311ae9a8dff2a27b86623eb2f70197c4b9aff6cd4aec1d1a2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/requirements-review-gate.md",
+      "destino": ".kiro/settings/rules/requirements-review-gate.md",
+      "sha256_original": "80d3820e2c80af43fb114c54434940f4ded2cde0a5024fab247e6fa0b18c2f37",
+      "sha256_instalado": "80d3820e2c80af43fb114c54434940f4ded2cde0a5024fab247e6fa0b18c2f37",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/steering-principles.md",
+      "destino": ".kiro/settings/rules/steering-principles.md",
+      "sha256_original": "da53daeabb0299e9f429213af362b54cef93260a1a221b960965956c426df58f",
+      "sha256_instalado": "da53daeabb0299e9f429213af362b54cef93260a1a221b960965956c426df58f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/tasks-generation.md",
+      "destino": ".kiro/settings/rules/tasks-generation.md",
+      "sha256_original": "d9be9998dcb6dc9ef7cbc348fd2f64350eb45a67aa16226a59510aa4fdcb8aaa",
+      "sha256_instalado": "d9be9998dcb6dc9ef7cbc348fd2f64350eb45a67aa16226a59510aa4fdcb8aaa",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/rules/tasks-parallel-analysis.md",
+      "destino": ".kiro/settings/rules/tasks-parallel-analysis.md",
+      "sha256_original": "e6c9dad086b3ec5e25a97313967d4a115c20bd58160a0d9c77fa1ea948f173b1",
+      "sha256_instalado": "e6c9dad086b3ec5e25a97313967d4a115c20bd58160a0d9c77fa1ea948f173b1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/design.md",
+      "destino": ".kiro/settings/templates/specs/design.md",
+      "sha256_original": "0b9e3cbd75e4543880aa3b58e4c194670543b39287f5cb5c9d80d9a5f9ff99ff",
+      "sha256_instalado": "0b9e3cbd75e4543880aa3b58e4c194670543b39287f5cb5c9d80d9a5f9ff99ff",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/init.json",
+      "destino": ".kiro/settings/templates/specs/init.json",
+      "sha256_original": "f85bf6077801129778277a5d6ff855e730b6811d9ba6b28266923a24c75ff795",
+      "sha256_instalado": "f85bf6077801129778277a5d6ff855e730b6811d9ba6b28266923a24c75ff795",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/requirements-init.md",
+      "destino": ".kiro/settings/templates/specs/requirements-init.md",
+      "sha256_original": "ad3f8051e45003cc3f3b5a82bdd04c8b303c5e8d9f00e7d94c1593019c15ecf9",
+      "sha256_instalado": "ad3f8051e45003cc3f3b5a82bdd04c8b303c5e8d9f00e7d94c1593019c15ecf9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/requirements.md",
+      "destino": ".kiro/settings/templates/specs/requirements.md",
+      "sha256_original": "876aed0185db39e9fd160331a408b84e856d1f0ad1143036615b663742ddbdca",
+      "sha256_instalado": "876aed0185db39e9fd160331a408b84e856d1f0ad1143036615b663742ddbdca",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/research.md",
+      "destino": ".kiro/settings/templates/specs/research.md",
+      "sha256_original": "a77becba2f120a2d020004a08ad331a602fb0cb30c5fa3c7cc9fa8acc8da0fde",
+      "sha256_instalado": "a77becba2f120a2d020004a08ad331a602fb0cb30c5fa3c7cc9fa8acc8da0fde",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/specs/tasks.md",
+      "destino": ".kiro/settings/templates/specs/tasks.md",
+      "sha256_original": "6ed02fcc9b90988c594c4b4698c178ef8a1124371b80170a44faab9430996214",
+      "sha256_instalado": "6ed02fcc9b90988c594c4b4698c178ef8a1124371b80170a44faab9430996214",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/api-standards.md",
+      "destino": ".kiro/settings/templates/steering-custom/api-standards.md",
+      "sha256_original": "c091a4579807ffcfa2eb16f956b273f7925e92a1e11cb436c7ae95ee45ef4b34",
+      "sha256_instalado": "c091a4579807ffcfa2eb16f956b273f7925e92a1e11cb436c7ae95ee45ef4b34",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/authentication.md",
+      "destino": ".kiro/settings/templates/steering-custom/authentication.md",
+      "sha256_original": "061aa606b4bd2ed0a40dcfcf78882c5e2c7acc82ed80008611896e22efb9607c",
+      "sha256_instalado": "061aa606b4bd2ed0a40dcfcf78882c5e2c7acc82ed80008611896e22efb9607c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/database.md",
+      "destino": ".kiro/settings/templates/steering-custom/database.md",
+      "sha256_original": "b93f66bbed730c787ebf43577c4dfb1cbe98d788c79681763fa68034ed84f0c4",
+      "sha256_instalado": "b93f66bbed730c787ebf43577c4dfb1cbe98d788c79681763fa68034ed84f0c4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/deployment.md",
+      "destino": ".kiro/settings/templates/steering-custom/deployment.md",
+      "sha256_original": "462a787ccc6ac63ca0d6d311bcadea24aae5a1cf9a513aed7d1f316237a46f33",
+      "sha256_instalado": "462a787ccc6ac63ca0d6d311bcadea24aae5a1cf9a513aed7d1f316237a46f33",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/error-handling.md",
+      "destino": ".kiro/settings/templates/steering-custom/error-handling.md",
+      "sha256_original": "1a58856c020fd3cbfc779a67ad67571fe661399631b9f4ef497a218ee36396ae",
+      "sha256_instalado": "1a58856c020fd3cbfc779a67ad67571fe661399631b9f4ef497a218ee36396ae",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering-custom/security.md",
+      "destino": ".kiro/settings/templates/steering-custom/security.md",
+      "sha256_original": "a00847516d574e6e0d54bddc1819b8fba975344316dd6307b9d1c4cbee6686be",
+      "sha256_instalado": "a00847516d574e6e0d54bddc1819b8fba975344316dd6307b9d1c4cbee6686be",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering/product.md",
+      "destino": ".kiro/settings/templates/steering/product.md",
+      "sha256_original": "f233ba3cebcaa4e8303ba59d9c447d2fa1c95a0a6504b19e8dc3df63e236f73f",
+      "sha256_instalado": "f233ba3cebcaa4e8303ba59d9c447d2fa1c95a0a6504b19e8dc3df63e236f73f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering/structure.md",
+      "destino": ".kiro/settings/templates/steering/structure.md",
+      "sha256_original": "2d4ea086e3619750cc00166daeefa025cdfe75fdc3b745165cfabb6c53375910",
+      "sha256_instalado": "2d4ea086e3619750cc00166daeefa025cdfe75fdc3b745165cfabb6c53375910",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/shared/settings/templates/steering/tech.md",
+      "destino": ".kiro/settings/templates/steering/tech.md",
+      "sha256_original": "ab20caddc4a2361ebccbb09978cf0798a88e10bf259ee20113975f2966051025",
+      "sha256_instalado": "ab20caddc4a2361ebccbb09978cf0798a88e10bf259ee20113975f2966051025",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "tools/cc-sdd/templates/agents/claude-code-agent/docs/CLAUDE.md",
+      "destino": ".zcode/galeria/cc-sdd/AGENTS-upstream.md",
+      "sha256_original": "3fd9a64caeedd6924865c8ceef0044c9967bd9aa265e44f54e07c47577df282d",
+      "sha256_instalado": "3fd9a64caeedd6924865c8ceef0044c9967bd9aa265e44f54e07c47577df282d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "LICENSE",
+      "destino": ".zcode/galeria/cc-sdd/LICENSE",
+      "sha256_original": "b63b38d2dd9673c2321c1d7cab50d2b970b264e7a3aa23ecf2dc26baad21ab07",
+      "sha256_instalado": "b63b38d2dd9673c2321c1d7cab50d2b970b264e7a3aa23ecf2dc26baad21ab07",
+      "transformado": "pristine"
+    }
+  ],
+  "criados": 50
+}

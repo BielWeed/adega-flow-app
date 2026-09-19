@@ -1,0 +1,2000 @@
+{
+  "resultado": "instalado",
+  "arquitetura": "bmad-method",
+  "repositorio": "bmad-code-org/BMAD-METHOD",
+  "commit": "f033e70a2c0a3751aaab17dfdd29839ac621f541",
+  "carregado_no_zcode": false,
+  "idioma_conversa": "pt-BR",
+  "arquivos": [
+    {
+      "origem": "skills/bmad-advanced-elicitation/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/SKILL.md",
+      "sha256_original": "aa527cddaf776525a8002f49a078ccfa8f993e8f160f1b90fc4d0eda3b9fc97e",
+      "sha256_instalado": "aa527cddaf776525a8002f49a078ccfa8f993e8f160f1b90fc4d0eda3b9fc97e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-advanced-elicitation/assets/methods.csv",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/assets/methods.csv",
+      "sha256_original": "d110ff5f076fb9421552b83692fde2c2d367734049169c7a55f7267a3dc7ef89",
+      "sha256_instalado": "d110ff5f076fb9421552b83692fde2c2d367734049169c7a55f7267a3dc7ef89",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-advanced-elicitation/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/customize.toml",
+      "sha256_original": "735a276edd51786ccfd2c3417d9a2b9dee4244a6102698981b3888f68d979ed9",
+      "sha256_instalado": "735a276edd51786ccfd2c3417d9a2b9dee4244a6102698981b3888f68d979ed9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-advanced-elicitation/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-advanced-elicitation/scripts/pick_methods.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/scripts/pick_methods.py",
+      "sha256_original": "14b8ee303f531b4e998856545a2768494e08c24faf6391ea2b43dbc5a3a2284f",
+      "sha256_instalado": "14b8ee303f531b4e998856545a2768494e08c24faf6391ea2b43dbc5a3a2284f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-advanced-elicitation/scripts/tests/test_pick_methods.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-advanced-elicitation/scripts/tests/test_pick_methods.py",
+      "sha256_original": "5d18dee872bbfe820a01ed9c786cfa938be4ddaba69a3e4c27b9dead28db31b0",
+      "sha256_instalado": "5d18dee872bbfe820a01ed9c786cfa938be4ddaba69a3e4c27b9dead28db31b0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-analyst/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-analyst/SKILL.md",
+      "sha256_original": "ddcc24705a7d44001fecc321f43be07226fe63fc324fc8288690d8864d6c7f3f",
+      "sha256_instalado": "ddcc24705a7d44001fecc321f43be07226fe63fc324fc8288690d8864d6c7f3f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-analyst/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-analyst/customize.toml",
+      "sha256_original": "d6e2c5c660e8900866298961266a0b1c189c8643f2c1c9da602101e9f98d3388",
+      "sha256_instalado": "d6e2c5c660e8900866298961266a0b1c189c8643f2c1c9da602101e9f98d3388",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-analyst/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-analyst/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-architect/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-architect/SKILL.md",
+      "sha256_original": "e2deb2205d6459ec228f3eb21f6d723bfd08dd2696aa201af00f8200a0ef1616",
+      "sha256_instalado": "e2deb2205d6459ec228f3eb21f6d723bfd08dd2696aa201af00f8200a0ef1616",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-architect/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-architect/customize.toml",
+      "sha256_original": "bd0ebb48faeab1e6f709d0291a13d33003484a597ed2b9c90f221b2345513b06",
+      "sha256_instalado": "bd0ebb48faeab1e6f709d0291a13d33003484a597ed2b9c90f221b2345513b06",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-architect/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-architect/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-dev/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-dev/SKILL.md",
+      "sha256_original": "d33a9991227707a74ab6f9792a39958f770a6c79c6b883bcee803a6086c9d83e",
+      "sha256_instalado": "d33a9991227707a74ab6f9792a39958f770a6c79c6b883bcee803a6086c9d83e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-dev/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-dev/customize.toml",
+      "sha256_original": "ab52d8840427e10d5956b592c34e63edc77ebdafd7b54ce60da11cf67ed72ced",
+      "sha256_instalado": "ab52d8840427e10d5956b592c34e63edc77ebdafd7b54ce60da11cf67ed72ced",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-dev/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-dev/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-pm/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-pm/SKILL.md",
+      "sha256_original": "b84a9039bd96c2039642deb94661fd28d0d60c290ffd6ffa010f280d3692a078",
+      "sha256_instalado": "b84a9039bd96c2039642deb94661fd28d0d60c290ffd6ffa010f280d3692a078",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-pm/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-pm/customize.toml",
+      "sha256_original": "4613c72cfe3bc3143bd50c5732bce464c21c7266fe7dd930bc659c54e7315b39",
+      "sha256_instalado": "4613c72cfe3bc3143bd50c5732bce464c21c7266fe7dd930bc659c54e7315b39",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-pm/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-pm/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-ux-designer/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-ux-designer/SKILL.md",
+      "sha256_original": "20b56f4b5f90aa0bd25c8114acb56f54e4ca7e75b3ad287338b265e2f8eb571e",
+      "sha256_instalado": "20b56f4b5f90aa0bd25c8114acb56f54e4ca7e75b3ad287338b265e2f8eb571e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-ux-designer/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-ux-designer/customize.toml",
+      "sha256_original": "4acd1d9cdbf4a4328c389229ea9e9f2885d0692f8e10e3d9456da45844337c2c",
+      "sha256_instalado": "4acd1d9cdbf4a4328c389229ea9e9f2885d0692f8e10e3d9456da45844337c2c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-agent-ux-designer/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-agent-ux-designer/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/SKILL.md",
+      "sha256_original": "2c3401fe79e33fc12189f69d3f370db5390b12ae610ff8a14ea3b05bcd263e38",
+      "sha256_instalado": "2c3401fe79e33fc12189f69d3f370db5390b12ae610ff8a14ea3b05bcd263e38",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/assets/spine-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/assets/spine-template.md",
+      "sha256_original": "ef4ff795624eb5439fae54a06edb389feb5a0cf79cb01ae007af51109335d198",
+      "sha256_instalado": "ef4ff795624eb5439fae54a06edb389feb5a0cf79cb01ae007af51109335d198",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/customize.toml",
+      "sha256_original": "e9c5f75bd6605199f3908d6a1f013d6b42fb12b6f35c9a5e13a44f7f872b7b79",
+      "sha256_instalado": "e9c5f75bd6605199f3908d6a1f013d6b42fb12b6f35c9a5e13a44f7f872b7b79",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/references/headless.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/references/headless.md",
+      "sha256_original": "4db2708f335c94cb024b5eba022b1e3d88b1ec61c94c4716626d9b89684f5833",
+      "sha256_instalado": "4db2708f335c94cb024b5eba022b1e3d88b1ec61c94c4716626d9b89684f5833",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/references/reviewer-gate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/references/reviewer-gate.md",
+      "sha256_original": "d32e32a3c1d59b5612b947004f3f6fef1117a13ce9f1ffa428d616e0b5d4db69",
+      "sha256_instalado": "d32e32a3c1d59b5612b947004f3f6fef1117a13ce9f1ffa428d616e0b5d4db69",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/scripts/lint_spine.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/scripts/lint_spine.py",
+      "sha256_original": "82c06e85cfd585ef76368263e9f905288252d9d539450263779cb5e2050ae799",
+      "sha256_instalado": "82c06e85cfd585ef76368263e9f905288252d9d539450263779cb5e2050ae799",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-architecture/scripts/tests/test_lint_spine.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-architecture/scripts/tests/test_lint_spine.py",
+      "sha256_original": "28a33a7280e54e0d3d512b31aa20ac33830a04adbde92e302c2ab71dc24c3271",
+      "sha256_instalado": "28a33a7280e54e0d3d512b31aa20ac33830a04adbde92e302c2ab71dc24c3271",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/SKILL.md",
+      "sha256_original": "83cb1b5c7100bbdd657e4d5997009caafc68d991a30ab988b74ba465529869a2",
+      "sha256_instalado": "83cb1b5c7100bbdd657e4d5997009caafc68d991a30ab988b74ba465529869a2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/assets/brain-icons.json",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/assets/brain-icons.json",
+      "sha256_original": "a101c56e89f1d0f9e4131dfdfc19e10c746e3a61c3f92537d04a6f4897b7d331",
+      "sha256_instalado": "a101c56e89f1d0f9e4131dfdfc19e10c746e3a61c3f92537d04a6f4897b7d331",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/assets/brain-methods.csv",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/assets/brain-methods.csv",
+      "sha256_original": "fff112eabca1a9cb8b190f8314bc47678becc5782a2372e11c83daa0e33b6dfd",
+      "sha256_instalado": "fff112eabca1a9cb8b190f8314bc47678becc5782a2372e11c83daa0e33b6dfd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/assets/brain-selector.html",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/assets/brain-selector.html",
+      "sha256_original": "c110919a3366bd96061f050f98503e3586185e3d1df5ff8b62a5a046c571a436",
+      "sha256_instalado": "c110919a3366bd96061f050f98503e3586185e3d1df5ff8b62a5a046c571a436",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/customize.toml",
+      "sha256_original": "224119ce82371ea0647f18dbb2888c9a455b6f6b5234e91a575ed80e024c336e",
+      "sha256_instalado": "224119ce82371ea0647f18dbb2888c9a455b6f6b5234e91a575ed80e024c336e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/converge.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/converge.md",
+      "sha256_original": "5498dd391b1c8320f4f070251db96d090d6f56c1c7e752f658cfa45171ff7ec2",
+      "sha256_instalado": "5498dd391b1c8320f4f070251db96d090d6f56c1c7e752f658cfa45171ff7ec2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/finalize.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/finalize.md",
+      "sha256_original": "d70612e8fb686ee1803691c31e295029c8594f10a26a3e8124a61ba9e3ba7877",
+      "sha256_instalado": "d70612e8fb686ee1803691c31e295029c8594f10a26a3e8124a61ba9e3ba7877",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/headless.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/headless.md",
+      "sha256_original": "b8ea5951199cff7e4813e06aef35683ca0658230fa015e358cacc466b1138a42",
+      "sha256_instalado": "b8ea5951199cff7e4813e06aef35683ca0658230fa015e358cacc466b1138a42",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/in-chat-techniques.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/in-chat-techniques.md",
+      "sha256_original": "18239464e3e4f00ea9063d015d26d6b0a696b72e7e3c5be92352da6db9a3f244",
+      "sha256_instalado": "18239464e3e4f00ea9063d015d26d6b0a696b72e7e3c5be92352da6db9a3f244",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/mode-autonomous.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/mode-autonomous.md",
+      "sha256_original": "d815d2c7f0f8cc0cdfa7c619eaf61f59fd78142f13c69365eda257da38b97bdf",
+      "sha256_instalado": "d815d2c7f0f8cc0cdfa7c619eaf61f59fd78142f13c69365eda257da38b97bdf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/mode-facilitator.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/mode-facilitator.md",
+      "sha256_original": "1b908498d285d190859aed00c3ba5b399d7f6aa8e94d54e95456d15cd6fe6073",
+      "sha256_instalado": "1b908498d285d190859aed00c3ba5b399d7f6aa8e94d54e95456d15cd6fe6073",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/mode-partner.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/mode-partner.md",
+      "sha256_original": "caa0ed378c116def4de382f4e5a95173c6ae6cc5464f1792e7d8196360f79c8a",
+      "sha256_instalado": "caa0ed378c116def4de382f4e5a95173c6ae6cc5464f1792e7d8196360f79c8a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/references/resume.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/references/resume.md",
+      "sha256_original": "0f79535d72eefe6c55bd5ae47fe4753de8d27235cf129f10b2c596a124c26526",
+      "sha256_instalado": "0f79535d72eefe6c55bd5ae47fe4753de8d27235cf129f10b2c596a124c26526",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/scripts/brain.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/scripts/brain.py",
+      "sha256_original": "1bedebe9c9d70633949d9c35931544cd377258dc96ba4298d94e14c4fa963db4",
+      "sha256_instalado": "1bedebe9c9d70633949d9c35931544cd377258dc96ba4298d94e14c4fa963db4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-brainstorming/scripts/tests/test_brain.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-brainstorming/scripts/tests/test_brain.py",
+      "sha256_original": "1f2243fe9a781e33ecb076761dacc8840823af2f41acd3fd8f77604af0b19506",
+      "sha256_instalado": "1f2243fe9a781e33ecb076761dacc8840823af2f41acd3fd8f77604af0b19506",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/SKILL.md",
+      "sha256_original": "e549ce9043da3dbf2bb38097a804ac1574f0319554ca3444da6c5fe6a5a53e63",
+      "sha256_instalado": "e549ce9043da3dbf2bb38097a804ac1574f0319554ca3444da6c5fe6a5a53e63",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/compile-epic-context.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/compile-epic-context.md",
+      "sha256_original": "64d13b41974cfa0dfc1de64b6fbd8365e9b99f91c7c98f0ee1a9fbd018f324ca",
+      "sha256_instalado": "64d13b41974cfa0dfc1de64b6fbd8365e9b99f91c7c98f0ee1a9fbd018f324ca",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/customize.toml",
+      "sha256_original": "9aff465d96c08209a94dc39c809138d6c915af8d4959d8cc10b8a1c79ca234ea",
+      "sha256_instalado": "9aff465d96c08209a94dc39c809138d6c915af8d4959d8cc10b8a1c79ca234ea",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/references/claims-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/references/claims-check.md",
+      "sha256_original": "50ea17cb89a78ef815286dde2dabfd09f1dc9841d07a10857f88b39ab7b9bd2a",
+      "sha256_instalado": "50ea17cb89a78ef815286dde2dabfd09f1dc9841d07a10857f88b39ab7b9bd2a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/references/deletion-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/references/deletion-check.md",
+      "sha256_original": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "sha256_instalado": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/review-prompts/edge-case-hunter.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/review-prompts/edge-case-hunter.md",
+      "sha256_original": "8fc046af1cbf4ecc928207cec75e29c3c260adb86cc7da77537ade3b3a3b9448",
+      "sha256_instalado": "8fc046af1cbf4ecc928207cec75e29c3c260adb86cc7da77537ade3b3a3b9448",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/review-prompts/verification-gap.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/review-prompts/verification-gap.md",
+      "sha256_original": "45ab0b8c4c56c5c055c97a293a8591a67e256d0b1a2058ce1f093cd866be8d03",
+      "sha256_instalado": "45ab0b8c4c56c5c055c97a293a8591a67e256d0b1a2058ce1f093cd866be8d03",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/spec-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/spec-template.md",
+      "sha256_original": "184f7dd6abd0a9e84e02d9e84169cc50a4c111eee950daf166589a69952e7dea",
+      "sha256_instalado": "184f7dd6abd0a9e84e02d9e84169cc50a4c111eee950daf166589a69952e7dea",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/step-01-clarify-and-route.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/step-01-clarify-and-route.md",
+      "sha256_original": "162ed345ffb03246e2efa35be778e9bccf4047f558211eda8df05c0baf20af4e",
+      "sha256_instalado": "162ed345ffb03246e2efa35be778e9bccf4047f558211eda8df05c0baf20af4e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/step-02-plan.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/step-02-plan.md",
+      "sha256_original": "896d036023f039f6e7ddd11625e27131f9c94897c487ad4aeb6aee0a02f5e65c",
+      "sha256_instalado": "896d036023f039f6e7ddd11625e27131f9c94897c487ad4aeb6aee0a02f5e65c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/step-03-implement.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/step-03-implement.md",
+      "sha256_original": "3d2877f0b62ae1c420eef78c840fce13f30b92f149f71e39ff697b85d88b52ef",
+      "sha256_instalado": "3d2877f0b62ae1c420eef78c840fce13f30b92f149f71e39ff697b85d88b52ef",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/step-04-review.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/step-04-review.md",
+      "sha256_original": "8fec806f4f7d315cf1a5cc479de975c9a3ba80dca24739324635e63c070c4ddf",
+      "sha256_instalado": "8fec806f4f7d315cf1a5cc479de975c9a3ba80dca24739324635e63c070c4ddf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build-auto/workflow.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build-auto/workflow.md",
+      "sha256_original": "f6bf09d86c001f0ba934d9e465cdb856343965140972fe9f67abb7eb7159430b",
+      "sha256_instalado": "f6bf09d86c001f0ba934d9e465cdb856343965140972fe9f67abb7eb7159430b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/SKILL.md",
+      "sha256_original": "32de52cae5c171b7e89217a0b5706aa1627a730f47a343e1f0f39686e385c3c4",
+      "sha256_instalado": "32de52cae5c171b7e89217a0b5706aa1627a730f47a343e1f0f39686e385c3c4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/compile-epic-context.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/compile-epic-context.md",
+      "sha256_original": "6793b15ae85766cee529e6b349e45f2c6ec9e3212019611c29e8c77b4dc4b924",
+      "sha256_instalado": "6793b15ae85766cee529e6b349e45f2c6ec9e3212019611c29e8c77b4dc4b924",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/customize.toml",
+      "sha256_original": "8fbdb13f9d493cf66132640e39cfb3cbc4d97810e38449eed4cd99c66d0a5e07",
+      "sha256_instalado": "8fbdb13f9d493cf66132640e39cfb3cbc4d97810e38449eed4cd99c66d0a5e07",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/references/claims-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/references/claims-check.md",
+      "sha256_original": "50ea17cb89a78ef815286dde2dabfd09f1dc9841d07a10857f88b39ab7b9bd2a",
+      "sha256_instalado": "50ea17cb89a78ef815286dde2dabfd09f1dc9841d07a10857f88b39ab7b9bd2a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/references/deletion-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/references/deletion-check.md",
+      "sha256_original": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "sha256_instalado": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/review-prompts/edge-case-hunter.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/review-prompts/edge-case-hunter.md",
+      "sha256_original": "8fc046af1cbf4ecc928207cec75e29c3c260adb86cc7da77537ade3b3a3b9448",
+      "sha256_instalado": "8fc046af1cbf4ecc928207cec75e29c3c260adb86cc7da77537ade3b3a3b9448",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/review-prompts/verification-gap.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/review-prompts/verification-gap.md",
+      "sha256_original": "45ab0b8c4c56c5c055c97a293a8591a67e256d0b1a2058ce1f093cd866be8d03",
+      "sha256_instalado": "45ab0b8c4c56c5c055c97a293a8591a67e256d0b1a2058ce1f093cd866be8d03",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/spec-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/spec-template.md",
+      "sha256_original": "d12be5eb17015d84f8e66e553ee03831b82ee6ebb5134df89c4485116d31b0d2",
+      "sha256_instalado": "d12be5eb17015d84f8e66e553ee03831b82ee6ebb5134df89c4485116d31b0d2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-01-clarify-and-route.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-01-clarify-and-route.md",
+      "sha256_original": "e0d0bd65e501ca33f6fa773b1c1d006292f4831d0eba2774bf94213b9aa46ffe",
+      "sha256_instalado": "e0d0bd65e501ca33f6fa773b1c1d006292f4831d0eba2774bf94213b9aa46ffe",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-02-plan.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-02-plan.md",
+      "sha256_original": "5bcc1bef8bdae24f6ff8c146fb692ec44ccee7de9fb045a6e3c5637a4a69dec1",
+      "sha256_instalado": "5bcc1bef8bdae24f6ff8c146fb692ec44ccee7de9fb045a6e3c5637a4a69dec1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-03-implement.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-03-implement.md",
+      "sha256_original": "35b8446b1aa89b32d3cb59a8230209f0d31bc46bb63f16cfcb965f3da9eb89d9",
+      "sha256_instalado": "35b8446b1aa89b32d3cb59a8230209f0d31bc46bb63f16cfcb965f3da9eb89d9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-04-review.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-04-review.md",
+      "sha256_original": "3750409618258b77731a5715464f8bd289eb75963ad1aa70624422a6a498053b",
+      "sha256_instalado": "3750409618258b77731a5715464f8bd289eb75963ad1aa70624422a6a498053b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-05-present.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-05-present.md",
+      "sha256_original": "06b4aa471a97b4bc8822b43de52bf581ef8590993bac681d1e01f4e7c477458c",
+      "sha256_instalado": "06b4aa471a97b4bc8822b43de52bf581ef8590993bac681d1e01f4e7c477458c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/step-oneshot.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/step-oneshot.md",
+      "sha256_original": "4e903840ec3933a1561fc90150b39c3faf6e885ae973140f22cabc7a40ac44e9",
+      "sha256_instalado": "4e903840ec3933a1561fc90150b39c3faf6e885ae973140f22cabc7a40ac44e9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/sync-sprint-status.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/sync-sprint-status.md",
+      "sha256_original": "7590316aae7bc9d5a1aec1fb94e078c1081189949466f68c2448a184f1729cfa",
+      "sha256_instalado": "7590316aae7bc9d5a1aec1fb94e078c1081189949466f68c2448a184f1729cfa",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-build/workflow.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-build/workflow.md",
+      "sha256_original": "99158e897c060af751999591ca2a901a080d4fce1a02ca3292a32ffd14083c55",
+      "sha256_instalado": "99158e897c060af751999591ca2a901a080d4fce1a02ca3292a32ffd14083c55",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/SKILL.md",
+      "sha256_original": "f7719e1339e5a919df9e03f8967dca9f886bd26c5d27c58c050836dc38977292",
+      "sha256_instalado": "f7719e1339e5a919df9e03f8967dca9f886bd26c5d27c58c050836dc38977292",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/customize.toml",
+      "sha256_original": "440fc33df79ee4eb077e66b976e0f181248502056dfc1180bbc787b65d0440ac",
+      "sha256_instalado": "440fc33df79ee4eb077e66b976e0f181248502056dfc1180bbc787b65d0440ac",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/references/claims-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/references/claims-check.md",
+      "sha256_original": "7be5d35dd90a1950addc2062acdf8669026b239117efe1e398da1e8161cfa6f9",
+      "sha256_instalado": "7be5d35dd90a1950addc2062acdf8669026b239117efe1e398da1e8161cfa6f9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/references/deletion-check.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/references/deletion-check.md",
+      "sha256_original": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "sha256_instalado": "0f1f124e4e957147e89164a272b10bedc694ad0d9ad2618c8610ac74ee9cb0da",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/review-prompts/edge-case-hunter.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/review-prompts/edge-case-hunter.md",
+      "sha256_original": "5f4572d57340b4c0d155f33454d644a44af101cd7fd02a01591be68a4ebb8b7f",
+      "sha256_instalado": "5f4572d57340b4c0d155f33454d644a44af101cd7fd02a01591be68a4ebb8b7f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/review-prompts/verification-gap.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/review-prompts/verification-gap.md",
+      "sha256_original": "06f6184d7d94c808970d0146cdc4585dfd66b94a7b7ab2988277fb6fc4208508",
+      "sha256_instalado": "06f6184d7d94c808970d0146cdc4585dfd66b94a7b7ab2988277fb6fc4208508",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/step-01-gather-context.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/step-01-gather-context.md",
+      "sha256_original": "d2edf9dea99ced89819e7c99d1742792c688a8d7ad5c3c3318875cbb64ef60b1",
+      "sha256_instalado": "d2edf9dea99ced89819e7c99d1742792c688a8d7ad5c3c3318875cbb64ef60b1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/step-02-review.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/step-02-review.md",
+      "sha256_original": "728df866e1a380b94d9d26fc3cadbf7f15a4aace92762f2f906207e47be19888",
+      "sha256_instalado": "728df866e1a380b94d9d26fc3cadbf7f15a4aace92762f2f906207e47be19888",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/step-03-triage.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/step-03-triage.md",
+      "sha256_original": "bfb7efc1150f316efc47e1a36c529b34e019dc8df20a099e68db13805679fcb0",
+      "sha256_instalado": "bfb7efc1150f316efc47e1a36c529b34e019dc8df20a099e68db13805679fcb0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/step-04-present.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/step-04-present.md",
+      "sha256_original": "d4cddab31ff50e10b45646994ba1679fdaa73836a9f4cb22d42ce14ae4658bb9",
+      "sha256_instalado": "d4cddab31ff50e10b45646994ba1679fdaa73836a9f4cb22d42ce14ae4658bb9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-code-review/workflow.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-code-review/workflow.md",
+      "sha256_original": "efb62bcc3d6b641dfd13ea504eacd516151b1874811383af9247d36a4ddeacd9",
+      "sha256_instalado": "efb62bcc3d6b641dfd13ea504eacd516151b1874811383af9247d36a4ddeacd9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-correct-course/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-correct-course/SKILL.md",
+      "sha256_original": "87a2d147b0c963e98afb12a535eddafd0d7ff9b71c66d2ea480234d43ae8a17d",
+      "sha256_instalado": "87a2d147b0c963e98afb12a535eddafd0d7ff9b71c66d2ea480234d43ae8a17d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-correct-course/checklist.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-correct-course/checklist.md",
+      "sha256_original": "3e082b95def90ccb876e3101ce0bbaf797a0f03a9471e1347361897f27977327",
+      "sha256_instalado": "3e082b95def90ccb876e3101ce0bbaf797a0f03a9471e1347361897f27977327",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-correct-course/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-correct-course/customize.toml",
+      "sha256_original": "9990c3d4a1aa90a207f7e3380a7a48a5c9c005702194f63c6a959a4b1a18586f",
+      "sha256_instalado": "9990c3d4a1aa90a207f7e3380a7a48a5c9c005702194f63c6a959a4b1a18586f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-correct-course/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-correct-course/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/SKILL.md",
+      "sha256_original": "40187e22f664f0cd69a32c6a86b7005ed1a0519f3b0f902bb1fee1e200ce957a",
+      "sha256_instalado": "40187e22f664f0cd69a32c6a86b7005ed1a0519f3b0f902bb1fee1e200ce957a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/customize.toml",
+      "sha256_original": "e7633a4e6e33161c7cb13034e5132d9d29f8a7031e75765d16a60724f2089557",
+      "sha256_instalado": "e7633a4e6e33161c7cb13034e5132d9d29f8a7031e75765d16a60724f2089557",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/steps/step-01-validate-prerequisites.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/steps/step-01-validate-prerequisites.md",
+      "sha256_original": "decbb8c3912bab2567b503cc738756d56e877573acbf744e0f63b0c73e172b21",
+      "sha256_instalado": "decbb8c3912bab2567b503cc738756d56e877573acbf744e0f63b0c73e172b21",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/steps/step-02-design-epics.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/steps/step-02-design-epics.md",
+      "sha256_original": "7a3e431d885015fc5db3e7d2e0f0cc06f9cefed6a27c714681fd0771cebc39fa",
+      "sha256_instalado": "7a3e431d885015fc5db3e7d2e0f0cc06f9cefed6a27c714681fd0771cebc39fa",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/steps/step-03-create-stories.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/steps/step-03-create-stories.md",
+      "sha256_original": "1f99405abad1ec03029d33402c7801a2cba43ed08dd63f8e080a09c84e29f6b3",
+      "sha256_instalado": "1f99405abad1ec03029d33402c7801a2cba43ed08dd63f8e080a09c84e29f6b3",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/steps/step-04-final-validation.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/steps/step-04-final-validation.md",
+      "sha256_original": "7199f3d45f4d8d39dfde78de2f7c3cffb92d04f757d45e920eba282b2ddc1bdc",
+      "sha256_instalado": "7199f3d45f4d8d39dfde78de2f7c3cffb92d04f757d45e920eba282b2ddc1bdc",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-create-epics-and-stories/templates/epics-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-create-epics-and-stories/templates/epics-template.md",
+      "sha256_original": "a804f740155156d89661fa04e7a4264a8f712c4dc227c44fd8ae804a9b0f6b72",
+      "sha256_instalado": "a804f740155156d89661fa04e7a4264a8f712c4dc227c44fd8ae804a9b0f6b72",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-customize/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-customize/SKILL.md",
+      "sha256_original": "20a2fa0c4ee061a5356b534111d55efc19f5455263be513dfd315e8cefb7d93c",
+      "sha256_instalado": "20a2fa0c4ee061a5356b534111d55efc19f5455263be513dfd315e8cefb7d93c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-customize/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-customize/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-customize/scripts/list_customizable_skills.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-customize/scripts/list_customizable_skills.py",
+      "sha256_original": "ddba89469e3551d2bd81ddf62a4c671043e3b6cf79dab0433a1fe7f8bc7e9aa9",
+      "sha256_instalado": "ddba89469e3551d2bd81ddf62a4c671043e3b6cf79dab0433a1fe7f8bc7e9aa9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-customize/scripts/tests/test_list_customizable_skills.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-customize/scripts/tests/test_list_customizable_skills.py",
+      "sha256_original": "13c2edf3055ea05481704348f3245f09edf605809c88120deb810ddfd0002cb4",
+      "sha256_instalado": "13c2edf3055ea05481704348f3245f09edf605809c88120deb810ddfd0002cb4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/SKILL.md",
+      "sha256_original": "8fa53f7356c77520dc1c49f5ed79495907332aa10a767e4e4a51151022d67acf",
+      "sha256_instalado": "8fa53f7356c77520dc1c49f5ed79495907332aa10a767e4e4a51151022d67acf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/assets/research.template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/assets/research.template.md",
+      "sha256_original": "87d7cfa85fa5036b5a309b7bfb88f7934f50bb81f3cff02d2b49b4c7345cfc38",
+      "sha256_instalado": "87d7cfa85fa5036b5a309b7bfb88f7934f50bb81f3cff02d2b49b4c7345cfc38",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/customize.toml",
+      "sha256_original": "24d1383066034fd4fcf282279aaf0d29d21910fd1247dfe3dbad74a70e78814d",
+      "sha256_instalado": "24d1383066034fd4fcf282279aaf0d29d21910fd1247dfe3dbad74a70e78814d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/draft.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/draft.md",
+      "sha256_original": "ac19b33a00ca529c3281df6076f87a833a3b11fc30915ca2c6e7590f7986b90e",
+      "sha256_instalado": "ac19b33a00ca529c3281df6076f87a833a3b11fc30915ca2c6e7590f7986b90e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/finalize.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/finalize.md",
+      "sha256_original": "d2ba4bee615dfbca6e7725179fb5ebd856dd34a54ba3f306e25255dfd7b1d126",
+      "sha256_instalado": "d2ba4bee615dfbca6e7725179fb5ebd856dd34a54ba3f306e25255dfd7b1d126",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/html-briefing.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/html-briefing.md",
+      "sha256_original": "cd3a88c1a5505fa7f1b715afc3adb34f3d64ade66f4c6b49a59f7e8cfcbe38d4",
+      "sha256_instalado": "cd3a88c1a5505fa7f1b715afc3adb34f3d64ade66f4c6b49a59f7e8cfcbe38d4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/lifecycle.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/lifecycle.md",
+      "sha256_original": "2315fd9cb9223504639616b861ad593bfecb53d605efbd598ae2cf94fb6c4cdf",
+      "sha256_instalado": "2315fd9cb9223504639616b861ad593bfecb53d605efbd598ae2cf94fb6c4cdf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/process.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/process.md",
+      "sha256_original": "9017d04774807a29103ea97331e555e2793f90098af65752b72f3ee09df85906",
+      "sha256_instalado": "9017d04774807a29103ea97331e555e2793f90098af65752b72f3ee09df85906",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/run.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/run.md",
+      "sha256_original": "8e259dc88820ac989c79620af5c37e24f00df21ac4af308ce3563c0e66c9406c",
+      "sha256_instalado": "8e259dc88820ac989c79620af5c37e24f00df21ac4af308ce3563c0e66c9406c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/selection.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/selection.md",
+      "sha256_original": "2b488c08f9550afe7fda32c2dc5d4591927afd7b9ad507fcce0ae8593c4b9d31",
+      "sha256_instalado": "2b488c08f9550afe7fda32c2dc5d4591927afd7b9ad507fcce0ae8593c4b9d31",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/synthesis.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/synthesis.md",
+      "sha256_original": "e3c61d94cf492b4ebd0ca8b4270947d0228b121b75587add3cb3033a286db357",
+      "sha256_instalado": "e3c61d94cf492b4ebd0ca8b4270947d0228b121b75587add3cb3033a286db357",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/references/verification.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/references/verification.md",
+      "sha256_original": "0393ded4828fec69a4819d7236827910d641d09c3b61144c0211a9a78776fdd2",
+      "sha256_instalado": "0393ded4828fec69a4819d7236827910d641d09c3b61144c0211a9a78776fdd2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/scripts/recon_kit.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/scripts/recon_kit.py",
+      "sha256_original": "41de8a7df2b7d4f4358c1f33403f59116b24af5d86d3db29fa59f8a3c1addc38",
+      "sha256_instalado": "41de8a7df2b7d4f4358c1f33403f59116b24af5d86d3db29fa59f8a3c1addc38",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/scripts/tests/test_recon_kit.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/scripts/tests/test_recon_kit.py",
+      "sha256_original": "8fb51c14ad29aa0270fe2127b7882634223ddc46c6157a62b983cfd08a57b4a5",
+      "sha256_instalado": "8fb51c14ad29aa0270fe2127b7882634223ddc46c6157a62b983cfd08a57b4a5",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/academic-lit.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/academic-lit.md",
+      "sha256_original": "514b0b7b1184cb95363dedeb0c2298a9bf5c430c74146fe2114f31780fadb325",
+      "sha256_instalado": "514b0b7b1184cb95363dedeb0c2298a9bf5c430c74146fe2114f31780fadb325",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/competitive.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/competitive.md",
+      "sha256_original": "39b53df87d295fdc4388719fcdf31ad2221e64afc136e669207f46d2727a3aec",
+      "sha256_instalado": "39b53df87d295fdc4388719fcdf31ad2221e64afc136e669207f46d2727a3aec",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/domain.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/domain.md",
+      "sha256_original": "3a34b2e62c3589f8c8d01158357ee9fba32648c9fdfe70035bb3ca971862896b",
+      "sha256_instalado": "3a34b2e62c3589f8c8d01158357ee9fba32648c9fdfe70035bb3ca971862896b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/market.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/market.md",
+      "sha256_original": "81ac04499da441857672e29fcd7169436a7e239e67194288ac0d526ec514cb5e",
+      "sha256_instalado": "81ac04499da441857672e29fcd7169436a7e239e67194288ac0d526ec514cb5e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/technical.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/technical.md",
+      "sha256_original": "55f71428c70547b89d67ef0c6cdad59caeb0ee21082cd1230c05618ba8d04707",
+      "sha256_instalado": "55f71428c70547b89d67ef0c6cdad59caeb0ee21082cd1230c05618ba8d04707",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-deep-recon/types/user-voice.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-deep-recon/types/user-voice.md",
+      "sha256_original": "1831ce46e53e8c68244d28e336c5ef9e53e64f21a00b74a817b9b2924c1e8e72",
+      "sha256_instalado": "1831ce46e53e8c68244d28e336c5ef9e53e64f21a00b74a817b9b2924c1e8e72",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-forge-idea/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-forge-idea/SKILL.md",
+      "sha256_original": "82ef3c1d995c18350d4ee5f7aac0dd90f4676a3805d4c23bc755ec27970ccec6",
+      "sha256_instalado": "82ef3c1d995c18350d4ee5f7aac0dd90f4676a3805d4c23bc755ec27970ccec6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-forge-idea/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-forge-idea/customize.toml",
+      "sha256_original": "839f57b89c8b04038fa795525f55799ee5c23431b17d429fe668880e78399ef2",
+      "sha256_instalado": "839f57b89c8b04038fa795525f55799ee5c23431b17d429fe668880e78399ef2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-forge-idea/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-forge-idea/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-forge-idea/scripts/resolve_personas.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-forge-idea/scripts/resolve_personas.py",
+      "sha256_original": "7aab1c3c0afda2b0ec6f23915716fb3314d87acf06e4f1f2a38be567fdca8e2b",
+      "sha256_instalado": "7aab1c3c0afda2b0ec6f23915716fb3314d87acf06e4f1f2a38be567fdca8e2b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-forge-idea/scripts/tests/test_resolve_personas.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-forge-idea/scripts/tests/test_resolve_personas.py",
+      "sha256_original": "abbeb526842452f4f93fec2a6917d7bb353729be767ef20e9aad6e4e791c993b",
+      "sha256_instalado": "abbeb526842452f4f93fec2a6917d7bb353729be767ef20e9aad6e4e791c993b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/SKILL.md",
+      "sha256_original": "1cc12402f8306075104db30150d1cef01501b43714f9459fe34a64cca46d6a4a",
+      "sha256_instalado": "1cc12402f8306075104db30150d1cef01501b43714f9459fe34a64cca46d6a4a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/customize.toml",
+      "sha256_original": "332aca1a85a681ff38a78850deb552e954d6a7d0b32f8d22caf9b2b2324b4e24",
+      "sha256_instalado": "332aca1a85a681ff38a78850deb552e954d6a7d0b32f8d22caf9b2b2324b4e24",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/references/create-party.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/references/create-party.md",
+      "sha256_original": "fb516cf4e66b2c94519b9bb80cf7bd966fee285549c773b402400bff664a2aab",
+      "sha256_instalado": "fb516cf4e66b2c94519b9bb80cf7bd966fee285549c773b402400bff664a2aab",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/references/mode-agent-team.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/references/mode-agent-team.md",
+      "sha256_original": "def759a17f4bb45463b68fb74c2b828b0a4241720b2b6cc1c9c611a1016ae9d7",
+      "sha256_instalado": "def759a17f4bb45463b68fb74c2b828b0a4241720b2b6cc1c9c611a1016ae9d7",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/references/mode-auto.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/references/mode-auto.md",
+      "sha256_original": "a37fd24f76dfcde385890d5c5947bb6f40ca44bea86c805d267b6ae3aab39f70",
+      "sha256_instalado": "a37fd24f76dfcde385890d5c5947bb6f40ca44bea86c805d267b6ae3aab39f70",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/references/mode-subagent.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/references/mode-subagent.md",
+      "sha256_original": "86161b24a0b13b8f9cb9309042e4249d8caefff8cc33728b084cd2ec22f9d2e1",
+      "sha256_instalado": "86161b24a0b13b8f9cb9309042e4249d8caefff8cc33728b084cd2ec22f9d2e1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/references/party-memory.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/references/party-memory.md",
+      "sha256_original": "800b4b4b920bb881a7b32aaabca8559a98273799b2476d83a23e290e301fb315",
+      "sha256_instalado": "800b4b4b920bb881a7b32aaabca8559a98273799b2476d83a23e290e301fb315",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/scripts/resolve_party.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/scripts/resolve_party.py",
+      "sha256_original": "2ffde1eb30c28616b8bc7dc081e894ab5340180b66002390b96e6b799abe092c",
+      "sha256_instalado": "2ffde1eb30c28616b8bc7dc081e894ab5340180b66002390b96e6b799abe092c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-party-mode/scripts/tests/test_resolve_party.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-party-mode/scripts/tests/test_resolve_party.py",
+      "sha256_original": "65c2fa91d31f0ec67418ad8925c533bb9455c81d91b06deb549375e73fb3e947",
+      "sha256_instalado": "65c2fa91d31f0ec67418ad8925c533bb9455c81d91b06deb549375e73fb3e947",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/SKILL.md",
+      "sha256_original": "a64d2a52025dc477215999da08b6b66efaafbb625007e30b3069a07e7866a3a9",
+      "sha256_instalado": "a64d2a52025dc477215999da08b6b66efaafbb625007e30b3069a07e7866a3a9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/assets/headless-schemas.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/assets/headless-schemas.md",
+      "sha256_original": "8d3621333a72400512bd62511bc4c73fc745711505e1f852c697ff8c5fa2de93",
+      "sha256_instalado": "8d3621333a72400512bd62511bc4c73fc745711505e1f852c697ff8c5fa2de93",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/assets/prd-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/assets/prd-template.md",
+      "sha256_original": "b6fe8fc1390b8e46961d5eb5e6f2fe6c65dca2f30623d492677672e02868f7ab",
+      "sha256_instalado": "b6fe8fc1390b8e46961d5eb5e6f2fe6c65dca2f30623d492677672e02868f7ab",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/assets/prd-validation-checklist.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/assets/prd-validation-checklist.md",
+      "sha256_original": "41d9f09064772a92ec908d970618e47ba63dc86b5c5a1a21d5a2c676d3ba8e3f",
+      "sha256_instalado": "41d9f09064772a92ec908d970618e47ba63dc86b5c5a1a21d5a2c676d3ba8e3f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/assets/validation-report-template.html",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/assets/validation-report-template.html",
+      "sha256_original": "a80becdd8205d2d7c18738855830b096172a496b96b5ca8a0820ec55c9bb8bf9",
+      "sha256_instalado": "a80becdd8205d2d7c18738855830b096172a496b96b5ca8a0820ec55c9bb8bf9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/customize.toml",
+      "sha256_original": "1ba021f6b3adc9c5673c56cc8ce1a7c487a61d69389d66c43b9d3122852f88a4",
+      "sha256_instalado": "1ba021f6b3adc9c5673c56cc8ce1a7c487a61d69389d66c43b9d3122852f88a4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/references/headless.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/references/headless.md",
+      "sha256_original": "4dad58ebee63933a53179016513ff94d143ce9f68e226489d390e2c36bf1d848",
+      "sha256_instalado": "4dad58ebee63933a53179016513ff94d143ce9f68e226489d390e2c36bf1d848",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prd/references/validate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prd/references/validate.md",
+      "sha256_original": "19b2fa66d58cb4fef3d920cd09c81f8add4ee44dd4191bec87eaba84c2093338",
+      "sha256_instalado": "19b2fa66d58cb4fef3d920cd09c81f8add4ee44dd4191bec87eaba84c2093338",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/SKILL.md",
+      "sha256_original": "770fa460c9d536530dbf82ed38187e2284f96fc67554667b4b4effd05d188611",
+      "sha256_instalado": "770fa460c9d536530dbf82ed38187e2284f96fc67554667b4b4effd05d188611",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/assets/bug-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/assets/bug-template.md",
+      "sha256_original": "d2f1d8ba7405a12393150bf8a3b2a20972fe3b082ff3dd80516044a056675523",
+      "sha256_instalado": "d2f1d8ba7405a12393150bf8a3b2a20972fe3b082ff3dd80516044a056675523",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/assets/epic-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/assets/epic-template.md",
+      "sha256_original": "e4667b14e0703fb121b089ab992fe138e59df2e71b6352981a6cad06edd7600f",
+      "sha256_instalado": "e4667b14e0703fb121b089ab992fe138e59df2e71b6352981a6cad06edd7600f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/assets/initiative-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/assets/initiative-template.md",
+      "sha256_original": "db7ecf7f3de4c183c0f566dd0222647f2badd6d827d511e152c89f89338373c7",
+      "sha256_instalado": "db7ecf7f3de4c183c0f566dd0222647f2badd6d827d511e152c89f89338373c7",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/assets/spike-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/assets/spike-template.md",
+      "sha256_original": "31c38c87d81d4a88808c0706628093227e5a7bc1ed0287bbee7ccb5a2db01c3e",
+      "sha256_instalado": "31c38c87d81d4a88808c0706628093227e5a7bc1ed0287bbee7ccb5a2db01c3e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/assets/story-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/assets/story-template.md",
+      "sha256_original": "295e11480f32499d6688da40d2c87cf8dd6486dcf6ddcc98b0875f49999cc103",
+      "sha256_instalado": "295e11480f32499d6688da40d2c87cf8dd6486dcf6ddcc98b0875f49999cc103",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/gh-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/gh-ticketing.toml",
+      "sha256_original": "3aab1e6850db42f8af3fce76101fda33dc153f412406cb50ccd92f3c3bf446aa",
+      "sha256_instalado": "3aab1e6850db42f8af3fce76101fda33dc153f412406cb50ccd92f3c3bf446aa",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/jira-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/jira-ticketing.toml",
+      "sha256_original": "849c3f2aa25ffb09ef230217575bd5a24402d0851da346699f4bf165699987a2",
+      "sha256_instalado": "849c3f2aa25ffb09ef230217575bd5a24402d0851da346699f4bf165699987a2",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/linear-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/linear-ticketing.toml",
+      "sha256_original": "575cc769b58dec25be6d6e95fa4a1207a3548d5a3cd62e625d0f290ab6a78038",
+      "sha256_instalado": "575cc769b58dec25be6d6e95fa4a1207a3548d5a3cd62e625d0f290ab6a78038",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/notion-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/notion-ticketing.toml",
+      "sha256_original": "e8f6743ff84a30c233630822c39a1fc6d623c31e1294d2e58566a70dcf59b0bc",
+      "sha256_instalado": "e8f6743ff84a30c233630822c39a1fc6d623c31e1294d2e58566a70dcf59b0bc",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/repo-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/repo-ticketing.toml",
+      "sha256_original": "794bb562040e1c3c537eff7c7e8229705dc204252c930d8ebb1e7e13139ae61c",
+      "sha256_instalado": "794bb562040e1c3c537eff7c7e8229705dc204252c930d8ebb1e7e13139ae61c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/config/trello-ticketing.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/config/trello-ticketing.toml",
+      "sha256_original": "e2775d5c09bbcca364b4d3dde380c821b9e22476134e0610d492b523234f39d8",
+      "sha256_instalado": "e2775d5c09bbcca364b4d3dde380c821b9e22476134e0610d492b523234f39d8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/customize.toml",
+      "sha256_original": "865b4aee9b5d371a30320ab7a84a7108007d112b3d68b18c3604a3172d643330",
+      "sha256_instalado": "865b4aee9b5d371a30320ab7a84a7108007d112b3d68b18c3604a3172d643330",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/board.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/board.md",
+      "sha256_original": "bba85b353eb272897e636853c4dd14a2706a6da201681aa04b606dcf2c7c58a4",
+      "sha256_instalado": "bba85b353eb272897e636853c4dd14a2706a6da201681aa04b606dcf2c7c58a4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/estimate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/estimate.md",
+      "sha256_original": "4482a7925485d69f7f606e88283e1336c98c182f99c4cde7428eb85840a5b4dd",
+      "sha256_instalado": "4482a7925485d69f7f606e88283e1336c98c182f99c4cde7428eb85840a5b4dd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/slice.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/slice.md",
+      "sha256_original": "2da592810e03c0200ffd868fb193b54587425847edff24b185956d17c878f62b",
+      "sha256_instalado": "2da592810e03c0200ffd868fb193b54587425847edff24b185956d17c878f62b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/store-setup.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/store-setup.md",
+      "sha256_original": "abcab8e0ac802fb23163368da3ef61bcc7cc5dfe46cf191e9b2913109e7a3c95",
+      "sha256_instalado": "abcab8e0ac802fb23163368da3ef61bcc7cc5dfe46cf191e9b2913109e7a3c95",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/ticket.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/ticket.md",
+      "sha256_original": "de7f582825db76410eac37eac6346212223cc34a492539ce7c5ed82eb7dd5f24",
+      "sha256_instalado": "de7f582825db76410eac37eac6346212223cc34a492539ce7c5ed82eb7dd5f24",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/references/validate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/references/validate.md",
+      "sha256_original": "d9f8cfbd9625693ec48442792ad09987494dac8185f63b14604dd9c1eaedf3f4",
+      "sha256_instalado": "d9f8cfbd9625693ec48442792ad09987494dac8185f63b14604dd9c1eaedf3f4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/scripts/read_toml.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/scripts/read_toml.py",
+      "sha256_original": "719c8c64f6e82f0a04420a7bfdd872d26e0987feab80e7589c6a7e83a03dfee7",
+      "sha256_instalado": "719c8c64f6e82f0a04420a7bfdd872d26e0987feab80e7589c6a7e83a03dfee7",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/scripts/tests/test_read_toml.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/scripts/tests/test_read_toml.py",
+      "sha256_original": "eaa9e1320889cdfe9b01946280d43852939496af812290fca89dc11f1a06fe35",
+      "sha256_instalado": "eaa9e1320889cdfe9b01946280d43852939496af812290fca89dc11f1a06fe35",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/scripts/tests/test_tickets.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/scripts/tests/test_tickets.py",
+      "sha256_original": "5951c2252395166bbeb2ceb90bd659abe7ac40cf63979052502cd55fe84df0f6",
+      "sha256_instalado": "5951c2252395166bbeb2ceb90bd659abe7ac40cf63979052502cd55fe84df0f6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-preview-ticketing/scripts/tickets.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-preview-ticketing/scripts/tickets.py",
+      "sha256_original": "acee0002cc39beb646436a90ac2b637cc342acffc02cc6b2ad533770ebfb0edf",
+      "sha256_instalado": "acee0002cc39beb646436a90ac2b637cc342acffc02cc6b2ad533770ebfb0edf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/SKILL.md",
+      "sha256_original": "0ba37b8d69fcff1091911c1ae3495cfc1527b7753996feae4eff7955b65a5bdf",
+      "sha256_instalado": "0ba37b8d69fcff1091911c1ae3495cfc1527b7753996feae4eff7955b65a5bdf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/agents/artifact-analyzer.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/agents/artifact-analyzer.md",
+      "sha256_original": "7bdc44830f8d593346ec0ee15e36e1e431432fcc6c38b70bb861999315c9cfa4",
+      "sha256_instalado": "7bdc44830f8d593346ec0ee15e36e1e431432fcc6c38b70bb861999315c9cfa4",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/agents/web-researcher.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/agents/web-researcher.md",
+      "sha256_original": "6e9127bb9bd3e4b15c701e4ced9eef328769262cd34eadc221bebe954c1f3aef",
+      "sha256_instalado": "6e9127bb9bd3e4b15c701e4ced9eef328769262cd34eadc221bebe954c1f3aef",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/assets/prfaq-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/assets/prfaq-template.md",
+      "sha256_original": "b27e6964f0437ab4e78c8c0ffbe5052c28e3b3ef2fc811726cbb394d5a5c7559",
+      "sha256_instalado": "b27e6964f0437ab4e78c8c0ffbe5052c28e3b3ef2fc811726cbb394d5a5c7559",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/bmad-manifest.json",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/bmad-manifest.json",
+      "sha256_original": "8a21eb5f550ef0e776267c2dbb1679483c2066d19b8e46f8e06dca1a581755df",
+      "sha256_instalado": "8a21eb5f550ef0e776267c2dbb1679483c2066d19b8e46f8e06dca1a581755df",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/customize.toml",
+      "sha256_original": "b764b9ea360734d681115b958d0ccd478f1b56ce0045ecd6f71311ef005d8980",
+      "sha256_instalado": "b764b9ea360734d681115b958d0ccd478f1b56ce0045ecd6f71311ef005d8980",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/references/customer-faq.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/references/customer-faq.md",
+      "sha256_original": "b757f75b5fe3bd57ad3388a652b30668fcf0f0f7038abc9838b3c7552e481aa3",
+      "sha256_instalado": "b757f75b5fe3bd57ad3388a652b30668fcf0f0f7038abc9838b3c7552e481aa3",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/references/internal-faq.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/references/internal-faq.md",
+      "sha256_original": "db0ad4f46d6cadcc40d2cd58a18dc505b4eab7e71e37af36178b5cd26cd36412",
+      "sha256_instalado": "db0ad4f46d6cadcc40d2cd58a18dc505b4eab7e71e37af36178b5cd26cd36412",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/references/press-release.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/references/press-release.md",
+      "sha256_original": "88cb1b5d46677f1f396729dbe98787aeff19b626201c32561646c5d879b3238b",
+      "sha256_instalado": "88cb1b5d46677f1f396729dbe98787aeff19b626201c32561646c5d879b3238b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-prfaq/references/verdict.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-prfaq/references/verdict.md",
+      "sha256_original": "9bb8a182eac59e01ae4ef296eb585a5ca5dafe3d1cb6b5e4c2155f5bccbdd331",
+      "sha256_instalado": "9bb8a182eac59e01ae4ef296eb585a5ca5dafe3d1cb6b5e4c2155f5bccbdd331",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-product-brief/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-product-brief/SKILL.md",
+      "sha256_original": "fa3fd21cd18846c1f7ed7d2f08f8c23d59aa41fc8b2b7c78024405965a9d7407",
+      "sha256_instalado": "fa3fd21cd18846c1f7ed7d2f08f8c23d59aa41fc8b2b7c78024405965a9d7407",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-product-brief/assets/brief-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-product-brief/assets/brief-template.md",
+      "sha256_original": "bb28edf75d023067551c8d417b19b8803324e7acfb2ad0c80f882e9134f4c1f1",
+      "sha256_instalado": "bb28edf75d023067551c8d417b19b8803324e7acfb2ad0c80f882e9134f4c1f1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-product-brief/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-product-brief/customize.toml",
+      "sha256_original": "e6ed1d96c10ba06c8fc24c431e92817f3f97e77c49f5be45280d308978809507",
+      "sha256_instalado": "e6ed1d96c10ba06c8fc24c431e92817f3f97e77c49f5be45280d308978809507",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-product-brief/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-product-brief/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-project-context/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-project-context/SKILL.md",
+      "sha256_original": "a035627d2a2aae0f4b77cb08f0fc785ae98d4dabe4a1300d3325178189cfb3c3",
+      "sha256_instalado": "a035627d2a2aae0f4b77cb08f0fc785ae98d4dabe4a1300d3325178189cfb3c3",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-project-context/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-project-context/customize.toml",
+      "sha256_original": "9bf8a3aa919832cd8932853da550fcaebd06a9e13c0cde453f4379d8327f9c0f",
+      "sha256_instalado": "9bf8a3aa919832cd8932853da550fcaebd06a9e13c0cde453f4379d8327f9c0f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-project-context/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-project-context/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-project-context/references/best-practices.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-project-context/references/best-practices.md",
+      "sha256_original": "850c45d2e1de44b1cd8e3b06b8175df53aac8983326d73351eab547bfacc532b",
+      "sha256_instalado": "850c45d2e1de44b1cd8e3b06b8175df53aac8983326d73351eab547bfacc532b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-project-context/references/template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-project-context/references/template.md",
+      "sha256_original": "5e2bc291e734a481fd2925877adfbe82b03313f300baf67dfdb6fa22a1181601",
+      "sha256_instalado": "5e2bc291e734a481fd2925877adfbe82b03313f300baf67dfdb6fa22a1181601",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-qa-generate-e2e-tests/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-qa-generate-e2e-tests/SKILL.md",
+      "sha256_original": "0848db95bb4b7d9814c98896b46b325b7bb2200b296569761a16a324d3402067",
+      "sha256_instalado": "0848db95bb4b7d9814c98896b46b325b7bb2200b296569761a16a324d3402067",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-qa-generate-e2e-tests/checklist.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-qa-generate-e2e-tests/checklist.md",
+      "sha256_original": "b58f810aeb1040c2f6758c88aa133afce72f8cc178d3d97ff0fbaa3d943057dc",
+      "sha256_instalado": "b58f810aeb1040c2f6758c88aa133afce72f8cc178d3d97ff0fbaa3d943057dc",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-qa-generate-e2e-tests/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-qa-generate-e2e-tests/customize.toml",
+      "sha256_original": "4fbbd9d96e5af24ae012d33e59582b88867e8203dcd5a29f0d46b42ef6d747b8",
+      "sha256_instalado": "4fbbd9d96e5af24ae012d33e59582b88867e8203dcd5a29f0d46b42ef6d747b8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-qa-generate-e2e-tests/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-qa-generate-e2e-tests/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/SKILL.md",
+      "sha256_original": "aee0c5c9ec350091fbb1f741128836509dd64bc2ec5cd83d1b0b1a30683b7e47",
+      "sha256_instalado": "aee0c5c9ec350091fbb1f741128836509dd64bc2ec5cd83d1b0b1a30683b7e47",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/customize.toml",
+      "sha256_original": "75478d98ec2c1b66458ffd589b091717c96fa0fe7e86d8e45f44d15c4939f2e9",
+      "sha256_instalado": "75478d98ec2c1b66458ffd589b091717c96fa0fe7e86d8e45f44d15c4939f2e9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/references/acceptance-verdict.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/references/acceptance-verdict.md",
+      "sha256_original": "bd0c305532730e3134dc4124337720c18254e9979a91b59424896fc8b3e7197a",
+      "sha256_instalado": "bd0c305532730e3134dc4124337720c18254e9979a91b59424896fc8b3e7197a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/references/aggregate-views.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/references/aggregate-views.md",
+      "sha256_original": "e631d74ac704d55c323406d635a05b1daadd327dd22ce49b8a133df9f2d04bff",
+      "sha256_instalado": "e631d74ac704d55c323406d635a05b1daadd327dd22ce49b8a133df9f2d04bff",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/references/evidence-gathering.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/references/evidence-gathering.md",
+      "sha256_original": "6ac4050523e652bf08a66c595579dada814d2e57cdb455d1c30c5ed07d40c288",
+      "sha256_instalado": "6ac4050523e652bf08a66c595579dada814d2e57cdb455d1c30c5ed07d40c288",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/references/retro-document.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/references/retro-document.md",
+      "sha256_original": "2794bb02eeed11cc7560bb407712270f51ee1d3d7803f608f9c9e77ff48cbd1f",
+      "sha256_instalado": "2794bb02eeed11cc7560bb407712270f51ee1d3d7803f608f9c9e77ff48cbd1f",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/references/team-discussion.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/references/team-discussion.md",
+      "sha256_original": "dec27941b7a5056b2bdd5d160d9769806aa95e2ed3452234fbf3bf47b0831d7d",
+      "sha256_instalado": "dec27941b7a5056b2bdd5d160d9769806aa95e2ed3452234fbf3bf47b0831d7d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/scripts/git_evidence.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/scripts/git_evidence.py",
+      "sha256_original": "31945d00d454ca5fb27575fc09b1a5b257cf60faf0e89c822239da1fb9d5ab6b",
+      "sha256_instalado": "31945d00d454ca5fb27575fc09b1a5b257cf60faf0e89c822239da1fb9d5ab6b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/scripts/sprint_status.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/scripts/sprint_status.py",
+      "sha256_original": "f595afd80ed74487816c67d07e49c936e022af166c8fffc7122f13b9f1048705",
+      "sha256_instalado": "f595afd80ed74487816c67d07e49c936e022af166c8fffc7122f13b9f1048705",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/scripts/tests/fixtures/sprint-status-template.yaml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/scripts/tests/fixtures/sprint-status-template.yaml",
+      "sha256_original": "64b1a937e1fe03b8b8d158e3b1caeb89e7d51692a56c16038e2af091decc553a",
+      "sha256_instalado": "64b1a937e1fe03b8b8d158e3b1caeb89e7d51692a56c16038e2af091decc553a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/scripts/tests/test_git_evidence.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/scripts/tests/test_git_evidence.py",
+      "sha256_original": "3c22cb3a9b6b66a3ee2f81bd1e0256ed3ccd335ab0b14faf354c87053628c800",
+      "sha256_instalado": "3c22cb3a9b6b66a3ee2f81bd1e0256ed3ccd335ab0b14faf354c87053628c800",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/scripts/tests/test_sprint_status.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/scripts/tests/test_sprint_status.py",
+      "sha256_original": "2f7c35227137fa2630b3d109c69692422e0738015d6a08b6f46b285faa5dc0f6",
+      "sha256_instalado": "2f7c35227137fa2630b3d109c69692422e0738015d6a08b6f46b285faa5dc0f6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-retrospective/workflow.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-retrospective/workflow.md",
+      "sha256_original": "39977b27290976665aea2bcc60cf3412fc19c27d363979cab62e724e581151ad",
+      "sha256_instalado": "39977b27290976665aea2bcc60cf3412fc19c27d363979cab62e724e581151ad",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/SKILL.md",
+      "sha256_original": "c571dd7d3aa75f3b40749cf9db352c5e76244de22139cfb13c26629d28be1fa7",
+      "sha256_instalado": "c571dd7d3aa75f3b40749cf9db352c5e76244de22139cfb13c26629d28be1fa7",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/customize.toml",
+      "sha256_original": "005dde84f09c0b1ab0ef0ee87f1ed1985922c893089cc3595157611fb83b3ebd",
+      "sha256_instalado": "005dde84f09c0b1ab0ef0ee87f1ed1985922c893089cc3595157611fb83b3ebd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/editorial-common.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/editorial-common.md",
+      "sha256_original": "f0cdc72ea345b2c5dc3001477b3dfcc909ca11b78f7db8865b6763d18ffc66c8",
+      "sha256_instalado": "f0cdc72ea345b2c5dc3001477b3dfcc909ca11b78f7db8865b6763d18ffc66c8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/lens-adversarial.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/lens-adversarial.md",
+      "sha256_original": "7c5ce97ab2f3ecb96ceb6aa76417f68c1b7df535edd3cc51666d8e1216e6e557",
+      "sha256_instalado": "7c5ce97ab2f3ecb96ceb6aa76417f68c1b7df535edd3cc51666d8e1216e6e557",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/lens-edge-case-hunter.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/lens-edge-case-hunter.md",
+      "sha256_original": "5f0c4778d7b393d11156af8c1bd9bf88aafeb9d50fff5f460ca67df50d927e7d",
+      "sha256_instalado": "5f0c4778d7b393d11156af8c1bd9bf88aafeb9d50fff5f460ca67df50d927e7d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/lens-prose.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/lens-prose.md",
+      "sha256_original": "4cbcb1eaea8567d272f5db7c6cdfd74ed5a8aae6831053cb2f01cbfc2cb98b98",
+      "sha256_instalado": "4cbcb1eaea8567d272f5db7c6cdfd74ed5a8aae6831053cb2f01cbfc2cb98b98",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/lens-structure.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/lens-structure.md",
+      "sha256_original": "98c08221f517133e57ef6325013935360c3365ebd7dcb8411b2050d7df507ee3",
+      "sha256_instalado": "98c08221f517133e57ef6325013935360c3365ebd7dcb8411b2050d7df507ee3",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/lens-verification-gap.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/lens-verification-gap.md",
+      "sha256_original": "e7123d81171eeeee1b3782d13d94c2988969fe357dd71949131a5eb97803e2c6",
+      "sha256_instalado": "e7123d81171eeeee1b3782d13d94c2988969fe357dd71949131a5eb97803e2c6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/references/structure-models.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/references/structure-models.md",
+      "sha256_original": "f84f85070e1af75f2482757aba9d37d69d805a20826d185527e598f2ba6b9292",
+      "sha256_instalado": "f84f85070e1af75f2482757aba9d37d69d805a20826d185527e598f2ba6b9292",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/scripts/tests/test_word_metrics.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/scripts/tests/test_word_metrics.py",
+      "sha256_original": "1059cba7a1caa55cbdee5bc203517a14bacec7cc4d2afd936557180a8798347e",
+      "sha256_instalado": "1059cba7a1caa55cbdee5bc203517a14bacec7cc4d2afd936557180a8798347e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-review/scripts/word_metrics.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-review/scripts/word_metrics.py",
+      "sha256_original": "c9d091c53bd4b295b3668cdc602112a0bd9f0f411846dcbb0f6ec6435966f700",
+      "sha256_instalado": "c9d091c53bd4b295b3668cdc602112a0bd9f0f411846dcbb0f6ec6435966f700",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/SKILL.md",
+      "sha256_original": "779378dfc233fc5550126f7858fe22f75c1958d0e1097cf9f9820e87a36ac043",
+      "sha256_instalado": "779378dfc233fc5550126f7858fe22f75c1958d0e1097cf9f9820e87a36ac043",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/assets/headless-schemas.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/assets/headless-schemas.md",
+      "sha256_original": "83afb3614716db2347d83586a67b9c524492dd50db5282436ccb35c99fb5f08a",
+      "sha256_instalado": "83afb3614716db2347d83586a67b9c524492dd50db5282436ccb35c99fb5f08a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/assets/spec-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/assets/spec-template.md",
+      "sha256_original": "4b3a032c045fdd0903933446fc07f93e879997f28a0294ed4344da71192b20ee",
+      "sha256_instalado": "4b3a032c045fdd0903933446fc07f93e879997f28a0294ed4344da71192b20ee",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/assets/stories-schema.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/assets/stories-schema.md",
+      "sha256_original": "4f8137c00e2710288354a4466d1cfb90704f4b2a04bd3b63924218fd589cc6a9",
+      "sha256_instalado": "4f8137c00e2710288354a4466d1cfb90704f4b2a04bd3b63924218fd589cc6a9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/customize.toml",
+      "sha256_original": "d0f1f926bed79d514f8fdbc458a1883167fb64663bf2464c40e3c50dc2dcdbea",
+      "sha256_instalado": "d0f1f926bed79d514f8fdbc458a1883167fb64663bf2464c40e3c50dc2dcdbea",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-spec/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-spec/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/SKILL.md",
+      "sha256_original": "44582b865b3bd66a2793939134950712e641e46b16375b67b06da7122c0762fe",
+      "sha256_instalado": "44582b865b3bd66a2793939134950712e641e46b16375b67b06da7122c0762fe",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/customize.toml",
+      "sha256_original": "54c7f6a8af77ff7ea6c9dbb00b515023999e011aabc802b7b328e82f505b0299",
+      "sha256_instalado": "54c7f6a8af77ff7ea6c9dbb00b515023999e011aabc802b7b328e82f505b0299",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/references/fix-sprint-status.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/references/fix-sprint-status.md",
+      "sha256_original": "b6fe6b0f38e5643675adfe8f33b178e94f2b87d18f6cb4c9256f6ff37a71159c",
+      "sha256_instalado": "b6fe6b0f38e5643675adfe8f33b178e94f2b87d18f6cb4c9256f6ff37a71159c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/references/generate-tracking.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/references/generate-tracking.md",
+      "sha256_original": "220b7b54a2edc994ed27c4bc0e86fd99a8a8313bc1868b0b24b40541d97a58be",
+      "sha256_instalado": "220b7b54a2edc994ed27c4bc0e86fd99a8a8313bc1868b0b24b40541d97a58be",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/references/readiness-gate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/references/readiness-gate.md",
+      "sha256_original": "83248eaedf64bdea1d7e61e588697e18845acf8f4edc89250d75fc36a13a649d",
+      "sha256_instalado": "83248eaedf64bdea1d7e61e588697e18845acf8f4edc89250d75fc36a13a649d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/references/status-view.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/references/status-view.md",
+      "sha256_original": "11455ac61f6faf951afe4f7e993661e9fd6841593b1105bcd5b59368451fdf97",
+      "sha256_instalado": "11455ac61f6faf951afe4f7e993661e9fd6841593b1105bcd5b59368451fdf97",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/references/validate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/references/validate.md",
+      "sha256_original": "ac680fa0a0f945a9bc0fc89ca709b2a8e6bc3b2617cd0d3d730378c4b5edd86d",
+      "sha256_instalado": "ac680fa0a0f945a9bc0fc89ca709b2a8e6bc3b2617cd0d3d730378c4b5edd86d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/scripts/sprint_plan.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/scripts/sprint_plan.py",
+      "sha256_original": "9167eac070a131dc00b700062346fa491e6c830d2d6cb6386066159634976056",
+      "sha256_instalado": "9167eac070a131dc00b700062346fa491e6c830d2d6cb6386066159634976056",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/scripts/tests/test_sprint_plan.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/scripts/tests/test_sprint_plan.py",
+      "sha256_original": "2c89a61c9beab8ba7601ba2bf36e2c8dc7f00a3a36837bd9b8b3eae8820e99a8",
+      "sha256_instalado": "2c89a61c9beab8ba7601ba2bf36e2c8dc7f00a3a36837bd9b8b3eae8820e99a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-sprint-planning/sprint-status-template.yaml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-sprint-planning/sprint-status-template.yaml",
+      "sha256_original": "3ce1b10c5097049c3cd3b7c61cff7d4aeda8b24d9e297af070d9bf33309ed403",
+      "sha256_instalado": "3ce1b10c5097049c3cd3b7c61cff7d4aeda8b24d9e297af070d9bf33309ed403",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/SKILL.md",
+      "sha256_original": "cb9d640e1cfba85657a6b32ba06f827f239a754a0ffcfa2eb90c0ea0e10bc5bf",
+      "sha256_instalado": "cb9d640e1cfba85657a6b32ba06f827f239a754a0ffcfa2eb90c0ea0e10bc5bf",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/color-themes.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/color-themes.md",
+      "sha256_original": "ccb6e4ef47a196476cf9392d788938ad3ca8d07b9ce095b7c092dcb4e06735f0",
+      "sha256_instalado": "ccb6e4ef47a196476cf9392d788938ad3ca8d07b9ce095b7c092dcb4e06735f0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/design-directions.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/design-directions.md",
+      "sha256_original": "eab73b948da76a27abc908e1e7d6b124e8ff0362e6dd1990f7e60b9541cbcb98",
+      "sha256_instalado": "eab73b948da76a27abc908e1e7d6b124e8ff0362e6dd1990f7e60b9541cbcb98",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/design-example-editorial.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/design-example-editorial.md",
+      "sha256_original": "a659166845b1a4ed3f9aef942c5935537a97382b10303684fbb78ed86265870e",
+      "sha256_instalado": "a659166845b1a4ed3f9aef942c5935537a97382b10303684fbb78ed86265870e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/design-example-mobile.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/design-example-mobile.md",
+      "sha256_original": "a93fb9f114f2e83af0c961c0d7909b3859fc80bcd713715517cd639a53a0372a",
+      "sha256_instalado": "a93fb9f114f2e83af0c961c0d7909b3859fc80bcd713715517cd639a53a0372a",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/design-example-shadcn.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/design-example-shadcn.md",
+      "sha256_original": "25e0dfb2bb21483973a8f0a6ed650288b3dc2ae5ed02aa0f091bb9b6b0b39fc0",
+      "sha256_instalado": "25e0dfb2bb21483973a8f0a6ed650288b3dc2ae5ed02aa0f091bb9b6b0b39fc0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/excalidraw-wireframe.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/excalidraw-wireframe.md",
+      "sha256_original": "660bbcdebff50cd044a3752eda43f3cb303aca4b0f521b55a270da93b89ddb18",
+      "sha256_instalado": "660bbcdebff50cd044a3752eda43f3cb303aca4b0f521b55a270da93b89ddb18",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/experience-example-mobile.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/experience-example-mobile.md",
+      "sha256_original": "f8cd54c92193cd8c34a472df9c212ac7330976f6a115b729721dcb60034dc4f0",
+      "sha256_instalado": "f8cd54c92193cd8c34a472df9c212ac7330976f6a115b729721dcb60034dc4f0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/experience-example-shadcn.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/experience-example-shadcn.md",
+      "sha256_original": "c7085a167bfde6e122346512627ef14a13a1d2cdc30cbdf8ec900d68765a1dd0",
+      "sha256_instalado": "c7085a167bfde6e122346512627ef14a13a1d2cdc30cbdf8ec900d68765a1dd0",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/headless-schemas.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/headless-schemas.md",
+      "sha256_original": "e3a773dde85286f1a6f6dd8b26fc17e09ccea96f6257dfe7fb436353cd79242d",
+      "sha256_instalado": "e3a773dde85286f1a6f6dd8b26fc17e09ccea96f6257dfe7fb436353cd79242d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/key-screens.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/key-screens.md",
+      "sha256_original": "ff1c5060673dd595edd61e76806bae876264ec6895c2eaadf8a6190785bf5f7b",
+      "sha256_instalado": "ff1c5060673dd595edd61e76806bae876264ec6895c2eaadf8a6190785bf5f7b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/assets/validation-report-template.html",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/assets/validation-report-template.html",
+      "sha256_original": "8656945636fabe96624f8ef8fce931b073b5aecbe42d490584c1d5c7f31e1353",
+      "sha256_instalado": "8656945636fabe96624f8ef8fce931b073b5aecbe42d490584c1d5c7f31e1353",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/customize.toml",
+      "sha256_original": "e85144ed214dc1e002ee7fc6589a0a7ef352c5f79ab4cb37a4e05ee8e245549c",
+      "sha256_instalado": "e85144ed214dc1e002ee7fc6589a0a7ef352c5f79ab4cb37a4e05ee8e245549c",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/references/creative-tools.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/references/creative-tools.md",
+      "sha256_original": "e281292d7c0fdecdbb67ca9b7d95d4bed803626ba5edfd8dcc99146fcaa118e6",
+      "sha256_instalado": "e281292d7c0fdecdbb67ca9b7d95d4bed803626ba5edfd8dcc99146fcaa118e6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/references/design-md-spec.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/references/design-md-spec.md",
+      "sha256_original": "d04d5f663607aba3f3181e818ae33856e6caf5e560dcb16fa64ed80b7cf3d590",
+      "sha256_instalado": "d04d5f663607aba3f3181e818ae33856e6caf5e560dcb16fa64ed80b7cf3d590",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/references/headless.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/references/headless.md",
+      "sha256_original": "8da7e23d269b1644f45b5104a243a6a27fd8d075aebb95d9b7752f0d143f0f5d",
+      "sha256_instalado": "8da7e23d269b1644f45b5104a243a6a27fd8d075aebb95d9b7752f0d143f0f5d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-ux/references/validate.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-ux/references/validate.md",
+      "sha256_original": "7c2189d9ac1585d9408b6ed0346ba564869e7db89dba8f81044db3431cfcee65",
+      "sha256_instalado": "7c2189d9ac1585d9408b6ed0346ba564869e7db89dba8f81044db3431cfcee65",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/SKILL.md",
+      "sha256_original": "28088c871625f4e1c1239dcb465f0f3b56d936bf008244c2d438f3456bfc39ce",
+      "sha256_instalado": "28088c871625f4e1c1239dcb465f0f3b56d936bf008244c2d438f3456bfc39ce",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/customize.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/customize.toml",
+      "sha256_original": "c093aa6b5357679de792342859c0272c7c2c99e473c4a8e3e8c4b6bd1e28b2fd",
+      "sha256_instalado": "c093aa6b5357679de792342859c0272c7c2c99e473c4a8e3e8c4b6bd1e28b2fd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/module-manifest.toml",
+      "sha256_original": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "sha256_instalado": "94def39807a772e48357c186093ae6b2faeba9dbf1817349d8128ed6dc7eac1e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/step-01-orientation.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/step-01-orientation.md",
+      "sha256_original": "21961719df1d75dbb7444e86f5ef9a6cb420b8b54d159b9b34d5d7f8cb25224b",
+      "sha256_instalado": "21961719df1d75dbb7444e86f5ef9a6cb420b8b54d159b9b34d5d7f8cb25224b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/step-02-narrative.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/step-02-narrative.md",
+      "sha256_original": "c34b745e4f42e5888d2ac401274d4e1a58dde6f654fe634020666656a51726e3",
+      "sha256_instalado": "c34b745e4f42e5888d2ac401274d4e1a58dde6f654fe634020666656a51726e3",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/step-03-walkthrough.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/step-03-walkthrough.md",
+      "sha256_original": "32fd4ffab64e1829789f941e37ce830c95257bf6ed5d5a8ae539ec3a564945f9",
+      "sha256_instalado": "32fd4ffab64e1829789f941e37ce830c95257bf6ed5d5a8ae539ec3a564945f9",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/templates/log-template.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/templates/log-template.md",
+      "sha256_original": "ebf59c7f6a85dfccea6f580e8a35363a0a8641e66067427ec803592d297ae770",
+      "sha256_instalado": "ebf59c7f6a85dfccea6f580e8a35363a0a8641e66067427ec803592d297ae770",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad-walkthrough/workflow.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad-walkthrough/workflow.md",
+      "sha256_original": "9dbc52f6a6b240b064f5dc8f89f58e87afb51b6cb5225e9db4da95f3c198f331",
+      "sha256_instalado": "9dbc52f6a6b240b064f5dc8f89f58e87afb51b6cb5225e9db4da95f3c198f331",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/SKILL.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/SKILL.md",
+      "sha256_original": "6b938a03794a537366bfee532ec48821e800f4642f9b1925102c70cb03449084",
+      "sha256_instalado": "6b938a03794a537366bfee532ec48821e800f4642f9b1925102c70cb03449084",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/assets/config.template.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/assets/config.template.toml",
+      "sha256_original": "8e6d43cafaa5235397b87ab6cf132a092faa882ff3f929b55584e7c0060f9bea",
+      "sha256_instalado": "8e6d43cafaa5235397b87ab6cf132a092faa882ff3f929b55584e7c0060f9bea",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/module-manifest.toml",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/module-manifest.toml",
+      "sha256_original": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "sha256_instalado": "72ae45fefd2446d1d37a5e1247d9f71733dbca1012a13af77718c2cce472f9a8",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/references/help.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/references/help.md",
+      "sha256_original": "d720d082a0c5cfd149a8fead4f8a34c36abe974e1e1b3ff9b6375991ac2481b6",
+      "sha256_instalado": "d720d082a0c5cfd149a8fead4f8a34c36abe974e1e1b3ff9b6375991ac2481b6",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/references/setup.md",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/references/setup.md",
+      "sha256_original": "6e09a0b5d98d6ce3549affbe3326349bbee8b7d05fd874de22805b7b52a4968d",
+      "sha256_instalado": "6e09a0b5d98d6ce3549affbe3326349bbee8b7d05fd874de22805b7b52a4968d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/config_utils.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/config_utils.py",
+      "sha256_original": "a4bba671cb3aedbf80fa4309d9c96afe6674f8de656a44a7fe67324815de437d",
+      "sha256_instalado": "a4bba671cb3aedbf80fa4309d9c96afe6674f8de656a44a7fe67324815de437d",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/memlog.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/memlog.py",
+      "sha256_original": "463b45ae60c563514cdcbc007a24a492751b7e023b181b02b1b824331b620379",
+      "sha256_instalado": "463b45ae60c563514cdcbc007a24a492751b7e023b181b02b1b824331b620379",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/render_skill.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/render_skill.py",
+      "sha256_original": "84e8a5c09205bd3a94a4934321b5cde6e93a8526f2a016c405825e952deb904e",
+      "sha256_instalado": "84e8a5c09205bd3a94a4934321b5cde6e93a8526f2a016c405825e952deb904e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/resolve_config.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/resolve_config.py",
+      "sha256_original": "6e2eaf15d40f89f8be78a835c38b6bde1d41f8f820a12c8d7dc8d51a707f0499",
+      "sha256_instalado": "6e2eaf15d40f89f8be78a835c38b6bde1d41f8f820a12c8d7dc8d51a707f0499",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/resolve_customization.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/resolve_customization.py",
+      "sha256_original": "3292a5f7d89c3c1dbaa21631f6fba7fd64a0916f6e1cabcc0d5a12280cc4932e",
+      "sha256_instalado": "3292a5f7d89c3c1dbaa21631f6fba7fd64a0916f6e1cabcc0d5a12280cc4932e",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/setup.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/setup.py",
+      "sha256_original": "18317cd223ae0753590ca09d5d69e0573123abf75ce818c9aa7ad6353c2fa217",
+      "sha256_instalado": "18317cd223ae0753590ca09d5d69e0573123abf75ce818c9aa7ad6353c2fa217",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/tests/test_config_utils.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/tests/test_config_utils.py",
+      "sha256_original": "667d0ebf860e46c83475510c10f0df7caf67463c08ab632dcf2e29f312833a51",
+      "sha256_instalado": "667d0ebf860e46c83475510c10f0df7caf67463c08ab632dcf2e29f312833a51",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/tests/test_memlog.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/tests/test_memlog.py",
+      "sha256_original": "498bc8c3948a759df5377fd01dcd7246c0b412849c4ff5d3e78cdef4eed2edcd",
+      "sha256_instalado": "498bc8c3948a759df5377fd01dcd7246c0b412849c4ff5d3e78cdef4eed2edcd",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/tests/test_render_skill.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/tests/test_render_skill.py",
+      "sha256_original": "ac1877834ca93c8437b12897fa2f925e8d66db13e6b61b42816808fc6c07ae5b",
+      "sha256_instalado": "ac1877834ca93c8437b12897fa2f925e8d66db13e6b61b42816808fc6c07ae5b",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/tests/test_resolve_config.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/tests/test_resolve_config.py",
+      "sha256_original": "8c5441f43111698a4bf5b3b49be3a0890e8776f61fefb3c9fe7e726f891b7dee",
+      "sha256_instalado": "8c5441f43111698a4bf5b3b49be3a0890e8776f61fefb3c9fe7e726f891b7dee",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "skills/bmad/scripts/tests/test_resolve_customization.py",
+      "destino": ".zcode/galeria/bmad-method/skills/bmad/scripts/tests/test_resolve_customization.py",
+      "sha256_original": "f753722d2e5cdb59342fb219a6cc25f79426e315d509e2a59ccffce4f166d9b1",
+      "sha256_instalado": "f753722d2e5cdb59342fb219a6cc25f79426e315d509e2a59ccffce4f166d9b1",
+      "transformado": "pristine"
+    },
+    {
+      "origem": "LICENSE",
+      "destino": ".zcode/galeria/bmad-method/LICENSE",
+      "sha256_original": "0aa79baf6328b4a1e694ce10a12ffc36d7666554da128dff0e8fcda0fc536a66",
+      "sha256_instalado": "0aa79baf6328b4a1e694ce10a12ffc36d7666554da128dff0e8fcda0fc536a66",
+      "transformado": "pristine"
+    }
+  ],
+  "arquivos_da_galeria": [
+    "commands/bmad-method.md",
+    "agents/bmad-analyst.md",
+    "agents/bmad-pm.md",
+    "agents/bmad-ux-designer.md",
+    "agents/bmad-architect.md",
+    "agents/bmad-dev.md"
+  ],
+  "criados": 283
+}

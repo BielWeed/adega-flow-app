@@ -1,0 +1,88 @@
+{
+  "resultado": "instalado",
+  "arquitetura": "github-spec-kit",
+  "repositorio": "github/spec-kit",
+  "commit": "d4229c071c7ea3885b43e8a7739847300f618f13",
+  "carregado_no_zcode": false,
+  "idioma_conversa": "pt-BR",
+  "arquivos": [
+    {
+      "origem": "templates/commands/analyze.md",
+      "destino": ".zcode/commands/speckit-analyze.md",
+      "sha256_original": "ffe0640ebe778795737937f2d4ec6f0149d7d55b72692e25369a668f985d1dfe",
+      "sha256_instalado": "e3f643f548989af5f6168b03058ac686df26141e40388bbd8d43be4b6289c8d9",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/checklist.md",
+      "destino": ".zcode/commands/speckit-checklist.md",
+      "sha256_original": "1192784f378fb977b408b72ca1bfb8fc55e129519f3f44bc5d0a7e152c480654",
+      "sha256_instalado": "bf7ffc201b9c159506225a34b5215685492bb4264dde098f674e45f691a4445c",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/clarify.md",
+      "destino": ".zcode/commands/speckit-clarify.md",
+      "sha256_original": "5260d798c5671deb9ac7e59d6ffdb69b30c26fb28878d3cc25e30fb71cacc734",
+      "sha256_instalado": "02643f68fcfe08eb792631b17a686eea193785be9ca373f052a6010880096f37",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/constitution.md",
+      "destino": ".zcode/commands/speckit-constitution.md",
+      "sha256_original": "a915ba6ae5fdbd499c143204eab3888b95a0ff0656e2c16b40282375acb5902c",
+      "sha256_instalado": "9de5164762b7a4cc899947794f12ff4c8b85ed142b717d3a42c826d278202554",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/converge.md",
+      "destino": ".zcode/commands/speckit-converge.md",
+      "sha256_original": "4fb017b2869ad02d58aafe272a90077187ce4231f08effee6f340b0f3a07fc16",
+      "sha256_instalado": "7cb7899dc68b2cdef4f67c2f61e7ec5a011dbda921bb96a0f5f5e1c8b6073896",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/implement.md",
+      "destino": ".zcode/commands/speckit-implement.md",
+      "sha256_original": "feab334232940cfd4ecbcdae41cf63ccb7d581a60380230837385f296f7b49bd",
+      "sha256_instalado": "65c7ea76f07674af3554ce802b5143fd3cfe34d0a591c1c899814b4d12f436da",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/plan.md",
+      "destino": ".zcode/commands/speckit-plan.md",
+      "sha256_original": "206a0386d20b3eed4c087a4d9de247a3e7b2b59348bf3c801fc74f63ca2726a5",
+      "sha256_instalado": "f7bf44e8220865691815301e3dbca7092513a226564941b5caff238514ee866f",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/specify.md",
+      "destino": ".zcode/commands/speckit-specify.md",
+      "sha256_original": "7d5a88e6afa504f1d16503df6bf8664f30e3df812b83f9a456a2eaccaeb638ee",
+      "sha256_instalado": "8e4e46e7994cbebb5dcb40ea8a97381f8a5a3266f8935827a2fdfb2dbc7b1d8b",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/tasks.md",
+      "destino": ".zcode/commands/speckit-tasks.md",
+      "sha256_original": "2f9176c6e7c23d2a83d2bd018ffa1e67aee977389a57f2a3fe35fe987b425944",
+      "sha256_instalado": "c54e645286097f9fbe31c25f4730076b51c4dba60de7bac0a823ab5c7a4591aa",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "templates/commands/taskstoissues.md",
+      "destino": ".zcode/commands/speckit-taskstoissues.md",
+      "sha256_original": "a4298d09f8737bb41abbad481589ecfa277cb222d042c7f244194a3b51828900",
+      "sha256_instalado": "4c2b4b3120292627b9720efd2ba19fa68d2f94bc2534321fe3f3c906e1e630b1",
+      "transformado": "comando_speckit"
+    },
+    {
+      "origem": "LICENSE",
+      "destino": ".zcode/galeria/github-spec-kit/LICENSE",
+      "sha256_original": "2510b446bc1f0cf9702453075d20cd88631e20e5642658edb7325d9c1eb534f7",
+      "sha256_instalado": "2510b446bc1f0cf9702453075d20cd88631e20e5642658edb7325d9c1eb534f7",
+      "transformado": "pristine"
+    }
+  ],
+  "criados": 11
+}
