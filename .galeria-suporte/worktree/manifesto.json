@@ -1,0 +1,41 @@
+{
+ "suporte": "worktree",
+ "versao": 1,
+ "modo": "projeto-existente",
+ "comandos": [
+  {
+   "nome": "/worktrees",
+   "descricao": "Mostrar o painel de worktrees deste projeto em texto",
+   "arquivo": "commands/worktrees.md"
+  },
+  {
+   "nome": "/wt",
+   "descricao": "Criar e travar uma worktree nova (uso: /wt nome)",
+   "arquivo": "commands/wt.md"
+  },
+  {
+   "nome": "/wt-encerrar",
+   "descricao": "Encerrar worktree com merge confirmado (uso: /wt-encerrar nome)",
+   "arquivo": "commands/wt-encerrar.md"
+  }
+ ],
+ "arquivos": [
+  "commands/worktrees.md",
+  "commands/wt-encerrar.md",
+  "commands/wt.md",
+  "disciplina.md",
+  "guardas-agents.md"
+ ],
+ "convencao": {
+  "pasta": ".worktrees/<nome>",
+  "branch": "wt/<nome>",
+  "gitignore": ".worktrees/",
+  "estado": ".worktrees/estado.json",
+  "status": [
+   "livre",
+   "ocupada",
+   "mesclando"
+  ]
+ },
+ "guarda_agents": ".galeria-suporte/worktree/guardas-agents.md"
+}

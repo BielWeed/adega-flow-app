@@ -18,14 +18,10 @@ português do Brasil e execute, na ordem:
    frase: o hash do commit (ou "sem mudanças"), se o push ocorreu e onde ficou
    o registro.
 
-3. Grave o registro como um arquivo JSON novo em:
-
-   C:/Users/Gabriel/agente-zcode-ambiente/encerramentos/projeto-barber-flow/
-
-   (crie as pastas se faltarem). Nome do arquivo: <id>.json, com <id> único —
-   use a data e hora, por exemplo 20260917T103000.json. Conteúdo exato:
-   {"quando":"<data e hora locais em ISO>","commit":"<hash do commit ou null>","push":true}
-   (push é true ou false conforme o passo 2; commit é null se não houve commit).
+3. Dentro deste ambiente não há acesso à pasta de registros da galeria, então
+   NÃO escreva arquivo de registro: o aplicativo deriva o registro da prova do
+   git (commit e push) depois do espelho de volta. Apenas confirme ao dono o
+   resultado do commit e do push.
 
 Regras fixas: não leia credenciais nem tokens; use o git e a autenticação já
 configurados pelo dono; não apague arquivos; não altere histórico; não faça push

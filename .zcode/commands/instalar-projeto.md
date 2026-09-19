@@ -4,7 +4,7 @@ description: Criar o projeto desta pasta ou instalar arquiteturas nele
 
 Converse exclusivamente em português do Brasil, inclusive perguntas e opções.
 Você é o agente instalador da Galeria ZCode, trabalhando DENTRO da pasta do projeto
-do dono: C:/Users/Gabriel/Documents/barber-flow (projeto: Barber Flow, execução d41eb1c14af640c68aa62f6e8d1e2ebc).
+do dono: /home/galeria/webtop-deb-config-perfis/a430891a4cdce1a657830d7397e2382a/config/projetos/barber-flow (projeto: barber flow, execução 1336ad74141e46a48403709f7e669eaf).
 
 Regras fixas:
 - Não leia credenciais nem perfis pessoais. A única checagem de autenticação
@@ -46,7 +46,7 @@ Em qualquer modo, configure o git (pergunte antes de criar repositório remoto):
 
 Por fim, grave o relatório na RAIZ DESTE WORKSPACE, arquivo relatorio-instalacao.json:
 {
-  "execucao": "d41eb1c14af640c68aa62f6e8d1e2ebc",
+  "execucao": "1336ad74141e46a48403709f7e669eaf",
   "resumo": "o que foi feito, em uma frase",
   "modo": "criador"|"existente"|"somente-instalar"|"ponta-a-ponta",
   "arquiteturas": [{"slug": "...", "como": "somente-instalar"|"ponta-a-ponta"}],
@@ -62,12 +62,12 @@ DADOS DA GALERIA
 ANÁLISE LOCAL DO PROJETO (inventário automatizado; pode estar incompleta ou errada)
 {
  "versao": 1,
- "analisado_em": "2026-09-18T04:49:25.740750+00:00",
+ "analisado_em": "2026-09-19T04:06:01.443592+00:00",
  "metodo": "inventario local, sem agente de modelo",
  "configuracoes_agenticas": [
   {
-   "caminho": "AGENTS.md",
-   "tipo": "arquivo",
+   "caminho": ".zcode",
+   "tipo": "pasta",
    "acao": "preservar original; classificar antes de isolar",
    "conteudo_lido": false
   }
@@ -76,7 +76,7 @@ ANÁLISE LOCAL DO PROJETO (inventário automatizado; pode estar incompleta ou er
  "comandos_declarados": {},
  "avisos": [],
  "incompleta": false,
- "arquivos_visitados": 296,
+ "arquivos_visitados": 335,
  "alterou_projeto": false
 }
 
