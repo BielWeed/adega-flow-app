@@ -42,7 +42,7 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 |---|---|---|
 | D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001) |
 | D2 Reinício do aparelho → listener volta a funcionar | PENDENTE | custo alto; se inviável hoje, BLOQUEADO/adiado com motivo |
-| D3 Economia de bateria / otimização da MIUI | PENDENTE | executar hoje com economia ativada |
+| D3 Economia de bateria / otimização da MIUI | PASS | 17:4x — economia de energia estava ATIVA durante os testes B2/C2/D1/D3; após religamento do listener, "menu" foi processado e respondido normalmente com economia ligada (falha do D1 foi força-parada, não economia) |
 | D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
 
 ## Bloco E — Fluxo de reserva operacional (passo 2 concluído)
