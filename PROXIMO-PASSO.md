@@ -1,16 +1,29 @@
 # Passagem para o ZCode — Barber Flow
 
-## Estado da instalação física (19/09/2026)
+## Estado atual (19/09/2026 ~16:40)
 
-APK 0.3.0/código 4 instalado no aparelho do dono por `adb install -r` (sem desinstalação;
-`firstInstallTime` de 16/09 intacto, dados preservados — confirmação do dono: "os dados estão
-lá, tá tudo certo"). Evidência completa, incluindo a divergência de SHA-256 do artefato frente
-ao hash antes documentado (artefato original removido do disco; binário verificado por aapt,
-apksigner e strings do conserto da pendência 4), em `docs/VALIDATION_2026-09-19.md`. Falta para
-fechar o passo 1 do plano (`docs/plano/plano.md`): confirmação do dono do conserto da mensagem
-de seleção duplicada em fluxo de reserva. O hash deste documento refere-se à cópia local em
-`Documents/Codex/...`, que não existe mais; o APK atual desta sessão tem SHA-256
-DD0BAEAB3512A994B486A9D7BBC11E1D7CEAC8A31013E43F792C3DAA4AC24E27.
+**Passo 1 do plano CONCLUÍDO** (`docs/plano/plano.md`): APK 0.3.0 configurado instalado por
+atualização no aparelho do dono com dados preservados (`firstInstallTime` de 16/09 intacto);
+UI validada pelo dono; automação exercida no WhatsApp real com resposta automática
+funcionando (16:29) e confirmação do dono de que a pergunta de seleção duplicada acabou
+(abridores novos "Perfeito! Vamos agendar um horário." / "Boa escolha! Agora o
+profissional.", log real de 16:31). Backend hospedado do dono (`kkrrxcozhshhuspfllxi`,
+projeto de teste) com `license-cache` publicada e segredos de assinatura de par novo
+(`kid bf-teste-2026-09-a`); licença de trial emitida por esse backend é o que autoriza a
+automação atual. Evidências completas em `docs/VALIDATION_2026-09-19.md`.
+
+**Passo 2 em andamento**: primeiro fluxo real de reserva (serviço/profissional/data/hora/
+revisão/confirmar) chegou ao fim com recusa de horário indisponível (20/09 domingo, 17:00 —
+provável acerto de expediente; confirmar com o dono). Falta uma confirmação que grave o
+agendamento com slot dentro do expediente. Achados menores de texto para corrigir com teste
+RED antes da implementação: duplicação na resposta de horário indisponível e na saudação de
+sessão expirada (mesma classe do defeito da pendência 4 corrigido em 18/09).
+
+Notas de ambiente desta sessão: o APK só atualiza com o keystore debug original da máquina
+(`C:/Users/Gabriel/.android/debug.keystore`, fixado por init script — o ambiente isolado do
+agente redireciona o perfil); a suíte Robolectric só abre Room com um `java.io.tmpdir` curto
+(`C:/bf-tmp` via init script); após **todo** `adb install -r`, religar o listener de
+notificações (toggle ADB) e verificar `dumpsys activity services com.barberflow.app`.
 
 ## Repositório e branch
 

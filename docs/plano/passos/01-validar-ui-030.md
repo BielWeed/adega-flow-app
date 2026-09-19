@@ -2,15 +2,16 @@
 passo: 1
 titulo: Validação no aparelho da versão 0.3.0
 arquitetura: feature-dev
-estado: em_andamento
+estado: concluido
 progresso: |
-  19/09/2026 15:18 — APK 0.3.0/código 4 instalado por `adb install -r` no aparelho do dono
-  (Xiaomi 2311DRK48G, único aparelho autorizado). Atualização de 0.2.1/código 3 com
-  `firstInstallTime` intacto (16/09 21:10:49): sem desinstalação, dados preservados. Dono
-  confirmou dados e UI ("os dados estão lá, tá tudo certo"). Evidência completa em
-  `docs/VALIDATION_2026-09-19.md`, incluindo divergência de hash do APK investigada e
-  registrada. Falta apenas a confirmação do dono do conserto da mensagem duplicada em fluxo
-  de reserva (simulador ou conversa real).
+  19/09/2026 16:31 — CONCLUÍDO. APK 0.3.0 configurado instalado por atualização com dados
+  preservados; UI validada pelo dono ("os dados estão lá, tá tudo certo"); automação exercida
+  no WhatsApp real: resposta automática funcionou (16:29) e o fluxo de reserva exibiu os
+  abridores novos — "Perfeito! Vamos agendar um horário." e "Boa escolha! Agora o
+  profissional." — sem a pergunta de seleção duplicada, confirmado pelo dono com log da
+  conversa real e catálogo real. Evidência: docs/VALIDATION_2026-09-19.md. Achados menores
+  registrados para o passo 2: duplicação de texto na resposta de horário indisponível e na
+  saudação de sessão expirada (cosméticos; classe do mesmo defeito da pendência 4).
 pedido: |
   Instalar o APK 0.3.0/código 4 no aparelho de uso do dono por atualização (`adb install -r`),
   conferindo antes em `adb devices` que há exatamente um aparelho autorizado, e validar
