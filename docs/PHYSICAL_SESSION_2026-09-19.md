@@ -40,7 +40,7 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 
 | Célula | Estado | Evidência |
 |---|---|---|
-| D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | PENDENTE | executar hoje |
+| D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001) |
 | D2 Reinício do aparelho → listener volta a funcionar | PENDENTE | custo alto; se inviável hoje, BLOQUEADO/adiado com motivo |
 | D3 Economia de bateria / otimização da MIUI | PENDENTE | executar hoje com economia ativada |
 | D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
@@ -76,6 +76,14 @@ Correção de produto a planejar (não executada nesta sessão): detectar
 `listenerConnected=false` no Painel/Conversas com aviso visível ao dono e instrução de
 religamento (abrir as configurações de acesso a notificações), além de registrar o evento
 em diagnóstico datado. Referência: `WhatsAppNotificationService.onListenerDisconnected`.
+
+Ampliação (D1, 17:4x): após arrastar das recentes (força-parada da MIUI), o processo morre,
+o listener desvincula e **nem reabrir o aplicativo religa o serviço** — o relançamento não
+dispara `onListenerConnected`; somente o toggle de acesso a notificações (Configurações ou
+ADB) reconecta. Estado observado: permissão concedida + 0 ServiceRecord + processo ausente.
+Consequência operacional: o dono deve manter o app fixado (cadeado) nas recentes e sem
+restrição de bateria; ao reabrir o app após um fechamento, deve conferir/religar o acesso.
+Reforça a correção de produto acima (aviso visível de listener desconectado na abertura).
 
 ## Resultado da sessão
 
