@@ -94,7 +94,7 @@ class NumberedConversationTest {
     @Test fun `expiration and menu abandon appointment choices`() = runBlocking {
         db.dao().insertAppointment(booking("original-private", 2))
         send("agendamentos")
-        assertTrue(send("1", now + 31 * 60000).reply!!.contains("expirou"))
+        assertTrue(send("1", now + 31 * 60000).reply!!.contains("Vamos começar novamente"))
         assertEquals(Step.SERVICE, send("1", now + 31 * 60000).session.step)
         send("menu", now + 31 * 60000)
         assertNull(send("confirmar", now + 31 * 60000).session.targetAppointmentId)

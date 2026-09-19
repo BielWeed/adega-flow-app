@@ -4,7 +4,7 @@ enum class Step { START, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, CONFIRMING, 
 enum class ConversationMode { BOOK, CANCEL, RESCHEDULE }
 data class Session(val step: Step = Step.START, val service: String? = null, val professional: String? = null, val date: String? = null, val time: String? = null, val paused: Boolean = false,
     val mode: ConversationMode = ConversationMode.BOOK, val targetAppointmentId: String? = null)
-data class Transition(val session: Session, val reply: String, val command: Command? = null, val messageKey: String? = null)
+data class Transition(val session: Session, val reply: String, val command: Command? = null, val messageKey: String? = null, val menuPrefix: String? = null)
 sealed interface Command {
     data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command
     data class CancelBooking(val appointmentId: String): Command

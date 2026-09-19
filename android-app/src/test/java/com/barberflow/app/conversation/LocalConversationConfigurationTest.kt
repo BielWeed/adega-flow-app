@@ -60,7 +60,7 @@ class LocalConversationConfigurationTest {
         val result = send("expired-confirm", "confirmar", at = now + 60001)
         assertEquals(Step.SERVICE, result.session.step)
         assertNull(result.bookingId)
-        assertTrue(result.reply!!.contains("expirou"))
+        assertTrue(result.reply!!.contains("Vamos começar novamente"))
     }
 
     @Test fun `invalid settings are rejected without replacing prior values`() = runBlocking {
