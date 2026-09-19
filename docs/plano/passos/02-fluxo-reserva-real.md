@@ -2,19 +2,17 @@
 passo: 2
 titulo: Fluxo de reserva real com catálogo e horários reais
 arquitetura: feature-dev
-estado: em_andamento
+estado: concluido
 progresso: |
-  19/09/2026 17:14 — Fluxo real completo exercitado pelo dono no WhatsApp com menus numerados:
-  agendamento confirmado e persistido (21/09 09:30), REAGENDADO para 10:30 e depois
-  CANCELADO com confirmação explícita ("Confira os detalhes antes de confirmar: Cancelar
-  ...? Digite confirmar para cancelar" → "Seu agendamento foi cancelado."). Catálogo e
-  expediente reais; menu de dias só oferece dias com expediente. Falta para fechar: dono
-  confirmar a aba Agenda (agendamento reagendado/cancelado refletido) e confirmar que o
-  reagendamento foi feito pelos menus novos. Achados de polimento registrados (classe de
-  redundância template+corpo): revisão ("Confira os detalhes antes de confirmar:" +
-  "Confira seu agendamento:") e cancelamento (template do dono + "Agendamento cancelado.
-  Para marcar outro horário, digite menu." + resumo factual).
-pedido: |
+  19/09/2026 ~17:20 — CONCLUÍDO. Fluxo real completo no WhatsApp com menus numerados de
+  data e horários livres (build novo, commit 1c02eba, 290 testes verdes): agendamento
+  confirmado e persistido (21/09 09:30), REAGENDADO pelos menus para 10:30 e CANCELADO com
+  confirmação explícita — tudo com catálogo e expediente reais. Dono confirmou (1) que a
+  aba Agenda reflete o agendamento e (2) que o reagendamento foi pelos menus novos. Dono
+  ampliou o expediente e o menu de dias passou a oferecê-los automaticamente. Evidência:
+  prints/log da conversa real registrados nesta sessão; docs/VALIDATION_2026-09-19.md.
+  Achados de polimento para ciclo futuro (redundância template+corpo): revisão e
+  cancelamento.pedido: |
   Após a UI da 0.3.0 ser validada (passo 1), executar no aparelho do dono o fluxo completo de
   reserva com catálogo e horários reais: saudação com nome do cliente (já confirmada pelo dono
   na 0.2.1), seleção de serviço com menu numérico sem duplicação, seleção de horário,

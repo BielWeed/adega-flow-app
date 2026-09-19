@@ -1,29 +1,27 @@
 # Passagem para o ZCode — Barber Flow
 
-## Estado atual (19/09/2026 ~16:40)
+## Estado atual (19/09/2026 ~17:25)
 
-**Passo 1 do plano CONCLUÍDO** (`docs/plano/plano.md`): APK 0.3.0 configurado instalado por
-atualização no aparelho do dono com dados preservados (`firstInstallTime` de 16/09 intacto);
-UI validada pelo dono; automação exercida no WhatsApp real com resposta automática
-funcionando (16:29) e confirmação do dono de que a pergunta de seleção duplicada acabou
-(abridores novos "Perfeito! Vamos agendar um horário." / "Boa escolha! Agora o
-profissional.", log real de 16:31). Backend hospedado do dono (`kkrrxcozhshhuspfllxi`,
-projeto de teste) com `license-cache` publicada e segredos de assinatura de par novo
-(`kid bf-teste-2026-09-a`); licença de trial emitida por esse backend é o que autoriza a
-automação atual. Evidências completas em `docs/VALIDATION_2026-09-19.md`.
+**Passos 1 e 2 do plano CONCLUÍDOS** (`docs/plano/plano.md`):
+- Passo 1: APK 0.3.0 instalado por atualização com dados preservados; UI validada pelo dono;
+  automação exercida no WhatsApp real; conserto da mensagem duplicada confirmado pelo dono.
+- Passo 2: fluxo real completo com menus numerados de data/horários livres (commit 1c02eba,
+  290 testes verdes) — agendamento confirmado e persistido, reagendado e cancelado pelo dono,
+  com catálogo e expediente reais; aba Agenda confirmada pelo dono.
+- Backend hospedado do dono (`kkrrxcozhshhuspfllxi`, projeto de teste) com `license-cache`
+  publicada e par de chaves novo (`kid bf-teste-2026-09-a`) emitindo trial que autoriza a
+  automação.
 
-**Passo 2 em andamento**: primeiro fluxo real de reserva (serviço/profissional/data/hora/
-revisão/confirmar) chegou ao fim com recusa de horário indisponível (20/09 domingo, 17:00 —
-provável acerto de expediente; confirmar com o dono). Falta uma confirmação que grave o
-agendamento com slot dentro do expediente. Achados menores de texto para corrigir com teste
-RED antes da implementação: duplicação na resposta de horário indisponível e na saudação de
-sessão expirada (mesma classe do defeito da pendência 4 corrigido em 18/09).
+**Próximo: passo 3 — matriz física completa das mensagens WhatsApp** (cc-sdd), seguindo
+`docs/PHYSICAL_TEST_PLAN.md`, encerrando `PENDING_PHYSICAL_VALIDATION`.
 
-Notas de ambiente desta sessão: o APK só atualiza com o keystore debug original da máquina
-(`C:/Users/Gabriel/.android/debug.keystore`, fixado por init script — o ambiente isolado do
-agente redireciona o perfil); a suíte Robolectric só abre Room com um `java.io.tmpdir` curto
-(`C:/bf-tmp` via init script); após **todo** `adb install -r`, religar o listener de
-notificações (toggle ADB) e verificar `dumpsys activity services com.barberflow.app`.
+Notas de ambiente desta sessão: ADB Wi-Fi ativo no aparelho (`192.168.1.188:5555`; reinício
+do aparelho desativa — reconectar cabo e `adb tcpip 5555`). O APK só atualiza com o keystore
+debug original (`C:/Users/Gabriel/.android/debug.keystore`, fixado por init script — o
+ambiente isolado do agente redireciona o perfil). Suíte Robolectric exige `java.io.tmpdir`
+curto (`C:/bf-tmp` via init script). Após **todo** `adb install -r`, religar o listener
+(toggle ADB) e verificar `dumpsys activity services com.barberflow.app`. Polimentos de texto
+pendentes (classe redundância template+corpo): revisão, cancelamento, saudação expirada ok.
 
 ## Repositório e branch
 
