@@ -99,6 +99,34 @@ Correção de produto a somar à ISSUE-001: na abertura do app/Painel, detectar 
 boot defasada e (1) executar/offercer `refreshLicense()` automaticamente com sessão válida
 e (2) avisar sobre listener desconectado — ambos com diagnóstico datado.
 
+## Decisão B (auto-religamento via WRITE_SECURE_SETTINGS) — 19/09 ~19:45–20:00
+
+O dono aprovou a opção B (auto-religamento estilo Tasker) com o aviso explícito de que o
+produto futuro não pode depender de ADB. Implementado e commitado: declaração no manifest
+com `tools:ignore="ProtectedPermissions"`, toggle seguro da lista
+`enabled_notification_listeners` (função pura `listenerToggleValues` testada: preserva
+outros componentes, deduplica, força duas escritas distintas) e guarda
+`checkSelfPermission` (sem a permissão, o código é inerte e só `requestRebind` roda).
+
+**Resultado no aparelho do dono: BLOQUEADO pela HyperOS.** `pm grant` recusado pelo
+sistema (`SecurityException: Neither user 2000 nor current process has
+GRANT_RUNTIME_PERMISSIONS` — a Xiaomi removeu do shell o poder de conceder essa permissão
+no Android 15/HyperOS) e `appops set` também ("Unknown operation"). O código permanece
+enviado e inerte neste aparelho; em fabricantes que honram o grant (padrão Tasker), o
+auto-religamento se ativa sozinho.
+
+Adicionalmente, `requestRebind` mostrou-se **instável nesta MIUI até pós-instalação**:
+18:19 → vinculou em 6s; 19:51 (mesma sequência install→am start) → não vinculou. O toggle
+de acesso (Configurações ou ADB) é o único caminho confiável neste aparelho.
+
+Estado final do "manual" no aparelho do dono (Xiaomi/HyperOS): após reinício **ou** quando
+o aviso vermelho aparecer em Conversas → religar o acesso a notificações (toggle). Tudo o
+mais é automático: licença pós-boot (confirmado fisicamente), aviso visível, requestRebind
+como primeira tentativa. Alavanca experimental não executada, a critério do dono:
+"Opções do desenvolvedor → Ativar otimização MIUI → DESLIGADO" (correção conhecida da
+comunidade para listeners de notificação em Xiaomi; tem efeitos colaterais no MIUI e é
+reversível).
+
 ## Decisão de produto levantada — atendimento a números novos (C1)
 
 O desenho atual é conservador de propósito: automação só atua em conversa **explicitamente

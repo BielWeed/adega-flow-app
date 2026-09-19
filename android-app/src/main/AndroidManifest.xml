@@ -1,5 +1,10 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Only granted via adb (pm grant) where the OEM ignores requestRebind after reboot; inert elsewhere.
+         System-only at install by design; the adb grant is the documented Tasker-style exception. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions"/>
     <application android:name=".BarberFlowApplication" android:allowBackup="false" android:icon="@drawable/ic_barber_flow" android:label="Barber Flow" android:theme="@style/Theme.BarberFlow" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
