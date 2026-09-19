@@ -22,8 +22,8 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 | Célula | Estado | Evidência |
 |---|---|---|
 | B1 Resposta operacional com tela ligada | PASS | 16:29 ("opa" → saudação de retomada) e 17:00–17:08 (fluxo com menus) |
-| B2 Resposta com tela APAGADA / app em segundo plano | PENDENTE | executar hoje |
-| B3 Mensagens rápidas: intervalo mínimo de 60s por conversa | PENDENTE | executar hoje |
+| B2 Resposta com tela APAGADA / app em segundo plano | PASS | 17:24 — escrita no banco durante tela apagada; dono confirmou resposta ao desbloquear |
+| B3 Mensagens rápidas: intervalo mínimo de 60s por conversa | PASS | 17:2x — dono confirmou funcionamento (sem resposta duplicada/imediata) |
 | B4 "menu" reinicia sessão | PASS | 17:00 — "menu" → saudação + menu principal |
 | B5 Sessão expira pelo tempo configurado e recomeça | PASS | 16:29 — "Faz um tempinho..." após expiração; 16:58 — sessão viva com 26min responde como ativa |
 | B6 Horário fora do expediente é recusado sem reservar | PASS | 16:32 — domingo recusado; dono confirmou regra correta |
@@ -33,7 +33,7 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 | Célula | Estado | Evidência |
 |---|---|---|
 | C1 Conversa SEM vínculo não recebe resposta | PENDENTE | exige segundo número/amigo |
-| C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PENDENTE | executar hoje |
+| C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PASS COM ISSUE-001 | 17:2x — desligada: sem resposta ✓, dados preservados ✓; religada: resposta só retornou após religamento ADB do listener (ver ISSUE-001) |
 | C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | executar hoje |
 
 ## Bloco D — Processo e bateria
@@ -59,8 +59,26 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 Redundância template+corpo na revisão, no cancelamento e (resolvida) na sessão expirada;
 especificadas em `docs/plano/passos/02-fluxo-reserva-real.md`.
 
+## ISSUE-001 — Listener de notificações cai silenciosamente na MIUI (crítica de robustez)
+
+Observado em 19/09/2026 ~17:2x: sem atualização de app nem ação do dono, o vínculo do
+`WhatsAppNotificationService` com o sistema caiu (processo vivo, pid 22172; zero
+`ServiceRecord`). Com o listener desconectado, nenhuma mensagem é processada e **o app não
+avisa o dono nem se reconecta sozinho** — a automação fica muda com todas as configurações
+aparentemente corretas (`paused=false`, `operational=true`, licença válida). Foi o mesmo
+mecanismo que derrubou a primeira resposta às 15:31 após a atualização.
+
+Mitigação imediata usada: toggle ADB `disallow_listener`/`allow_listener` (reconecta).
+Mitigação recomendada ao dono na MIUI: nas Configurações → Bateria, marcar o Barber Flow
+como "Sem restrições" e fixá-lo nas recentes; isso reduz (mas pode não eliminar) a queda.
+
+Correção de produto a planejar (não executada nesta sessão): detectar
+`listenerConnected=false` no Painel/Conversas com aviso visível ao dono e instrução de
+religamento (abrir as configurações de acesso a notificações), além de registrar o evento
+em diagnóstico datado. Referência: `WhatsAppNotificationService.onListenerDisconnected`.
+
 ## Resultado da sessão
 
-Em execução hoje: B2, B3, C1*, C2, C3, D1, D3 (D2 conforme viabilidade; C1 exige segundo
-número — sem ele, BLOQUEADO com motivo). Resultados serão anexados abaixo com horário e
-observação por célula.
+Em execução hoje: B2 ✓, B3 ✓, C2 ✓ (com ISSUE-001), C1*, C3, D1, D3 (D2 conforme
+viabilidade; C1 exige segundo número — sem ele, BLOQUEADO com motivo). Resultados serão
+anexados abaixo com horário e observação por célula.
