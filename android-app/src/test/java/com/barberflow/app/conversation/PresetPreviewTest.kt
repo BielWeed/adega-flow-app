@@ -37,7 +37,8 @@ class PresetPreviewTest {
         val saved = mapOf("confirmed_details" to "Fechado, {{client}}!")
         val framed = PresetPreview.bubbles(menusOnly = false, stylePresetId = "PADRAO", emojis = true, formal = false, concise = false,
             frameStyle = "CLASSICA", frameTitle = "Barber do Gabriel", saved = saved)
-        assertTrue(framed[3].startsWith("┌"))
+        assertTrue(framed[3].startsWith("```\n┌"))
+        assertTrue(framed[3].endsWith("\n```"))
         assertTrue(framed[3].contains("Fechado, Alex!"))
     }
 

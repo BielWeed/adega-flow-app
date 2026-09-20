@@ -9,32 +9,74 @@ class MessageFrameTest {
         assertEquals(text, MessageFrameRenderer.render(text, MessageFrame.NENHUMA, ""))
         assertEquals(text, MessageFrameRenderer.render(text, MessageFrame.NENHUMA, "Barber do Gabriel"))
     }
-    @Test fun `every style prefixes body lines and never draws a right border`() {
+    @Test fun `framed replies are wrapped in whatsapp monospace backticks`() {
+        val rendered = MessageFrameRenderer.render("oi", MessageFrame.CLASSICA, "")
+        assertTrue(rendered.startsWith("```\n"))
+        assertTrue(rendered.endsWith("\n```"))
+    }
+    @Test fun `box closes on all four sides at frame width`() {
         val text = "linha um\nlinha dois"
         MessageFrame.values().filter { it != MessageFrame.NENHUMA }.forEach { frame ->
             val rendered = MessageFrameRenderer.render(text, frame, "")
-            val lines = rendered.lines()
-            assertTrue(rendered.contains("linha um"))
-            assertTrue(rendered.contains("linha dois"))
-            if (frame.top != null) assertEquals(frame.top, lines.first())
-            if (frame.bottom != null) assertEquals(frame.bottom, lines.last())
-            val bodyLines = lines.filter { it.endsWith("linha um") || it.endsWith("linha dois") }
-            assertEquals(2, bodyLines.size)
-            bodyLines.forEach { assertTrue(it.startsWith(frame.left)) }
-            lines.forEach { line -> if (line != "linha um" && line != "linha dois") assertFalse(line.trimEnd().endsWith("linha um│") || line.trimEnd().endsWith("linha dois│")) }
+            val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+            val lines = inner.lines()
+            lines.forEach { line ->
+                assertEquals("linha nao fecha: $line", FRAME_WIDTH, displayWidth(line))
+            }
+            if (frame.top != null) {
+                assertEquals(frame.top!![0], lines.first().first())
+                assertEquals(frame.ends!![0], lines.first().last())
+            }
+            if (frame.bottom != null) {
+                assertEquals(frame.bottom!![0], lines.last().first())
+                assertEquals(frame.ends!![1], lines.last().last())
+            }
+            val body = lines.filter { it.contains("linha um") || it.contains("linha dois") }
+            assertEquals(2, body.size)
+            body.forEach {
+                assertTrue(it.startsWith(frame.left))
+                assertTrue(it.endsWith(frame.right))
+            }
         }
     }
-    @Test fun `title becomes the first left line under the top rule with separator`() {
-        val rendered = MessageFrameRenderer.render("1 — Corte\n2 — Barba", MessageFrame.CLASSICA, "Barber do Gabriel")
-        val lines = rendered.lines()
-        assertEquals(MessageFrame.CLASSICA.top, lines.first())
-        assertEquals("│ Barber do Gabriel", lines[1])
-        assertEquals(MessageFrame.CLASSICA.separator, lines[2])
-        assertTrue(rendered.contains("│ 1 — Corte"))
+    @Test fun `title is embedded in the top rule`() {
+        val rendered = MessageFrameRenderer.render("1 — Corte", MessageFrame.CLASSICA, "Barber Flow")
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        val lines = inner.lines()
+        assertEquals(FRAME_WIDTH, displayWidth(lines.first()))
+        assertTrue(lines.first().startsWith("┌─ Barber Flow"))
+        assertTrue(lines.first().endsWith("┐"))
+        val body = lines.filter { it.contains("1 — Corte") }
+        assertEquals(1, body.size)
+        assertTrue(body[0].startsWith("│ ") && body[0].endsWith("│"))
+        assertEquals(FRAME_WIDTH, displayWidth(body[0]))
     }
-    @Test fun `minima keeps only the left prefix`() {
+    @Test fun `dash lines become internal separators`() {
+        val rendered = MessageFrameRenderer.render("intro\n───\nmenu", MessageFrame.CLASSICA, "")
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        assertTrue(inner.lines().contains("├" + "─".repeat(FRAME_WIDTH - 2) + "┤"))
+        assertTrue(inner.contains("│ intro"))
+        assertTrue(inner.contains("│ menu"))
+    }
+    @Test fun `emojis are stripped inside the frame`() {
+        val rendered = MessageFrameRenderer.render("Olá! ✂️ Bem-vindo", MessageFrame.CLASSICA, "")
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        assertFalse(inner.contains("✂"))
+        assertTrue(inner.contains("Olá!"))
+    }
+    @Test fun `long lines are word wrapped inside the frame`() {
+        val long = "Faz um tempinho desde nossa última mensagem. Vamos começar novamente?"
+        val rendered = MessageFrameRenderer.render(long, MessageFrame.CLASSICA, "")
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        val lines = inner.lines()
+        lines.forEach { assertEquals(FRAME_WIDTH, displayWidth(it)) }
+        assertTrue(lines.size > 4)
+    }
+    @Test fun `minima keeps only the rails`() {
         val rendered = MessageFrameRenderer.render("1 — Corte", MessageFrame.MINIMA, "")
-        assertEquals(listOf("│ 1 — Corte"), rendered.lines())
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        assertEquals(1, inner.lines().size)
+        assertTrue(inner.startsWith("│ 1 — Corte") && inner.endsWith("│"))
     }
     @Test fun `gallery registers ten styles besides none`() {
         assertEquals(11, MessageFrame.values().size)

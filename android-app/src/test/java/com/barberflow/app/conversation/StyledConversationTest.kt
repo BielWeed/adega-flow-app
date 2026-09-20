@@ -36,8 +36,9 @@ class StyledConversationTest {
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Seja bem-vindo"))
         assertFalse(reply.contains("Que bom ter você por aqui"))
-        assertTrue(reply.startsWith("┌"))
-        assertTrue(reply.contains("│ Barber do Gabriel"))
+        assertTrue(reply.startsWith("```\n┌"))
+        assertTrue(reply.endsWith("\n```"))
+        assertTrue(reply.contains("┌─ Barber do Gabriel"))
         assertTrue(reply.contains("│ 1 — Agendar horário"))
         assertFalse(reply.any { it in '\uE000'..'\uF8FF' })
     }
@@ -46,14 +47,14 @@ class StyledConversationTest {
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Bem-vinda, Maria!"))
         assertFalse(reply.contains("Seja bem-vindo"))
-        assertTrue(reply.startsWith("┌"))
+        assertTrue(reply.startsWith("```\n┌"))
         assertTrue(reply.contains("│ 1 — Agendar horário"))
     }
     @Test fun `saved row equal to factory body is a restore and still receives the style`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", MessageTemplates.defaultBody("greeting")))
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Seja bem-vindo"))
-        assertTrue(reply.startsWith("┌"))
+        assertTrue(reply.startsWith("```\n┌"))
     }
     @Test fun `factory defaults keep replies exactly as before presets`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity())

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.conversation.MessageFrame
@@ -151,7 +152,12 @@ fun ServicePresetCard(db: AppDatabase) {
             Text("Prévia da conversa", style = MaterialTheme.typography.titleMedium)
             PresetPreview.bubbles(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, frameStyle, frameTitle, savedTemplates).forEachIndexed { index, bubble ->
                 Card(Modifier.fillMaxWidth()) {
-                    Text(bubble, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                    // Mensagem moldurada chega ao WhatsApp dentro de ``` (mono): a prévia espelha isso.
+                    val mono = bubble.startsWith("```")
+                    val visivel = if (mono) bubble.removePrefix("```\n").removeSuffix("\n```") else bubble
+                    val estilo = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                 else MaterialTheme.typography.bodySmall
+                    Text(visivel, style = estilo, modifier = Modifier.padding(12.dp))
                 }
                 if (index == 0) Text("…o cliente responde 1…", style = MaterialTheme.typography.labelSmall)
             }
