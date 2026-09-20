@@ -1,5 +1,45 @@
 # Passagem para o ZCode — Barber Flow
 
+## SESSÃO 20/09/2026 (tarde/noite) — moldura visual 24 col CONCLUÍDA até o passo 2 + validação no emulador
+
+Continuação da feature de moldura que estava pela metade (mudanças sem commit na árvore).
+Commits desta sessão, em ordem: `e196816` (passo 1: caixa fechada), `53ad592` (infra ADB
+R10–R15), `ab1deb7` (experimento R16 Termux), `cccbdae` (passo 2: anatomia A4), `db3f0cc`
+(simulador mono + docs). Estado:
+
+- **Passo 1 FEITO** — MessageFrameRenderer desenha caixa fechada de 24 colunas dentro de
+  bloco mono (```), título embutido na régua, linhas só de traços viram separadores `├─┤`,
+  emoji removido dentro da moldura, quebra manual por palavra. Testes de integração
+  atualizados ao novo formato ( StyledConversationTest, PresetPreviewTest ).
+- **Passo 2 FEITO** — `joinBands` no coordenador: com moldura ativa, pergunta/opções/instrução
+  saem em faixas separadas por `───` (renderiza `├─┤`); **sem moldura, byte a byte igual ao
+  texto validado fisicamente** (ConversationFrozenCopyTest verde). Prévia do painel e
+  Simulador local espelham a anatomia em mono.
+- **Suíte: 359 testes JVM verdes, lint e assembleDebug aprovados** (com os exports do .env
+  via `grep|cut` — ver `docs/solutions/2026-09-20-source-env-bash-quebra-json.md`; o
+  `source .env` do bash stripa as aspas do JSON de licenças).
+- **Validação no emulador (regime do dono: dev 100% no emulador)** — APK instalado por
+  `install -r` em `emulator-5554`; no Simulador local, fluxo real com "Moldura: Clássica"
+  mostrou menu principal, serviços, profissionais e o invalid path moldurados, com o
+  separador na posição certa e quebras exatamente nas 24 colunas. Evidências em
+  `.adb/ver-emulador-*.png` (ignoradas pelo git).
+- **Limitação conhecida (cosmética)**: na fonte mono do app os glifos de régua (U+2500) caem
+  em fallback e podem desalinhar na prévia/simulador; as quebras e a anatomia ficam corretas.
+  O juiz visual é o WhatsApp mono (pesquisa A1). Polimento futuro, se o dono quiser:
+  empacotar uma fonte mono com cobertura de U+2500.
+- Mockup A4 completo das 9 telas NÃO está no repositório (ficou na sessão perdida); TELA 1 e
+  as regras estão em `docs/DESIGN_MOLDURA.md`. Desvios registrados lá (numeração "1 —",
+  sem linha em branco, grades 2 colunas e dot leaders de preço adiados).
+
+### Próximo passo (requer o dono)
+
+Passo 3 do pipeline: validação física no celular do Gabriel — avisar antes, instalar o APK
+por `install -r` (R8/R9/R7), conferir a moldura no WhatsApp real (o dono envia "oi" de um
+número real). Com o celular conectado, pedir a decisão pelo painel HTML (R13). Depois disso,
+as pendências antigas em ordem de valor: C3/C1 da matriz (ou feature "Atender números novos
+automaticamente"), polimento da redundância template+corpo, D1-reteste, onboarding guiado,
+passos 4–7 do plano.
+
 ## SESSÃO 20/09/2026 (feature-dev) — mensagens congeladas promovidas a templates editáveis
 
 O dono autorizou retomar a feature que ele próprio havia colocado "para depois do piloto"
