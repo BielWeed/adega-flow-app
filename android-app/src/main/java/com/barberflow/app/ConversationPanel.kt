@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.data.AppDatabase
@@ -71,7 +72,15 @@ fun ConversationPanel(db: AppDatabase) {
             }
         }) { Text("Retomar atendimento automático local") }
     }
-    transcript.forEach { Text(it) }
+    transcript.forEach { linha ->
+        // Resposta moldurada chega ao WhatsApp dentro de ``` (mono): o simulador espelha isso,
+        // senão a fonte proporcional distorce a caixa e engana a validação visual.
+        val mono = linha.startsWith("```")
+        val visivel = if (mono) linha.removePrefix("```\n").removeSuffix("\n```") else linha
+        val estilo = if (mono) MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+            else MaterialTheme.typography.bodyMedium
+        Text(visivel, style = estilo)
+    }
     OutlinedTextField(value = input, onValueChange = { input = it }, label = { Text("Mensagem de teste local") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
     Button(enabled = !busy && !paused && clientId.isNotEmpty() && input.isNotBlank(), onClick = {
         val message = input

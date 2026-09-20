@@ -57,6 +57,16 @@ TELA 9 — Sessão expirada: mockups completos no relatório do agente A4
 
 ## Pipeline de implementação
 
-1. MessageFrame: título embutido na régua + linhas separadoras `├─┤` no conteúdo.
-2. MessageTemplates: migrar textos das 9 telas para o formato A4.
-3. Simulador → validação visual → `install -r` no celular + R7 (rebind foreground).
+1. **FEITO (20/09, `e196816`)** — MessageFrame: caixa fechada 24 col dentro de ``` (mono),
+   título embutido na régua, linhas só de traços viram separadores `├─┤`, emoji removido,
+   quebra manual por palavra. Prévia do painel em mono.
+2. **FEITO (20/09, `cccbdae`)** — Anatomia A4 nas telas: `joinBands` separa
+   pergunta/opções/instrução com `───` (vira `├─┤`) quando há moldura ativa; sem moldura,
+   byte a byte igual ao texto validado (ouro verde). Aplicado em menu principal, serviços,
+   profissionais, dias, horários, revisão (menus), consulta e cancelar. Prévia espelha.
+   Desvios do mockup A4: numeração mantém "1 —" (protocolo validado), sem linha em branco
+   entre prosa e opções, grades 2 colunas de horários e dot leaders de preço ficam para
+   depois (exigem mudança de dados/labels).
+3. **EM ANDAMENTO** — Simulador do app agora renderiza respostas molduradas em mono
+   (antes distorcia na fonte proporcional). Falta: validação visual completa pelo dono →
+   `install -r` no celular físico + R7 (rebind foreground), com aviso/painel antes.
