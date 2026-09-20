@@ -1,5 +1,28 @@
 # Passagem para o ZCode — Barber Flow
 
+## SESSÃO 20/09/2026 (~02:55) — prova do modo menus no WhatsApp real: APROVADA
+
+Conforme pedido do dono (validação física antes de qualquer feature nova): APK novo
+compilado de `4d68925` (326 testes verdes, certificado original, SHA-256
+`DB5F4A10F42A7E4F8CEBA995BA29E29E8903FF3ACC4D731DF8BD5ADE027487B4`), instalado por
+`install -r` às 02:24 com `firstInstallTime` intacto, preset "Somente menus numerados"
+ligado pelo painel e prova conduzida pelo ADB na conversa real: agendamento ponta a ponta
+por números (com correção de horário na revisão), consulta, cancelamento com confirmação e
+persistência na Agenda — **15/15 PASS, zero falhas funcionais**. Evidência completa:
+`docs/VALIDATION_2026-09-20.md` (prints em `.galeria-suporte/menus-*.png`, ignorados pelo
+git). Ajustes pendentes confirmados ao vivo (cosméticos): redundância template+corpo na
+revisão, na lista de agendamentos e no cancelamento — mesma família do polimento do passo 2.
+
+Notas de ambiente desta execução: (a) o JDK resolve `user.home` para `C:\Users\Gabriel` e o
+AGP busca o keystore em `perfil/verificador/home/config/.android/debug.keystore` — manter a
+cópia do keystore original do dono nesse caminho + init script `C:/bf-tmp/bf-sign.gradle`
+(fixar storeFile dentro de `plugins.withId`, não em `afterEvaluate`); (b) `.env` recriado
+com as três variáveis públicas (ver "Reconstrução do ambiente" abaixo); (c) ENTER não envia
+mensagem no WhatsApp — enviar pelo botão; teclado expandido da MIUI em paisagem engole
+toques; (d) preset ficou **ligado** no aparelho (desligar em Configurações → Preset de
+atendimento, se o dono quiser). Fora de escopo por decisão do dono: templates editáveis e
+onboarding (para depois do piloto).
+
 ## FECHAMENTO DA SESSÃO 19/09/2026 (~20:05) — leia isto primeiro na próxima sessão
 
 Sessão física de ~5h com o dono e o celular dele conectado (USB + Wi-Fi). **13 commits na
