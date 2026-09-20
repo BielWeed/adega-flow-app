@@ -37,6 +37,32 @@ As quatro arquiteturas abaixo já estão instaladas neste repositório (instala�
 O dono optou por **não instalar** arquiteturas adicionais nesta sessão (superpowers e
 code-modernization permanecem fora).
 
+## Guia de uso por trabalho restante (pesquisa de 20/09/2026)
+
+Pesquisa profunda com 4 subagentes (estado de setembro/2026, fontes públicas) confirmou com
+aprovação do dono: **nenhuma arquitetura nova supera as já instaladas nesta fase**. O mapa
+abaixo orienta qual ferramenta usar em cada tipo de trabalho que falta — quando a dúvida
+persistir, vale mais execução direta do que ritual de especificação:
+
+| Trabalho | Usar | Observações |
+|---|---|---|
+| Validações físicas residuais (C3, C1, D1-reteste), polimento de textos | Nenhum framework | Procedimento determinístico: execução direta com `adb-copiloto` + runbook. |
+| Onboarding guiado sem ADB (feature média de produto) | `/feature-dev` | Ressalvas da pesquisa: revisores não executam `git diff`/testes (bug #4235 do catálogo oficial) — rodar a suíte JVM na conversa principal após a revisão; 2 exploradores bastam; pedir explicitamente suspeitas de menor confiança. |
+| Mercado Pago sandbox (passo 4) | `github-spec-kit` em fluxo mínimo | `/spec-init` → requisitos → design → tarefas → implementação; pular constituição nova e extensões. |
+| Assinatura de release (passo 5) | Runbook (sem spec pesada) | Procedimento determinístico; só use spec formal se o dono quiser requisitos registrados. |
+| Passos 6–7 (jurídico, piloto, portão F) | `bmad-method` | Como já mapeado na tabela de passos. |
+
+Avisos de manutenção das arquiteturas já instaladas (da mesma pesquisa):
+
+- `cc-sdd`: a instalação local é da geração v2 (comandos `spec-*`); o upstream está na v3
+  (skills `kiro-*`, com implementador/revisor/auto-debug por tarefa). Não atualizar sem
+  preparação nova por parte da galeria.
+- `bmad-method`: não atualizar agora — instalador upstream em transição e v7 com quebras
+  anunciadas; o loop autônomo (bmad-loop) não roda no Windows local.
+- Disciplina adotada: após cada feature ou correção não trivial, registrar o aprendizado em
+  `docs/solutions/` (ver o README da pasta) — captura o único valor comprovado do padrão
+  "compound engineering" sem instalar plugin nenhum.
+
 ## Resumo dos passos
 
 | Passo | Título | Arquitetura |
