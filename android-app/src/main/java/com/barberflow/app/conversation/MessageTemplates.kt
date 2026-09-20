@@ -25,24 +25,57 @@ object MessageTemplates {
         MessageTemplateDefinition("appointments", "Consulta de agendamentos", "Vamos conferir seus próximos horários:", client),
         MessageTemplateDefinition("expired", "Conversa expirada", "Faz um tempinho desde nossa última mensagem. Vamos começar novamente?", client),
         MessageTemplateDefinition("unavailable", "Horário indisponível", "Esse horário não está mais disponível. Vamos escolher outro?", client),
-        MessageTemplateDefinition("complete", "Ação já concluída", "Essa ação já foi concluída. Posso ajudar com mais alguma coisa?", client)
+        MessageTemplateDefinition("complete", "Ação já concluída", "Essa ação já foi concluída. Posso ajudar com mais alguma coisa?", client),
+        MessageTemplateDefinition("menu_question", "Pergunta — Menu principal", "Como podemos ajudar?", emptySet()),
+        MessageTemplateDefinition("service_question", "Pergunta — Menu de serviços", "Qual serviço você deseja?", emptySet()),
+        MessageTemplateDefinition("professional_question", "Pergunta — Menu de profissionais", "Com quem você quer agendar?", emptySet()),
+        MessageTemplateDefinition("date_instruction_menus", "Instrução — Dias (somente menus)", "Responda com o número do dia.", emptySet()),
+        MessageTemplateDefinition("date_instruction_hybrid", "Instrução — Dias (modo híbrido)", "Responda com o número ou digite a data (DD/MM).", emptySet()),
+        MessageTemplateDefinition("time_instruction_menus", "Instrução — Horários (somente menus)", "Responda com o número do horário.", emptySet()),
+        MessageTemplateDefinition("time_instruction_hybrid", "Instrução — Horários (modo híbrido)", "Responda com o número ou digite o horário (HH:mm).", emptySet()),
+        MessageTemplateDefinition("confirmed_details", "Resumo — Confirmação", "Agendamento confirmado! {{service}} com {{professional}}, {{date}} às {{time}}.", all),
+        MessageTemplateDefinition("cancelled_details", "Resumo — Cancelamento", "Agendamento cancelado. Para marcar outro horário, digite menu.", client),
+        MessageTemplateDefinition("rescheduled_details", "Resumo — Reagendamento", "Agendamento reagendado para {{date}} às {{time}}. Esperamos você!", all),
+        MessageTemplateDefinition("review_cta_menus", "Opções — Confirmar (somente menus)", "1 — Confirmar\n2 — Corrigir\n0 — Menu principal", emptySet()),
+        MessageTemplateDefinition("review_cta_hybrid", "Opções — Confirmar (modo híbrido)", "Digite confirmar para concluir ou voltar para corrigir.", emptySet()),
+        MessageTemplateDefinition("cancel_review_cta_menus", "Opções — Cancelamento (somente menus)", "1 — Confirmar cancelamento\n2 — Voltar ao menu", emptySet()),
+        MessageTemplateDefinition("cancel_review_cta_hybrid", "Opções — Cancelamento (modo híbrido)", "Digite confirmar para cancelar, ou menu para sair.", emptySet()),
+        MessageTemplateDefinition("action_cta_menus", "Opções — Reagendar ou cancelar (somente menus)", "Responda com o número.\n0 — Menu principal", emptySet()),
+        MessageTemplateDefinition("action_cta_hybrid", "Opções — Reagendar ou cancelar (modo híbrido)", "Responda com o número ou digite voltar.", emptySet()),
+        MessageTemplateDefinition("occupied_time_warning", "Aviso — Horário recém-ocupado", "Esse horário acabou de ser ocupado. Escolha outro.", emptySet()),
+        MessageTemplateDefinition("occupied_time_confirm", "Aviso — Horário ocupado na confirmação", "Esse horário acabou de ser ocupado.", emptySet()),
+        MessageTemplateDefinition("unavailable_day_warning", "Aviso — Dia indisponível", "Esse dia não está mais disponível. Escolha outro.", emptySet()),
+        MessageTemplateDefinition("no_slots_warning", "Aviso — Dia sem horários livres", "Sem horários livres nesse dia. Escolha outro dia.", emptySet())
     )
     private val token = Regex("\\{\\{([a-z]+)\\}\\}")
     fun defaultBody(key: String): String = definitions.first { it.key == key }.body
+
+    /** A saved row equal to the factory body is a restore, not an edit: the text style still applies. */
+    fun editedBody(key: String, saved: String?): String? = saved?.takeUnless { it == defaultBody(key) }
     fun validate(key: String, body: String): Boolean {
         val definition = definitions.firstOrNull { it.key == key } ?: return false
         if (body.isBlank() || body.length > 1000 || body.any { (it.code < 32 && it != '\n' && it != '\t') || it in '\uE000'..'\uF8FF' }) return false
         if (token.findAll(body).any { it.groupValues[1] !in definition.tags }) return false
         return token.replace(body, "").none { it == '{' || it == '}' }
     }
-    /** Single replacement pass: customer values can never inject another placeholder. */
+    /**
+     * Single replacement pass: customer values can never inject another placeholder.
+     * `overrideBody` must come from `editedBody` (a raw saved row would silently beat the style);
+     * `styleBody` is only meaningful for keys that own a style variant.
+     */
     fun render(key: String, overrideBody: String?, values: Map<String, String>, fallback: String? = null, styleBody: String? = null): String {
         val default = defaultBody(key)
         // Existing preferences predate templates: braces in them are literal text.
         if (overrideBody == null && fallback != null) return fallback
         val candidate = overrideBody ?: styleBody ?: default
-        if (!validate(key, candidate) || token.findAll(candidate).any { values[it.groupValues[1]].isNullOrBlank() }) return default
-        return token.replace(candidate) { values.getValue(it.groupValues[1]).take(240) }
+        fun usable(text: String) = validate(key, text) && token.findAll(text).none { values[it.groupValues[1]].isNullOrBlank() }
+        // Tag-bearing factory bodies (promoted frozen copy) must never leak braces when a value is missing.
+        val chosen = when {
+            usable(candidate) -> candidate
+            usable(default) -> default
+            else -> ""
+        }
+        return token.replace(chosen) { values.getValue(it.groupValues[1]).take(240) }
     }
 }
 

@@ -18,7 +18,7 @@ Cada etiqueta é uma unidade. Apagá-la remove o campo inteiro; não é preciso 
 
 Confira a prévia com dados fictícios e toque em **Salvar mensagem**. As próximas respostas passam a usar o texto salvo neste aparelho. Respostas já preparadas na outbox preservam seu conteúdo original; a edição não envia mensagens sozinha e não ativa o bot.
 
-As opções, instruções de confirmação e informações essenciais do agendamento são acrescentadas pelo sistema. A prévia mostra o trecho personalizado, não uma simulação completa da agenda.
+As listas numeradas de opções e os dados da reserva são acrescentados pelo sistema. As perguntas dos menus, as instruções de resposta, os resumos de resultado, as opções de confirmação e os avisos de horário também podem ser personalizados no mesmo painel. A prévia mostra o trecho personalizado, não uma simulação completa da agenda.
 
 **Restaurar esta mensagem** pede confirmação e altera somente o modelo escolhido. Ao trocar de mensagem com alterações não salvas, o editor também pede confirmação. Textos personalizados anteriormente são preservados; padrões antigos intactos podem receber a redação nova.
 

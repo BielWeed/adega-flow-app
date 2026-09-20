@@ -53,7 +53,14 @@ fun ServicePresetCard(db: AppDatabase) {
     var styleConcise by remember { mutableStateOf(false) }
     var frameStyle by remember { mutableStateOf("NENHUMA") }
     var frameTitle by remember { mutableStateOf("") }
+    var savedTemplates by remember(db) { mutableStateOf(emptyMap<String, String>()) }
 
+    LaunchedEffect(db) {
+        try {
+            db.templates().observe().collect { rows -> savedTemplates = rows.associate { it.key to it.body } }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+    }
     LaunchedEffect(db) {
         try {
             db.dao().conversationPreferencesFlow().collect { value ->
@@ -142,7 +149,7 @@ fun ServicePresetCard(db: AppDatabase) {
                 supportingText = { Text("Exemplo: o nome da sua barbearia. Deixe vazio para não mostrar título.") },
                 modifier = Modifier.fillMaxWidth())
             Text("Prévia da conversa", style = MaterialTheme.typography.titleMedium)
-            PresetPreview.bubbles(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, frameStyle, frameTitle).forEachIndexed { index, bubble ->
+            PresetPreview.bubbles(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, frameStyle, frameTitle, savedTemplates).forEachIndexed { index, bubble ->
                 Card(Modifier.fillMaxWidth()) {
                     Text(bubble, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
                 }

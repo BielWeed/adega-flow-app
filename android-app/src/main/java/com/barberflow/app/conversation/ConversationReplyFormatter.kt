@@ -35,9 +35,7 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             "invalid" -> preferences.invalidInput.takeUnless { it == defaults.invalidInput }
             else -> null
         }
-        val saved = db.templates().get(key)?.body
-        // A saved row equal to the factory body is a restore, not an edit: the text style still applies.
-        val edited = saved?.takeUnless { it == MessageTemplates.defaultBody(key) }
+        val edited = MessageTemplates.editedBody(key, db.templates().get(key)?.body)
         val styleBody = ConversationStyles.body(key, preferences.stylePresetId, preferences.styleEmojis,
             preferences.styleFormal, preferences.styleConcise)
         val intro = MessageTemplates.render(key, edited, values, fallback, styleBody)

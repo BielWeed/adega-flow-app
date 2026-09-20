@@ -12,7 +12,8 @@ sealed interface Command {
 }
 
 /** Pure, persistent-state-friendly state machine: no Android or messaging dependency. */
-class ConversationEngine(private val greeting: String = "Olá!", private val invalidInput: String = "Não entendi.") {
+class ConversationEngine(private val greeting: String = "Olá!", private val invalidInput: String = "Não entendi.",
+    private val menuQuestion: String = MessageTemplates.defaultBody("menu_question")) {
     init { require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240) }
     fun handle(current: Session, raw: String): Transition {
         val input = raw.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -51,7 +52,7 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
             true
         } catch (_: java.time.DateTimeException) { false }
     }
-    private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting Como podemos ajudar?", messageKey = "greeting")
+    private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting $menuQuestion", messageKey = "greeting")
     private fun selected(session: Session, reply: String) = Transition(session, reply)
     fun invalid(session: Session, instructions: String = "Tente novamente, digite voltar ou atendente.") = Transition(session, "$invalidInput $instructions", messageKey = "invalid")
     private fun back(session: Session): Transition {

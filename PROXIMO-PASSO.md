@@ -1,5 +1,38 @@
 # Passagem para o ZCode — Barber Flow
 
+## SESSÃO 20/09/2026 (feature-dev) — mensagens congeladas promovidas a templates editáveis
+
+O dono autorizou retomar a feature que ele próprio havia colocado "para depois do piloto"
+(prova física 15/15 PASS foi concluída antes). Fluxo /feature-dev completo: exploração por 3
+agentes, perguntas de escopo (dono escolheu famílias A+D+B+C: perguntas dos menus, instruções
+de resposta, resumos de resultado com etiquetas, CTAs e avisos + prévia considerando edições),
+3 desenhos de arquitetura (dono aprovou o minimalista) e implementação:
+
+- **Catálogo 14 → 34 mensagens editáveis** (19+1 novas: perguntas dos menus, instruções de
+  data/horário nos dois modos, resumos de confirmação/cancelamento/reagendamento com etiquetas,
+  CTAs de confirmação/cancelamento/ação nos dois modos, avisos de horário ocupado/dia
+  indisponível/dia sem horários — incluindo a variante curta da corrida de confirmação).
+- **Precedência preservada**: linha salva (≠ fábrica) > preset de estilo > fábrica; restauração
+  = gravar o corpo de fábrica; etiqueta sem valor cai na fábrica sem vazar `{{`
+  (`MessageTemplates.render` endurecido — semanticamente idêntico para as chaves antigas).
+- **Zero mudança no texto enviado com fábrica**: teste de ouro novo
+  (`ConversationFrozenCopyTest`) foi escrito ANTES da mudança e permaneceu verde — prova
+  byte a byte contra o fluxo validado fisicamente (15/15 em 20/09).
+- **Prévia do "Preset de atendimento" agora considera as edições do dono** (antes mostrava só o
+  estilo), incluindo a pergunta do menu que faltava.
+- **Sem migração de banco** (tabela `message_templates` chave-valor, versão 10 intocada);
+  backup/restore já porta as linhas novas.
+- Revisores independentes (3) encontraram e foram corrigidos: literais gêmeas nos erros de
+  data/horário em modo menus (que duplicariam instrução antiga + editada), catálogo vazio
+  ignorando pergunta editada, variante curta congelada, teste instrumentado com contagem
+  antiga, código morto e nomes desatualizados. Documentação viva atualizada
+  (MESSAGES_USER_GUIDE, ADR 0013).
+- Suíte: **346 testes JVM verdes, zero falhas**; lint e assembleDebug aprovados.
+Pendências deixadas registradas (não executar sem o dono): validação física desta feature no
+aparelho (instalar novo APK e conferir no WhatsApp real, como no passo 1); avisos raros de
+salvaguarda continuam congelados (onda 2 se o dono sentir falta); duplicação de instrução em
+erro de data/horário do modo híbrido (revisores apontaram o caso do modo menus, corrigido).
+
 ## SESSÃO 20/09/2026 (~02:55) — prova do modo menus no WhatsApp real: APROVADA
 
 Conforme pedido do dono (validação física antes de qualquer feature nova): APK novo

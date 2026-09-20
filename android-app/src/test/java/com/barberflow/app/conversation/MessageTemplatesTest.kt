@@ -22,8 +22,18 @@ class MessageTemplatesTest {
         assertEquals(MessageTemplates.defaultBody("confirmed"), reply)
         assertFalse(reply.contains("{{"))
     }
+    @Test fun `tag bearing factory body with a missing value never leaks braces`() {
+        val reply = MessageTemplates.render("rescheduled_details", null, emptyMap())
+        assertFalse(reply.contains("{{"))
+        assertFalse(reply.contains("{{time}}"))
+    }
+    @Test fun `saved edit wins over style and factory for promoted copy`() {
+        val rendered = MessageTemplates.render("confirmed_details", "Fechado {{time}}!",
+            mapOf("time" to "10:00"), styleBody = null)
+        assertEquals("Fechado 10:00!", rendered)
+    }
     @Test fun `all defaults validate and legacy greeting is preserved`() {
-        assertEquals(14, MessageTemplates.definitions.size)
+        assertEquals(34, MessageTemplates.definitions.size)
         MessageTemplates.definitions.forEach { assertTrue(it.key, MessageTemplates.validate(it.key, it.body)) }
         assertEquals("Oi da casa", MessageTemplates.render("greeting", null, emptyMap(), "Oi da casa"))
     }

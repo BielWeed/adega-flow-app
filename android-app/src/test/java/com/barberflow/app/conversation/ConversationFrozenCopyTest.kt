@@ -1,0 +1,119 @@
+package com.barberflow.app.conversation
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.data.*
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+/**
+ * Golden copy of the physically validated factory replies. No template row may change a single
+ * byte of these messages: every promotion of frozen text to an editable template must keep this
+ * suite green with no saved rows, proving the factory output stayed exactly as validated.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class ConversationFrozenCopyTest {
+    private lateinit var db: AppDatabase
+    private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+    private var event = 0
+    private suspend fun send(text: String, menusOnly: Boolean) =
+        PersistentConversationCoordinator(db).process("gold-${event++}", "chat", "client", text, now)
+    @Before fun setup() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        db.dao().saveClient(ClientEntity("client", "Maria", ""))
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
+    }
+    @After fun cleanup() { db.close() }
+
+    private val timeLines = "1 — 09:30\n2 — 10:00\n3 — 10:30\n4 — 11:00\n5 — 11:30\n6 — 12:00\n7 — 12:30\n8 — 13:00\n9 — 13:30\n10 — 14:00"
+
+    @Test fun `menus booking replies stay byte identical with no saved templates`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
+        assertEquals(
+            "Olá! Que bom ter você por aqui. ✂️\nComo podemos ajudar?\n1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção.",
+            send("oi", menusOnly = true).reply)
+        assertEquals(
+            "Perfeito! Vamos agendar um horário.\nQual serviço você deseja?\n1 — Corte\nResponda com o número ou digite menu para voltar.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Boa escolha! Agora o profissional.\nCom quem você quer agendar?\n1 — João\n2 — Qualquer disponível\nResponda com o número ou digite voltar.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Qual dia fica melhor para você?\n1 — Hoje 16/09\nResponda com o número do dia.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Agora vamos escolher o horário.\n$timeLines\nResponda com o número do horário.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Confira os detalhes antes de confirmar:\nConfira seu agendamento: Corte, João, 16/09/2026 às 09:30.\n1 — Confirmar\n2 — Corrigir\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Tudo certo! Seu horário está reservado. Até lá! ✂️\nAgendamento confirmado! Corte com João, 16/09/2026 às 09:30.",
+            send("1", menusOnly = true).reply)
+    }
+
+    @Test fun `hybrid booking replies stay byte identical with no saved templates`() = runBlocking {
+        assertEquals(
+            "Olá! Que bom ter você por aqui. ✂️\nComo podemos ajudar?\n1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção.",
+            send("oi", menusOnly = false).reply)
+        assertEquals(
+            "Perfeito! Vamos agendar um horário.\nQual serviço você deseja?\n1 — Corte\nResponda com o número ou digite menu para voltar.",
+            send("1", menusOnly = false).reply)
+        assertEquals(
+            "Boa escolha! Agora o profissional.\nCom quem você quer agendar?\n1 — João\n2 — Qualquer disponível\nResponda com o número ou digite voltar.",
+            send("1", menusOnly = false).reply)
+        assertEquals(
+            "Qual dia fica melhor para você?\n1 — Hoje 16/09\nResponda com o número ou digite a data (DD/MM).",
+            send("1", menusOnly = false).reply)
+        assertEquals(
+            "Agora vamos escolher o horário.\n$timeLines\nResponda com o número ou digite o horário (HH:mm).",
+            send("1", menusOnly = false).reply)
+        assertEquals(
+            "Confira os detalhes antes de confirmar:\nConfira seu agendamento: Corte, João, 16/09/2026 às 09:30. Digite confirmar para concluir ou voltar para corrigir.",
+            send("09:30", menusOnly = false).reply)
+        assertEquals(
+            "Tudo certo! Seu horário está reservado. Até lá! ✂️\nAgendamento confirmado! Corte com João, 16/09/2026 às 09:30.",
+            send("confirmar", menusOnly = false).reply)
+    }
+
+    @Test fun `menus cancel flow stays byte identical with no saved templates`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
+        listOf("oi", "1", "1", "1", "1", "1", "1").forEach { send(it, menusOnly = true) }
+        assertEquals(
+            "Vamos conferir seus próximos horários:\nSeus próximos agendamentos:\n1 — Corte com João, 16/09/2026 às 09:30\nResponda com o número para reagendar ou cancelar. Digite menu para voltar.\n0 — Menu principal",
+            send("menu", menusOnly = true).let { send("2", menusOnly = true).reply })
+        assertEquals(
+            "Corte com João, 16/09/2026 às 09:30\n1 — Reagendar\n2 — Cancelar\nResponda com o número.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+        assertEquals(
+            "Confira os detalhes antes de confirmar:\nCancelar Corte com João, 16/09/2026 às 09:30?\n1 — Confirmar cancelamento\n2 — Voltar ao menu",
+            send("2", menusOnly = true).reply)
+        assertEquals(
+            "Seu agendamento foi cancelado. Quando quiser, podemos marcar outro horário.\nAgendamento cancelado. Para marcar outro horário, digite menu.\nCorte com João, 16/09/2026 às 09:30.",
+            send("1", menusOnly = true).reply)
+    }
+
+    @Test fun `occupied time warning opens the next menu byte identically`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
+        listOf("oi", "1", "1", "1", "1").forEach { send(it, menusOnly = true) }
+        val taken = Instant.parse("2026-09-16T12:30:00Z").toEpochMilli()
+        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk", "client", "barber", "cut", taken, taken + 30 * 60_000L, "CONFIRMED")))
+        assertEquals(
+            "Agora vamos escolher o horário.\nEsse horário acabou de ser ocupado. Escolha outro.\n" +
+                "1 — 10:00\n2 — 10:30\n3 — 11:00\n4 — 11:30\n5 — 12:00\n6 — 12:30\n7 — 13:00\n8 — 13:30\n9 — 14:00\n10 — 14:30\n" +
+                "Responda com o número do horário.\n0 — Menu principal",
+            send("1", menusOnly = true).reply)
+    }
+}
