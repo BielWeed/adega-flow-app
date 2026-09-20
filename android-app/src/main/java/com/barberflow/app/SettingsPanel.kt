@@ -99,6 +99,7 @@ fun SettingsPanel(db: AppDatabase) {
             execute("Tempo restaurado para 30 minutos.") { settings.save(30, preferences.greeting, preferences.invalidInput) }
         }) { Text("Restaurar tempo padrão") }
         Text("Restaurar o tempo preserva suas mensagens e sua escolha sobre métricas.")
+        if (!loading && !readError) ServicePresetCard(db)
         if (!loading && !readError) MessageTemplatesPanel(db, preferences.greeting, preferences.invalidInput)
 
         Card(Modifier.fillMaxWidth()) {

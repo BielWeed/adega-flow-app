@@ -36,11 +36,11 @@ object MessageTemplates {
         return token.replace(body, "").none { it == '{' || it == '}' }
     }
     /** Single replacement pass: customer values can never inject another placeholder. */
-    fun render(key: String, overrideBody: String?, values: Map<String, String>, fallback: String? = null): String {
+    fun render(key: String, overrideBody: String?, values: Map<String, String>, fallback: String? = null, styleBody: String? = null): String {
         val default = defaultBody(key)
         // Existing preferences predate templates: braces in them are literal text.
         if (overrideBody == null && fallback != null) return fallback
-        val candidate = overrideBody ?: fallback ?: default
+        val candidate = overrideBody ?: styleBody ?: default
         if (!validate(key, candidate) || token.findAll(candidate).any { values[it.groupValues[1]].isNullOrBlank() }) return default
         return token.replace(candidate) { values.getValue(it.groupValues[1]).take(240) }
     }

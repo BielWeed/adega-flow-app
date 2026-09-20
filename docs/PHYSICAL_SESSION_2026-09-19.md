@@ -34,14 +34,14 @@ Regras: nenhuma célula é aprovada sem evidência física datada; condição ex
 |---|---|---|
 | C1 Conversa SEM vínculo não recebe resposta | BLOQUEADO (condição externa) | exige segundo número/amigo não vinculado; indisponível nesta sessão. Nota de produto: o dono questionou o desenho — quer a opção de atender números novos automaticamente (ver Decisão de produto abaixo) |
 | C2 Consentimento/automação desligada no app → sem resposta, dados preservados; religada → volta | PASS COM ISSUE-001 | 17:2x — desligada: sem resposta ✓, dados preservados ✓; religada: resposta só retornou após religamento ADB do listener (ver ISSUE-001) |
-| C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PENDENTE | iniciada a reserva até a revisão, desligar a automação, enviar "confirmar" (não deve reservar), religar e conferir que nada antigo executa |
+| C3 Pausa global → mensagem não gera resposta nem executa confirmação antiga ao reativar | PASS | 19/09 22:58–23:06 — fluxo 1→1→1→2→10 parado na revisão ("21/09/2026 às 13:30", aguardando "confirmar"); automação pausada às 22:59 (painel "Automação pausada"); "confirmar" enviado 23:01 sem resposta (66 s observados); automação reativada 23:02:39 e nenhuma execução retroativa (checado 23:04); Agenda às 23:06 sem nova reserva (único registro: 21/09 10:30 cancelado). Prints em .galeria-suporte/c3-*.png |
 
 ## Bloco D — Processo e bateria
 
 | Célula | Estado | Evidência |
 |---|---|---|
-| D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001) |
-| D2 Reinício do aparelho → listener volta a funcionar | FAIL (confirmado) | 17:5x/18:0x — após reinício, com **Autostart ativo** (confirmado na tela do dono): processo não iniciado, 0 ServiceRecord, permissão mantida; o bot não respondeu sem intervenção. Recuperação: abrir o app + toggle ADB (feito; 1 ServiceRecord). Limitação de plataforma MIUI confirmada em duas tentativas |
+| D1 Encerrar o processo (Fechar forçado) → sistema religa o listener → mensagem processada | FAIL (reteste 23:12–23:21 confirmou: recuperação automática não acontece na HyperOS; recuperação guiada imediata) | 17:4x — arrastar das recentes na MIUI = força-parada: processo morto (pidof vazio), listener desvinculado (0 ServiceRecord) e permissão ainda concedida; nem reabrir o app religou — só o toggle de acesso a notificações resolveu. Mitigações: cadeado nas recentes + sem restrição de bateria + aviso no app (ISSUE-001). **Reteste 23:12:** `am force-stop` reproduziu o estado (pid vazio, 0 ServiceRecord, permissão mantida); reabrir o app → `requestRebind` ignorado pela HyperOS (0 ServiceRecord por 60 s); toggle de escrita em `enabled_notification_listeners` (via app com WRITE_SECURE_SETTINGS concedida e via ADB manual) também NÃO rebinda após força-parada; a reconcessão oficial (`cmd notification allow_listener` ≙ toggle em Configurações → Acesso a notificações) rebindou em ~6 s e o "menu" foi processado na hora (23:21). Conclusão: na HyperOS a recuperação pós-força-parada exige a reconcessão pelo caminho oficial — o aviso guiado do app é o caminho certo; em Android sem modificações, `requestRebind`/toggle-write seguem como recuperação automática |
+| D2 Reinício do aparelho → listener volta a funcionar | FAIL (confirmado; reteste 23:27–23:35 manteve o veredito mesmo com WRITE_SECURE_SETTINGS concedida) | 17:5x/18:0x — após reinício, com **Autostart ativo** (confirmado na tela do dono): processo não iniciado, 0 ServiceRecord, permissão mantida; o bot não respondeu sem intervenção. Recuperação: abrir o app + toggle ADB (feito; 1 ServiceRecord). Limitação de plataforma MIUI confirmada em duas tentativas. **Reteste 23:27:** reboot via ADB; pós-boot o app não rodava, 0 ServiceRecord, permissões persistiram (listener + WRITE_SECURE_SETTINGS granted=true); abrir o app → nem `requestRebind` nem toggle-write (do app nem manual via ADB) rebindaram em 90 s — a HyperOS ignora escritas na configuração mesmo sem force-stop; reconcessão oficial (`allow_listener`) rebindou em ~6 s; "menu" às 23:35 respondido na hora (licença pós-boot ok). Recovery pós-reboot segue sendo: abrir o app → reconcessão pelo caminho oficial |
 | D3 Economia de bateria / otimização da MIUI | PASS | 17:4x — economia de energia estava ATIVA durante os testes B2/C2/D1/D3; após religamento do listener, "menu" foi processado e respondido normalmente com economia ligada (falha do D1 foi força-parada, não economia) |
 | D4 Atualização do app preserva dados e exige religamento do listener | PASS | 15:18, 16:24 e 17:1x — três `install -r` com `firstInstallTime` intacto; religamento documentado |
 
@@ -184,3 +184,74 @@ Estado do passo 3: matriz executada; passo permanece **em andamento** até (a) c
 ISSUE-001 com reteste de D1/D2, (b) execução de C1 (ou incorporação pela feature de
 números novos) e (c) execução de C3. O `PENDING_PHYSICAL_VALIDATION` da fase 1 fica
 tecnicamente superado para o fluxo operacional cotidiano, com ressalvas MIUI documentadas.
+
+## Adendo 19/09/2026 ~23:10 — C3 executado (item c concluído)
+
+Sessão noturna conduzida integralmente pelo agente via ADB (USB) com o consentimento do
+dono, que habilitou "Depuração USB (Config. de segurança)" na HyperOS — isso destravou a
+injeção de entrada (`input tap/text`) que antes era bloqueada com `SecurityException`.
+
+Mapa de canais confirmado nesta execução: o bot roda no WhatsApp Business do aparelho
+(`com.whatsapp.w4b`); do lado Business a conversa vinculada aparece como "Meu Amor 💘"
+(cliente Gabriel); do lado do cliente (número pessoal do dono, contato "Ikcous" no
+WhatsApp pessoal/Windows) é onde as mensagens de cliente são enviadas.
+
+Roteiro C3 executado (mensagens do cliente enviadas do WhatsApp pessoal do aparelho):
+"1" (agendar) → "1" (corte do jaca) → "1" (vileela maconhista) → "2" (dia 21/09) →
+"10" (13:30) → bot parou na revisão às 22:58 pedindo "confirmar". Observação de
+comportamento: o primeiro "1" após sessão expirada recebeu "Faz um tempinho..." e o menu
+de novo (correto); escolher "Hoje" em horário já encerrado devolve "Sem horários livres
+nesse dia" (correto — todos os slots do dia já passavam).
+
+Resultado: **C3 = PASS** (detalhes na linha do Bloco C). Com isso, restam no passo 3:
+(a) reteste de D1 com a correção (e D2 mitigado por intervenção manual), (b) C1 via
+feature "Atender números novos automaticamente" ainda a implementar, e o polimento de
+textos observado na revisão ("Confira os detalhes antes de confirmar: Confira seu
+agendamento..." — redundância template+corpo, mesma família já registrada).
+
+## Adendo 2 — 19/09/2026 ~23:25 — reteste de D1 e WRITE_SECURE_SETTINGS
+
+Com a "Depuração USB (Config. de segurança)" habilitada, o `pm grant` de
+WRITE_SECURE_SETTINGS que a HyperOS bloqueava agora funciona: concedido e confirmado
+(`granted=true`) — o reforço de auto-religamento do app (`d4385aa`) está armado neste
+aparelho.
+
+Reteste completo de D1 (23:12–23:21), ciclo força-parada → reabrir → mensagem:
+1. `am force-stop` reproduziu o estado do D1 original (pid vazio, 0 ServiceRecord,
+   permissão de listener mantida).
+2. Reabrir o app: `requestRebind` ignorado — 0 ServiceRecord por 60 s (igual ao D1
+   original; a HyperOS não honra o pedido após força-parada).
+3. Novidade desta rodada: mesmo o toggle por escrita em `enabled_notification_listeners`
+   (remover→readicionar; testado pelo ADB e disponível ao app com a permissão nova) NÃO
+   provoca rebind pós-força-parada nesta HyperOS. Ou seja: nenhuma via silenciosa religa.
+4. A reconcessão pelo caminho oficial (`cmd notification allow_listener`, mesmo efeito do
+   toggle em Configurações → Notificações → Acesso a notificações) rebindou em ~6 s.
+5. Mensagem processada: "menu" enviado 23:21 foi respondido na hora pelo bot, que voltou
+   ao menu principal (e mais uma evidência do C3: o "confirmar" de 23:01 jamais executou).
+
+D1 permanece **FAIL** quanto à recuperação automática na HyperOS — e a recuperação guiada
+está validada como caminho necessário e suficiente (aviso no app → reconcessão oficial →
+automação integral em segundos). Em Android sem modificação de fabricante, espera-se que
+`requestRebind`/toggle-write funcionem (é o que o código mantém). A questão aberta do D2:
+após REINÍCIO do aparelho o app não está force-stopped, então o toggle-write pode
+funcionar — requer teste com reboot (não executado; depende de autorização do dono).
+
+## Adendo 3 — 19/09/2026 ~23:40 — reteste de D2 com reboot (dono autorizou)
+
+Ciclo: reboot via ADB (23:27) → boot completo em ~30 s → pós-boot: app não rodava,
+0 ServiceRecord, e as permissões persistiram (listener na lista + WRITE_SECURE_SETTINGS
+granted=true). Abrir o Barber Flow: nem `requestRebind` nem o toggle-write do auto-
+religamento (nem manual via ADB) rebindaram em 90 s — **a HyperOS ignora escritas em
+`enabled_notification_listeners` até sem force-stop**; a hipótese de que o pós-boot
+permitiria a recuperação silenciosa foi descartada neste aparelho. dumpsys notification
+mostrou o app entre os listeners "allowed/enabled" mas ausente dos "live".
+
+Recuperação oficial: `cmd notification allow_listener` rebindou em ~6 s; "menu" enviado
+às 23:35 foi respondido na hora — automação integral restaurada pós-reboot (e o refresh
+de licença pós-boot, âncora nova, confirmado de novo na prática).
+
+**Veredito D2: FAIL (mantido)** quanto à volta automática; o caminho de recuperação do
+usuário permanece abrir o app + religar o acesso a notificações na tela oficial. Implicação
+de produto: no onboarding guiado (requisito sem ADB) e no aviso de serviço desconectado, o
+passo "religue o acesso" é OBRIGATÓRIO neste Xiaomi; em aparelhos sem modificação
+fabricante, o app tenta sozinho primeiro e o passo guiado vira fallback.

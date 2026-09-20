@@ -18,7 +18,7 @@ class MessageStorageTest {
     @Test fun `version nine exports customization but restore never revives conversation choices`() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         try {
-            assertEquals(9, db.openHelper.writableDatabase.version)
+            assertEquals(10, db.openHelper.writableDatabase.version)
             db.dao().saveClient(ClientEntity("customer", "Cliente teste", ""))
             db.openHelper.writableDatabase.execSQL("INSERT INTO message_templates (`key`,body) VALUES ('greeting','Olá!')")
             db.openHelper.writableDatabase.execSQL("INSERT INTO conversation_menus (conversationId,kind,itemsJson,createdAt) VALUES ('test-chat','SERVICES','[]',1)")

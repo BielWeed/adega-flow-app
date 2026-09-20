@@ -10,8 +10,8 @@ import java.time.format.DateTimeFormatter
 /** Formats inside the same transaction as the reservation and its immutable outbox entry. */
 class ConversationReplyFormatter(private val db: AppDatabase) {
     suspend fun format(transition: Transition, clientId: String, preferences: ConversationPreferencesEntity): String {
-        val key = transition.messageKey ?: return transition.reply
-        if (MessageTemplates.definitions.none { it.key == key }) return transition.reply
+        val key = transition.messageKey
+        if (key == null || MessageTemplates.definitions.none { it.key == key }) return framed(transition.reply, preferences)
         val session = transition.session
         val target = session.targetAppointmentId?.let { db.dao().appointment(it) }
         val zone = try { ZoneId.of(db.dao().settingsValue()?.timezone ?: "America/Sao_Paulo") }
@@ -35,7 +35,12 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             "invalid" -> preferences.invalidInput.takeUnless { it == defaults.invalidInput }
             else -> null
         }
-        val intro = MessageTemplates.render(key, db.templates().get(key)?.body, values, fallback)
+        val saved = db.templates().get(key)?.body
+        // A saved row equal to the factory body is a restore, not an edit: the text style still applies.
+        val edited = saved?.takeUnless { it == MessageTemplates.defaultBody(key) }
+        val styleBody = ConversationStyles.body(key, preferences.stylePresetId, preferences.styleEmojis,
+            preferences.styleFormal, preferences.styleConcise)
+        val intro = MessageTemplates.render(key, edited, values, fallback, styleBody)
         val instructions = when (key) {
             "greeting" -> transition.reply.removePrefix(preferences.greeting).trimStart()
             "invalid" -> transition.reply.removePrefix(preferences.invalidInput).trimStart()
@@ -45,6 +50,10 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
         val summary = if (key in setOf("cancelled", "rescheduled") && values.keys.containsAll(setOf("service", "professional", "date", "time"))) {
             "${values.getValue("service")} com ${values.getValue("professional")}, ${values.getValue("date")} às ${values.getValue("time")}."
         } else ""
-        return listOf(intro, instructions, summary).filter { it.isNotBlank() }.joinToString("\n")
+        val body = listOf(intro, instructions, summary).filter { it.isNotBlank() }.joinToString("\n")
+        return framed(body, preferences)
     }
+
+    private fun framed(text: String, preferences: ConversationPreferencesEntity): String =
+        MessageFrameRenderer.render(text, preferences.frameStyle, preferences.frameTitle)
 }

@@ -1,0 +1,142 @@
+package com.barberflow.app.conversation
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.WorkingHoursEntity
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class ConversationMenusModeTest {
+    private lateinit var db: AppDatabase
+    private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+    private var event = 0
+    private suspend fun send(text: String, at: Long = now) = PersistentConversationCoordinator(db).process("menus-${event++}", "chat", "client", text, at)
+    @Before fun setup() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        db.dao().saveClient(ClientEntity("client", "Maria", ""))
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
+    }
+    @After fun cleanup() { db.close() }
+
+    @Test fun `booking completes by numbers alone from greeting to confirmation`() = runBlocking {
+        val greeting = send("oi").reply!!
+        assertTrue(greeting.contains("1 — Agendar horário"))
+        assertTrue(send("1").reply!!.contains("1 — Corte"))
+        val professionals = send("1").reply!!
+        assertTrue(professionals.contains("1 — João"))
+        assertTrue(professionals.contains("0 — Menu principal"))
+        val dates = send("1").reply!!
+        assertTrue(dates.contains("Responda com o número do dia."))
+        val times = send("1").reply!!
+        assertTrue(times.contains("Responda com o número do horário."))
+        val review = send("1").reply!!
+        assertTrue(review.contains("1 — Confirmar"))
+        assertTrue(review.contains("2 — Corrigir"))
+        assertTrue(review.contains("0 — Menu principal"))
+        val result = send("1")
+        assertEquals(Step.COMPLETE, result.session.step)
+        assertNotNull(result.bookingId)
+        val body = db.dao().outboxMessages().last().body
+        assertTrue(body.contains("Tudo certo!"))
+    }
+    @Test fun `two at review reopens the time menu and one still confirms`() = runBlocking {
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
+        val corrected = send("2")
+        assertTrue(corrected.reply!!.contains("Responda com o número do horário."))
+        assertTrue(send("1").reply!!.contains("1 — Confirmar"))
+        val result = send("1")
+        assertEquals(Step.COMPLETE, result.session.step)
+    }
+    @Test fun `zero returns to main menu from a numbered step`() = runBlocking {
+        send("oi")
+        send("1")
+        val back = send("0").reply!!
+        assertTrue(back.contains("1 — Agendar horário"))
+        assertTrue(back.contains("3 — Falar com atendente"))
+    }
+    @Test fun `free text is refused with the numbered menu repeated`() = runBlocking {
+        send("oi")
+        send("1")
+        val service = send("Corte").reply!!
+        assertTrue(service.contains("Escolha um serviço pelo número:"))
+        assertTrue(service.contains("1 — Corte"))
+        send("1")
+        send("1")
+        val date = send("16/09").reply!!
+        assertTrue(date.contains("Responda com o número do dia."))
+        assertTrue(date.contains("1 — Hoje 16/09"))
+        send("1")
+        val time = send("10:00").reply!!
+        assertTrue(time.contains("Responda com o número do horário."))
+    }
+    @Test fun `atendente keyword still hands off in menus mode`() = runBlocking {
+        send("oi")
+        val result = send("3")
+        assertNull(result.reply)
+        assertEquals(Step.HUMAN, result.session.step)
+    }
+    @Test fun `cancel flow completes by numbers alone in menus mode`() = runBlocking {
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
+        val booked = send("1")
+        assertEquals(Step.COMPLETE, booked.session.step)
+        send("menu")
+        val list = send("2").reply!!
+        assertTrue(list.contains("1 — Corte com João"))
+        val action = send("1").reply!!
+        assertTrue(action.contains("1 — Reagendar"))
+        assertTrue(action.contains("2 — Cancelar"))
+        assertTrue(action.contains("0 — Menu principal"))
+        val review = send("2").reply!!
+        assertTrue(review.contains("1 — Confirmar cancelamento"))
+        assertTrue(review.contains("2 — Voltar ao menu"))
+        val done = send("1")
+        assertEquals(Step.COMPLETE, done.session.step)
+        assertTrue(done.reply!!.contains("cancelado"))
+    }
+    @Test fun `reschedule flow reaches review by numbers alone in menus mode`() = runBlocking {
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
+        send("1")
+        send("menu")
+        send("2")
+        send("1")
+        val action = send("1").reply!!
+        assertTrue(action.contains("Qual dia fica melhor para você?"))
+        val review = listOf("1", "1").fold(action) { _, step -> send(step).reply!! }
+        assertTrue(review.contains("1 — Confirmar"))
+    }
+    @Test fun `expired conversation restarts with the numbered main menu`() = runBlocking {
+        send("oi")
+        send("1")
+        val later = now + 31 * 60_000L
+        val reply = send("oi", later).reply!!
+        assertTrue(reply.contains("Faz um tempinho"))
+        assertTrue(reply.contains("1 — Agendar horário"))
+    }
+    @Test fun `hybrid default keeps free text shortcuts working`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
+        send("oi")
+        send("1")
+        val picked = send("Corte")
+        assertEquals(Step.PROFESSIONAL, picked.session.step)
+    }
+}

@@ -44,10 +44,20 @@ data class BotSettingsEntity(@PrimaryKey val singleton: Int = 1, val paused: Boo
 
 @Entity(tableName = "conversation_preferences")
 data class ConversationPreferencesEntity(@PrimaryKey val singleton: Int = 1, val timeoutMinutes: Int = 30,
-    val greeting: String = "Olá!", val invalidInput: String = "Não entendi.", val metricsConsent: Boolean = false) {
+    val greeting: String = "Olá!", val invalidInput: String = "Não entendi.", val metricsConsent: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val menusOnly: Boolean = false,
+    @ColumnInfo(defaultValue = "'PADRAO'") val stylePresetId: String = "PADRAO",
+    @ColumnInfo(defaultValue = "1") val styleEmojis: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val styleFormal: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val styleConcise: Boolean = false,
+    @ColumnInfo(defaultValue = "'NENHUMA'") val frameStyle: String = "NENHUMA",
+    @ColumnInfo(defaultValue = "''") val frameTitle: String = "") {
     init {
         require(singleton == 1 && timeoutMinutes in 1..120)
         require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240)
+        require(frameTitle.length <= 60)
+        require(stylePresetId in setOf("PADRAO", "FORMAL", "DESCONTRAIDO", "ENXUTO", "PERSONALIZADO"))
+        require(frameStyle in setOf("NENHUMA", "CLASSICA", "ARREDONDADA", "DUPLA", "TRACEJADA", "PONTILHADA", "MINIMA", "ESTRELAS", "SETAS", "PESOS", "SOMBRITA"))
     }
 }
 
@@ -173,7 +183,7 @@ data class ConversationSessionEntity(
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
     ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class], version=9, exportSchema=true)
+    ConversationMenuEntity::class, MessageTemplateEntity::class], version=10, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
@@ -182,7 +192,18 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { instance = it }
+        }
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN menusOnly INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN stylePresetId TEXT NOT NULL DEFAULT 'PADRAO'")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleEmojis INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleFormal INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleConcise INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN frameStyle TEXT NOT NULL DEFAULT 'NENHUMA'")
+                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN frameTitle TEXT NOT NULL DEFAULT ''")
+            }
         }
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -258,6 +279,14 @@ class LocalConversationSettings(private val db: AppDatabase) {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
         if (!enabled || !current.metricsConsent) db.dao().clearConversationMetrics()
         db.dao().saveConversationPreferences(current.copy(metricsConsent = enabled))
+    }
+    /** Service preset is a formatting choice: it never touches pause, messaging safety or license state. */
+    suspend fun saveServicePreset(menusOnly: Boolean, stylePresetId: String, styleEmojis: Boolean, styleFormal: Boolean,
+        styleConcise: Boolean, frameStyle: String, frameTitle: String) = db.withTransaction {
+        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+        db.dao().saveConversationPreferences(current.copy(menusOnly = menusOnly, stylePresetId = stylePresetId.trim().uppercase(),
+            styleEmojis = styleEmojis, styleFormal = styleFormal, styleConcise = styleConcise,
+            frameStyle = frameStyle.trim().uppercase(), frameTitle = frameTitle.trim().take(60)))
     }
     suspend fun resetDefaults() = db.withTransaction {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
