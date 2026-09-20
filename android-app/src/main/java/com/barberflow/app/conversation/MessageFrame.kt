@@ -37,6 +37,20 @@ enum class MessageFrame(
 /** Total columns of the framed block, both rails included. Fits WhatsApp mono wrap with margin. */
 internal const val FRAME_WIDTH = 24
 
+/** Dash line the renderer converts to an internal separator rule ("├───┤") inside the frame. */
+internal const val FRAME_SEPARATOR = "───"
+
+/**
+ * Joins the screen bands (question, options, instruction). Without a frame the bands are plain
+ * newline-joined (byte-identical to the validated copy); with a frame active, the last band —
+ * the instruction footer — is preceded by a separator line, per the approved screen anatomy.
+ */
+internal fun joinBands(framed: Boolean, vararg bands: String): String {
+    val parts = bands.filter { it.isNotBlank() }
+    if (!framed || parts.size < 2) return parts.joinToString("\n")
+    return parts.dropLast(1).joinToString("\n") + "\n" + FRAME_SEPARATOR + "\n" + parts.last()
+}
+
 /** Estimated columns a char occupies in a monospace font: emoji render as 2, joiners as 0. */
 internal fun charW(c: Char): Int = when {
     c == '\uFE0F' || c == '\uFE0E' || c == '\u200D' || c == '\u200B' -> 0

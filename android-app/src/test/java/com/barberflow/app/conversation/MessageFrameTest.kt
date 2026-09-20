@@ -90,4 +90,22 @@ class MessageFrameTest {
             assertFalse(rendered.any { it in '\uE000'..'\uF8FF' })
         }
     }
+    @Test fun `joinBands without frame is the plain newline join`() {
+        assertEquals("a\nb\nc", joinBands(false, "a", "b", "c"))
+        assertEquals("a\nb", joinBands(false, "a", "", "b"))
+    }
+    @Test fun `joinBands with frame puts the separator before the instruction band`() {
+        assertEquals("pergunta\nopções\n$FRAME_SEPARATOR\ninstrução", joinBands(true, "pergunta", "opções", "instrução"))
+        assertEquals("pergunta\n$FRAME_SEPARATOR\ninstrução", joinBands(true, "pergunta", "", "instrução"))
+        assertEquals("só uma faixa", joinBands(true, "só uma faixa"))
+    }
+    @Test fun `separator band renders as internal rule inside the frame`() {
+        val rendered = MessageFrameRenderer.render(joinBands(true, "pergunta", "1 — Corte", "Responda com o número."), MessageFrame.CLASSICA, "")
+        val inner = rendered.removePrefix("```\n").removeSuffix("\n```")
+        val lines = inner.lines()
+        val idx = lines.indexOf("├" + "─".repeat(FRAME_WIDTH - 2) + "┤")
+        assertTrue(idx > 0)
+        assertTrue(lines[idx - 1].contains("1 — Corte"))
+        assertTrue(lines.subList(idx, lines.size).any { it.contains("Responda com o") })
+    }
 }

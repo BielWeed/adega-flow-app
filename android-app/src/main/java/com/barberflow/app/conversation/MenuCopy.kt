@@ -6,6 +6,7 @@ package com.barberflow.app.conversation
  * footers stay here because they are engine contract, not words.
  */
 object MenuCopy {
-    const val MAIN_OPTIONS = "1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção."
+    const val MAIN_LINES = "1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente"
+    const val MAIN_FOOTER = "Responda com o número da opção."
     fun menusFooter(menusOnly: Boolean) = if (menusOnly) "\n0 — Menu principal" else ""
 }
