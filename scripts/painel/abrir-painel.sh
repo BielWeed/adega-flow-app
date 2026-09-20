@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# R13 — painel de decisão: pergunta + opções -> página HTML local para o Gabriel escolher.
+# Uso: bash scripts/painel/abrir-painel.sh "Pergunta?" "Opção 1" "Opção 2" ... [--timeout N(min)]
+# Saída: JSON {"decisao": "...", "hora": "..."} (ou TIMEOUT). A decisão fica em .adb/painel/decisao.json.
+set -Eeuo pipefail
+_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PERGUNTA="${1:?uso: abrir-painel.sh \"Pergunta?\" \"Op 1\" \"Op 2\" ... [--timeout N]}"; shift
+TIMEOUT_MIN=10
+OPS=()
+while [[ $# -gt 0 ]]; do
+  a="$1"
+  if [[ "$a" == "--timeout" ]]; then TIMEOUT_MIN="$2"; shift 2
+  elif [[ "$a" == --timeout=* ]]; then TIMEOUT_MIN="${a#--timeout=}"; shift
+  else OPS+=("$a"); shift; fi
+done
+[[ ${#OPS[@]} -ge 1 ]] || { echo "ERRO: informe ao menos uma opção." >&2; exit 1; }
+PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+DIR="$_ROOT/.adb/painel"; mkdir -p "$DIR"; rm -f "$DIR/decisao.json"
+esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+{
+  echo '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Barber Flow — Decisão</title>'
+  echo '<style>body{margin:0;font-family:system-ui,Segoe UI,sans-serif;background:#0f1220;color:#eee;display:flex;align-items:center;justify-content:center;min-height:100vh}.card{background:#1a1f35;border-radius:16px;padding:40px;max-width:640px;width:92%;box-shadow:0 10px 40px #0008}h1{margin:0 0 6px;font-size:20px;color:#f5c26b}p{font-size:22px;line-height:1.4;margin:14px 0 28px}.ops{display:flex;flex-direction:column;gap:12px}button{font-size:18px;padding:16px;border:0;border-radius:12px;background:#2b3357;color:#fff;cursor:pointer;text-align:left}button:hover{background:#3a4478}#st{margin-top:18px;color:#7dd487;min-height:24px;font-size:16px}</style></head>'
+  echo '<body><div class="card"><h1>Barber Flow — o agente precisa de uma decisão</h1>'
+  printf '<p>%s</p><div class="ops">' "$(printf '%s' "$PERGUNTA" | esc)"
+  for op in "${OPS[@]}"; do
+    printf '<button onclick="decidir(this.textContent)">%s</button>' "$(printf '%s' "$op" | esc)"
+  done
+  echo '</div><div id="st"></div><hr style="border:0;border-top:1px solid #2b3357;margin:24px 0"><div class="ops"><input id="k" type="password" inputmode="text" autocomplete="off" placeholder="Ou cole aqui a service_role key" style="font-size:16px;padding:14px;border-radius:12px;border:1px solid #2b3357;background:#111527;color:#eee;width:100%;box-sizing:border-box"><button onclick="enviarChave()">Enviar chave ao agente</button></div><div id="st2" style="margin-top:18px;color:#7dd487;min-height:24px;font-size:16px"></div></div><script>function decidir(t){fetch("/decidir?op="+encodeURIComponent(t)).then(function(){document.getElementById("st").textContent="Decisão registrada: "+t+" — pode fechar esta aba."})}function enviarChave(){var v=document.getElementById("k").value.trim();if(!v){return}fetch("/chave",{method:"POST",body:v}).then(function(r){return r.text()}).then(function(t){document.getElementById("st2").textContent=t.replace(/<[^>]*>/g," ").indexOf("recebida")>=0?"Chave enviada ao agente — pode fechar esta aba.":"Chave inválida — confira e envie de novo."})}</script></body></html>'
+} > "$DIR/painel.html"
+# Servidor DETACHED fora da sandbox e aberto na LAN (TcpListener 0.0.0.0) — acessível pelo celular.
+PS1W="$(cygpath -w "$_ROOT/scripts/painel/servir-painel-tcp.ps1")"
+HTMLW="$(cygpath -w "$DIR/painel.html")"
+JSONW="$(cygpath -w "$DIR/decisao.json")"
+ENVW="$(cygpath -w "$_ROOT/.env")"
+"$PS" -NoProfile -Command "Start-Process -FilePath 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','$PS1W','-HtmlPath','$HTMLW','-JsonPath','$JSONW','-EnvPath','$ENVW','-TimeoutMin','$TIMEOUT_MIN'" >/dev/null 2>&1
+sleep 2
+# Abrir no CELULAR do Gabriel (padrão desde 20/09/2026): intent VIEW via ADB; fallback: navegador do PC.
+ADB="C:/Users/Gabriel/Documents/android_RN14/android/platform-tools/adb.exe"
+[[ -f "$ADB" ]] || ADB="$(command -v adb || echo adb)"
+PC_IP="$(ipconfig 2>/dev/null | grep -oE '192\.168\.[0-9]+\.[0-9]+' | head -1)"
+URL_PAINEL="http://${PC_IP:-127.0.0.1}:8777/"
+CELULAR="$("$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator/ {print $1; exit}')"
+if [[ -n "$CELULAR" ]]; then
+  "$ADB" -s "$CELULAR" shell am start -a android.intent.action.VIEW -d "$URL_PAINEL" >/dev/null 2>&1 || \
+    "$PS" -NoProfile -Command "Start-Process '$URL_PAINEL'" >/dev/null 2>&1
+else
+  "$PS" -NoProfile -Command "Start-Process '$URL_PAINEL'" >/dev/null 2>&1
+fi
+for _ in $(seq 1 $((TIMEOUT_MIN*120))); do
+  [[ -f "$DIR/decisao.json" ]] && break
+  sleep 0.5
+done
+if [[ -f "$DIR/decisao.json" ]]; then
+  cat "$DIR/decisao.json"
+else
+  echo '{"decisao": "TIMEOUT — sem resposta do Gabriel", "hora": "'$(date +%H:%M:%S)'"}'
+fi

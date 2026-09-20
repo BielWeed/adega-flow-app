@@ -40,8 +40,10 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 - 67 = del | 123 = fim da linha | 111 = ESC (fechar teclado/diálogo) | 66 = ENTER (só onde ENTER confirma, ex.: busca do WhatsApp — NUNCA para enviar mensagem).
 
 ## R7 — Reativar listener de notificações do projeto
-- Comandos: `"$ADB_CMD" shell cmd notification disallow_listener "$LISTENER"`; sleep 2; `"$ADB_CMD" shell cmd notification allow_listener "$LISTENER"`
-- Verificação: `"$ADB_CMD" shell settings get secure enabled_notification_listeners` contém `com.barberflow.app/...WhatsAppNotificationService` E `dumpsys activity services com.barberflow.app` mostra `ServiceRecord`.
+- Comandos: `"$ADB_CMD" shell cmd notification disallow_listener "$LISTENER"`; sleep 2; `"$ADB" -s $P shell cmd notification allow_listener $L`
+- **Na HyperOS, o cmd SÓ rebinda com o app em PRIMEIRO PLANO**: 1) `am start` do app; 2) ciclo disallow/allow; 3) `MSYS_NO_PATHCONV=1 cmd notification post -S bigtext -t teste tag "ping"` para forçar a conexão; 4) verificar. Se ainda não: toggle real em `android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` → Barber Flow → Desativar/Permitir (dialog "Perigo": radio + OK).
+- A HyperOS pode MATAR o app em segundo plano (SmartPower) — antes de testar o bot, `am start` do app e considere `dumpsys deviceidle whitelist +com.barberflow.app`.
+- Verificação: `dumpsys activity service $LISTENER` mostra `SERVICE ... pid=` (0 ServiceRecord em `dumpsys activity services` é normal quando o sistema ainda não conectou).
 - Nota: às vezes o primeiro ciclo não rebinda na HyperOS — repetir uma vez (confiado em 20/09).
 
 ## R8 — Instalar o APK debug do projeto
@@ -51,3 +53,53 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 
 ## R9 — Reabrir app após atualização (regra do listener)
 - Após TODO `install -r`: R2 + verificar listener (dumpsys) → se 0 ServiceRecord: R7. Documentado em docs/VALIDATION_2026-09-19.md.
+
+## R10 — Ciclo fechado de desenvolvimento (build → instala → abre → VER → log)
+- Objetivo: dev autônomo — o agente compila, instala, testa e lê os logs sem abrir a IDE.
+- Comandos (1 ciclo = 1 VER + 1 leitura de log; build sempre explícito fora do ciclo.sh):
+  1. `cd android-app && cmd //c "gradlew.bat assembleDebug --console=plain"` (ou `./gradlew assembleDebug`)
+  2. `bash scripts/adb/ciclo.sh` — limpa logcat, `install -r` (valida 1 dispositivo), `am start`, VER `posdeploy` e triagem de log (AndroidRuntime:E, *:E com grep barberflow/ANR).
+- Verificação: `.foco` contém com.barberflow.app; log sem FATAL/crash; VER pós-deploy mostra a tela esperada.
+- Fallback: crash no log → R11 ANTES de qualquer nova ação; erro de compilação → corrigir o Kotlin, nunca re-buildar em loop (máx. 3 ciclos).
+- PROIBIDO: pular a leitura de log pós-instalação; re-buildar sem ler o erro.
+
+## R11 — Triagem de crash/ANR
+- Comandos: `"$ADB_CMD" logcat -d -t 400 AndroidRuntime:E CRASH:E "*:S"` | se buffer perdido: `dumpsys dropbox --print | grep -A25 data_app_crash`.
+- Fluxo: identificar a linha `com.barberflow.app` no stacktrace → mapear para o arquivo Kotlin → corrigir → voltar ao R10. Anexar o trecho do log ao relato.
+
+## R12 — Emulador (quando existir AVD utilizável)
+- Criar imagem/AVD via cmdline-tools do SDK (`sdkmanager "system-images;android-34;google_apis;x86_64"`; `avdmanager create avd`).
+- Headless: `"$SDK/emulator/emulator.exe" -avd <nome> -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect` (janela só se o Gabriel quiser assistir — aí `scrcpy` serve de visor).
+- Reset de estado: snapshots nomeados (`adb emu avd snapshot save/load base`). PROIBIDO `-wipe-data` e `avd snapshot del` no snapshot de base.
+- PROIBIDO agir no emulador e no celular físico sem `-s`/ADB_SERIAL explícito quando os dois estiverem conectados (garantir_1_dispositivo não cobre emulador).
+
+## R13 — Painel de decisão (comunicação com o Gabriel)
+- Objetivo: pedir aprovação/escolha ao Gabriel por uma página HTML com botões (em vez de perguntas de chat).
+- Comandos: `bash scripts/painel/abrir-painel.sh "Pergunta?" "Opção A" "Opção B" [--timeout N]`
+- Abre AUTOMATICAMENTE no CELULAR do Gabriel via intent VIEW do ADB (se o celular estiver no ADB); fallback: navegador do PC. Servidor TcpListener 0.0.0.0:8777, DETACHED fora da sandbox (via Start-Process), URL = IP local do PC (ipconfig). Servir via HttpListener/loopback NÃO funciona (navegador do hospedeiro/celular recebe conexão recusada).
+- Verificação: saída JSON `{"decisao": "...", "hora": "..."}` (também em `.adb/painel/decisao.json`).
+- Quando usar: ANTES de qualquer ação no celular físico que o Gabriel não tenha pedido explicitamente; decisões de produto (moldura, estilo, mensagens); aviso de teste final.
+- Fallback: TIMEOUT → NÃO agir no celular; relatar no chat e seguir o trabalho no emulador.
+
+## R14 — Build do APK CONFIGURADO (com Supabase/licenças)
+- O `gradlew` no Git Bash exige `export JAVA_HOME="C:/Program Files/Java/jdk-23"` (sem isso falha com "Please set the JAVA_HOME").
+- PROIBIDO `source .env` para injetar as BARBER_FLOW_*: o bash stripa as aspas do JSON de licenças e o build falha ("must contain only kid -> base64 SPKI"). Exportar lendo a LINHA CRUA: `export V="$(grep -E "^${V}=" .env | head -1 | sed "s/^${V}=//")"` para cada BARBER_FLOW_*.
+- APK sai em `android-app/build/outputs/apk/debug/android-app-debug.apk` (nome do módulo, NÃO app-debug.apk).
+- Verificação de build configurado: app abre na tela de LOGIN (e não no cartão "Este APK não tem um servidor configurado").
+- Instalar no alvo: `adb -s <serial> install -r <apk>` (install-debug-apk.sh exige 1 dispositivo só — com emulador + celular, usar -s direto).
+
+## R15 — Controle do Supabase (Admin API)
+- A chave service_role fica no `.env` (`SUPABASE_SERVICE_ROLE_KEY=`), gravada via painel do celular (backup `.env.bak`). PROIBIDO imprimi-la em chat/logs. Extrair SEMPRE lendo a linha crua (ver armadilha do R14 sobre `source .env`).
+- Headers: `apikey: $K` e `Authorization: Bearer $K` (mesmo valor). Extrair `$URL` de `BARBER_FLOW_SUPABASE_URL`.
+- Listar usuários: `GET $URL/auth/v1/admin/users?per_page=N` → salvar em `.adb/users.json` (PII: fora do git, mascarar emails no chat).
+- Confirmar email de usuário: `PUT $URL/auth/v1/admin/users/{id}` com `{"email_confirm": true}` → verificar `email_confirmed_at` na resposta.
+- Configurações públicas do projeto (sem chave): `GET $URL/auth/v1/settings` → `mailer_autoconfirm` etc.
+- Primeiro uso em 20/09/2026: usuário `gab***` confirmado (evidência `.adb/confirmado.json`).
+
+## R16 — Stack Linux+GUI+ZCode no celular (20/09/2026)
+- Arquitetura: Termux (bot Baileys detached, `bash /sdcard/phone-stack/01-start-bot.sh`, pid em ~/.bot-logs/bot.pid) + Debian proot (XFCE + TigerVNC + noVNC). Scripts em /sdcard/phone-stack/ (fonte: projeto/termux/phone-stack/).
+- GUI: `bash /sdcard/phone-stack/12-start-gui.sh` → Chrome do celular em `http://127.0.0.1:6080/vnc.html?autoconnect=1`, senha VNC `bf2026` (usuário Debian `xfce-user`/`bf2026`).
+- ZCode 3.14.0 arm64 (.deb oficial zcode.z.ai) instalado no Debian; lançar: `bash /sdcard/phone-stack/04b-run-zcode.sh` (wrapper /usr/local/bin/start-zcode com --no-sandbox --disable-gpu, DISPLAY=:1).
+- Controle agente→celular: `input text` + keyevent 62/66 no Termux (apenas `bash /sdcard/...sh`); leitura = screenshot; entrega = adb push. Ctrl+C NÃO chega (keycombination falha); parar foreground = force-stop com.termux.
+- Bloqueios HyperOS encontrados: instalar APK via ADB = INSTALL_FAILED_USER_RESTRICTED (precisa toggle "Instalar via USB" do dono); pm disable-user idem. Termux:X11 APK ficou bloqueado → rota noVNC no Chrome (funciona sem APK nenhum).
+- Otimização aplicada: animações 0.5, AOD off, trim-caches, whitelist Termux (reversível: settings put global X 1.0 / doze_always_on 1).

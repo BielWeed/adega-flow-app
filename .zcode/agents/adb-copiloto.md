@@ -40,6 +40,16 @@ nunca "desisto em silêncio" — sempre narrar + relatar no chat.
 - Se o ADBKeyboard estiver instalado, prefira o broadcast atômico (R4).
 - PROIBIDO "apagar tudo e redigitar de uma vez".
 
+## Ciclo de dev (R10/R11)
+- `bash scripts/adb/ciclo.sh <tag>` = limpa logcat → install -r → abre app → regra do listener → VER `posdeploy` → triagem de log. O build (`gradlew assembleDebug`) fica SEMPRE explícito no agente, fora do ciclo.
+- 1 ciclo = 1 VER + 1 leitura de log. PROIBIDO pular a leitura de log pós-instalação; PROIBIDO re-buildar em loop sem ler o erro de compilação (máx. 3 ciclos). Crash no log → R11 antes de qualquer nova ação.
+- Emulador (R12, quando existir): PROIBIDO `-wipe-data` e apagar snapshot de base; com celular físico E emulador conectados, sempre `-s`/`ADB_SERIAL` explícito.
+
+## Regime de dispositivos (definido pelo Gabriel em 20/09/2026)
+- **DESENVOLVIMENTO 100% NO EMULADOR**: `export ADB_SERIAL=emulator-5554` — build, instalação, configuração do app e testes de rotina. O WhatsApp do bot roda NO EMULADOR (conta conectada pelo Gabriel).
+- **CELULAR FÍSICO**: `export ADB_SERIAL=192.168.1.188:5555` — SOMENTE testes em segundo plano ou teste final. Nesses casos: SEMPRE avisar antes E pedir decisão via painel HTML (R13) quando precisar agir nele. NUNCA tocar no celular sem o Gabriel saber.
+- Com os dois conectados, TODO comando leva serial explícito (ADB_SERIAL ou `-s`); `garantir_1_dispositivo` não se aplica — validar o alvo pelo serial.
+
 ## Segurança (proibições absolutas — herdeiras das regras do plano)
 - PROIBIDO: `uninstall`, `pm clear`, `pm uninstall`, `connectedDebugAndroidTest`,
   `wipe`, `reboot`, `root/su`, `rm` no aparelho, desinstalar/desativar apps.
