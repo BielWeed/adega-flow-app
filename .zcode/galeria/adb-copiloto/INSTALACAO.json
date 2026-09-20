@@ -1,0 +1,22 @@
+{
+  "resultado": "instalada",
+  "arquitetura": "adb-copiloto",
+  "origem": "autorado nesta sessao a partir de 4 estudos (frameworks, padroes de agentes moveis, integracao galeria, especificacao)",
+  "como": "somente-instalar",
+  "carregado_no_zcode": true,
+  "idioma_conversa": "pt-br",
+  "arquivos": [
+    {"origem": "autorado", "destino": ".zcode/agents/adb-copiloto.md"},
+    {"origem": "autorado", "destino": ".zcode/commands/adb.md"},
+    {"origem": "autorado", "destino": ".zcode/commands/adb-voz.md"},
+    {"origem": "autorado", "destino": ".zcode/commands/adb-recv.md"},
+    {"origem": "autorado", "destino": ".zcode/commands/adb-receitas.md"},
+    {"origem": "autorado", "destino": "scripts/adb/_env.sh"},
+    {"origem": "autorado", "destino": "scripts/adb/ver.sh"},
+    {"origem": "autorado", "destino": "scripts/adb/wait-stable.sh"},
+    {"origem": "autorado", "destino": "scripts/adb/speak.ps1"},
+    {"origem": "autorado", "destino": "scripts/adb/receitas.md"}
+  ],
+  "criados": 10,
+  "nota": "Dependencias externas documentadas: Android Platform-Tools (adb) e PowerShell com voz SAPI pt-BR. Proibicoes de aparelho do dono herdadas do plano (nunca uninstall/pm clear/connectedDebugAndroidTest)."
+}

@@ -3,6 +3,7 @@
   "resumo": "Modo ponta-a-ponta sobre projeto existente a pedido do dono: criado docs/plano (plano.md + 7 passos numerados com YAML) derivado das pendências reais de PROXIMO-PASSO.md/ROADMAP, mantendo as 4 arquiteturas já instaladas na rodada anterior desta execução; nenhuma arquitetura nova instalada nesta rodada.",
   "modo": "ponta-a-ponta",
   "arquiteturas": [
+    {"slug": "adb-copiloto", "como": "somente-instalar"},
     {"slug": "github-spec-kit", "como": "somente-instalar"},
     {"slug": "cc-sdd", "como": "somente-instalar"},
     {"slug": "bmad-method", "como": "somente-instalar"},
