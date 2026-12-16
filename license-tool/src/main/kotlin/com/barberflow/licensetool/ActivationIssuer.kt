@@ -53,12 +53,14 @@ class ActivationIssuer(
         val encodedClaims = encoder.encodeToString(claimsJson.toByteArray(Charsets.UTF_8))
         val signingInput = "$encodedHeader.$encodedClaims"
 
-        val derSignature = Signature.getInstance("SHA256withECDSA").run {
+        // ES256 (JOSE) é ECDSA P-256 + SHA-256 com a assinatura crua r||s de 64 bytes, que é
+        // exatamente o formato P1363 do JDK: nada de converter DER à mão.
+        val joseSignature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
             initSign(privateKey)
             update(signingInput.toByteArray(Charsets.US_ASCII))
             sign()
         }
-        val joseSignature = derToJose(derSignature)
+        check(joseSignature.size == 64) { "Assinatura ES256 com tamanho inesperado." }
         return "$signingInput.${encoder.encodeToString(joseSignature)}"
     }
 
@@ -83,44 +85,4 @@ internal fun requireP256(params: ECParameterSpec) {
             params.order == p256.order &&
             params.cofactor == p256.cofactor,
     ) { "A chave precisa usar a curva EC P-256 (secp256r1)." }
-}
-
-/** Converte uma assinatura ECDSA P-256 no formato ASN.1 DER para o formato JOSE r||s (64 bytes). */
-internal fun derToJose(der: ByteArray): ByteArray {
-    require(der.size >= 8 && der[0] == 0x30.toByte()) { "Assinatura ECDSA inválida." }
-    var offset = 1
-    val seqLenByte = der[offset++].toInt() and 0xFF
-    val seqLen = if (seqLenByte and 0x80 == 0) {
-        seqLenByte
-    } else {
-        val lenBytes = seqLenByte and 0x7F
-        require(lenBytes in 1..2 && offset + lenBytes <= der.size) { "Tamanho de assinatura ECDSA inválido." }
-        var len = 0
-        repeat(lenBytes) { len = (len shl 8) or (der[offset++].toInt() and 0xFF) }
-        len
-    }
-    require(offset + seqLen == der.size) { "Comprimento da assinatura ECDSA inconsistente." }
-
-    val jose = ByteArray(64)
-    offset = copyDerInteger(der, offset, jose, 0)
-    offset = copyDerInteger(der, offset, jose, 32)
-    require(offset == der.size) { "Assinatura ECDSA contém bytes excedentes." }
-    return jose
-}
-
-private fun copyDerInteger(der: ByteArray, start: Int, dest: ByteArray, destOffset: Int): Int {
-    require(start + 2 <= der.size && der[start] == 0x02.toByte()) { "Componente inteiro DER inválido." }
-    val len = der[start + 1].toInt() and 0xFF
-    val valueStart = start + 2
-    val valueEnd = valueStart + len
-    require(len > 0 && valueEnd <= der.size) { "Tamanho de componente inteiro DER inválido." }
-
-    var trimStart = valueStart
-    while (trimStart < valueEnd && der[trimStart] == 0.toByte()) {
-        trimStart++
-    }
-    val significantLen = valueEnd - trimStart
-    require(significantLen <= 32) { "Componente ECDSA excede 32 bytes." }
-    System.arraycopy(der, trimStart, dest, destOffset + (32 - significantLen), significantLen)
-    return valueEnd
 }

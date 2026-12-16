@@ -1,7 +1,9 @@
 package com.barberflow.licensing
 
+import java.util.Random
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -9,87 +11,154 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceCodeTest {
-    private val base32Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-    private val checkAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ*~$=U"
-    private val formattedPattern =
-        Regex("^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){4}-[0-9A-HJKMNP-TV-Z][0-9A-HJKMNP-TV-Z*~$=U]$")
+    private val alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+    // Emenda E2: 7 grupos de 4, somente o alfabeto Crockford (sem U e sem símbolos).
+    private val formattedPattern = Regex("^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){6}$")
+
+    // Valores dourados congelados. Foram calculados por uma implementação independente (Python:
+    // SHA-256 + Base32 Crockford + conferência ponderada mod 1021) e conferidos contra esta; se mudarem, os códigos que o dono já
+    // entregou deixam de funcionar.
+    private val goldenAndroidId = "0123456789abcdef"
+    private val goldenPackage = "com.barberflow.app"
+    private val goldenUuid = UUID.fromString("438b45d7-3454-88a4-a4fd-c8872a3939ef")
+    private val goldenFormatted = "8E5M-BNSM-AJ4A-997X-S23J-ME9S-XWME"
+
+    private fun seededIds(count: Int): List<UUID> {
+        val random = Random(20261215L)
+        return List(count) { UUID(random.nextLong(), random.nextLong()) }
+    }
+
+    @Test
+    fun golden_deviceIdAndFormatAreFrozen() {
+        val id = DeviceCode.deviceIdFor(goldenAndroidId, goldenPackage)
+        assertEquals(goldenUuid, id)
+        assertEquals(goldenFormatted, DeviceCode.format(id))
+        assertEquals(goldenUuid, DeviceCode.parse(goldenFormatted))
+    }
+
+    @Test
+    fun golden_edgeValuesAreFrozen() {
+        assertEquals("0000-0000-0000-0000-0000-0000-0000", DeviceCode.format(UUID(0L, 0L)))
+        assertEquals("ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZWJH", DeviceCode.format(UUID(-1L, -1L)))
+        assertEquals(UUID(0L, 0L), DeviceCode.parse("0000-0000-0000-0000-0000-0000-0000"))
+        assertEquals(UUID(-1L, -1L), DeviceCode.parse("ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZWJH"))
+    }
 
     @Test
     fun format_roundTrips() {
-        val samples = buildList {
-            add(UUID(0L, 0L))
-            add(UUID(-1L, -1L))
-            add(UUID(Long.MIN_VALUE, Long.MAX_VALUE))
-            repeat(50) { add(UUID.randomUUID()) }
-        }
+        val samples = seededIds(200) + listOf(UUID(Long.MIN_VALUE, Long.MAX_VALUE), UUID.randomUUID())
         for (id in samples) {
             val formatted = DeviceCode.format(id)
             assertTrue("Formato inesperado: $formatted", formattedPattern.matches(formatted))
-            assertEquals(27, formatted.replace("-", "").length)
+            assertEquals(28, formatted.replace("-", "").length)
+            assertFalse("Não pode ter símbolos fora do alfabeto: $formatted", formatted.any { it in "*~$=U" })
             assertEquals(id, DeviceCode.parse(formatted))
         }
     }
 
     @Test
     fun parse_isLenient() {
-        // UUID construído para conter '0' e '1' garantidos nos caracteres de dados (posição 0='0', posição 1='1').
-        val fixedWithZeroAndOne = UUID(0x0040_0000_0000_0000L, 1L)
-        val formattedFixed = DeviceCode.format(fixedWithZeroAndOne)
-        assertTrue(formattedFixed.contains('0'))
-        assertTrue(formattedFixed.contains('1'))
+        // Construído para ter '0' e '1' garantidos: 0000-...-0000-0 e dados com 1.
+        val id = UUID(0x0040_0000_0000_0000L, 1L)
+        val formatted = DeviceCode.format(id)
+        assertTrue(formatted.contains('0'))
+        assertTrue(formatted.contains('1'))
 
-        val variantI = "  " + formattedFixed.lowercase().replace("-", " ").replace('0', 'O').replace('1', 'I') + "\n"
-        val variantL = formattedFixed.lowercase().replace("-", "  ").replace('0', 'o').replace('1', 'l')
-        val variantUpperL = formattedFixed.replace("-", "").replace('0', 'O').replace('1', 'L')
-        assertEquals(fixedWithZeroAndOne, DeviceCode.parse(variantI))
-        assertEquals(fixedWithZeroAndOne, DeviceCode.parse(variantL))
-        assertEquals(fixedWithZeroAndOne, DeviceCode.parse(variantUpperL))
+        val spaced = "  " + formatted.lowercase().replace("-", " ").replace('0', 'O').replace('1', 'I') + "\n"
+        val withL = formatted.lowercase().replace("-", "  ").replace('0', 'o').replace('1', 'l')
+        val upperL = formatted.replace("-", "").replace('0', 'O').replace('1', 'L')
+        val nbsp = formatted.replace("-", " ")
+        val tabsAndBreaks = formatted.replace("-", "\t").replaceRange(4, 5, "\r\n")
+        val zeroWidth = formatted.replace("-", "​-")
+        assertEquals(id, DeviceCode.parse(spaced))
+        assertEquals(id, DeviceCode.parse(withL))
+        assertEquals(id, DeviceCode.parse(upperL))
+        assertEquals(id, DeviceCode.parse(nbsp))
+        assertEquals(id, DeviceCode.parse(tabsAndBreaks))
+        assertEquals(id, DeviceCode.parse(zeroWidth))
 
-        repeat(20) {
-            val id = UUID.randomUUID()
-            val lenient = DeviceCode.format(id)
-                .lowercase()
-                .replace("-", " ")
-                .replace('0', 'O')
-                .replace('1', 'I')
-            assertEquals(id, DeviceCode.parse(lenient))
+        for (random in seededIds(50)) {
+            val lenient = DeviceCode.format(random).lowercase().replace("-", " ").replace('0', 'O').replace('1', 'I')
+            assertEquals(random, DeviceCode.parse(lenient))
         }
     }
 
-    @Test
-    fun parse_rejectsTypo() {
-        val id = DeviceCode.deviceIdFor("aparelho-teste-123", "com.barberflow.app")
-        val raw = DeviceCode.format(id).replace("-", "")
-        assertEquals(27, raw.length)
+    private fun rawOf(id: UUID): String = DeviceCode.format(id).replace("-", "")
 
-        // Trocar qualquer caractere de dados por qualquer outro caractere válido deve ser recusado.
-        for (pos in 0 until 26) {
-            val original = raw[pos]
-            for (replacement in base32Alphabet) {
-                if (replacement == original) continue
-                val mutated = raw.substring(0, pos) + replacement + raw.substring(pos + 1)
-                assertNull("Erro na posição $pos ($original -> $replacement) não foi recusado", DeviceCode.parse(mutated))
+    /** Os ids da prova exaustiva: o dourado + 20 fixos (inclui extremos). */
+    private fun exhaustiveIds(): List<UUID> =
+        listOf(goldenUuid, UUID(0L, 0L), UUID(-1L, -1L)) + seededIds(18)
+
+    @Test
+    fun parse_rejectsEverySingleCharacterSubstitution() {
+        // Conferência determinística (soma ponderada mod 1021): TODA troca de um caractere,
+        // em qualquer das 28 posições, por qualquer um dos 31 outros valores, é recusada.
+        var tried = 0
+        for (id in exhaustiveIds()) {
+            val raw = rawOf(id)
+            assertEquals(id, DeviceCode.parse(raw))
+            for (pos in raw.indices) {
+                for (replacement in alphabet) {
+                    if (replacement == raw[pos]) continue
+                    tried++
+                    val mutated = raw.substring(0, pos) + replacement + raw.substring(pos + 1)
+                    assertNull("$id: troca na posição $pos (${raw[pos]} -> $replacement) foi aceita", DeviceCode.parse(mutated))
+                }
             }
         }
+        assertEquals(21 * 28 * 31, tried)
+    }
 
-        // Trocar o caractere de conferência por qualquer outro válido também deve ser recusado.
-        val originalCheck = raw[26]
-        for (replacement in checkAlphabet) {
-            if (replacement == originalCheck) continue
-            val mutated = raw.substring(0, 26) + replacement
-            assertNull("Conferência trocada ($originalCheck -> $replacement) não foi recusada", DeviceCode.parse(mutated))
+    @Test
+    fun parse_rejectsEveryAdjacentSwapOfDifferentCharacters() {
+        // Troca de vizinhos com valores diferentes: nos 26 de dados (25 pares) e nos 2 de conferência.
+        // (O par dado/conferência 25-26 mistura os dois papéis e não faz parte da garantia.)
+        var tried = 0
+        for (id in exhaustiveIds()) {
+            val raw = rawOf(id)
+            val pairs = (0 until 25) + listOf(26)
+            for (pos in pairs) {
+                if (raw[pos] == raw[pos + 1]) continue
+                tried++
+                val chars = raw.toCharArray()
+                chars[pos] = raw[pos + 1]
+                chars[pos + 1] = raw[pos]
+                assertNull("$id: troca dos vizinhos $pos/${pos + 1} foi aceita", DeviceCode.parse(String(chars)))
+            }
         }
+        assertTrue("o teste precisa exercitar muitos pares: $tried", tried > 400)
+    }
 
-        // Comprimento errado.
+    @Test
+    fun parse_rejectsWrongLengthAndForeignCharacters() {
+        val raw = goldenFormatted.replace("-", "")
         assertNull(DeviceCode.parse(""))
         assertNull(DeviceCode.parse("   "))
         assertNull(DeviceCode.parse(raw.dropLast(1)))
         assertNull(DeviceCode.parse(raw + "0"))
+        assertNull(DeviceCode.parse(raw + raw))
 
-        // Caractere fora do alfabeto (incluindo 'U' na área de dados).
-        for (bad in listOf('U', '!', '@', '#', '_', '/', '.')) {
-            val mutated = "$bad${raw.substring(1)}"
-            assertNull("Caractere inválido '$bad' não foi recusado", DeviceCode.parse(mutated))
+        // Caractere fora do alfabeto (incluindo 'U', que o Crockford não usa, e os símbolos antigos).
+        for (bad in listOf('U', 'u', '!', '@', '#', '_', '/', '.', '*', '~', '$', '=', 'ı', 'İ')) {
+            assertNull("Caractere inválido '$bad' não foi recusado", DeviceCode.parse("$bad${raw.substring(1)}"))
+            assertNull("Caractere inválido '$bad' na conferência não foi recusado", DeviceCode.parse("${raw.dropLast(1)}$bad"))
+        }
+    }
+
+    @Test
+    fun parse_rejectsNonZeroPaddingBits() {
+        // O 26º caractere de dados leva 3 bits do UUID + 2 bits de preenchimento (sempre zero).
+        // Montamos um código com a conferência CORRETA para os caracteres sujos (fórmula
+        // reescrita aqui, independente da implementação): só a regra do preenchimento recusa.
+        val raw = rawOf(DeviceCode.deviceIdFor(goldenAndroidId, goldenPackage))
+        val lastData = alphabet.indexOf(raw[25])
+        assertEquals("os 2 bits de preenchimento do código dourado devem ser zero", 0, lastData and 3)
+        for (padding in 1..3) {
+            val data = raw.substring(0, 25) + alphabet[lastData or padding]
+            val check = data.withIndex().sumOf { (i, c) -> (i + 1) * alphabet.indexOf(c) } % 1021
+            val dirty = data + alphabet[check shr 5] + alphabet[check and 31]
+            assertNull("Preenchimento $padding deveria ser recusado", DeviceCode.parse(dirty))
         }
     }
 
@@ -105,6 +174,29 @@ class DeviceCodeTest {
     }
 
     @Test
+    fun deviceId_normalizesAndroidId() {
+        // Emenda E5: trim + lowercase(Locale.ROOT) antes de derivar.
+        val canonical = DeviceCode.deviceIdFor("0123456789abcdef", goldenPackage)
+        assertEquals(canonical, DeviceCode.deviceIdFor("0123456789ABCDEF", goldenPackage))
+        assertEquals(canonical, DeviceCode.deviceIdFor("  0123456789abcdef \n", goldenPackage))
+    }
+
+    @Test
+    fun deviceId_normalizationIgnoresDefaultLocale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            // Em turco, "I".lowercase() sem Locale.ROOT viraria "ı" e mudaria o hash.
+            assertEquals(
+                DeviceCode.deviceIdFor("ABCDEFGHIJKLMNOP", goldenPackage),
+                DeviceCode.deviceIdFor("abcdefghijklmnop", goldenPackage),
+            )
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test
     fun deviceId_rejectsBlank() {
         val pkg = "com.barberflow.app"
         assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("", pkg) }
@@ -112,5 +204,25 @@ class DeviceCodeTest {
         assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("\t\n", pkg) }
         assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("abc", "") }
         assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("abc", "   ") }
+    }
+
+    @Test
+    fun deviceId_rejectsKnownBrokenAndroidId() {
+        // ANDROID_ID de emuladores/aparelhos antigos que é igual em milhares de celulares.
+        val pkg = "com.barberflow.app"
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("9774d56d682e549c", pkg) }
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("9774D56D682E549C", pkg) }
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor(" 9774d56d682e549c ", pkg) }
+    }
+
+    @Test
+    fun deviceId_rejectsSingleRepeatedCharacter() {
+        val pkg = "com.barberflow.app"
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("0000000000000000", pkg) }
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("ffffffffffffffff", pkg) }
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("FFFFFFFFFFFFFFFF", pkg) }
+        assertThrows(IllegalArgumentException::class.java) { DeviceCode.deviceIdFor("a", pkg) }
+        // Um valor quase repetido, mas legítimo, continua valendo.
+        DeviceCode.deviceIdFor("0000000000000001", pkg)
     }
 }

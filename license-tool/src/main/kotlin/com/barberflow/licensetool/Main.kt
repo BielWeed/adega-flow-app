@@ -29,6 +29,7 @@ internal fun runCli(
     defaultDirProvider: () -> File = ::defaultVaultDir,
 ): Int {
     var customDir: File? = null
+    var cliente = ""
     val positional = mutableListOf<String>()
 
     var index = 0
@@ -52,6 +53,18 @@ internal fun runCli(
                 customDir = File(path)
                 index += 1
             }
+            arg == "--cliente" -> {
+                if (index + 1 >= args.size || args[index + 1].startsWith("--")) {
+                    err.println("Faltou informar o nome do cliente depois de --cliente.")
+                    return 1
+                }
+                cliente = args[index + 1]
+                index += 2
+            }
+            arg.startsWith("--cliente=") -> {
+                cliente = arg.removePrefix("--cliente=")
+                index += 1
+            }
             else -> {
                 positional.add(arg)
                 index += 1
@@ -70,7 +83,7 @@ internal fun runCli(
     return try {
         when (positional[0]) {
             "nova-chave" -> handleNewKey(positional, vaultDir, vault, out, err)
-            "gerar" -> handleGenerate(positional, vault, out, err)
+            "gerar" -> handleGenerate(positional, cliente, vault, out, err)
             else -> {
                 err.println("Comando desconhecido: ${positional[0]}.")
                 printUsage(err)
@@ -121,6 +134,7 @@ private fun handleNewKey(
 
 private fun handleGenerate(
     positional: List<String>,
+    cliente: String,
     vault: KeyVault,
     out: PrintStream,
     err: PrintStream,
@@ -148,6 +162,7 @@ private fun handleGenerate(
         deviceCode = DeviceCode.format(deviceId),
         licenseId = licenseId.toString(),
         token = token,
+        cliente = cliente,
     )
 
     // Imprime apenas o código de ativação para o .bat copiar limpo para a área de transferência.
@@ -158,5 +173,5 @@ private fun handleGenerate(
 private fun printUsage(err: PrintStream) {
     err.println("Uso:")
     err.println("  nova-chave <identificador> [--pasta <diretorio>]")
-    err.println("  gerar <codigo-do-aparelho> [--pasta <diretorio>]")
+    err.println("  gerar <codigo-do-aparelho> [--cliente <nome>] [--pasta <diretorio>]")
 }

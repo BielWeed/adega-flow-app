@@ -49,6 +49,9 @@ class KeyVault(private val dir: File) {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
 
+        // O kid vai primeiro: se algo falhar no meio, nunca sobra uma chave privada sem nome
+        // (que `create` se recusaria a substituir e `load` não conseguiria usar).
+        Files.writeString(kidFile.toPath(), kid, Charsets.UTF_8)
         val privateBytes = pair.private.encoded
         try {
             Files.write(
@@ -65,7 +68,6 @@ class KeyVault(private val dir: File) {
             privateBytes.fill(0.toByte())
         }
 
-        Files.writeString(kidFile.toPath(), kid, Charsets.UTF_8)
         return Base64.getEncoder().encodeToString(pair.public.encoded)
     }
 
@@ -73,7 +75,9 @@ class KeyVault(private val dir: File) {
     fun load(): Pair<String, ECPrivateKey> {
         if (!privateKeyFile.exists() || !kidFile.exists()) {
             throw IllegalStateException(
-                "Chave de venda não encontrada em ${dir.absolutePath}. Crie a chave primeiro com o comando nova-chave.",
+                "A chave de venda não foi encontrada em ${dir.absolutePath}. " +
+                    "Se este computador é novo, copie para essa pasta a cópia de segurança (pen drive) " +
+                    "da pasta BarberFlow-Licencas. Sem a chave não é possível gerar códigos de ativação.",
             )
         }
 
@@ -99,18 +103,25 @@ class KeyVault(private val dir: File) {
         return kid to privateKey
     }
 
-    /** Acrescenta uma linha no registro local (`registro.csv`) com o código de ativação emitido. */
-    fun record(deviceCode: String, licenseId: String, token: String) {
+    /**
+     * Acrescenta uma linha no registro local (`registro.csv`) com o código de ativação emitido.
+     * O arquivo é UTF-8 com BOM (escrito só na criação) para o Excel do Windows ler os acentos
+     * do nome do cliente; `cliente` é opcional.
+     */
+    fun record(deviceCode: String, licenseId: String, token: String, cliente: String = "") {
         Files.createDirectories(dir.toPath())
         val needsHeader = !registerFile.exists() || registerFile.length() == 0L
         val timestamp = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString()
 
         val payload = buildString {
             if (needsHeader) {
+                append(UTF8_BOM)
                 append(CSV_HEADER)
                 append('\n')
             }
             append(csvCell(timestamp))
+            append(',')
+            append(csvCell(cliente.trim()))
             append(',')
             append(csvCell(deviceCode))
             append(',')
@@ -129,8 +140,9 @@ class KeyVault(private val dir: File) {
         )
     }
 
+    /** Uma célula por linha: quebras viram espaço; vírgula e aspas pedem aspas e dobram as aspas. */
     private fun csvCell(value: String): String {
-        val clean = value.replace("\r", " ").replace("\n", " ")
+        val clean = value.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
         return if (clean.contains(',') || clean.contains('"')) {
             "\"${clean.replace("\"", "\"\"")}\""
         } else {
@@ -142,6 +154,7 @@ class KeyVault(private val dir: File) {
         const val PRIVATE_KEY_FILE = "chave-venda.pk8"
         const val KID_FILE = "chave-venda.kid"
         const val REGISTER_FILE = "registro.csv"
-        const val CSV_HEADER = "data,codigo_aparelho,license_id,codigo_ativacao"
+        const val CSV_HEADER = "data,cliente,codigo_aparelho,license_id,codigo_ativacao"
+        private const val UTF8_BOM = "\uFEFF"
     }
 }

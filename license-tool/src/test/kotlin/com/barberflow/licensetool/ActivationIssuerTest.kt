@@ -1,20 +1,31 @@
 package com.barberflow.licensetool
 
 import com.barberflow.licensing.DeviceCode
+import java.io.File
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
+import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.ECPrivateKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ActivationIssuerTest {
+    @Rule
+    @JvmField
+    val tempFolder = TemporaryFolder()
+
     private val keyPair = KeyPairGenerator.getInstance("EC").apply {
         initialize(ECGenParameterSpec("secp256r1"))
     }.generateKeyPair()
@@ -69,20 +80,10 @@ class ActivationIssuerTest {
         val signatureBytes = Base64.getUrlDecoder().decode(parts[2])
         assertEquals(64, signatureBytes.size)
 
-        val valid = Signature.getInstance("SHA256withECDSA").run {
-            initVerify(publicKey)
-            update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-            verify(joseToDer(signatureBytes))
-        }
-        assertTrue("Assinatura ES256 deve validar após conversão r||s -> DER", valid)
+        assertTrue("Assinatura ES256 (r||s, P1363) deve validar", verifyEs256(publicKey, "${parts[0]}.${parts[1]}", signatureBytes))
 
         // Alterar o payload deve invalidar a assinatura.
-        val tampered = Signature.getInstance("SHA256withECDSA").run {
-            initVerify(publicKey)
-            update("${parts[0]}.${parts[1]}A".toByteArray(Charsets.US_ASCII))
-            verify(joseToDer(signatureBytes))
-        }
-        assertFalse(tampered)
+        assertFalse(verifyEs256(publicKey, "${parts[0]}.${parts[1]}A", signatureBytes))
     }
 
     @Test
@@ -110,27 +111,70 @@ class ActivationIssuerTest {
             }
             val sig = decoder.decode(parts[2])
             assertEquals(64, sig.size)
-            val verified = Signature.getInstance("SHA256withECDSA").run {
-                initVerify(publicKey)
-                update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-                verify(joseToDer(sig))
-            }
-            assertTrue(verified)
+            assertTrue(verifyEs256(publicKey, "${parts[0]}.${parts[1]}", sig))
         }
     }
 
-    /** Mesma conversão JOSE r||s -> ASN.1 DER usada pelo LicenseVerifier do aplicativo. */
-    private fun joseToDer(signature: ByteArray): ByteArray {
-        fun integer(offset: Int): ByteArray {
-            var first = offset
-            while (first < offset + 31 && signature[first] == 0.toByte()) first++
-            val value = signature.copyOfRange(first, offset + 32)
-            val positive = if (value[0].toInt() and 0x80 != 0) byteArrayOf(0) + value else value
-            return byteArrayOf(0x02, positive.size.toByte()) + positive
-        }
-        val values = integer(0) + integer(32)
-        return byteArrayOf(0x30, values.size.toByte()) + values
+    /**
+     * Prova de ida e volta: par criado pelo cofre (como o dono fará), token emitido com a chave
+     * que o cofre devolve e conferido SÓ com a pública em SPKI base64 (o que vai para
+     * licensing-keys.json). Header e claims são comparados como texto exato. O teste cruzado
+     * contra o LicenseVerifier real do app é da Task 3.
+     */
+    @Test
+    fun roundTrip_vaultKeyIssuesTokenVerifiableWithPublicSpki() {
+        val dir = File(tempFolder.root, "cofre-ida-e-volta")
+        val vault = KeyVault(dir)
+        val publicSpki = vault.create("bf-venda-ida-volta")
+        val (kid, loadedPrivate) = vault.load()
+        assertEquals("bf-venda-ida-volta", kid)
+
+        val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", "com.barberflow.app")
+        val licenseId = UUID.fromString("5a5a5a5a-1111-4222-8333-444455556666")
+        val now = Instant.parse("2026-12-15T21:45:10Z")
+        val token = ActivationIssuer(kid, loadedPrivate, clock = { now }, ids = { licenseId }).issue(deviceId)
+
+        val parts = token.split('.')
+        assertEquals(3, parts.size)
+        val decoder = Base64.getUrlDecoder()
+        assertEquals(
+            """{"alg":"ES256","typ":"JWT","kid":"bf-venda-ida-volta"}""",
+            String(decoder.decode(parts[0]), Charsets.UTF_8),
+        )
+        assertEquals(
+            """{"version":1,"licenseId":"5a5a5a5a-1111-4222-8333-444455556666","businessId":"$deviceId","deviceId":"$deviceId","plan":"lifetime","status":"active","issuedAt":"2026-12-15T21:45:10Z","expiresAt":null}""",
+            String(decoder.decode(parts[1]), Charsets.UTF_8),
+        )
+        val canonical = Base64.getUrlEncoder().withoutPadding()
+        for (segment in parts) assertEquals(segment, canonical.encodeToString(decoder.decode(segment)))
+
+        val verifyKey = KeyFactory.getInstance("EC")
+            .generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(publicSpki)))
+        assertTrue(verifyEs256(verifyKey, "${parts[0]}.${parts[1]}", decoder.decode(parts[2])))
+
+        // Outra chave (de outro par) NÃO pode validar este token.
+        assertFalse(verifyEs256(publicKey, "${parts[0]}.${parts[1]}", decoder.decode(parts[2])))
+        // Trocar um caractere do payload invalida.
+        val flipped = (if (parts[1][5] == 'A') 'B' else 'A') + ""
+        val tamperedClaims = parts[1].substring(0, 5) + flipped + parts[1].substring(6)
+        assertFalse(verifyEs256(verifyKey, "${parts[0]}.$tamperedClaims", decoder.decode(parts[2])))
     }
+
+    @Test
+    fun issue_rejectsNonP256Key() {
+        val p384 = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        assertThrows(IllegalArgumentException::class.java) {
+            ActivationIssuer("bf-venda-test", p384.private as ECPrivateKey)
+        }
+    }
+
+    /** ES256 do JOSE é ECDSA P-256 + SHA-256 com a assinatura crua r||s (64 bytes): P1363. */
+    private fun verifyEs256(publicKey: PublicKey, signingInput: String, signature: ByteArray): Boolean =
+        Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initVerify(publicKey)
+            update(signingInput.toByteArray(Charsets.US_ASCII))
+            verify(signature)
+        }
 
     /** Mini-parser para objeto JSON plano (chaves string e valores string, inteiro ou null). */
     private fun parseFlatJsonObject(json: String): LinkedHashMap<String, Any?> {

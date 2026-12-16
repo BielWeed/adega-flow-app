@@ -109,26 +109,65 @@ class KeyVaultTest {
         val lic2 = "40000000-0000-4000-8000-000000000002"
 
         vault.record(code1, lic1, "tok.um.sig")
-        vault.record(code2, lic2, "tok.dois.sig")
+        vault.record(code2, lic2, "tok.dois.sig", cliente = "Barbearia do João")
 
-        val csvFile = File(dir, KeyVault.REGISTER_FILE)
-        val lines = Files.readAllLines(csvFile.toPath(), Charsets.UTF_8)
-        assertEquals(3, lines.size)
-        assertEquals("data,codigo_aparelho,license_id,codigo_ativacao", lines[0])
+        val rows = readCsv(File(dir, KeyVault.REGISTER_FILE))
+        assertEquals(3, rows.size)
+        assertEquals(listOf("data", "cliente", "codigo_aparelho", "license_id", "codigo_ativacao"), rows[0])
+        assertEquals("data,cliente,codigo_aparelho,license_id,codigo_ativacao", KeyVault.CSV_HEADER)
 
-        val cols1 = lines[1].split(',')
-        assertEquals(4, cols1.size)
-        Instant.parse(cols1[0])
-        assertEquals(code1, cols1[1])
-        assertEquals(lic1, cols1[2])
-        assertEquals("tok.um.sig", cols1[3])
+        assertEquals(5, rows[1].size)
+        Instant.parse(rows[1][0])
+        assertEquals(listOf("", code1, lic1, "tok.um.sig"), rows[1].drop(1))
 
-        val cols2 = lines[2].split(',')
-        assertEquals(4, cols2.size)
-        Instant.parse(cols2[0])
-        assertEquals(code2, cols2[1])
-        assertEquals(lic2, cols2[2])
-        assertEquals("tok.dois.sig", cols2[3])
+        assertEquals(5, rows[2].size)
+        Instant.parse(rows[2][0])
+        assertEquals(listOf("Barbearia do João", code2, lic2, "tok.dois.sig"), rows[2].drop(1))
+    }
+
+    @Test
+    fun vault_recordWritesBomOnlyOnceSoExcelReadsAccents() {
+        val dir = File(tempFolder.root, "cofre-bom")
+        val vault = KeyVault(dir)
+        repeat(3) { vault.record("CODIGO", "lic-$it", "tok.$it.sig", cliente = "José") }
+
+        val bytes = File(dir, KeyVault.REGISTER_FILE).readBytes()
+        assertArrayEquals(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()), bytes.copyOfRange(0, 3))
+        val text = String(bytes, Charsets.UTF_8)
+        assertEquals("BOM só no começo do arquivo", 1, text.count { it == '\uFEFF' })
+        assertEquals(4, readCsv(File(dir, KeyVault.REGISTER_FILE)).size)
+    }
+
+    @Test
+    fun vault_recordEscapesCsvCorrectly() {
+        val dir = File(tempFolder.root, "cofre-csv")
+        val vault = KeyVault(dir)
+        vault.record("CODIGO-1", "lic-1", "tok.1.sig", cliente = "Silva, Barbearia Centro")
+        vault.record("CODIGO-2", "lic-2", "tok.2.sig", cliente = "Zé \"Tesoura\" & Cia")
+        vault.record("CODIGO-3", "lic-3", "tok.3.sig", cliente = "linha um\nlinha dois\r\nlinha tres")
+        vault.record("CODIGO-4", "lic-4", "tok.4.sig", cliente = "  ")
+
+        val raw = File(dir, KeyVault.REGISTER_FILE).readText(Charsets.UTF_8)
+        assertTrue(raw.contains(",\"Silva, Barbearia Centro\","))
+        assertTrue(raw.contains(",\"Zé \"\"Tesoura\"\" & Cia\","))
+
+        val rows = readCsv(File(dir, KeyVault.REGISTER_FILE))
+        assertEquals("cabeçalho + 4 registros, uma linha cada", 5, rows.size)
+        for (row in rows) assertEquals(5, row.size)
+        assertEquals("Silva, Barbearia Centro", rows[1][1])
+        assertEquals("Zé \"Tesoura\" & Cia", rows[2][1])
+        assertEquals("linha um linha dois linha tres", rows[3][1])
+        assertEquals("", rows[4][1])
+        assertEquals("tok.4.sig", rows[4][4])
+    }
+
+    @Test
+    fun vault_loadWithoutKeyExplainsInPlainPortuguese() {
+        val dir = File(tempFolder.root, "cofre-vazio")
+        val error = assertThrows(IllegalStateException::class.java) { KeyVault(dir).load() }
+        assertTrue(error.message!!.contains("chave de venda", ignoreCase = true))
+        assertTrue(error.message!!.contains("pen drive", ignoreCase = true))
+        assertFalse("load não pode criar a pasta nem arquivos", dir.exists())
     }
 
     @Test
@@ -147,7 +186,7 @@ class KeyVaultTest {
         val outOk = ByteArrayOutputStream()
         val errOk = ByteArrayOutputStream()
         val codeOk = runCli(
-            args = arrayOf("gerar", lenientCode, "--pasta", dir.absolutePath),
+            args = arrayOf("gerar", lenientCode, "--cliente", "Barbearia Teste, Centro", "--pasta", dir.absolutePath),
             out = PrintStream(outOk, true, Charsets.UTF_8),
             err = PrintStream(errOk, true, Charsets.UTF_8),
         )
@@ -162,12 +201,17 @@ class KeyVaultTest {
 
         val sig = Base64.getUrlDecoder().decode(parts[2])
         assertEquals(64, sig.size)
-        val valid = Signature.getInstance("SHA256withECDSA").run {
+        val valid = Signature.getInstance("SHA256withECDSAinP1363Format").run {
             initVerify(publicKey)
             update("${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII))
-            verify(joseToDer(sig))
+            verify(sig)
         }
         assertTrue(valid)
+        val claims = String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+        assertTrue("o token fica preso ao aparelho do código digitado", claims.contains("\"deviceId\":\"$deviceId\""))
+        assertFalse("a chave privada nunca aparece na saída", outOk.toString(Charsets.UTF_8).contains(
+            Base64.getEncoder().encodeToString(File(dir, KeyVault.PRIVATE_KEY_FILE).readBytes()),
+        ))
 
         // Código com erro de digitação deve retornar exit 2 e a mensagem esperada em português.
         val raw = formatted.replace("-", "")
@@ -188,12 +232,84 @@ class KeyVaultTest {
             errBad.toString(Charsets.UTF_8).trim(),
         )
 
-        // O registro deve conter somente o código válido emitido (cabeçalho + 1 linha).
-        val csvLines = Files.readAllLines(File(dir, KeyVault.REGISTER_FILE).toPath(), Charsets.UTF_8)
-        assertEquals(2, csvLines.size)
-        assertEquals(KeyVault.CSV_HEADER, csvLines[0])
-        assertTrue(csvLines[1].contains(formatted))
-        assertTrue(csvLines[1].endsWith(",$token"))
+        // O registro deve conter somente o código válido emitido (cabeçalho + 1 linha), com cliente.
+        val rows = readCsv(File(dir, KeyVault.REGISTER_FILE))
+        assertEquals(2, rows.size)
+        assertEquals(listOf("Barbearia Teste, Centro", formatted), rows[1].subList(1, 3))
+        assertEquals(token, rows[1][4])
+        assertEquals(UUID.fromString(rows[1][3]).toString(), rows[1][3])
+    }
+
+    @Test
+    fun cli_gerar_acceptsCodeSplitIntoSeveralArguments() {
+        // O .bat pode entregar o código entre aspas; digitado à mão no terminal ele vira vários argumentos.
+        val dir = File(tempFolder.root, "cofre-cli-varios")
+        KeyVault(dir).create("bf-venda-cli")
+        val formatted = DeviceCode.format(DeviceCode.deviceIdFor("0123456789abcdef", "com.barberflow.app"))
+
+        val out = ByteArrayOutputStream()
+        val code = runCli(
+            args = arrayOf("gerar", *formatted.split('-').toTypedArray(), "--pasta", dir.absolutePath),
+            out = PrintStream(out, true, Charsets.UTF_8),
+            err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+        )
+        assertEquals(0, code)
+        assertEquals(3, out.toString(Charsets.UTF_8).trim().split('.').size)
+    }
+
+    @Test
+    fun cli_gerar_withoutKeyFailsClearlyAndWritesNothing() {
+        val dir = File(tempFolder.root, "cofre-cli-sem-chave")
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val code = runCli(
+            args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+            out = PrintStream(out, true, Charsets.UTF_8),
+            err = PrintStream(err, true, Charsets.UTF_8),
+        )
+        assertEquals(1, code)
+        assertEquals("", out.toString(Charsets.UTF_8))
+        assertTrue(err.toString(Charsets.UTF_8).contains("chave de venda", ignoreCase = true))
+        assertFalse("sem chave nada é criado", dir.exists())
+    }
+
+    @Test
+    fun cli_gerar_clienteWithoutValueIsRejected() {
+        val dir = File(tempFolder.root, "cofre-cli-cliente")
+        KeyVault(dir).create("bf-venda-cli")
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+        val err = ByteArrayOutputStream()
+        val code = runCli(
+            args = arrayOf("gerar", formatted, "--cliente", "--pasta", dir.absolutePath),
+            out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+            err = PrintStream(err, true, Charsets.UTF_8),
+        )
+        assertEquals(1, code)
+        assertFalse("nenhum registro gravado", File(dir, KeyVault.REGISTER_FILE).exists())
+    }
+
+    /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */
+    private fun readCsv(file: File): List<List<String>> {
+        val text = file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val cell = StringBuilder()
+        var quoted = false
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            when {
+                quoted && ch == '"' && i + 1 < text.length && text[i + 1] == '"' -> { cell.append('"'); i++ }
+                ch == '"' -> quoted = !quoted
+                !quoted && ch == ',' -> { row.add(cell.toString()); cell.clear() }
+                !quoted && ch == '\n' -> { row.add(cell.toString()); cell.clear(); rows.add(row); row = mutableListOf() }
+                else -> cell.append(ch)
+            }
+            i++
+        }
+        if (cell.isNotEmpty() || row.isNotEmpty()) { row.add(cell.toString()); rows.add(row) }
+        return rows
     }
 
     private fun assertPrivateMaterialAbsent(output: String, pkBytes: ByteArray, scalarHex: String) {
@@ -206,16 +322,4 @@ class KeyVaultTest {
 
     private fun sha256(bytes: ByteArray): ByteArray =
         MessageDigest.getInstance("SHA-256").digest(bytes)
-
-    private fun joseToDer(signature: ByteArray): ByteArray {
-        fun integer(offset: Int): ByteArray {
-            var first = offset
-            while (first < offset + 31 && signature[first] == 0.toByte()) first++
-            val value = signature.copyOfRange(first, offset + 32)
-            val positive = if (value[0].toInt() and 0x80 != 0) byteArrayOf(0) + value else value
-            return byteArrayOf(0x02, positive.size.toByte()) + positive
-        }
-        val values = integer(0) + integer(32)
-        return byteArrayOf(0x30, values.size.toByte()) + values
-    }
 }
