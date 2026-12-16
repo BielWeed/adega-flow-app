@@ -106,7 +106,7 @@ fun OperationsHistoryPanel(db: AppDatabase) {
                 }
             }
         }
-        if (reminders.size > 100) Text("Mostrando 100 lembretes, com pendentes primeiro. Exportação completa disponível no Painel.")
+        if (reminders.size > 100) Text("Mostrando 100 lembretes, com pendentes primeiro. Exportação completa disponível em Instalação › Cópia de segurança.")
         Text("Histórico de agendamentos", style = MaterialTheme.typography.titleMedium)
         Text("Operações registradas nesta versão: reserva, cancelamento e reagendamento. Não é prova de envio ou entrega de mensagem. Registros antigos não recebem histórico retroativo.")
         if (!loading && audit.isEmpty()) Text("Nenhuma operação registrada ainda.")
@@ -114,7 +114,7 @@ fun OperationsHistoryPanel(db: AppDatabase) {
             val action = when (event.kind) { "BOOKED" -> "Reserva criada"; "CANCELLED" -> "Reserva cancelada"; "RESCHEDULED" -> "Reserva reagendada"; else -> "Operação local" }
             Text("${format(event.occurredAt)} • $action • ${event.appointmentId ?: "sem referência"}")
         }
-        if (audit.size >= 100) Text("Histórico mostra até 100 operações mais recentes. Exporte no Painel para consultar todos os registros.")
+        if (audit.size >= 100) Text("Histórico mostra até 100 operações mais recentes. Exporte em Instalação › Cópia de segurança para consultar todos os registros.")
     }
     cancelId?.let { id -> AlertDialog(onDismissRequest = { cancelId = null }, title = { Text("Cancelar este lembrete?") },
         text = { Text("O agendamento será preservado. O lembrete não voltará a ficar pendente.") },

@@ -18,13 +18,13 @@ class OnboardingActivationSummaryTest {
         assertEquals("Ativado neste aparelho", activationSummary(view(activated = true), false))
     }
 
-    @Test fun `not activated asks to open the activation tab`() {
-        assertEquals("Falta ativar: abra a aba Ativação", activationSummary(view(), false))
+    @Test fun `not activated asks to open the activation place`() {
+        assertEquals("Falta ativar: abra Instalação › Aparelho ativado", activationSummary(view(), false))
     }
 
     @Test fun `stored code that does not hold still asks to activate again`() {
-        assertEquals("Falta ativar: abra a aba Ativação", activationSummary(view(problem = ActivationProblem.INVALID_CODE), false))
-        assertEquals("Falta ativar: abra a aba Ativação", activationSummary(view(problem = ActivationProblem.STORAGE), false))
+        assertEquals("Falta ativar: abra Instalação › Aparelho ativado", activationSummary(view(problem = ActivationProblem.INVALID_CODE), false))
+        assertEquals("Falta ativar: abra Instalação › Aparelho ativado", activationSummary(view(problem = ActivationProblem.STORAGE), false))
     }
 
     @Test fun `device without identifier says it cannot read the code`() {

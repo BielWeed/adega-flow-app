@@ -133,7 +133,7 @@ fun ServicePresetCard(db: AppDatabase) {
                 if (index == 0) Text("…o cliente responde 1…", style = MaterialTheme.typography.labelSmall)
             }
             Button(enabled = loaded && !busy, onClick = { apply() }) { Text("Aplicar preset") }
-            Text("Mensagens que você editou nas Configurações continuam valendo em qualquer preset. O modo se aplica a todas as respostas.")
+            Text("Mensagens que você editou em Instalação › Mensagens do robô continuam valendo em qualquer preset. O modo se aplica a todas as respostas.")
         }
     }
 }

@@ -88,7 +88,7 @@ fun HealthPanel(db: AppDatabase) {
             try { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             catch (_: android.content.ActivityNotFoundException) { feedback = "Abra Bateria nas configurações do Android para conferir as restrições." }
         }) { Text("Conferir configurações de bateria") }
-        Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados do Painel.")
+        Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
         Button(enabled = !loading, onClick = { export.launch("barber-flow-diagnostico.json") }) { Text("Salvar diagnóstico sem dados pessoais") }
     }
 }

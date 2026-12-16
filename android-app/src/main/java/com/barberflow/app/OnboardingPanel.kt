@@ -29,6 +29,10 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.ActivationView
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.ui.shell.BarbeariaSection
+import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
@@ -37,7 +41,7 @@ import kotlinx.coroutines.withContext
 
 /** Read-only guidance. The host supplies scrolling, navigation and persistence of dismissal. */
 @Composable
-fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> Unit) {
+fun OnboardingPanel(db: AppDatabase, onNavigate: (Destination) -> Unit, onOpenBarbearia: (BarbeariaSection) -> Unit, onFinish: () -> Unit) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     var progress by remember(db) { mutableStateOf<OnboardingProgress?>(null) }
@@ -75,7 +79,7 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
         Text("Comece pelo seu negócio", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text("Cadastre sua equipe e use a agenda neste aparelho. Ativação e acesso às notificações não são necessários para os agendamentos manuais.")
         Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) { Text("Usar agenda local") }
-        Text("Você pode rever esta orientação pelo Painel. Sair do tutorial não ativa respostas automáticas.")
+        Text("Você pode rever esta orientação em Instalação › Ajuda. Sair do tutorial não ativa respostas automáticas.")
         if (progress == null && !catalogError) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Consultando seus cadastros locais…")
@@ -83,8 +87,8 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
         if (catalogError) Text("Não foi possível consultar os cadastros. Tente atualizar; seus dados não foram alterados.")
 
         OnboardingStep("1. Serviços", readiness(progress?.servicesReady, "Há serviço ativo cadastrado", "Cadastre um serviço ativo")) {
-            Text("Informe nome, duração e preço. Esses dados serão usados na agenda e no simulador.")
-            OutlinedButton(onClick = { onNavigate(2) }) { Text("Configurar serviços") }
+            Text("Informe nome, duração e preço. Esses dados serão usados na agenda e no teste do robô.")
+            OutlinedButton(onClick = { onOpenBarbearia(BarbeariaSection.SERVICOS) }) { Text("Configurar serviços") }
         }
         OnboardingStep("2. Equipe e expediente", when {
             progress == null -> "Estado ainda não consultado"
@@ -93,36 +97,36 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
             else -> "Cadastrado: profissional ativo com expediente"
         }) {
             Text("Cadastre os profissionais e seus dias e horários de trabalho. Revise folgas e bloqueios; ter expediente cadastrado não garante um horário livre.")
-            OutlinedButton(onClick = { onNavigate(3) }) { Text("Configurar equipe e expediente") }
+            OutlinedButton(onClick = { onOpenBarbearia(BarbeariaSection.EQUIPE) }) { Text("Configurar equipe e expediente") }
         }
         OnboardingStep("3. Clientes e agenda", readiness(progress?.clientsReady, "Há cliente cadastrado", "Cadastre um cliente")) {
             Text(if (progress?.localSchedulingReady == true) "Cadastros mínimos presentes. Confira a disponibilidade ao criar seu primeiro agendamento."
                 else "Depois de cadastrar serviço, profissional, expediente e cliente, crie um agendamento manual.")
-            OutlinedButton(onClick = { onNavigate(4) }) { Text("Abrir clientes") }
-            OutlinedButton(onClick = { onNavigate(1) }) { Text("Abrir agenda") }
+            OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.CLIENTES)) }) { Text("Abrir clientes") }
+            OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.AGENDA)) }) { Text("Abrir agenda") }
         }
         OnboardingStep("4. Experimente sem WhatsApp", "Opcional: simulação local") {
-            Text("No Painel, escolha “Adicionar dados de demonstração” se quiser registros fictícios identificados como demonstração. A inclusão depende desse toque explícito e grava dados locais.")
-            Text("Use o Simulador com o cliente fictício. Ele pode criar agendamentos locais de teste e não envia mensagens ao WhatsApp.")
-            OutlinedButton(onClick = { onNavigate(0) }) { Text("Ver demonstração no Painel") }
-            OutlinedButton(onClick = { onNavigate(5) }) { Text("Abrir simulador") }
+            Text("Em Instalação › Cópia de segurança, escolha “Adicionar dados de demonstração” se quiser registros fictícios identificados como demonstração. A inclusão depende desse toque explícito e grava dados locais.")
+            Text("Use Instalação › Testar o robô com o cliente fictício. Ele pode criar agendamentos locais de teste e não envia mensagens ao WhatsApp.")
+            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.COPIA)) }) { Text("Ver dados de demonstração") }
+            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.SIMULADOR)) }) { Text("Abrir o teste do robô") }
         }
         OnboardingStep("5. Ativação", activationSummary(status?.activation, runtimeError)) {
             Text("A automação do WhatsApp exige a ativação deste aparelho com o código que você recebe na compra. Não precisa de conta nem de internet.")
             Text("A agenda local e a exportação continuam disponíveis sem ativação.")
-            OutlinedButton(onClick = { onNavigate(6) }) { Text("Abrir ativação") }
+            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) }) { Text("Abrir ativação") }
         }
         OnboardingStep("6. Conversas com consentimento", when {
             runtimeError -> "Não foi possível consultar o estado das mensagens"
             status == null -> "Consultando estado local…"
             status?.operationalConsent != true -> "Automação operacional sem consentimento"
             status?.paused == true -> "Automação operacional pausada"
-            else -> "Consentimento registrado; confira os demais requisitos em Conversas"
+            else -> "Consentimento registrado; confira os demais requisitos em Instalação › Conversas"
         }) {
             Text("Permissão de notificações: ${when (status?.permission) { true -> "concedida"; false -> "não concedida"; null -> "não consultada" }}. Serviço: ${when (status?.connected) { true -> "conectado"; false -> "desconectado"; null -> "não consultado" }}.")
-            Text("Na aba Conversas, confira a conversa original e vincule manualmente ao cliente correto. Nomes exibidos não comprovam identidade. Autorize e retome somente as conversas escolhidas.")
-            Text("Mensagens próprias detectadas pausam a conversa por segurança. WhatsApp Business, notificações e entrega de respostas ainda precisam de validação em aparelho físico. O teste técnico do Painel é separado da automação de agendamentos.")
-            OutlinedButton(onClick = { onNavigate(7) }) { Text("Configurar conversas") }
+            Text("Em Instalação › Conversas, confira a conversa original e vincule manualmente ao cliente correto. Nomes exibidos não comprovam identidade. Autorize e retome somente as conversas escolhidas.")
+            Text("Mensagens próprias detectadas pausam a conversa por segurança. WhatsApp Business, notificações e entrega de respostas ainda precisam de validação em aparelho físico. O teste técnico de Instalação › Funcionamento é separado da automação de agendamentos.")
+            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)) }) { Text("Configurar conversas") }
         }
         TextButton(onClick = { refresh++ }) { Text("Atualizar estados locais") }
         Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) { Text("Concluir orientação") }
@@ -143,7 +147,7 @@ internal fun activationSummary(activation: ActivationView?, error: Boolean): Str
     activation == null || !activation.initialized -> "Consultando ativação…"
     activation.automationAllowed -> "Ativado neste aparelho"
     activation.problem == ActivationProblem.NO_DEVICE_ID -> "Não foi possível ler o código deste aparelho"
-    else -> "Falta ativar: abra a aba Ativação"
+    else -> "Falta ativar: abra Instalação › Aparelho ativado"
 }
 
 @Composable

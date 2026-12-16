@@ -1,1 +1,1 @@
-<resources><style name="Theme.BarberFlow" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:colorAccent">#006B57</item></style></resources>
+<resources><style name="Theme.BarberFlow" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:fontFamily">sans</item><item name="android:colorAccent">#B4532A</item></style></resources>

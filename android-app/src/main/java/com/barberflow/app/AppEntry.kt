@@ -1,6 +1,6 @@
 package com.barberflow.app
 
-import androidx.compose.material3.MaterialTheme
+import com.barberflow.app.ui.theme.BarberTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Sem login: o app abre direto na área de trabalho. A ativação só liga ou desliga o robô do WhatsApp
- * (aba Ativação); agenda, clientes e exportação nunca dependem dela.
+ * (Instalação › Aparelho ativado); agenda, clientes e exportação nunca dependem dela.
  */
 @Composable
 fun AppEntry(db: AppDatabase) {
@@ -25,7 +25,7 @@ fun AppEntry(db: AppDatabase) {
                 AppStartup.recover(context)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* a aba Ativação mostra o estado; o app continua abrindo */ }
+        catch (_: Exception) { /* a Instalação mostra o estado da ativação; o app continua abrindo */ }
     }
-    MaterialTheme { OperationalApp(db) }
+    BarberTheme { OperationalApp(db) }
 }

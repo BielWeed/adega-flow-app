@@ -1,0 +1,95 @@
+package com.barberflow.app.ui.shell
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+/** As quatro abas do dia a dia do barbeiro, na ordem da barra inferior. */
+enum class MainTab(val label: String) {
+    HOJE("Hoje"), AGENDA("Agenda"), CLIENTES("Clientes"), BARBEARIA("Barbearia")
+}
+
+/** Tudo que é técnico mora em Instalação; cada item abre uma tela própria. */
+enum class InstallItem(val label: String) {
+    ATIVACAO("Aparelho ativado"),
+    CONVERSAS("Conversas"),
+    MENSAGENS("Mensagens do robô"),
+    SIMULADOR("Testar o robô (sem WhatsApp)"),
+    FUNCIONAMENTO("Funcionamento"),
+    ATUALIZACOES("Atualizações"),
+    COPIA("Cópia de segurança"),
+    HISTORICO("Histórico e lembretes"),
+    AJUDA("Ajuda"),
+}
+
+/** Seção da aba Barbearia que a orientação inicial quer mostrar. */
+enum class BarbeariaSection { SERVICOS, EQUIPE }
+
+/** Lugar nomeado do app. Substitui o antigo índice numérico de aba: nada navega por número. */
+sealed interface Destination {
+    data class Tab(val tab: MainTab) : Destination
+    data object Instalacao : Destination
+    data class InstalacaoItem(val item: InstallItem) : Destination
+    /** Tela de novo agendamento; os três campos pré-preenchem o que o toque de origem já sabe (ex.: "+ Agendar" num horário livre). */
+    data class NovoAgendamento(val date: String? = null, val time: String? = null, val professionalId: String? = null) : Destination
+}
+
+/**
+ * Casca do app: barra inferior com as 4 abas (só quando o destino é uma aba) e o botão voltar do Android.
+ * Cada tela de aba desenha o próprio cabeçalho com [TabHeader], que traz a pílula "Instalação".
+ * Com [backBlocked] o voltar é engolido (ex.: exportando ou restaurando dados): sair no meio não ajudaria.
+ */
+@Composable
+fun AppShell(state: AppNavigationState, onStateChange: (AppNavigationState) -> Unit, backBlocked: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val back = state.onBack()
+    BackHandler(enabled = backBlocked || back != null) { if (!backBlocked) back?.let(onStateChange) }
+    val destination = state.destination
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (destination is Destination.Tab) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    MainTab.entries.forEach { tab ->
+                        val selected = destination.tab == tab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { onStateChange(state.navigate(Destination.Tab(tab))) },
+                            icon = { Icon(tab.icon(), contentDescription = null) },
+                            label = {
+                                Text(tab.label, style = MaterialTheme.typography.labelMedium.copy(
+                                    letterSpacing = 0.sp, fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium))
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    ) { inner -> Column(Modifier.padding(inner).consumeWindowInsets(inner).fillMaxSize(), content = content) }
+}
+
+private fun MainTab.icon(): ImageVector = when (this) {
+    MainTab.HOJE -> Icons.Outlined.Home
+    MainTab.AGENDA -> Icons.Outlined.CalendarMonth
+    MainTab.CLIENTES -> Icons.Outlined.Person
+    MainTab.BARBEARIA -> Icons.Outlined.ContentCut
+}

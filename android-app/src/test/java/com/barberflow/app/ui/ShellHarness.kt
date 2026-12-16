@@ -1,0 +1,142 @@
+package com.barberflow.app.ui
+
+import android.content.Context
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.OperationalApp
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ProfessionalEntity
+import kotlinx.coroutines.runBlocking
+import com.barberflow.app.ui.shell.AppNavigationState
+import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.MainTab
+import com.barberflow.app.ui.theme.BarberTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+/** Activity de teste: sobe o app inteiro no estado pedido, como a MainActivity faz com o banco real. */
+class ShellTestActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val db = requireNotNull(database)
+        setContent { BarberTheme { OperationalApp(db, initialState = initial) } }
+    }
+    companion object {
+        var database: AppDatabase? = null
+        var initial: AppNavigationState? = null
+    }
+}
+
+/**
+ * Lê a tela pela árvore de acessibilidade do Compose, sem biblioteca de teste nova.
+ */
+abstract class ShellHarness {
+    protected lateinit var db: AppDatabase
+    protected var controller: ActivityController<ShellTestActivity>? = null
+
+    @Before fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        ShellTestActivity.database = db
+        ShellTestActivity.initial = null
+        finishOnboarding(true)
+    }
+
+    @After fun tearDown() {
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        ShellTestActivity.database = null
+        db.close()
+    }
+
+    protected fun finishOnboarding(done: Boolean) {
+        ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("onboarding", Context.MODE_PRIVATE)
+            .edit().putBoolean("completed", done).commit()
+    }
+
+    /** `null` = abre como o app abre de verdade (a orientação inicial vem das preferências). */
+    protected fun launch(state: AppNavigationState?): ShellTestActivity {
+        ShellTestActivity.initial = state
+        val started = Robolectric.buildActivity(ShellTestActivity::class.java).setup()
+        controller = started
+        settle()
+        return started.get()
+    }
+
+    protected fun settle() { repeat(3) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) } }
+
+    @OptIn(InternalComposeUiApi::class)
+    protected fun findRoot(view: View): RootForTest? {
+        if (view is RootForTest) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) findRoot(view.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    /** A janela principal e cada diálogo aberto (o Compose põe cada diálogo numa janela própria, com raiz própria). */
+    @OptIn(InternalComposeUiApi::class)
+    protected fun roots(activity: ShellTestActivity): List<SemanticsNode> {
+        val windows = listOf(activity.window.decorView) + ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+        return windows.mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }.also { check(it.isNotEmpty()) { "Compose não montou" } }
+    }
+
+    protected fun SemanticsNode.walk(): Sequence<SemanticsNode> = sequence { yield(this@walk); children.forEach { yieldAll(it.walk()) } }
+
+    protected fun texts(activity: ShellTestActivity): List<String> = roots(activity).flatMap { it.walk().toList() }
+        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+
+    /** Os dados do Room chegam de outra thread: espera um pouco antes de dar a tela por errada. */
+    protected fun ShellTestActivity.shows(vararg expected: String) {
+        var on = texts(this)
+        var tries = 0
+        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 40) { Thread.sleep(25); settle(); on = texts(this) }
+        for (text in expected) assertTrue("esperava '$text' na tela; tem: $on", on.any { it.contains(text) })
+    }
+
+    protected fun ShellTestActivity.doesNotShow(vararg unexpected: String) {
+        val on = texts(this)
+        for (text in unexpected) assertFalse("não esperava '$text' na tela; tem: $on", on.any { it == text })
+    }
+
+    protected fun ShellTestActivity.click(label: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: error("nenhum botão '$label' na tela; tem: ${texts(this)}")
+        val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
+        check(ret) { "o botão '$label' recusou o toque" }
+        settle()
+    }
+
+    protected val barLabels = MainTab.entries.map { it.label }
+
+    protected fun relaunch(state: AppNavigationState?): ShellTestActivity {
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        return launch(state)
+    }
+}
