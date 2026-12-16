@@ -1,8 +1,8 @@
 package com.barberflow.app.conversation
 
 /**
- * Factory texts of the service-preset text styles. The barber's edited template (a saved row that
- * differs from the factory body) always wins; these variants only replace untouched factory text.
+ * Factory texts of the service-preset text styles. The chosen ready-made preset always applies;
+ * legacy `PERSONALIZADO` falls back to `PADRAO`.
  * Authoring is incremental: a missing entry falls back to the PADRAO factory body.
  * Intro bodies must NOT repeat the fixed question the coordinator always appends after the intro
  * (e.g. choose_service already renders "Qual serviço você deseja?" as instructions).
@@ -19,7 +19,6 @@ object ConversationStyles {
         FORMAL -> "Formal"
         DESCONTRAIDO -> "Descontraído"
         ENXUTO -> "Enxuto"
-        PERSONALIZADO -> "Personalizado"
         else -> "Padrão"
     }
 
@@ -73,20 +72,13 @@ object ConversationStyles {
     )
     private val emoji = Regex("[\\x{1F000}-\\x{1FAFF}\\x{1F1E6}-\\x{1F1FF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{2300}-\\x{23FF}\\x{2139}\\x{20E3}\\x{FE00}-\\x{FE0F}\\x{200D}]")
 
-    /** Factory body for a conversation template under the chosen text style. */
+    /** Factory body for a conversation template under the chosen text style (`PERSONALIZADO` falls back to `PADRAO`). */
     fun body(key: String, presetId: String, emojis: Boolean, formal: Boolean, concise: Boolean): String {
         val default = MessageTemplates.defaultBody(key)
         return when (presetId) {
             FORMAL -> formalBodies[key] ?: default
             DESCONTRAIDO -> descontraidoBodies[key] ?: default
             ENXUTO -> enxutoBodies[key] ?: default
-            PERSONALIZADO -> {
-                var text = default
-                if (formal) text = formalBodies[key] ?: text
-                if (concise) text = enxutoBodies[key] ?: text
-                if (!emojis) text = stripEmojis(text)
-                text
-            }
             else -> default
         }
     }

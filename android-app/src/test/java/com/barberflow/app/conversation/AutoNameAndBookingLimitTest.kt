@@ -84,16 +84,16 @@ class AutoNameAndBookingLimitTest {
 
     @Test fun `whatsapp client can book two future slots reschedule them and book again after cancel`() = runBlocking {
         db.dao().saveClient(ClientEntity("wa-client", "Marcos", "", source = "whatsapp", nameConfirmed = true))
-        suspend fun bookAt(time: String) = listOf("menu", "1", "1", "1", "1", time, "confirmar").map { send("wa-chat", "wa-client", it) }.last()
+        suspend fun bookNext() = listOf("menu", "1", "1", "1", "1", "1", "1").map { send("wa-chat", "wa-client", it) }.last()
 
-        val first = bookAt("10:00")
+        val first = bookNext()
         assertEquals(Step.COMPLETE, first.session.step)
-        val second = bookAt("11:00")
+        val second = bookNext()
         assertEquals(Step.COMPLETE, second.session.step)
         assertEquals(2, db.dao().upcoming("wa-client", now).size)
 
         // 3º horário futuro é recusado.
-        val third = bookAt("12:00")
+        val third = bookNext()
         assertEquals(Step.SERVICE, third.session.step)
         assertEquals(
             "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
@@ -102,39 +102,41 @@ class AutoNameAndBookingLimitTest {
         assertEquals(2, db.dao().upcoming("wa-client", now).size)
 
         // Remarcar um dos 2 horários continua permitido.
-        val rescheduled = listOf("menu", "2", "1", "1", "1", "14:00", "confirmar").map { send("wa-chat", "wa-client", it) }.last()
+        val rescheduled = listOf("menu", "2", "1", "1", "1", "1", "1").map { send("wa-chat", "wa-client", it) }.last()
         assertEquals(Step.COMPLETE, rescheduled.session.step)
         assertEquals(2, db.dao().upcoming("wa-client", now).size)
 
         // Cancelar 1 libera vaga para marcar um novo horário.
         assertTrue(BookingStore(db).cancel(requireNotNull(first.bookingId)))
         assertEquals(1, db.dao().upcoming("wa-client", now).size)
-        val afterCancel = bookAt("15:00")
+        val afterCancel = bookNext()
         assertEquals(Step.COMPLETE, afterCancel.session.step)
         assertEquals(2, db.dao().upcoming("wa-client", now).size)
     }
 
     @Test fun `manual client has no future booking limit`() = runBlocking {
-        suspend fun bookAt(time: String) = listOf("menu", "1", "1", "1", "1", time, "confirmar").map { send("manual-chat", "manual-client", it) }.last()
+        suspend fun bookNext() = listOf("menu", "1", "1", "1", "1", "1", "1").map { send("manual-chat", "manual-client", it) }.last()
 
-        assertEquals(Step.COMPLETE, bookAt("10:00").session.step)
-        assertEquals(Step.COMPLETE, bookAt("11:00").session.step)
-        assertEquals(Step.COMPLETE, bookAt("12:00").session.step)
+        assertEquals(Step.COMPLETE, bookNext().session.step)
+        assertEquals(Step.COMPLETE, bookNext().session.step)
+        assertEquals(Step.COMPLETE, bookNext().session.step)
         assertEquals(3, db.dao().upcoming("manual-client", now).size)
     }
 
-    @Test fun `edited greeting with client tag hides unconfirmed provisional alias and shows confirmed name`() = runBlocking {
+    @Test fun `saved greeting edit is ignored and never leaks provisional alias`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Fala, {{client}}!"))
         db.dao().saveClient(ClientEntity("alias-client", "Zé do Calote", "", source = "whatsapp", nameConfirmed = false))
 
         val provisionalReply = send("alias-chat", "alias-client", "oi").reply!!
         assertFalse("Apelido da agenda não pode ir para cliente provisório: $provisionalReply", provisionalReply.contains("Zé do Calote"))
+        assertFalse("Texto editado antigo não pode aparecer: $provisionalReply", provisionalReply.contains("Fala,"))
         assertFalse("Placeholder não pode vazar: $provisionalReply", provisionalReply.contains("{{"))
         assertTrue(provisionalReply.contains(MessageTemplates.defaultBody("greeting")))
         assertTrue(provisionalReply.contains("qual é o seu *nome*?"))
 
         val confirmedReply = send("manual-chat", "manual-client", "oi").reply!!
-        assertTrue("Cliente com nome confirmado deve ver o nome: $confirmedReply", confirmedReply.contains("Fala, Maria!"))
+        assertFalse("Texto editado em message_templates deve ser ignorado: $confirmedReply", confirmedReply.contains("Fala, Maria!"))
+        assertTrue(confirmedReply.contains(MessageTemplates.defaultBody("greeting")))
         assertFalse(confirmedReply.contains("{{"))
     }
 

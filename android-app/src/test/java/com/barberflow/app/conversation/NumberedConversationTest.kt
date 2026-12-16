@@ -40,7 +40,7 @@ class NumberedConversationTest {
         assertTrue(hello.reply!!.contains("1️⃣ *Agendar"))
         assertTrue(hello.reply.contains("2️⃣"))
         val replies = mutableListOf(hello.reply)
-        for (input in listOf("1", "1", "1", "16/09", "10:00", "confirmar")) replies += send(input).reply.orEmpty()
+        for (input in listOf("1", "1", "1", "1", "1", "1")) replies += send(input).reply.orEmpty()
         assertEquals("COMPLETE", db.dao().conversation("chat")!!.step)
         assertTrue(replies.last().contains("16/09/2026"))
         assertFalse(replies.joinToString().contains("service-private"))
@@ -67,7 +67,7 @@ class NumberedConversationTest {
         db.close(); db = open()
         assertTrue(send("1").reply!!.contains("1️⃣ *Reagendar*"))
         assertEquals("original-private", send("2").session.targetAppointmentId)
-        val cancelled = send("confirmar")
+        val cancelled = send("1")
         assertEquals(Step.COMPLETE, cancelled.session.step)
         assertFalse(cancelled.reply!!.contains("private"))
         assertEquals("CANCELLED", db.dao().appointment("original-private")!!.status)
@@ -80,7 +80,7 @@ class NumberedConversationTest {
         assertNotEquals(Step.REVIEW, send("1").session.step)
         send("agendamentos"); send("1"); send("2")
         db.dao().updateAppointment(booking("original-private", 4))
-        assertNotEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertNotEquals(Step.COMPLETE, send("1").session.step)
         assertEquals("CONFIRMED", db.dao().appointment("original-private")!!.status)
     }
     @Test fun `invalid number does not refresh existing appointment positions`() = runBlocking {
@@ -97,7 +97,7 @@ class NumberedConversationTest {
         assertTrue(send("1", now + 31 * 60000).reply!!.contains("Vamos começar novamente"))
         assertEquals(Step.SERVICE, send("1", now + 31 * 60000).session.step)
         send("menu", now + 31 * 60000)
-        assertNull(send("confirmar", now + 31 * 60000).session.targetAppointmentId)
+        assertNull(send("1", now + 31 * 60000).session.targetAppointmentId)
         assertEquals("CONFIRMED", db.dao().appointment("original-private")!!.status)
     }
     @Test fun `back presents fresh professional and service choices and human cannot self resume`() = runBlocking {
@@ -113,23 +113,23 @@ class NumberedConversationTest {
     @Test fun `legacy or corrupt action snapshot requires new selection before confirmation`() = runBlocking {
         db.dao().insertAppointment(booking("original-private", 2))
         for (corrupt in listOf(false, true)) {
-            send("cancelar original-private")
+            send("agendamentos"); send("1"); send("2")
             if (corrupt) db.menus().save(ConversationMenuEntity("chat", "ACTIVE", "broken-json", now))
             else db.menus().delete("chat")
-            assertNotEquals(Step.COMPLETE, send("confirmar").session.step)
+            assertNotEquals(Step.COMPLETE, send("1").session.step)
             assertEquals("CONFIRMED", db.dao().appointment("original-private")!!.status)
         }
     }
     @Test fun `legacy booking review cannot confirm without selected catalog snapshot`() = runBlocking {
-        listOf("oi", "1", "1", "1", "16/09", "10:00").forEach { send(it) }
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
         db.menus().delete("chat")
-        assertNotEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertNotEquals(Step.COMPLETE, send("1").session.step)
         assertTrue(db.dao().upcoming("client", now).isEmpty())
     }
     @Test fun `changed catalog during review requires selection again`() = runBlocking {
-        listOf("oi", "1", "1", "1", "16/09", "10:00").forEach { send(it) }
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
         db.dao().saveService(ServiceEntity("service-private", "Corte", 45, 2990))
-        assertEquals(Step.SERVICE, send("confirmar").session.step)
+        assertEquals(Step.SERVICE, send("1").session.step)
         assertTrue(db.dao().upcoming("client", now).isEmpty())
     }
     @Test fun `menu and inbound event roll back together if outbox write fails`() = runBlocking {

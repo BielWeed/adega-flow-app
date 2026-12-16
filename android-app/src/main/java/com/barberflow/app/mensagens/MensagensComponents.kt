@@ -18,7 +18,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -36,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -54,17 +52,6 @@ import com.barberflow.app.instalacao.GuiaCardFutureBackground
 import com.barberflow.app.instalacao.GuiaFutureCircleBorder
 import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.ui.theme.BarberColors
-
-private val WhatsAppChatBackground = Color(0xFFEFEAE2)
-private val WhatsAppBubbleBackground = Color(0xFFD9FDD3)
-private val WhatsAppBubbleBorder = Color(0xFFC2E6BC)
-private val WhatsAppBubbleTimeColor = Color(0xFF4B6B56)
-private val WhatsAppBubbleShape = RoundedCornerShape(
-    topStart = 14.dp,
-    topEnd = 4.dp,
-    bottomEnd = 14.dp,
-    bottomStart = 14.dp,
-)
 
 /**
  * Cartão grande de escolha (rádio) no visual da Bateria/Funcionamento:
@@ -135,144 +122,6 @@ internal fun MensagensRadioCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
-}
-
-/**
- * Balão verde-claro estilo WhatsApp renderizando `*negrito*` e `_itálico_` via [parseWhatsAppMarkdown].
- */
-@Composable
-internal fun WhatsAppPreviewBubble(
-    text: String,
-    modifier: Modifier = Modifier,
-    timeLabel: String = "10:00",
-) {
-    val formatted = parseWhatsAppMarkdown(text)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(WhatsAppChatBackground)
-            .padding(12.dp),
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.94f),
-            shape = WhatsAppBubbleShape,
-            color = WhatsAppBubbleBackground,
-            border = BorderStroke(1.dp, WhatsAppBubbleBorder),
-            shadowElevation = 0.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = formatted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "$timeLabel ✓✓",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                        color = WhatsAppBubbleTimeColor,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Cartão clicável de uma mensagem editável: nome humano, selo opcional "Editada",
- * trecho de até 2 linhas e seta para abrir o editor.
- */
-@Composable
-internal fun MensagensTemplateCardRow(
-    title: String,
-    excerpt: String,
-    customized: Boolean,
-    legacy: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 68.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (customized || legacy) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Text(
-                                text = if (customized) "Editada" else "Texto antigo",
-                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-                if (excerpt.isNotBlank()) {
-                    Text(
-                        text = excerpt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

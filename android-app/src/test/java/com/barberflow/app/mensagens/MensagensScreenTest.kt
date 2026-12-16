@@ -1,9 +1,13 @@
 package com.barberflow.app.mensagens
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.conversation.ConversationStyles
-import com.barberflow.app.conversation.MessageTemplates
+import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.MessageTemplateEntity
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
+import com.barberflow.app.ui.ShellTestActivity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -30,34 +34,47 @@ class MensagensScreenTest : ShellHarness() {
         return value
     }
 
+    private fun ShellTestActivity.isSelected(label: String): Boolean =
+        roots(this).flatMap { it.walk().toList() }.any { node ->
+            node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                node.walk().any { child ->
+                    child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                }
+        }
+
     @Test
-    fun `mensagens screen shows human copy live whatsapp preview saves preset and keeps more options collapsed`() {
+    fun `mensagens screen shows only the four presets ver exemplo and salvar and saves preset with menusOnly true`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
         activity.shows(
             "Mensagens do robô",
-            "Escolha como o robô fala com seus clientes. Você pode mudar qualquer mensagem.",
+            "Escolha como o robô fala com seus clientes.",
             "Jeito de falar",
-            "Como fica no WhatsApp",
-            "Mensagens do atendimento",
-            "Boas-vindas",
-            "Quando não entende",
-            "Confirmação do horário",
+            "Tom das respostas",
+            "Padrão",
+            "Formal",
+            "Descontraído",
+            "Curto e direto",
+            "Ver exemplo",
+            "Salvar",
             "Mais opções",
         )
 
         val initialTexts = texts(activity).joinToString("\n")
+        assertFalse("Personalizar detalhes não deve aparecer", initialTexts.contains("Personalizar detalhes"))
+        assertFalse("Como o cliente responde não deve aparecer", initialTexts.contains("Como o cliente responde"))
+        assertFalse("Números ou texto livre não deve aparecer", initialTexts.contains("Números ou texto livre"))
+        assertFalse("Somente números não deve aparecer como opção", initialTexts.contains("Somente números"))
+        assertFalse("Como fica no WhatsApp não deve aparecer", initialTexts.contains("Como fica no WhatsApp"))
+        assertFalse("Mensagens do atendimento não deve aparecer", initialTexts.contains("Mensagens do atendimento"))
+        assertFalse("Lista editável Boas-vindas não deve aparecer", initialTexts.contains("Boas-vindas"))
+        assertFalse("Lista editável Quando não entende não deve aparecer", initialTexts.contains("Quando não entende"))
         assertFalse("Mais opções deve começar recolhido", initialTexts.contains("Tempo de espera da conversa"))
         assertFalse("Contagens devem começar recolhidas", initialTexts.contains("Contagens neste aparelho"))
         assertFalse("Não deve vazar chave técnica greeting", initialTexts.contains("greeting"))
-        assertFalse("Não deve vazar chave técnica choose_service", initialTexts.contains("choose_service"))
-        assertFalse("Não deve vazar chave técnica confirmed_details", initialTexts.contains("confirmed_details"))
         assertFalse("Não deve exibir jargão antigo Preset de atendimento", initialTexts.contains("Preset de atendimento"))
 
         activity.click("Formal")
-        activity.click("Somente números")
-        activity.shows("Seja bem-vindo à nossa barbearia.")
-
-        activity.click("Salvar jeito de falar")
+        activity.click("Salvar")
         activity.shows("Jeito de falar salvo. Já vale para as próximas mensagens.")
 
         val savedPrefs = awaitDb(
@@ -68,52 +85,75 @@ class MensagensScreenTest : ShellHarness() {
         assertEquals(true, savedPrefs?.menusOnly)
         assertEquals(true, savedPrefs?.styleFormal)
         assertEquals(false, savedPrefs?.styleEmojis)
+        assertEquals(false, savedPrefs?.styleConcise)
 
         activity.click("Mais opções")
         activity.shows("Tempo de espera da conversa", "Contagens neste aparelho", "Salvar tempo")
     }
 
     @Test
-    fun `template card opens editor inserts tag chip saves and restores factory default with confirmation`() {
+    fun `legacy personalizado preference selects padrao ignores edited templates in example and saves padrao with menusOnly true`() {
+        runBlocking {
+            db.dao().saveConversationPreferences(
+                ConversationPreferencesEntity(
+                    menusOnly = false,
+                    stylePresetId = ConversationStyles.PERSONALIZADO,
+                    styleEmojis = false,
+                    styleFormal = true,
+                    styleConcise = true,
+                    greeting = "Saudação antiga da v6",
+                ),
+            )
+            db.templates().save(MessageTemplateEntity("greeting", "Texto editado antigo que não deve aparecer"))
+        }
+
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
-        activity.shows("Boas-vindas")
+        activity.shows("Jeito de falar", "Padrão", "Formal", "Descontraído", "Curto e direto", "Ver exemplo", "Salvar")
+        assertTrue("PERSONALIZADO gravado deve selecionar Padrão", activity.isSelected("Padrão"))
+        assertFalse("Formal não deve estar selecionado", activity.isSelected("Formal"))
+        activity.doesNotShow("Personalizar detalhes", "Personalizado")
 
-        activity.click("Boas-vindas")
-        activity.shows(
-            "Texto da mensagem",
-            "Nome do cliente",
-            "Como o cliente vai ver",
-            "Salvar",
-            "Voltar ao texto padrão",
-        )
+        activity.click("Ver exemplo")
+        activity.shows("Seu cliente", "online", "Exemplo de conversa", "Usar este estilo", "Fechar")
+        if (texts(activity).any { it == "Mostrar tudo" }) {
+            activity.click("Mostrar tudo")
+        }
+        activity.doesNotShow("Personalizado")
+        val dialogTexts = roots(activity).last().walk()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }
+            .joinToString("\n")
+        assertTrue("Exemplo deve usar saudação do Padrão", dialogTexts.contains("Que bom ter você por aqui"))
+        assertTrue("Exemplo deve usar confirmação do Padrão", dialogTexts.contains("✅ Horário confirmado"))
+        assertFalse("Exemplo não deve usar texto do Formal", dialogTexts.contains("Seja bem-vindo à nossa barbearia"))
+        assertFalse("Exemplo não deve usar texto do Curto e direto", dialogTexts.contains("Confirmado! Até lá."))
+        assertTrue("Exemplo deve mostrar modo somente números", dialogTexts.contains("0️⃣ Menu principal"))
+        assertFalse("Exemplo não deve usar texto editado salvo", dialogTexts.contains("Texto editado antigo que não deve aparecer"))
+        assertFalse("Exemplo não deve usar texto legado", dialogTexts.contains("Saudação antiga da v6"))
+        assertFalse("Exemplo não deve pedir texto livre confirmar", dialogTexts.contains("Digite confirmar para concluir"))
 
-        activity.click("Nome do cliente")
-        activity.shows("Alex")
+        activity.click("Fechar")
+        activity.doesNotShow("Exemplo de conversa")
 
         activity.click("Salvar")
-        activity.shows("Mensagem salva. Já vale para as próximas respostas.", "Editada")
+        activity.shows("Jeito de falar salvo. Já vale para as próximas mensagens.")
 
-        val edited = awaitDb(
-            read = { db.templates().get("greeting") },
-            ok = { it?.body?.contains("{{client}}") == true },
+        val savedPrefs = awaitDb(
+            read = { db.dao().conversationPreferences() },
+            ok = { it?.stylePresetId == ConversationStyles.PADRAO && it.menusOnly },
         )
-        assertTrue("Tag {{client}} deve ser persistida na mensagem salva", edited?.body?.contains("{{client}}") == true)
-
-        activity.click("Boas-vindas")
-        activity.click("Voltar ao texto padrão")
-        activity.shows("Voltar ao texto padrão?")
-        activity.click("Voltar ao padrão")
-        activity.shows("Mensagem voltou ao texto padrão.")
-
-        val restored = awaitDb(
-            read = { db.templates().get("greeting") },
-            ok = { it?.body == MessageTemplates.defaultBody("greeting") },
+        assertEquals(ConversationStyles.PADRAO, savedPrefs?.stylePresetId)
+        assertEquals(true, savedPrefs?.menusOnly)
+        assertEquals(true, savedPrefs?.styleEmojis)
+        assertEquals(false, savedPrefs?.styleFormal)
+        assertEquals(false, savedPrefs?.styleConcise)
+        assertEquals(
+            "Texto editado antigo que não deve aparecer",
+            runBlocking { db.templates().get("greeting")?.body },
         )
-        assertEquals(MessageTemplates.defaultBody("greeting"), restored?.body)
     }
 
     @Test
-    fun `ver exemplo opens whatsapp conversation switches style and usar este estilo saves it`() {
+    fun `ver exemplo opens whatsapp conversation switches style and usar este estilo saves it with menusOnly true`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
         activity.shows("Jeito de falar", "Ver exemplo")
 
@@ -122,7 +162,7 @@ class MensagensScreenTest : ShellHarness() {
         if (texts(activity).any { it == "Mostrar tudo" }) {
             activity.click("Mostrar tudo")
         }
-        activity.shows("Carlos", "Agendar horário", "Corte", "Manhã", "Tarde", "Horário confirmado", "João")
+        activity.shows("Carlos", "Agendar horário", "Corte", "Manhã", "Tarde", "Horário confirmado", "João", "0️⃣ Menu principal")
 
         activity.click("Descontraído")
         activity.shows("Fechou! Horário reservado, te esperamos!")
@@ -136,9 +176,10 @@ class MensagensScreenTest : ShellHarness() {
 
         val savedPrefs = awaitDb(
             read = { db.dao().conversationPreferences() },
-            ok = { it?.stylePresetId == ConversationStyles.FORMAL },
+            ok = { it?.stylePresetId == ConversationStyles.FORMAL && it.menusOnly },
         )
         assertEquals(ConversationStyles.FORMAL, savedPrefs?.stylePresetId)
+        assertEquals(true, savedPrefs?.menusOnly)
         assertEquals(true, savedPrefs?.styleFormal)
         assertEquals(false, savedPrefs?.styleEmojis)
 

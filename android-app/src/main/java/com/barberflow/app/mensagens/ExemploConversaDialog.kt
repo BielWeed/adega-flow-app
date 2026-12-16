@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.delay
@@ -95,46 +94,25 @@ private const val BUBBLE_REVEAL_DELAY_MS = 400L
 
 /**
  * Tela cheia "Exemplo de conversa" no visual do WhatsApp, mostrando um agendamento de ponta a ponta
- * com os textos reais do estilo escolhido (e as edições já feitas pelo barbeiro).
+ * exatamente com os textos e menus numerados do estilo pronto escolhido.
  */
 @Composable
 internal fun ExemploConversaDialog(
     initialStylePresetId: String,
-    initialStyleEmojis: Boolean,
-    initialStyleFormal: Boolean,
-    initialStyleConcise: Boolean,
-    menusOnly: Boolean,
-    savedTemplates: Map<String, String>,
-    legacyGreeting: String,
     busy: Boolean,
     onUseStyle: (StylePresetSelection) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val styleOptions = remember { stylePresetOptions() }
-    var selectedPresetId by rememberSaveable(initialStylePresetId) { mutableStateOf(initialStylePresetId) }
-    var selectedEmojis by rememberSaveable(initialStyleEmojis) { mutableStateOf(initialStyleEmojis) }
-    var selectedFormal by rememberSaveable(initialStyleFormal) { mutableStateOf(initialStyleFormal) }
-    var selectedConcise by rememberSaveable(initialStyleConcise) { mutableStateOf(initialStyleConcise) }
+    val normalizedInitial = remember(initialStylePresetId) {
+        presetSelectionFor(initialStylePresetId).stylePresetId
+    }
+    var selectedPresetId by rememberSaveable(normalizedInitial) { mutableStateOf(normalizedInitial) }
 
     val hoje = remember { LocalDate.now() }
-    val baloes = remember(
-        selectedPresetId,
-        selectedEmojis,
-        selectedFormal,
-        selectedConcise,
-        menusOnly,
-        savedTemplates,
-        legacyGreeting,
-        hoje,
-    ) {
+    val baloes = remember(selectedPresetId, hoje) {
         exemploConversa(
             estilo = selectedPresetId,
-            textos = savedTemplates,
-            menusOnly = menusOnly,
-            emojis = selectedEmojis,
-            formal = selectedFormal,
-            concise = selectedConcise,
-            legacyGreeting = legacyGreeting,
             hoje = hoje,
         )
     }
@@ -330,51 +308,13 @@ internal fun ExemploConversaDialog(
                                     FilterChip(
                                         selected = selected,
                                         onClick = {
-                                            val picked = presetSelectionFor(option.id)
-                                            selectedPresetId = picked.stylePresetId
-                                            selectedEmojis = picked.styleEmojis
-                                            selectedFormal = picked.styleFormal
-                                            selectedConcise = picked.styleConcise
+                                            selectedPresetId = presetSelectionFor(option.id).stylePresetId
                                         },
                                         modifier = Modifier.heightIn(min = 44.dp),
                                         shape = MaterialTheme.shapes.small,
                                         label = {
                                             Text(
                                                 text = option.title,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            labelColor = MaterialTheme.colorScheme.onSurface,
-                                            selectedContainerColor = BarberColors.ChipSelected,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary,
-                                        ),
-                                        border = FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = selected,
-                                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                            selectedBorderColor = BarberColors.ChipSelected,
-                                        ),
-                                    )
-                                }
-                                if (initialStylePresetId == ConversationStyles.PERSONALIZADO) {
-                                    val selected = selectedPresetId == ConversationStyles.PERSONALIZADO
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            selectedPresetId = ConversationStyles.PERSONALIZADO
-                                            selectedEmojis = initialStyleEmojis
-                                            selectedFormal = initialStyleFormal
-                                            selectedConcise = initialStyleConcise
-                                        },
-                                        modifier = Modifier.heightIn(min = 44.dp),
-                                        shape = MaterialTheme.shapes.small,
-                                        label = {
-                                            Text(
-                                                text = "Personalizado",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -423,16 +363,7 @@ internal fun ExemploConversaDialog(
                                 }
                                 Button(
                                     enabled = !busy,
-                                    onClick = {
-                                        onUseStyle(
-                                            StylePresetSelection(
-                                                stylePresetId = selectedPresetId,
-                                                styleEmojis = selectedEmojis,
-                                                styleFormal = selectedFormal,
-                                                styleConcise = selectedConcise,
-                                            ),
-                                        )
-                                    },
+                                    onClick = { onUseStyle(presetSelectionFor(selectedPresetId)) },
                                     modifier = Modifier
                                         .weight(0.64f)
                                         .heightIn(min = 52.dp),

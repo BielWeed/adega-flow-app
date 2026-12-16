@@ -3,9 +3,6 @@ package com.barberflow.app.mensagens
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import com.barberflow.app.conversation.ConversationStyles
-import com.barberflow.app.conversation.MessageTemplateDefinition
-import com.barberflow.app.conversation.MessageTemplates
-import com.barberflow.app.data.ConversationPreferencesEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,63 +11,21 @@ import org.junit.Test
 class MensagensPresentationTest {
 
     @Test
-    fun `every existing template key has a human label and never exposes raw key`() {
-        MessageTemplates.definitions.forEach { def ->
-            val label = humanLabelForTemplateKey(def.key)
-            assertFalse("Chave ${def.key} caiu no fallback", label == FALLBACK_TEMPLATE_LABEL)
-            assertFalse("Rótulo não pode conter underscore: $label", label.contains('_'))
-            assertFalse("Rótulo não pode ser a chave crua: $label", label.equals(def.key, ignoreCase = true))
-            assertTrue("Rótulo não pode ficar vazio", label.isNotBlank())
-        }
-        assertEquals("Boas-vindas", humanLabelForTemplateKey("greeting"))
-        assertEquals("Quando não entende", humanLabelForTemplateKey("invalid"))
-        assertEquals("Confirmação do horário", humanLabelForTemplateKey("confirmed"))
-    }
-
-    @Test
-    fun `unknown or blank template keys return a decent generic label instead of raw key`() {
-        assertEquals(FALLBACK_TEMPLATE_LABEL, humanLabelForTemplateKey("ask_name_v2"))
-        assertEquals(FALLBACK_TEMPLATE_LABEL, humanLabelForTemplateKey("unknown_key"))
-        assertEquals(FALLBACK_TEMPLATE_LABEL, humanLabelForTemplateKey(""))
-        assertEquals(FALLBACK_TEMPLATE_LABEL, humanLabelForTemplateKey("   "))
-    }
-
-    @Test
-    fun `splitTemplateDefinitions preserves all definitions without loss or duplicates`() {
-        val (primary, extra) = splitTemplateDefinitions()
-        val combinedKeys = (primary + extra).map { it.key }
-        assertEquals(MessageTemplates.definitions.size, combinedKeys.size)
-        assertEquals(MessageTemplates.definitions.map { it.key }.toSet(), combinedKeys.toSet())
-        assertTrue(primary.isNotEmpty())
-        assertTrue(extra.isNotEmpty())
-        assertEquals("greeting", primary.first().key)
-
-        val withFuture = MessageTemplates.definitions + MessageTemplateDefinition("future_key", "Futura", "Oi", emptySet())
-        val (_, extraWithFuture) = splitTemplateDefinitions(withFuture)
-        assertTrue(extraWithFuture.any { it.key == "future_key" })
-    }
-
-    @Test
-    fun `stylePresetOptions and responseModeOptions expose simple labels and clean examples`() {
+    fun `stylePresetOptions exposes only the four ready-made styles with clean examples`() {
         val styles = stylePresetOptions()
         assertEquals(ConversationStyles.presetIds, styles.map { it.id })
+        assertEquals(listOf("Padrão", "Formal", "Descontraído", "Curto e direto"), styles.map { it.title })
         styles.forEach { option ->
             assertTrue(option.title.isNotBlank())
             assertTrue(option.example.isNotBlank())
             assertFalse("Exemplo não deve vazar asterisco cru: ${option.example}", option.example.contains('*'))
         }
-
-        val modes = responseModeOptions()
-        assertEquals(listOf(false, true), modes.map { it.menusOnly })
-        assertTrue(modes.all { it.title.isNotBlank() && it.example.isNotBlank() })
     }
 
     @Test
-    fun `presetSelectionFor maps each preset to the expected persisted flags`() {
-        assertEquals(
-            StylePresetSelection(ConversationStyles.PADRAO, styleEmojis = true, styleFormal = false, styleConcise = false),
-            presetSelectionFor(ConversationStyles.PADRAO),
-        )
+    fun `presetSelectionFor maps the four presets and turns legacy personalizado into padrao`() {
+        val padrao = StylePresetSelection(ConversationStyles.PADRAO, styleEmojis = true, styleFormal = false, styleConcise = false)
+        assertEquals(padrao, presetSelectionFor(ConversationStyles.PADRAO))
         assertEquals(
             StylePresetSelection(ConversationStyles.FORMAL, styleEmojis = false, styleFormal = true, styleConcise = false),
             presetSelectionFor(ConversationStyles.FORMAL),
@@ -83,10 +38,8 @@ class MensagensPresentationTest {
             StylePresetSelection(ConversationStyles.ENXUTO, styleEmojis = false, styleFormal = false, styleConcise = true),
             presetSelectionFor(ConversationStyles.ENXUTO),
         )
-        assertEquals(
-            StylePresetSelection(ConversationStyles.PADRAO, styleEmojis = true, styleFormal = false, styleConcise = false),
-            presetSelectionFor("DESCONHECIDO"),
-        )
+        assertEquals(padrao, presetSelectionFor(ConversationStyles.PERSONALIZADO))
+        assertEquals(padrao, presetSelectionFor("DESCONHECIDO"))
     }
 
     @Test
@@ -125,103 +78,5 @@ class MensagensPresentationTest {
         assertTrue("Marcadores soltos ou no meio de palavras não criam estilo", stray.spanStyles.isEmpty())
 
         assertEquals("", parseWhatsAppMarkdown("").text)
-    }
-
-    @Test
-    fun `twoLineExcerpt limits to two lines replaces known tags and strips markdown`() {
-        val details = MessageTemplates.defaultBody("confirmed_details")
-        val excerpt = twoLineExcerpt(details)
-        val lines = excerpt.split('\n')
-        assertEquals(2, lines.size)
-        assertFalse("Não pode vazar sintaxe de tag: $excerpt", excerpt.contains("{{"))
-        assertFalse("Não pode vazar asteriscos: $excerpt", excerpt.contains('*'))
-        assertTrue("Deve mostrar rótulo humano de data: $excerpt", lines[0].contains("[Data]"))
-        assertTrue("Deve mostrar rótulo humano de hora: $excerpt", lines[1].contains("[Horário]"))
-        assertTrue("Mais de 2 linhas deve indicar continuação com reticências: $excerpt", lines[1].endsWith("…"))
-
-        assertEquals("Olá! Que bom ter você por aqui. ✂️", twoLineExcerpt("*Olá!* Que bom ter você por aqui. ✂️"))
-        assertEquals("", twoLineExcerpt("   \n  "))
-    }
-
-    @Test
-    fun `twoLineExcerpt truncates long lines without breaking surrogate emoji pairs`() {
-        val emojiHeavy = "📅 ".repeat(20) + "Horário confirmado"
-        val excerpt = twoLineExcerpt(emojiHeavy, maxCharsPerLine = 20)
-        assertTrue(excerpt.endsWith("…"))
-        assertTrue(excerpt.length <= 20)
-        for (i in excerpt.indices) {
-            if (excerpt[i].isHighSurrogate()) {
-                assertTrue("High surrogate órfão no índice $i", i + 1 < excerpt.length && excerpt[i + 1].isLowSurrogate())
-            }
-        }
-    }
-
-    @Test
-    fun `effectiveTemplateBody respects edit over legacy over style`() {
-        val defaults = ConversationPreferencesEntity()
-
-        // Sem edição e sem legado -> segue o estilo escolhido
-        assertEquals(
-            ConversationStyles.body("greeting", ConversationStyles.FORMAL, emojis = false, formal = true, concise = false),
-            effectiveTemplateBody(
-                key = "greeting",
-                saved = emptyMap(),
-                legacyGreeting = defaults.greeting,
-                legacyInvalid = defaults.invalidInput,
-                stylePresetId = ConversationStyles.FORMAL,
-                styleEmojis = false,
-                styleFormal = true,
-                styleConcise = false,
-            ),
-        )
-
-        // Linha salva igual ao padrão de fábrica não conta como customizada e respeita o estilo
-        assertFalse(isTemplateCustomized("greeting", mapOf("greeting" to MessageTemplates.defaultBody("greeting"))))
-        assertEquals(
-            ConversationStyles.body("greeting", ConversationStyles.DESCONTRAIDO, emojis = true, formal = false, concise = false),
-            effectiveTemplateBody(
-                key = "greeting",
-                saved = mapOf("greeting" to MessageTemplates.defaultBody("greeting")),
-                legacyGreeting = defaults.greeting,
-                legacyInvalid = defaults.invalidInput,
-                stylePresetId = ConversationStyles.DESCONTRAIDO,
-                styleEmojis = true,
-                styleFormal = false,
-                styleConcise = false,
-            ),
-        )
-
-        // Texto legado aparece quando não há linha salva na tabela nova
-        assertTrue(hasLegacyFallback("greeting", emptyMap(), "Bem-vindo antigo", defaults.invalidInput))
-        assertTrue(hasAnyLegacyPreferences("Bem-vindo antigo", defaults.invalidInput))
-        assertEquals(
-            "Bem-vindo antigo",
-            effectiveTemplateBody(
-                key = "greeting",
-                saved = emptyMap(),
-                legacyGreeting = "Bem-vindo antigo",
-                legacyInvalid = defaults.invalidInput,
-                stylePresetId = ConversationStyles.FORMAL,
-                styleEmojis = false,
-                styleFormal = true,
-                styleConcise = false,
-            ),
-        )
-
-        // Edição salva vence legado e estilo
-        assertTrue(isTemplateCustomized("greeting", mapOf("greeting" to "Oi personalizado!")))
-        assertEquals(
-            "Oi personalizado!",
-            effectiveTemplateBody(
-                key = "greeting",
-                saved = mapOf("greeting" to "Oi personalizado!"),
-                legacyGreeting = "Bem-vindo antigo",
-                legacyInvalid = defaults.invalidInput,
-                stylePresetId = ConversationStyles.FORMAL,
-                styleEmojis = false,
-                styleFormal = true,
-                styleConcise = false,
-            ),
-        )
     }
 }

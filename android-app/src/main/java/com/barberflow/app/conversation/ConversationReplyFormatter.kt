@@ -30,18 +30,12 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             (session.time ?: targetTime?.format(DateTimeFormatter.ofPattern("HH:mm")))?.let { put("time", it) }
         }
         val defaults = ConversationPreferencesEntity()
-        val fallback = when (key) {
-            "greeting" -> preferences.greeting.takeUnless { it == defaults.greeting }
-            "invalid" -> preferences.invalidInput.takeUnless { it == defaults.invalidInput }
-            else -> null
-        }
-        val edited = MessageTemplates.editedBody(key, db.templates().get(key)?.body)
         val styleBody = ConversationStyles.body(key, preferences.stylePresetId, preferences.styleEmojis,
             preferences.styleFormal, preferences.styleConcise)
-        val intro = MessageTemplates.render(key, edited, values, fallback, styleBody)
+        val intro = MessageTemplates.render(key, overrideBody = null, values = values, fallback = null, styleBody = styleBody)
         val instructions = when (key) {
-            "greeting", "expired" -> transition.reply.removePrefix(preferences.greeting).trimStart()
-            "invalid" -> transition.reply.removePrefix(preferences.invalidInput).trimStart()
+            "greeting", "expired" -> transition.reply.removePrefix(defaults.greeting).trimStart()
+            "invalid" -> transition.reply.removePrefix(defaults.invalidInput).trimStart()
             else -> transition.reply
         }
         // Cancellation and rescheduling keep a factual summary even if the owner edits out all tags.

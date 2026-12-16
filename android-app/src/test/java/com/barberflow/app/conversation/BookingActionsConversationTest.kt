@@ -52,58 +52,73 @@ class BookingActionsConversationTest {
         assertFalse(result.reply.contains("past"))
         assertFalse(result.reply.contains("cancelled"))
     }
+    private suspend fun armCancelFirst(): ProcessResult {
+        send("agendamentos")
+        send("1")
+        return send("2")
+    }
+    private suspend fun startRescheduleFirst(): ProcessResult {
+        send("agendamentos")
+        send("1")
+        return send("1")
+    }
     @Test fun `cancellation requires explicit review and confirmation remains idempotent`() = runBlocking {
-        assertEquals(Step.REVIEW, send("cancelar mine").session.step)
+        assertEquals(Step.REVIEW, armCancelFirst().session.step)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
-        val confirmed = coordinator.process("cancel-confirm", "chat", "client", "confirmar", now)
+        val confirmed = coordinator.process("cancel-confirm", "chat", "client", "1", now)
         assertEquals(Step.COMPLETE, confirmed.session.step)
         assertEquals("mine", confirmed.bookingId)
         assertTrue(confirmed.reply!!.contains("cancelado", ignoreCase = true))
         assertEquals("CANCELLED", db.dao().appointment("mine")!!.status)
-        assertTrue(coordinator.process("cancel-confirm", "chat", "client", "confirmar", now).duplicate)
-        send("confirmar")
+        assertTrue(coordinator.process("cancel-confirm", "chat", "client", "1", now).duplicate)
+        send("1")
         assertEquals("CANCELLED", db.dao().appointment("mine")!!.status)
     }
     @Test fun `other client booking cannot be cancelled or rescheduled`() = runBlocking {
         assertTrue(BookingStore(db).reserve(booking("foreign", "other", now + 120 * minute)))
         assertNotEquals(Step.REVIEW, send("cancelar foreign").session.step)
         assertNotEquals(Step.DATE, send("reagendar foreign").session.step)
-        send("confirmar")
+        send("1")
         assertEquals("CONFIRMED", db.dao().appointment("foreign")!!.status)
         assertEquals(now + 120 * minute, db.dao().appointment("foreign")!!.startsAtEpochMs)
     }
     @Test fun `ownership is checked again when cancellation is confirmed`() = runBlocking {
-        send("cancelar mine")
+        armCancelFirst()
         db.dao().updateAppointment(db.dao().appointment("mine")!!.copy(clientId = "other"))
-        assertNotEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertNotEquals(Step.COMPLETE, send("1").session.step)
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
     }
     @Test fun `reschedule preserves original duration despite catalog change and restart`() = runBlocking {
         db.dao().saveService(ServiceEntity("cut", "Corte", 15, 1990))
-        assertEquals(Step.DATE, send("reagendar mine").session.step)
-        assertEquals(Step.TIME, send("16/09").session.step)
-        assertEquals(Step.REVIEW, send("12:00").session.step)
+        assertEquals(Step.DATE, startRescheduleFirst().session.step)
+        assertEquals(Step.TIME, send("1").session.step)
+        // Com serviço de 15 min a partir das 09:00, opção 1 é 09:15 (now + 15 min); duração original de 30 min vai até 09:45.
+        assertEquals(Step.REVIEW, send("1").session.step)
         val operation = db.dao().conversation("chat")!!.bookingKey
         db.close()
         db = open()
         coordinator = PersistentConversationCoordinator(db)
-        val result = coordinator.process("reschedule-confirm", "chat", "client", "confirmar", now)
+        val result = coordinator.process("reschedule-confirm", "chat", "client", "1", now)
         assertEquals(Step.COMPLETE, result.session.step)
         assertEquals("mine", result.bookingId)
-        assertEquals(now + 180 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
-        assertEquals(now + 210 * minute, db.dao().appointment("mine")!!.endsAtEpochMs)
+        assertEquals(now + 15 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
+        assertEquals(now + 45 * minute, db.dao().appointment("mine")!!.endsAtEpochMs)
         assertNotNull(db.dao().bookingOperation(operation))
-        assertTrue(coordinator.process("reschedule-confirm", "chat", "client", "confirmar", now).duplicate)
+        assertTrue(coordinator.process("reschedule-confirm", "chat", "client", "1", now).duplicate)
     }
     @Test fun `reschedule conflict keeps original booking and returns to time selection`() = runBlocking {
+        // Sem occupied ainda: 1=09:30, 2=10:30, 3=11:00, 4=11:30, 5=12:00 (now + 180 min).
+        startRescheduleFirst()
+        send("1")
+        send("5")
         assertTrue(BookingStore(db).reserve(booking("occupied", "other", now + 180 * minute)))
-        listOf("reagendar mine", "16/09", "12:00").forEach { send(it) }
-        val result = send("confirmar")
+        val result = send("1")
         assertEquals(Step.TIME, result.session.step)
         assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
         assertFalse(result.reply!!.contains("confirmado", ignoreCase = true))
-        send("13:00")
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+        // Agora sem 10:00 e sem 12:00: 1=09:30, 2=10:30, 3=11:00, 4=11:30, 5=12:30, 6=13:00 (now + 240 min).
+        send("6")
+        assertEquals(Step.COMPLETE, send("1").session.step)
         assertEquals(now + 240 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
     }
     @Test fun `unknown and incomplete action commands do not alter bookings`() = runBlocking {
@@ -114,41 +129,46 @@ class BookingActionsConversationTest {
         assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
     }
     @Test fun `delayed reschedule event replay cannot revert a newer manual change`() = runBlocking {
-        listOf("reagendar mine", "16/09", "12:00").forEach { send(it) }
-        assertEquals(Step.COMPLETE, coordinator.process("confirmed", "chat", "client", "confirmar", now).session.step)
+        startRescheduleFirst()
+        send("1")
+        send("5")
+        assertEquals(Step.COMPLETE, coordinator.process("confirmed", "chat", "client", "1", now).session.step)
         assertTrue(BookingStore(db).reschedule("mine", now + 240 * minute, now + 270 * minute, "manual-change"))
-        assertTrue(coordinator.process("confirmed", "chat", "client", "confirmar", now).duplicate)
+        assertTrue(coordinator.process("confirmed", "chat", "client", "1", now).duplicate)
         assertEquals(now + 240 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
     }
     @Test fun `back keeps reschedule target while menu abandons action`() = runBlocking {
-        listOf("reagendar mine", "16/09", "12:00").forEach { send(it) }
+        startRescheduleFirst()
+        send("1")
+        send("5")
         assertEquals(Step.TIME, send("voltar").session.step)
         assertEquals(Step.DATE, send("voltar").session.step)
         assertEquals(Step.DATE, send("voltar").session.step)
-        listOf("16/09", "13:00").forEach { send(it) }
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+        // Sem 10:00 (mine): 1=09:30, 2=10:30, 3=11:00, 4=11:30, 5=12:00, 6=12:30, 7=13:00 (now + 240 min).
+        listOf("1", "7").forEach { send(it) }
+        assertEquals(Step.COMPLETE, send("1").session.step)
         assertEquals(now + 240 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
-        send("cancelar mine")
+        armCancelFirst()
         assertEquals(Step.SERVICE, send("menu").session.step)
-        send("confirmar")
+        send("1")
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
     }
-    @Test fun `failed action selection cannot leave previous cancellation armed`() = runBlocking {
-        send("cancelar mine")
-        send("cancelar missing")
-        send("confirmar")
+    @Test fun `returning from cancel review cannot leave previous cancellation armed`() = runBlocking {
+        assertEquals(Step.REVIEW, armCancelFirst().session.step)
+        assertEquals(Step.SERVICE, send("2").session.step)
+        send("1")
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
     }
     @Test fun `failed outbox insertion rolls back cancellation and allows safe event retry`() = runBlocking {
-        send("cancelar mine")
+        armCancelFirst()
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_action_reply BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'test rollback'); END")
         try {
-            coordinator.process("cancel-event", "chat", "client", "confirmar", now)
+            coordinator.process("cancel-event", "chat", "client", "1", now)
             fail("Expected rollback")
         } catch (_: android.database.sqlite.SQLiteException) { }
         assertEquals("CONFIRMED", db.dao().appointment("mine")!!.status)
         assertEquals("REVIEW", db.dao().conversation("chat")!!.step)
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_action_reply")
-        assertEquals(Step.COMPLETE, coordinator.process("cancel-event", "chat", "client", "confirmar", now).session.step)
+        assertEquals(Step.COMPLETE, coordinator.process("cancel-event", "chat", "client", "1", now).session.step)
     }
 }

@@ -39,30 +39,30 @@ class PersistentConversationTest {
     }
     @After fun tearDown() { db.close(); context.deleteDatabase("conversation-test.db") }
     private suspend fun send(text: String, at: Long = now) = coordinator.process("e${event++}", "chat", "client", text, at)
-    private suspend fun review() { listOf("oi", "Corte", "João", "16/09", "10:00").forEach { send(it) } }
+    private suspend fun review() { listOf("oi", "1", "1", "1", "1", "2").forEach { send(it) } }
 
     @Test fun `confirmation atomically persists booking completed session and outbox`() = runBlocking {
         review()
-        val result = send("confirmar")
+        val result = send("1")
         assertEquals(Step.COMPLETE, result.session.step)
         assertTrue(result.reply!!.contains("confirmado", ignoreCase = true))
         val bookings = db.dao().appointments().first()
         assertEquals(1, bookings.size)
         assertEquals(result.bookingId, bookings.single().id)
         assertEquals(start, bookings.single().startsAtEpochMs)
-        assertEquals(6, db.dao().outboxMessages().size)
+        assertEquals(7, db.dao().outboxMessages().size)
         assertEquals(result.reply, db.dao().outboxMessage(result.outboxId!!)!!.body)
         assertEquals("COMPLETE", db.dao().conversation("chat")!!.step)
     }
     @Test fun `duplicate event cannot duplicate reservation or reply`() = runBlocking {
         review()
-        val first = coordinator.process("confirm-event", "chat", "client", "confirmar", now)
-        val again = coordinator.process("confirm-event", "chat", "client", "confirmar", now)
+        val first = coordinator.process("confirm-event", "chat", "client", "1", now)
+        val again = coordinator.process("confirm-event", "chat", "client", "1", now)
         assertTrue(again.duplicate)
         assertNull(again.reply)
         assertEquals(first.bookingId, again.bookingId)
         assertEquals(1, db.dao().appointments().first().size)
-        assertEquals(6, db.dao().outboxMessages().size)
+        assertEquals(7, db.dao().outboxMessages().size)
     }
     @Test fun `restart restores selected service professional and booking key`() = runBlocking {
         review()
@@ -70,14 +70,14 @@ class PersistentConversationTest {
         db.close()
         db = open()
         coordinator = PersistentConversationCoordinator(db)
-        val confirmed = send("confirmar")
+        val confirmed = send("1")
         assertEquals(Step.COMPLETE, confirmed.session.step)
         assertEquals(key, confirmed.bookingId)
     }
     @Test fun `conflict returns to time without success or second reservation`() = runBlocking {
         review()
         assertTrue(BookingStore(db).reserve(AppointmentEntity("other", "client", "barber", "cut", start, start + 30 * 60_000, "CONFIRMED")))
-        val result = send("confirmar")
+        val result = send("1")
         assertEquals(Step.TIME, result.session.step)
         assertFalse(result.reply!!.contains("confirmado", ignoreCase = true))
         assertEquals(1, db.dao().appointments().first().size)
@@ -86,13 +86,13 @@ class PersistentConversationTest {
         review()
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_reply BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'test rollback'); END")
         try {
-            coordinator.process("confirm-event", "chat", "client", "confirmar", now)
+            coordinator.process("confirm-event", "chat", "client", "1", now)
             fail("Expected transaction failure")
         } catch (_: android.database.sqlite.SQLiteException) { }
         assertTrue(db.dao().appointments().first().isEmpty())
         assertEquals("REVIEW", db.dao().conversation("chat")!!.step)
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_reply")
-        assertEquals(Step.COMPLETE, coordinator.process("confirm-event", "chat", "client", "confirmar", now).session.step)
+        assertEquals(Step.COMPLETE, coordinator.process("confirm-event", "chat", "client", "1", now).session.step)
     }
     @Test fun `paused and human sessions send nothing until operator resumes`() = runBlocking {
         assertNull(coordinator.process("paused", "chat", "client", "oi", now, paused = true).reply)
@@ -102,7 +102,9 @@ class PersistentConversationTest {
         assertNull(send("menu", now + 60 * 60_000).reply)
         assertEquals(count, db.dao().outboxMessages().size)
         assertTrue(coordinator.resume("chat", now + 60 * 60_000))
-        assertEquals(Step.PROFESSIONAL, send("Corte", now + 60 * 60_000).session.step)
+        assertTrue(send("oi", now + 60 * 60_000).reply!!.contains("1️⃣ *Agendar horário*"))
+        send("1", now + 60 * 60_000)
+        assertEquals(Step.PROFESSIONAL, send("1", now + 60 * 60_000).session.step)
     }
     @Test fun `missing settings default to paused for processing and dispatch`() = runBlocking {
         db.openHelper.writableDatabase.execSQL("DELETE FROM bot_settings")
@@ -118,28 +120,36 @@ class PersistentConversationTest {
     @Test fun `persisted global pause prevents confirmation even when caller omits paused flag`() = runBlocking {
         review()
         db.dao().saveSettings(BotSettingsEntity(paused = true))
-        val result = send("confirmar")
+        val result = send("1")
         assertEquals(Step.REVIEW, result.session.step)
         assertNull(result.reply)
         assertTrue(db.dao().appointments().first().isEmpty())
-        assertEquals(5, db.dao().outboxMessages().size)
+        assertEquals(6, db.dao().outboxMessages().size)
     }
-    @Test fun `ambiguous service and unknown professional cannot advance`() = runBlocking {
+    @Test fun `invalid service and professional inputs cannot advance`() = runBlocking {
         db.dao().saveService(ServiceEntity("cut2", "Corte", 45, 2500))
         send("oi")
+        send("1")
         assertEquals(Step.SERVICE, send("Corte").session.step)
-        assertEquals(Step.PROFESSIONAL, send("cut").session.step)
+        assertEquals(Step.SERVICE, send("99").session.step)
+        assertEquals(Step.PROFESSIONAL, send("1").session.step)
         assertEquals(Step.PROFESSIONAL, send("unknown").session.step)
+        assertEquals(Step.PROFESSIONAL, send("99").session.step)
     }
-    @Test fun `past date and past time rejected with business timezone`() = runBlocking {
-        listOf("oi", "cut", "barber").forEach { send(it) }
+    @Test fun `past date and past time are not offered and typed values are rejected with business timezone`() = runBlocking {
+        listOf("oi", "1", "1").forEach { send(it) }
+        val dates = send("1")
+        assertEquals(Step.DATE, dates.session.step)
+        assertFalse(dates.reply!!.contains("15/09"))
         assertEquals(Step.DATE, send("15/09").session.step)
-        assertEquals(Step.TIME, send("16/09").session.step)
+        val times = send("1")
+        assertEquals(Step.TIME, times.session.step)
+        assertFalse(times.reply!!.contains("08:00"))
         assertEquals(Step.TIME, send("08:00").session.step)
     }
     @Test fun `expired session clears selections and offers new menu`() = runBlocking {
         review()
-        val result = send("confirmar", now + 31 * 60_000)
+        val result = send("1", now + 31 * 60_000)
         assertEquals(Step.SERVICE, result.session.step)
         assertNull(result.session.service)
         assertTrue(db.dao().appointments().first().isEmpty())
@@ -148,7 +158,8 @@ class PersistentConversationTest {
         db.dao().saveProfessional(ProfessionalEntity("barber2", "Pedro"))
         db.dao().saveWorkingHours(WorkingHoursEntity("wed2", "barber2", 3, 9 * 60, 18 * 60))
         db.dao().saveTimeBlock(TimeBlockEntity("off", "barber", start, start + 60 * 60_000, "Folga"))
-        listOf("oi", "cut", "qualquer", "16/09", "10:00", "confirmar").forEach { send(it) }
+        // Profissionais: 1=João, 2=Pedro, 3=Qualquer disponível; horários: 1=09:30, 2=10:00 (start).
+        listOf("oi", "1", "1", "3", "1", "2", "1").forEach { send(it) }
         assertEquals("barber2", db.dao().appointments().first().single().professionalId)
     }
     @Test fun `dispatcher claims persisted reply and never sends twice`() = runBlocking {
@@ -163,10 +174,10 @@ class PersistentConversationTest {
     }
     @Test fun `new transition cancels obsolete pending replies but duplicate event does not`() = runBlocking {
         val first = send("oi")
-        val second = send("cut")
+        val second = send("1")
         assertEquals("CANCELLED", db.dao().outboxMessage(first.outboxId!!)!!.state)
         assertEquals("PENDING", db.dao().outboxMessage(second.outboxId!!)!!.state)
-        coordinator.process("e1", "chat", "client", "cut", now)
+        coordinator.process("e1", "chat", "client", "1", now)
         assertEquals("PENDING", db.dao().outboxMessage(second.outboxId)!!.state)
         val fake = FakeMessagingAdapter()
         assertNull(OutboxDispatcher(db, fake).dispatch(first.outboxId))
@@ -193,7 +204,7 @@ class PersistentConversationTest {
     @Test fun `paused process cancels already queued reply`() = runBlocking {
         val first = send("oi")
         db.dao().saveSettings(BotSettingsEntity(paused = true))
-        send("cut")
+        send("1")
         assertEquals("CANCELLED", db.dao().outboxMessage(first.outboxId!!)!!.state)
         assertTrue(db.dao().pendingOutboxForConversation("chat").isEmpty())
     }
@@ -201,7 +212,7 @@ class PersistentConversationTest {
         val first = send("oi")
         val menu = send("menu")
         assertEquals("CANCELLED", db.dao().outboxMessage(first.outboxId!!)!!.state)
-        val expired = send("cut", now + 31 * 60_000)
+        val expired = send("1", now + 31 * 60_000)
         assertEquals("CANCELLED", db.dao().outboxMessage(menu.outboxId!!)!!.state)
         assertEquals(listOf(expired.outboxId), db.dao().pendingOutboxForConversation("chat").map { it.id })
     }
@@ -217,7 +228,7 @@ class PersistentConversationTest {
     @Test fun `operational gate blocks confirmation independently of simulator switch`() = runBlocking {
         review()
         val operational = PersistentConversationCoordinator(db, pauseGate = { true })
-        val result = operational.process("operational-confirm", "chat", "client", "confirmar", now)
+        val result = operational.process("operational-confirm", "chat", "client", "1", now)
         assertNull(result.reply)
         assertEquals(Step.REVIEW, result.session.step)
         assertTrue(db.dao().appointments().first().isEmpty())

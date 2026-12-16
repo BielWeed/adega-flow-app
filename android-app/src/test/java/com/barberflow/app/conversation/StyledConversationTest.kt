@@ -39,12 +39,26 @@ class StyledConversationTest {
         assertTrue(reply.contains("1️⃣ *Agendar horário*"))
         assertFalse(reply.any { it in '\uE000'..'\uF8FF' })
     }
-    @Test fun `owners edited template beats the style`() = runBlocking {
+    @Test fun `style beats any previously saved template edit and keeps stored row untouched`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}!"))
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Bem-vinda, Maria!"))
-        assertFalse(reply.contains("Seja bem-vindo"))
+        assertTrue(reply.contains("Seja bem-vindo"))
+        assertFalse(reply.contains("Bem-vinda, Maria!"))
         assertTrue(reply.contains("1️⃣ *Agendar horário*"))
+        assertEquals("Bem-vinda, {{client}}!", db.templates().get("greeting")?.body)
+    }
+    @Test fun `legacy personalizado preset behaves as padrao in coordinator replies`() = runBlocking {
+        db.dao().saveConversationPreferences(
+            ConversationPreferencesEntity(
+                stylePresetId = ConversationStyles.PERSONALIZADO,
+                styleEmojis = false,
+                styleFormal = true,
+                styleConcise = true,
+            ),
+        )
+        val reply = send("oi").reply!!
+        assertTrue(reply.startsWith("*Olá!* Que bom ter você por aqui. ✂️"))
+        assertFalse(reply.contains("Seja bem-vindo"))
     }
     @Test fun `saved row equal to factory body is a restore and still receives the style`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", MessageTemplates.defaultBody("greeting")))

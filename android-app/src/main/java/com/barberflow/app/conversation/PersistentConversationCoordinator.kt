@@ -94,8 +94,9 @@ class PersistentConversationCoordinator(
             return@withTransaction ProcessResult(current)
         }
         val preferences = dao.conversationPreferences() ?: ConversationPreferencesEntity()
-        val engine = ConversationEngine(preferences.greeting, preferences.invalidInput, menuQuestion = text("menu_question"))
-        val menusOnly = preferences.menusOnly
+        val engine = ConversationEngine(menuQuestion = text("menu_question"))
+        // O atendimento pelo WhatsApp opera sempre por menus numerados (coluna menusOnly mantida no Room).
+        val menusOnly = true
         val expired = stored != null && now - stored.updatedAt > preferences.timeoutMinutes * 60_000L
         if (!client.nameConfirmed) {
             val normalized = normalize(text)
@@ -252,8 +253,11 @@ class PersistentConversationCoordinator(
                 } else if (menusOnly) null
                 else services.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::serviceChoice)
                 if (selected == null) {
-                    val shown = if (menu?.kind == "SERVICES") menu.lines() else servicesMenu(conversationId, now, menusOnly).reply
-                    engine.invalid(current, if (menusOnly) "Escolha um serviço pelo *número*:\n\n$shown" else "Escolha um serviço cadastrado pelo *número* ou nome:\n\n$shown")
+                    if (services.isEmpty()) servicesMenu(conversationId, now, menusOnly)
+                    else {
+                        val shown = if (menu?.kind == "SERVICES") menu.lines() else servicesMenu(conversationId, now, menusOnly).reply
+                        engine.invalid(current, if (menusOnly) "Escolha um serviço pelo *número*:\n\n$shown" else "Escolha um serviço cadastrado pelo *número* ou nome:\n\n$shown")
+                    }
                 } else if (services.none { serviceChoice(it) == selected }) {
                     servicesMenu(conversationId, now, menusOnly).let { it.copy(reply = "Esse serviço mudou ou não está disponível. Confira a lista atualizada.\n\n${it.reply}") }
                 } else professionalsMenu(conversationId, now, engine.handle(current, selected.id).session, selected, menusOnly)
@@ -266,7 +270,9 @@ class PersistentConversationCoordinator(
                 else if (input == "qualquer") MenuChoice("qualquer", "Qualquer disponível", "any")
                 else professionals.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::professionalChoice)
                 when {
-                    selected == null -> {
+                    selected == null -> if (professionals.isEmpty()) {
+                        professionalsMenu(conversationId, now, current, menu?.service, menusOnly)
+                    } else {
                         val shown = if (menu?.kind == "PROFESSIONALS") menu.lines() else professionalsMenu(conversationId, now, current, menu?.service, menusOnly).reply
                         engine.invalid(current, if (menusOnly) "Escolha um profissional pelo *número*:\n\n$shown" else "Escolha um profissional pelo *número* ou nome:\n\n$shown")
                     }
@@ -495,9 +501,9 @@ class PersistentConversationCoordinator(
     private suspend fun saveMenu(id: String, now: Long, menu: MenuSnapshot) = db.menus().save(menu.entity(id, now))
     private fun menusFooter(menusOnly: Boolean) = MenuCopy.menusFooter(menusOnly)
 
-    /** Frozen wording promoted to an editable template: owner edit wins, factory text is the fallback. */
-    private suspend fun text(key: String, values: Map<String, String> = emptyMap()): String =
-        MessageTemplates.render(key, MessageTemplates.editedBody(key, db.templates().get(key)?.body), values)
+    /** Factory wording for structural prompts and summaries; saved edits in message_templates are ignored. */
+    private fun text(key: String, values: Map<String, String> = emptyMap()): String =
+        MessageTemplates.render(key, overrideBody = null, values = values)
     private suspend fun mainMenu(id: String, now: Long, engine: ConversationEngine): Transition {
         saveMenu(id, now, MenuSnapshot("MAIN"))
         return engine.handle(Session(), "menu").let { it.copy(reply = joinBlocks(it.reply, MenuCopy.MAIN_LINES, MenuCopy.MAIN_FOOTER), messageKey = "greeting") }

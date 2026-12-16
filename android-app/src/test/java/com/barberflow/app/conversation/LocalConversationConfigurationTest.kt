@@ -26,7 +26,7 @@ class LocalConversationConfigurationTest {
     private suspend fun send(id: String, text: String = "oi", chat: String = "chat", at: Long = now, real: Boolean = false) =
         coordinator(real).process(id, chat, "client", text, at)
     private suspend fun review(chat: String = "chat", real: Boolean = false) {
-        listOf("oi", "cut", "barber", "16/09", "10:00").forEachIndexed { i, text -> send("$chat-$i", text, chat, real = real) }
+        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { i, text -> send("$chat-$i", text, chat, real = real) }
     }
     @Before fun setup() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
@@ -39,25 +39,29 @@ class LocalConversationConfigurationTest {
     }
     @After fun teardown() { db.close() }
 
-    @Test fun `saved messages apply on next transition and cannot remove required instructions`() = runBlocking {
+    @Test fun `legacy greeting and invalid texts remain persisted but robot uses style copy`() = runBlocking {
         settings.save(30, "Bem-vindo à nossa barbearia!", "Confira sua resposta.")
         val first = send("first")
-        assertTrue(first.reply!!.contains("Bem-vindo à nossa barbearia!"))
+        assertFalse(first.reply!!.contains("Bem-vindo à nossa barbearia!"))
+        assertTrue(first.reply.contains(MessageTemplates.defaultBody("greeting")))
         assertTrue(first.reply.contains("1️⃣ *Agendar"))
         assertFalse(first.reply.contains("cut"))
+        send("services", "1")
         val invalid = send("invalid", "serviço inexistente")
-        assertTrue(invalid.reply!!.contains("Confira sua resposta."))
-        assertTrue(invalid.reply.contains("serviço cadastrado"))
+        assertFalse(invalid.reply!!.contains("Confira sua resposta."))
+        assertTrue(invalid.reply.contains(MessageTemplates.defaultBody("invalid")))
+        assertTrue(invalid.reply.contains("Escolha um serviço pelo *número*:"))
         settings.save(30, "Nova saudação", "Resposta incorreta")
-        assertTrue(send("restart", "menu").reply!!.contains("Nova saudação"))
-        assertTrue(send("other", chat = "other").reply!!.contains("Nova saudação"))
+        assertFalse(send("restart", "menu").reply!!.contains("Nova saudação"))
+        assertTrue(send("other", chat = "other").reply!!.contains(MessageTemplates.defaultBody("greeting")))
+        assertEquals("Nova saudação", db.dao().conversationPreferences()!!.greeting)
     }
 
     @Test fun `configured timeout expires persisted selection without creating a reservation`() = runBlocking {
         settings.save(1, "Olá!", "Não entendi.")
         review()
         assertEquals(Step.REVIEW, db.dao().conversation("chat")!!.let { Step.valueOf(it.step) })
-        val result = send("expired-confirm", "confirmar", at = now + 60001)
+        val result = send("expired-confirm", "1", at = now + 60001)
         assertEquals(Step.SERVICE, result.session.step)
         assertNull(result.bookingId)
         assertTrue(result.reply!!.contains("Vamos começar novamente"))
@@ -94,11 +98,11 @@ class LocalConversationConfigurationTest {
     @Test fun `booking success failure and human handoff counted once and separated by source`() = runBlocking {
         settings.setMetricsConsent(true)
         review(real = true)
-        send("confirm", "confirmar", real = true)
-        send("confirm", "confirmar", real = true)
         review("conflict", real = true)
-        send("conflict-confirm", "confirmar", "conflict", real = true)
-        send("conflict-confirm", "confirmar", "conflict", real = true)
+        send("confirm", "1", real = true)
+        send("confirm", "1", real = true)
+        send("conflict-confirm", "1", "conflict", real = true)
+        send("conflict-confirm", "1", "conflict", real = true)
         send("human", "atendente", "handoff", real = true)
         send("human", "atendente", "handoff", real = true)
         send("sim-start", chat = "sim")
@@ -110,12 +114,12 @@ class LocalConversationConfigurationTest {
         settings.setMetricsConsent(true)
         review()
         db.openHelper.writableDatabase.execSQL("CREATE TRIGGER reject_metric_reply BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'test rollback'); END")
-        try { send("confirm", "confirmar"); fail("Expected rollback") }
+        try { send("confirm", "1"); fail("Expected rollback") }
         catch (_: android.database.sqlite.SQLiteException) { }
         assertEquals(ConversationMetricsEntity("simulator", started = 1), db.dao().conversationMetrics("simulator"))
         assertNull(db.dao().outboxMessage("reply:confirm"))
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_metric_reply")
-        send("confirm", "confirmar")
+        send("confirm", "1")
         assertEquals(ConversationMetricsEntity("simulator", started = 1, completed = 1), db.dao().conversationMetrics("simulator"))
     }
 

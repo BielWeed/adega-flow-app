@@ -330,7 +330,7 @@ internal fun InstalacaoScreen(
                 InstalacaoActionRow(
                     icon = Icons.Outlined.Edit,
                     title = InstallItem.MENSAGENS.label,
-                    subtitle = "Textos, tempo de resposta e métricas",
+                    subtitle = "Estilo, tempo de resposta e métricas",
                     onClick = { onOpen(InstallItem.MENSAGENS) },
                 )
                 InstalacaoDivider()

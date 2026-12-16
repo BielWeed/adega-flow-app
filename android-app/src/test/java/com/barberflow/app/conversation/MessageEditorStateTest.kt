@@ -1,18 +1,9 @@
 package com.barberflow.app.conversation
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import com.barberflow.app.editorDropPosition
 import org.junit.Assert.*
 import org.junit.Test
 
 class MessageEditorStateTest {
-    @Test fun `drop onto a clipped editor keeps the actual text line offset`() {
-        val visible = Rect(10f, 100f, 310f, 300f)
-        val origin = Offset(10f, 40f)
-        assertEquals(Offset(25f, 90f), editorDropPosition(Offset(35f, 130f), origin, visible))
-        assertNull(editorDropPosition(Offset(35f, 70f), origin, visible))
-    }
     @Test fun `database refresh never replaces an unsaved draft`() {
         val dirty = MessageDraft("Oi editado", "Oi salvo")
         assertEquals(dirty, dirty.refresh("Novo valor externo"))

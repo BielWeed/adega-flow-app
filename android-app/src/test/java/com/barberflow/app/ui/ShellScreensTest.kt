@@ -53,7 +53,7 @@ class ShellScreensTest : ShellHarness() {
         val marker = mapOf(
             InstallItem.ATIVACAO to "Ativação",
             InstallItem.CONVERSAS to "Robô respondendo",
-            InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes. Você pode mudar qualquer mensagem.",
+            InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes.",
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",
             InstallItem.COPIA to "Fazer cópia agora",

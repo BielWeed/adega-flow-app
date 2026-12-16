@@ -66,28 +66,29 @@ class ConversationFrozenCopyTest {
             send("1", menusOnly = true).reply)
     }
 
-    @Test fun `hybrid booking replies stay byte identical with no saved templates`() = runBlocking {
+    @Test fun `stored menusOnly false still emits byte identical numbers-only replies`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
         assertEquals(
             "*Olá!* Que bom ter você por aqui. ✂️\n\nComo podemos ajudar?\n\n1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n\nResponda com o *número* da opção.",
             send("oi", menusOnly = false).reply)
         assertEquals(
-            "✂️ *Vamos agendar seu horário*\n\nQual serviço você deseja?\n\n1️⃣ Corte\n\nResponda com o *número* ou digite *menu* para voltar.",
+            "✂️ *Vamos agendar seu horário*\n\nQual serviço você deseja?\n\n1️⃣ Corte\n\nResponda com o *número* ou digite *menu* para voltar.\n0️⃣ Menu principal",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "*Boa escolha!* Agora vamos escolher o profissional.\n\nCom quem você quer agendar?\n\n1️⃣ João\n2️⃣ Qualquer disponível\n\nResponda com o *número* ou digite *voltar*.",
+            "*Boa escolha!* Agora vamos escolher o profissional.\n\nCom quem você quer agendar?\n\n1️⃣ João\n2️⃣ Qualquer disponível\n\nResponda com o *número* ou digite *voltar*.\n0️⃣ Menu principal",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "📅 *Qual dia fica melhor para você?*\n\n1️⃣ Hoje 16/09\n\nResponda com o *número* ou digite a data (*DD/MM*).",
+            "📅 *Qual dia fica melhor para você?*\n\n1️⃣ Hoje 16/09\n\nResponda com o *número* do dia.\n0️⃣ Menu principal",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "⏰ *Escolha o melhor horário:*\n\n$timeLines\n\nResponda com o *número* ou digite o horário (*HH:mm*).",
+            "⏰ *Escolha o melhor horário:*\n\n$timeLines\n\nResponda com o *número* do horário.\n0️⃣ Menu principal",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "📅 *Confira os detalhes antes de confirmar:*\n\n*Serviço:* Corte\n*Profissional:* João\n*Dia:* 16/09/2026\n*Hora:* 09:30\n\nDigite *confirmar* para concluir ou *voltar* para corrigir.",
-            send("09:30", menusOnly = false).reply)
+            "📅 *Confira os detalhes antes de confirmar:*\n\n*Serviço:* Corte\n*Profissional:* João\n*Dia:* 16/09/2026\n*Hora:* 09:30\n\n1️⃣ *Confirmar*\n2️⃣ *Corrigir*\n0️⃣ Menu principal",
+            send("1", menusOnly = false).reply)
         assertEquals(
             "✅ *Horário confirmado*\n\n📅 *Dia:* 16/09/2026\n⏰ *Hora:* 09:30\n✂️ *Serviço:* Corte\n💈 *Profissional:* João\n\nSe precisar mudar, responda *menu* e escolha *2* para remarcar ou cancelar.",
-            send("confirmar", menusOnly = false).reply)
+            send("1", menusOnly = false).reply)
     }
 
     @Test fun `menus cancel flow stays byte identical with no saved templates`() = runBlocking {

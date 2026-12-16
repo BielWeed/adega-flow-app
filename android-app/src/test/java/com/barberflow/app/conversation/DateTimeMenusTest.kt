@@ -40,14 +40,15 @@ class DateTimeMenusTest {
         return send("1")
     }
 
-    @Test fun `date step offers numbered working days only with typed fallback`() = runBlocking {
+    @Test fun `date step offers numbered working days only and completes by numbers`() = runBlocking {
         val dateMenu = reachDateMenu()
         assertTrue(dateMenu.reply!!.contains("1️⃣ Hoje 16/09"))
-        assertTrue(dateMenu.reply!!.contains("Responda com o *número* ou digite a data"))
+        assertTrue(dateMenu.reply!!.contains("Responda com o *número* do dia."))
+        assertTrue(dateMenu.reply!!.contains("0️⃣ Menu principal"))
         assertFalse(dateMenu.reply!!.contains("Informe a data (DD/MM"))
         assertFalse(dateMenu.reply!!.contains("17/09"))
         assertFalse(dateMenu.reply!!.contains("23/09"))
-        val slots = send("16/09")
+        val slots = send("1")
         assertTrue(slots.reply!!.contains("*🌅 Manhã*"))
         assertTrue(slots.reply!!.contains("1️⃣ 09:30"))
         assertTrue(slots.reply!!.contains("2️⃣ 10:00"))
@@ -61,17 +62,26 @@ class DateTimeMenusTest {
         val review = send("1")
         assertTrue(review.reply!!.contains("*Serviço:* Corte"))
         assertTrue(review.reply!!.contains("09:30"))
-        val done = send("confirmar")
+        val done = send("1")
         assertEquals(Step.COMPLETE, done.session.step)
         assertEquals(now + 1800000, db.dao().upcoming("client", now).first().startsAtEpochMs)
     }
 
-    @Test fun `typed date and time still work when menus are shown`() = runBlocking {
+    @Test fun `typed date and time are refused and numbered options complete the booking`() = runBlocking {
         reachDateMenu()
-        send("16/09")
-        val review = send("10:00")
+        val refusedDate = send("16/09")
+        assertEquals(Step.DATE, refusedDate.session.step)
+        assertTrue(refusedDate.unrecognizedInput)
+        assertTrue(refusedDate.reply!!.contains("0️⃣ Menu principal"))
+        send("1")
+        val refusedTime = send("10:00")
+        assertEquals(Step.TIME, refusedTime.session.step)
+        assertTrue(refusedTime.unrecognizedInput)
+        assertTrue(refusedTime.reply!!.contains("0️⃣ Menu principal"))
+        val review = send("2")
         assertTrue(review.reply!!.contains("*Serviço:* Corte"))
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertTrue(review.reply!!.contains("10:00"))
+        assertEquals(Step.COMPLETE, send("1").session.step)
     }
 
     @Test fun `slot occupied between menu and selection is refused with refreshed menu`() = runBlocking {
@@ -83,14 +93,14 @@ class DateTimeMenusTest {
         assertEquals(Step.TIME, refused.session.step)
         val review = send("1")
         assertTrue(review.reply!!.contains("10:00"))
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertEquals(Step.COMPLETE, send("1").session.step)
         assertTrue(db.dao().upcoming("client", now).any { it.startsAtEpochMs == now + 3600000L })
     }
 
     @Test fun `unavailable confirmation shows slot menu without duplicated sentence`() = runBlocking {
-        reachDateMenu(); send("16/09"); send("10:00")
+        reachDateMenu(); send("1"); send("2")
         db.dao().insertAppointment(booking("sneaky", 1))
-        val unavailable = send("confirmar")
+        val unavailable = send("1")
         assertEquals(Step.TIME, unavailable.session.step)
         assertTrue(unavailable.reply!!.contains("1️⃣ 09:30"))
         assertFalse(unavailable.reply!!.contains("Esse horário está indisponível"))
@@ -116,7 +126,7 @@ class DateTimeMenusTest {
         assertFalse(slots.reply!!.contains("11:00"))
         val review = send("1")
         assertTrue(review.reply!!.contains("*Novo horário:*"))
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+        assertEquals(Step.COMPLETE, send("1").session.step)
         val moved = db.dao().appointment("original-private")!!
         assertEquals(now + 1800000, moved.startsAtEpochMs)
         assertEquals("CONFIRMED", moved.status)

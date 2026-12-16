@@ -177,7 +177,7 @@ class TimeSlotsPaginationTest {
         val review = send("5")
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(review.reply!!.contains("*Hora:* 16:00"))
-        val confirmed = send("confirmar")
+        val confirmed = send("1")
         assertEquals(Step.COMPLETE, confirmed.session.step)
         assertEquals(now + 7 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
     }
@@ -210,7 +210,7 @@ class TimeSlotsPaginationTest {
         val review = send("1")
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(review.reply!!.contains("*Hora:* 14:00"))
-        val confirmed = send("confirmar")
+        val confirmed = send("1")
         assertEquals(Step.COMPLETE, confirmed.session.step)
         assertEquals(now + 5 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
     }
@@ -239,45 +239,26 @@ class TimeSlotsPaginationTest {
         assertNull(loadedWithMore.previousOptionNumber())
     }
 
-    @Test fun `typing time directly works with HH mm HHh and HHhMM from any page`() = runBlocking {
-        reachTimeMenu("chat-hhmm")
-        val review15 = send("15:00", "chat-hhmm")
+    @Test fun `typed times are refused even when stored menusOnly is false and numeric selection still works`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
+        reachTimeMenu("chat-typed")
+        for (typed in listOf("14:30", "15:00", "18h", "16h30")) {
+            val refused = send(typed, "chat-typed")
+            assertEquals("typed=$typed", Step.TIME, refused.session.step)
+            assertTrue("typed=$typed", refused.unrecognizedInput)
+            assertTrue("typed=$typed", refused.reply!!.contains("Responda com o *número* do horário."))
+            assertTrue("typed=$typed", refused.reply.contains("0️⃣ Menu principal"))
+        }
+        assertTrue(db.dao().upcoming("client", now).isEmpty())
+
+        // Navega para a página 2 e marca 15:00 (opção 3 da página 2) pelo número.
+        val page2 = send("10", "chat-typed")
+        assertEquals(Step.TIME, page2.session.step)
+        val review15 = send("3", "chat-typed")
         assertEquals(Step.REVIEW, review15.session.step)
         assertTrue(review15.reply!!.contains("*Hora:* 15:00"))
-        assertEquals(Step.COMPLETE, send("confirmar", "chat-hhmm").session.step)
-
-        // Na página 1, digitar "18h" (horário que está na página 3) marca 18:00.
-        reachTimeMenu("chat-h")
-        val review18 = send("18h", "chat-h")
-        assertEquals(Step.REVIEW, review18.session.step)
-        assertTrue(review18.reply!!.contains("*Hora:* 18:00"))
-        assertEquals(Step.COMPLETE, send("confirmar", "chat-h").session.step)
-
-        // Na página 1, digitar "16h30" (horário da página 2) marca 16:30.
-        reachTimeMenu("chat-hmm")
-        val review1630 = send("16h30", "chat-hmm")
-        assertEquals(Step.REVIEW, review1630.session.step)
-        assertTrue(review1630.reply!!.contains("*Hora:* 16:30"))
-        assertEquals(Step.COMPLETE, send("confirmar", "chat-hmm").session.step)
-
-        // Na página 2, digitar "10h" (horário da página 1) marca 10:00.
-        reachTimeMenu("chat-p2")
-        send("10", "chat-p2")
-        val review10 = send("10h", "chat-p2")
-        assertEquals(Step.REVIEW, review10.session.step)
-        assertTrue(review10.reply!!.contains("*Hora:* 10:00"))
-        assertEquals(Step.COMPLETE, send("confirmar", "chat-p2").session.step)
-
-        val bookedStarts = db.dao().upcoming("client", now).map { it.startsAtEpochMs }.toSet()
-        assertEquals(
-            setOf(
-                now + 1 * 3_600_000L,                 // 10:00
-                now + 6 * 3_600_000L,                 // 15:00
-                now + 7 * 3_600_000L + 1_800_000L,    // 16:30
-                now + 9 * 3_600_000L,                 // 18:00
-            ),
-            bookedStarts,
-        )
+        assertEquals(Step.COMPLETE, send("1", "chat-typed").session.step)
+        assertEquals(now + 6 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
     }
 
     @Test fun `menusOnly mode paginates with emoji numbers keeps 0 for main menu and preserves free-text refusal`() = runBlocking {
@@ -370,7 +351,7 @@ class TimeSlotsPaginationTest {
         val review = send("10", "chat-10")
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(review.reply!!.contains("*Hora:* 14:00"))
-        val done = send("confirmar", "chat-10")
+        val done = send("1", "chat-10")
         assertEquals(Step.COMPLETE, done.session.step)
         assertEquals(now + 5 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
     }
@@ -422,7 +403,7 @@ class TimeSlotsPaginationTest {
         val review = send("4", "chat-25", earlyNow)
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(review.reply!!.contains("*Hora:* 14:30"))
-        val done = send("confirmar", "chat-25", earlyNow)
+        val done = send("1", "chat-25", earlyNow)
         assertEquals(Step.COMPLETE, done.session.step)
         assertEquals(
             earlyNow + 6 * 3_600_000L + 1_800_000L,

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
+import com.barberflow.app.mensagens.exemploConversa
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -73,10 +74,10 @@ class RemovedFrameTest {
     }
 
     @Test fun `preview carries no frame and no title even if the device still stores one`() {
-        val bubbles = PresetPreview.bubbles(menusOnly = true, stylePresetId = "PADRAO", emojis = true, formal = false, concise = false)
+        val bubbles = exemploConversa(ConversationStyles.PADRAO)
         bubbles.forEach {
-            assertFalse(it.contains("```"))
-            assertFalse(it.contains("───"))
+            assertFalse(it.texto.contains("```"))
+            assertFalse(it.texto.contains("───"))
         }
     }
 

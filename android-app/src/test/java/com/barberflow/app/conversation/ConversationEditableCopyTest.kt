@@ -14,7 +14,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
 
-/** Promoted frozen copy: the owner's saved wording reaches the client, structural lists stay. */
+/**
+ * Previously saved edits in `message_templates` remain in the database (no destructive migration),
+ * but the robot always ignores them and sends the factory / chosen ready-made style copy.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ConversationEditableCopyTest {
@@ -22,6 +25,7 @@ class ConversationEditableCopyTest {
     private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
     private var event = 0
     private suspend fun send(text: String) = PersistentConversationCoordinator(db).process("edit-${event++}", "chat", "client", text, now)
+
     @Before fun setup() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         db.dao().saveSettings(BotSettingsEntity(paused = false))
@@ -29,114 +33,89 @@ class ConversationEditableCopyTest {
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
     }
+
     @After fun cleanup() { db.close() }
 
-    @Test fun `edited service question reaches the client while the numbered list stays`() = runBlocking {
+    @Test fun `saved greeting and menu question edits are ignored while stored rows stay intact`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("greeting", "Oi editado do dono!"))
+        db.templates().save(MessageTemplateEntity("menu_question", "Oi! O que vamos fazer?"))
+        val reply = send("oi").reply!!
+        assertFalse(reply.contains("Oi editado do dono!"))
+        assertFalse(reply.contains("Oi! O que vamos fazer?"))
+        assertTrue(reply.contains(MessageTemplates.defaultBody("greeting")))
+        assertTrue(reply.contains("Como podemos ajudar?"))
+        assertTrue(reply.contains("1️⃣ *Agendar horário*"))
+        assertTrue(reply.contains("Responda com o *número* da opção."))
+        assertEquals("Oi editado do dono!", db.templates().get("greeting")?.body)
+    }
+
+    @Test fun `saved service question edit is ignored while numbered list and zero footer stay`() = runBlocking {
         db.templates().save(MessageTemplateEntity("service_question", "Qual corte vai querer hoje?"))
         send("oi")
         val reply = send("1").reply!!
-        assertTrue(reply.contains("Qual corte vai querer hoje?"))
-        assertFalse(reply.contains("Qual serviço você deseja?"))
+        assertFalse(reply.contains("Qual corte vai querer hoje?"))
+        assertTrue(reply.contains("Qual serviço você deseja?"))
         assertTrue(reply.contains("1️⃣ Corte"))
         assertTrue(reply.contains("0️⃣ Menu principal"))
     }
 
-    @Test fun `edited menu question replaces only the question in the main menu`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("menu_question", "Oi! O que vamos fazer?"))
-        val reply = send("oi").reply!!
-        assertTrue(reply.contains("Oi! O que vamos fazer?"))
-        assertFalse(reply.contains("Como podemos ajudar?"))
-        assertTrue(reply.contains("1️⃣ *Agendar horário*"))
-        assertTrue(reply.contains("Responda com o *número* da opção."))
-    }
-
-    @Test fun `date instruction follows the interaction mode`() = runBlocking {
+    @Test fun `date instruction ignores saved edits and always uses numbers-only copy`() = runBlocking {
         db.templates().save(MessageTemplateEntity("date_instruction_menus", "Escolha o dia aí:"))
+        db.templates().save(MessageTemplateEntity("date_instruction_hybrid", "Digite a data:"))
         send("oi"); send("1"); send("1")
-        val menusReply = send("1").reply!!
-        assertTrue(menusReply.contains("Escolha o dia aí:"))
-        assertFalse(menusReply.contains("Responda com o *número* do dia."))
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
-        val hybrid = "hybrid"
-        var n = 0
-        suspend fun sendHybrid(text: String) = PersistentConversationCoordinator(db).process("hyb-${n++}", hybrid, "client", text, now)
-        sendHybrid("oi"); sendHybrid("1"); sendHybrid("1")
-        val hybridReply = sendHybrid("1").reply!!
-        assertTrue(hybridReply.contains("Responda com o *número* ou digite a data (*DD/MM*)."))
-        assertFalse(hybridReply.contains("Escolha o dia aí:"))
-    }
-
-    @Test fun `confirmed summary uses the owner wording with real values`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("confirmed_details", "{{service}} marcado com {{professional}}!"))
-        var reply = ""
-        listOf("oi", "1", "1", "1", "1", "1").forEach { step -> reply = send(step).reply.orEmpty() }
-        reply = send("1").reply!! // the review confirmation carries the promoted summary
-        assertTrue(reply.contains("✅ *Horário confirmado*"))
-        assertTrue(reply.contains("Corte marcado com João!"))
-        assertFalse(reply.contains("📅 *Dia:*"))
-    }
-
-    @Test fun `cancelled summary uses the owner wording and keeps the factual summary`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("cancelled_details", "Foi um prazer, {{client}}!"))
-        listOf("oi", "1", "1", "1", "1", "1", "1").forEach { send(it) }
-        send("menu"); send("2"); send("1"); send("2")
         val reply = send("1").reply!!
-        assertTrue(reply.contains("Foi um prazer, Maria!"))
-        assertTrue(reply.contains("*Corte* com *João*, 16/09/2026 às 09:30."))
+        assertFalse(reply.contains("Escolha o dia aí:"))
+        assertFalse(reply.contains("Digite a data:"))
+        assertTrue(reply.contains("Responda com o *número* do dia."))
+        assertTrue(reply.contains("0️⃣ Menu principal"))
     }
 
-    @Test fun `review cta edit keeps the numbers working in both modes`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("review_cta_hybrid", "Pode fechar?"))
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
-        val hybridReview = listOf("oi", "1", "1", "1", "1", "09:30").fold("") { _, step -> send(step).reply.orEmpty() }
-        assertTrue(hybridReview.endsWith("Pode fechar?"))
-        assertTrue(hybridReview.contains("\n\nPode fechar?"))
-        assertEquals(Step.COMPLETE, send("confirmar").session.step)
+    @Test fun `confirmed and cancelled summaries ignore saved edits and use factory wording`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("confirmed_details", "{{service}} marcado com {{professional}}!"))
+        db.templates().save(MessageTemplateEntity("cancelled_details", "Foi um prazer, {{client}}!"))
+        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
+        val confirmed = send("1").reply!!
+        assertTrue(confirmed.contains("✅ *Horário confirmado*"))
+        assertTrue(confirmed.contains("📅 *Dia:* 16/09/2026"))
+        assertFalse(confirmed.contains("Corte marcado com João!"))
+
+        send("menu"); send("2"); send("1"); send("2")
+        val cancelled = send("1").reply!!
+        assertFalse(cancelled.contains("Foi um prazer, Maria!"))
+        assertTrue(cancelled.contains("Para marcar outro horário, responda *menu*."))
+        assertTrue(cancelled.contains("*Corte* com *João*, 16/09/2026 às 09:30."))
+    }
+
+    @Test fun `review and action ctas and occupied warnings ignore saved edits`() = runBlocking {
         db.templates().save(MessageTemplateEntity("review_cta_menus", "1 — Fechar\n2 — Mudar\n0 — Menu principal"))
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
-        send("menu"); listOf("1", "1", "1", "1").forEach { send(it) }
-        val menusReview = send("1").reply!!
-        assertTrue(menusReview.contains("1 — Fechar"))
-        assertFalse(menusReview.contains("1️⃣ *Confirmar*"))
-        assertEquals(Step.COMPLETE, send("1").session.step)
-    }
-
-    @Test fun `edited occupied warning opens the next menu`() = runBlocking {
         db.templates().save(MessageTemplateEntity("occupied_time_warning", "Alguém acabou de pegar esse horário!"))
+        db.templates().save(MessageTemplateEntity("occupied_time_confirm", "Alguém foi mais rápido!"))
+        db.templates().save(MessageTemplateEntity("action_cta_menus", "Escolha {{service}}:"))
+
         listOf("oi", "1", "1", "1", "1").forEach { send(it) }
         val taken = Instant.parse("2026-09-16T12:30:00Z").toEpochMilli()
         assertTrue(BookingStore(db).reserve(AppointmentEntity("bk", "client", "barber", "cut", taken, taken + 30 * 60_000L, "CONFIRMED")))
-        val reply = send("1").reply!!
-        assertTrue(reply.contains("Alguém acabou de pegar esse horário!"))
-        assertFalse(reply.contains("Esse horário acabou de ser ocupado"))
-        assertTrue(reply.contains("Responda com o *número* do horário."))
-    }
 
-    @Test fun `edited short warning covers the confirmation race`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("occupied_time_confirm", "Alguém foi mais rápido!"))
-        listOf("oi", "1", "1", "1", "1", "1").forEach { send(it) }
-        val taken = Instant.parse("2026-09-16T12:30:00Z").toEpochMilli()
-        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk", "client", "barber", "cut", taken, taken + 30 * 60_000L, "CONFIRMED")))
-        val reply = send("1").reply!!
-        assertTrue(reply.contains("Alguém foi mais rápido!"))
-        assertFalse(reply.contains("Esse horário acabou de ser ocupado"))
-        assertTrue(reply.contains("Responda com o *número* do horário."))
-    }
+        val occupiedMenu = send("1").reply!!
+        assertFalse(occupiedMenu.contains("Alguém acabou de pegar esse horário!"))
+        assertTrue(occupiedMenu.contains("Esse horário acabou de ser ocupado. Escolha outro:"))
 
-    @Test fun `saved row equal to factory body is a restore and keeps factory wording`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("service_question", MessageTemplates.defaultBody("service_question")))
-        send("oi")
-        assertTrue(send("1").reply!!.contains("Qual serviço você deseja?"))
-    }
+        val review = send("1").reply!!
+        assertFalse(review.contains("1 — Fechar"))
+        assertTrue(review.contains("1️⃣ *Confirmar*"))
+        assertTrue(review.contains("0️⃣ Menu principal"))
 
-    @Test fun `invalid saved row on a promoted key falls back to factory without leaking braces`() = runBlocking {
-        db.templates().save(MessageTemplateEntity("action_cta_menus", "Escolha {{service}}:"))
-        listOf("oi", "1", "1", "1", "1", "1", "1").forEach { send(it) }
+        val takenSecond = Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
+        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk2", "client", "barber", "cut", takenSecond, takenSecond + 30 * 60_000L, "CONFIRMED")))
+        val occupiedConfirm = send("1").reply!!
+        assertFalse(occupiedConfirm.contains("Alguém foi mais rápido!"))
+        assertTrue(occupiedConfirm.contains("Esse horário acabou de ser ocupado."))
+
         send("menu"); send("2")
-        val reply = send("1").reply!!
-        assertTrue(reply.contains("Responda com o *número*.\n0️⃣ Menu principal"))
-        assertFalse(reply.contains("{{"))
+        val actionReply = send("1").reply!!
+        assertTrue(actionReply.contains("Responda com o *número*.\n0️⃣ Menu principal"))
+        assertFalse(actionReply.contains("{{"))
     }
 }

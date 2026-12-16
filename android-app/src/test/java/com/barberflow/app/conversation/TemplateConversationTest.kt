@@ -21,6 +21,7 @@ class TemplateConversationTest {
     private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
     private var event = 0
     private suspend fun send(text: String) = PersistentConversationCoordinator(db).process("custom-${event++}", "chat", "client", text, now)
+
     @Before fun setup() = runBlocking {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         db.dao().saveSettings(BotSettingsEntity(paused = false))
@@ -29,45 +30,58 @@ class TemplateConversationTest {
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
     }
+
     @After fun cleanup() { db.close() }
+
     private suspend fun review() {
-        listOf("oi", "1", "1", "1", "16/09", "10:00").forEach { send(it) }
+        // 1=Agendar, 1=Corte, 1=João, 1=Hoje 16/09, 2=10:00
+        listOf("oi", "1", "1", "1", "1", "2").forEach { send(it) }
     }
-    @Test fun `custom greeting resolves client and cannot remove menu`() = runBlocking {
+
+    @Test fun `saved custom greeting is ignored in favor of style copy while keeping menu and stored row`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}! ✂️"))
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Bem-vinda, Maria! ✂️"))
+        assertFalse(reply.contains("Bem-vinda, Maria!"))
+        assertTrue(reply.contains(MessageTemplates.defaultBody("greeting")))
         assertTrue(reply.contains("1️⃣ *Agendar"))
         assertFalse(reply.contains("{{"))
+        assertEquals("Bem-vinda, {{client}}! ✂️", db.templates().get("greeting")?.body)
     }
-    @Test fun `legacy greeting remains literal until owner explicitly replaces it`() = runBlocking {
+
+    @Test fun `legacy greeting preference is ignored in favor of style copy`() = runBlocking {
         LocalConversationSettings(db).save(30, "Olá {amigo} {{client}}!", "Confira {resposta}")
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Olá {amigo} {{client}}!"))
+        assertFalse(reply.contains("Olá {amigo}"))
+        assertTrue(reply.contains(MessageTemplates.defaultBody("greeting")))
         assertTrue(reply.contains("1️⃣ *Agendar"))
     }
-    @Test fun `review remains explicit and successful reply uses saved customization`() = runBlocking {
+
+    @Test fun `review remains explicit by numbers and confirmation uses style copy instead of saved edits`() = runBlocking {
         db.templates().save(MessageTemplateEntity("review", "Confira com carinho, {{client}}."))
         db.templates().save(MessageTemplateEntity("confirmed", "Te esperamos, {{client}}, no dia {{date}} às {{time}}!"))
         review()
         val reviewBody = db.dao().outboxMessages().last().body
-        assertTrue(reviewBody.contains("Confira com carinho, Maria."))
-        assertTrue(reviewBody.contains("confirmar"))
+        assertFalse(reviewBody.contains("Confira com carinho"))
+        assertTrue(reviewBody.contains(MessageTemplates.defaultBody("review")))
+        assertTrue(reviewBody.contains("1️⃣ *Confirmar*"))
         assertTrue(reviewBody.contains("Corte"))
-        val result = send("confirmar")
+        val result = send("1")
         assertEquals(Step.COMPLETE, result.session.step)
-        assertTrue(result.reply!!.contains("Te esperamos, Maria, no dia 16/09/2026 às 10:00!"))
+        assertFalse(result.reply!!.contains("Te esperamos, Maria"))
+        assertTrue(result.reply.contains(MessageTemplates.defaultBody("confirmed")))
         assertTrue(result.reply.contains("Corte"))
         assertTrue(result.reply.contains("João"))
         assertEquals(result.reply, db.dao().outboxMessage(result.outboxId!!)!!.body)
     }
-    @Test fun `invalid persisted template falls back without leaking markers or losing instructions`() = runBlocking {
+
+    @Test fun `invalid persisted template never leaks markers or loses instructions`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Oi {{unsupported}}"))
         val reply = send("oi").reply!!
         assertFalse(reply.contains("{{"))
         assertTrue(reply.contains("1️⃣ *Agendar"))
     }
-    @Test fun `customization never sends while globally paused or after handoff`() = runBlocking {
+
+    @Test fun `robot never sends while globally paused or after handoff`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Olá, {{client}}"))
         db.dao().saveSettings(BotSettingsEntity(paused = true))
         assertNull(send("oi").reply)

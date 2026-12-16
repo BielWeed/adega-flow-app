@@ -7,7 +7,6 @@ import com.barberflow.app.conversation.MenuSnapshot
 import com.barberflow.app.conversation.MessageTemplates
 import com.barberflow.app.conversation.joinBlocks
 import com.barberflow.app.conversation.paginateTimeSlots
-import com.barberflow.app.data.ConversationPreferencesEntity
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -51,53 +50,32 @@ private val DEFAULT_EXEMPLO_TODAY: LocalDate = LocalDate.of(2026, 9, 16)
 
 /**
  * Monta uma conversa completa de ponta a ponta (14 balões, alternando cliente e robô)
- * usando exatamente os mesmos templates, estilos e formatação de menus que o robô real envia no WhatsApp.
+ * usando exatamente os mesmos estilos prontos e menus numerados que o robô real envia no WhatsApp.
  *
  * Função pura: não acessa banco nem rede; usa dados de exemplo em memória.
  */
 fun exemploConversa(
     estilo: String,
-    textos: Map<String, String> = emptyMap(),
-    menusOnly: Boolean = false,
-    emojis: Boolean? = null,
-    formal: Boolean? = null,
-    concise: Boolean? = null,
-    legacyGreeting: String? = null,
     hoje: LocalDate = DEFAULT_EXEMPLO_TODAY,
 ): List<BalaoExemplo> {
-    val normalizedPreset = estilo.trim().uppercase(Locale.ROOT).ifEmpty { ConversationStyles.PADRAO }
-    val baseSelection = presetSelectionFor(normalizedPreset)
-    val resolvedPresetId = if (normalizedPreset == ConversationStyles.PERSONALIZADO) {
-        ConversationStyles.PERSONALIZADO
-    } else {
-        baseSelection.stylePresetId
-    }
-    val resolvedEmojis = emojis ?: baseSelection.styleEmojis
-    val resolvedFormal = formal ?: baseSelection.styleFormal
-    val resolvedConcise = concise ?: baseSelection.styleConcise
-
-    val defaultLegacyGreeting = ConversationPreferencesEntity().greeting
-    val effectiveLegacyGreeting = legacyGreeting?.takeUnless { it == defaultLegacyGreeting }
+    val selection = presetSelectionFor(estilo)
 
     fun rendered(
         key: String,
         values: Map<String, String> = emptyMap(),
-        useLegacyGreeting: Boolean = false,
     ): String {
-        val edited = MessageTemplates.editedBody(key, textos[key])
-        val fallback = if (useLegacyGreeting && key == "greeting") effectiveLegacyGreeting else null
         val styleBody = ConversationStyles.body(
             key = key,
-            presetId = resolvedPresetId,
-            emojis = resolvedEmojis,
-            formal = resolvedFormal,
-            concise = resolvedConcise,
+            presetId = selection.stylePresetId,
+            emojis = selection.styleEmojis,
+            formal = selection.styleFormal,
+            concise = selection.styleConcise,
         )
         return MessageTemplates.render(
             key = key,
-            overrideBody = edited,
+            overrideBody = null,
             values = values,
-            fallback = fallback,
+            fallback = null,
             styleBody = styleBody,
         )
     }
@@ -135,7 +113,7 @@ fun exemploConversa(
     )
 
     val askNameReply = joinBlocks(
-        rendered("greeting", clientValues, useLegacyGreeting = true),
+        rendered("greeting", clientValues),
         "Antes de começarmos, qual é o seu *nome*?",
     )
     val welcomeMenuReply = joinBlocks(
@@ -148,17 +126,17 @@ fun exemploConversa(
         rendered("choose_service", clientValues),
         rendered("service_question"),
         servicesMenu.lines(),
-        "Responda com o *número* ou digite *menu* para voltar.${MenuCopy.menusFooter(menusOnly)}",
+        "Responda com o *número* ou digite *menu* para voltar.${MenuCopy.menusFooter(true)}",
     )
     val dateReply = joinBlocks(
         rendered("choose_date", professionalValues),
         dateMenu.lines(),
-        rendered(if (menusOnly) "date_instruction_menus" else "date_instruction_hybrid") + MenuCopy.menusFooter(menusOnly),
+        rendered("date_instruction_menus") + MenuCopy.menusFooter(true),
     )
     val timeReply = joinBlocks(
         rendered("choose_time", dateValues),
         timeMenu.timeLines(),
-        rendered(if (menusOnly) "time_instruction_menus" else "time_instruction_hybrid") + MenuCopy.menusFooter(menusOnly),
+        rendered("time_instruction_menus") + MenuCopy.menusFooter(true),
     )
     val reviewSummary = listOf(
         "*Serviço:* $SAMPLE_SERVICE_NAME",
@@ -169,9 +147,8 @@ fun exemploConversa(
     val reviewReply = joinBlocks(
         rendered("review", fullValues),
         reviewSummary,
-        rendered(if (menusOnly) "review_cta_menus" else "review_cta_hybrid"),
+        rendered("review_cta_menus"),
     )
-    val confirmationInput = if (menusOnly) "1" else "Confirmar"
     val confirmedReply = joinBlocks(
         rendered("confirmed", fullValues),
         rendered("confirmed_details", fullValues),
@@ -190,7 +167,7 @@ fun exemploConversa(
         BalaoExemplo(AutorBalao.ROBO, timeReply, "10:02"),
         BalaoExemplo(AutorBalao.CLIENTE, "3", "10:03"),
         BalaoExemplo(AutorBalao.ROBO, reviewReply, "10:03"),
-        BalaoExemplo(AutorBalao.CLIENTE, confirmationInput, "10:03"),
+        BalaoExemplo(AutorBalao.CLIENTE, "1", "10:03"),
         BalaoExemplo(AutorBalao.ROBO, confirmedReply, "10:03"),
     )
 }

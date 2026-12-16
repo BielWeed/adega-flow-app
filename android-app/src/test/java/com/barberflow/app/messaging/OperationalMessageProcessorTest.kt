@@ -68,11 +68,15 @@ class OperationalMessageProcessorTest {
     }
 
     @Test fun `ordered batch advances all transitions but dispatches only last reply`() = runBlocking {
-        assertEquals(SendResult.Sent, processor().process(batch(event("e2", "cut", time = clock), event("e1", time = clock - 1))))
+        assertEquals(
+            SendResult.Sent,
+            processor().process(batch(event("e3", "1", time = clock), event("e1", "oi", time = clock - 2), event("e2", "1", time = clock - 1))),
+        )
         assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)
         assertEquals(1, fake.sent.size)
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:e1")?.state)
-        assertEquals("SENT", db.dao().outboxMessage("reply:e2")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:e2")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:e3")?.state)
     }
 
     @Test fun `consent disabled paused unlinked and blocked never create session or send`() = runBlocking {
@@ -101,12 +105,12 @@ class OperationalMessageProcessorTest {
     }
 
     @Test fun `unseen own event pauses entire batch before earlier confirmation can book`() = runBlocking {
-        val setup = listOf("oi", "cut", "barber", "16/09", "10:00")
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
         processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
         val count = fake.sent.size
         db.dao().enqueue(OutboxEntity("pending", chat, "aguarde", "pending"))
-        processor().process(batch(event("confirm", "confirmar", time = clock - 1), event("manual", "Já respondi", own = true)))
+        processor().process(batch(event("confirm", "1", time = clock - 1), event("manual", "Já respondi", own = true)))
         assertTrue(bindings.get(chat)!!.paused)
         assertTrue(db.dao().appointments().first().isEmpty())
         assertEquals(count, fake.sent.size)
@@ -163,9 +167,9 @@ class OperationalMessageProcessorTest {
     }
 
     @Test fun `confirmation observed while disabled never replays after enabling`() = runBlocking {
-        val setup = listOf("oi", "cut", "barber", "16/09", "10:00")
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
         processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
-        val ignored = event("disabled-confirm", "confirmar", time = clock - 1)
+        val ignored = event("disabled-confirm", "1", time = clock - 1)
         processor { false }.process(batch(ignored))
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
         processor().process(batch(ignored, event("fresh", "mensagem inválida")))
@@ -190,22 +194,22 @@ class OperationalMessageProcessorTest {
     }
 
     @Test fun `snapshot invalidated during confirmation rolls back reservation state and claims`() = runBlocking {
-        val setup = listOf("oi", "cut", "barber", "16/09", "10:00")
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
         processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
         val gate: suspend () -> Boolean = { db.dao().appointments().first().isEmpty() }
-        processor(gate).process(batch(event("snapshot-confirm", "confirmar")))
+        processor(gate).process(batch(event("snapshot-confirm", "1")))
         assertTrue(db.dao().appointments().first().isEmpty())
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
         assertNull(db.dao().outboxMessage("reply:snapshot-confirm"))
-        assertEquals(SendResult.Sent, processor().process(batch(event("snapshot-confirm", "confirmar"))))
+        assertEquals(SendResult.Sent, processor().process(batch(event("snapshot-confirm", "1"))))
         assertEquals(1, db.dao().appointments().first().size)
     }
 
     @Test fun `older batch cannot confirm after newer event advances watermark`() = runBlocking {
-        val setup = listOf("oi", "cut", "barber", "16/09", "10:00")
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
         processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
         processor().process(batch(event("newer-invalid", "inválido", time = clock)))
-        processor().process(batch(event("delayed-confirm", "confirmar", time = clock - 1)))
+        processor().process(batch(event("delayed-confirm", "1", time = clock - 1)))
         assertTrue(db.dao().appointments().first().isEmpty())
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
     }
@@ -312,8 +316,8 @@ class OperationalMessageProcessorTest {
             return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
         }
 
-        // Conversa A se apresenta e agenda 10:00.
-        listOf("Oi", "Lucas", "1", "1", "1", "1", "10:00", "confirmar").forEach {
+        // Conversa A se apresenta e agenda 10:00 (opção 2 do menu de horários).
+        listOf("Oi", "Lucas", "1", "1", "1", "1", "2", "1").forEach {
             assertEquals(SendResult.Sent, sendTo(chatA, "Lucas", it))
         }
         val bookingA = db.dao().appointments().first().single()
@@ -327,7 +331,7 @@ class OperationalMessageProcessorTest {
         assertTrue(listReplyB.contains("não tem próximos horários", ignoreCase = true))
 
         assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "cancelar ${bookingA.id}"))
-        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "confirmar"))
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "1"))
         assertEquals("CONFIRMED", db.dao().appointment(bookingA.id)!!.status)
     }
 
@@ -404,24 +408,24 @@ class OperationalMessageProcessorTest {
             return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
         }
 
-        // Cliente WhatsApp se identifica e marca 2 horários futuros (10:00 e 11:00).
-        listOf("Oi", "Bruno", "1", "1", "1", "1", "10:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
-        listOf("menu", "1", "1", "1", "1", "11:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
+        // Cliente WhatsApp se identifica e marca 2 horários futuros pelo número.
+        listOf("Oi", "Bruno", "1", "1", "1", "1", "1", "1").forEach { sendTo(waChat, "Bruno", it) }
+        listOf("menu", "1", "1", "1", "1", "1", "1").forEach { sendTo(waChat, "Bruno", it) }
         val waClientId = requireNotNull(bindings.get(waChat)!!.clientId)
         assertEquals(2, db.dao().upcoming(waClientId, t).size)
 
         // 3º horário futuro do cliente WhatsApp é recusado com a frase exata.
-        listOf("menu", "1", "1", "1", "1", "12:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
+        listOf("menu", "1", "1", "1", "1", "1", "1").forEach { sendTo(waChat, "Bruno", it) }
         assertEquals(
             "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
             fake.sent.last().second,
         )
         assertEquals(2, db.dao().upcoming(waClientId, t).size)
 
-        // Cliente manual (source == null) não tem limite: marca 3 horários futuros (13:00, 14:00, 15:00).
-        listOf("oi", "1", "1", "1", "1", "13:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
-        listOf("menu", "1", "1", "1", "1", "14:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
-        listOf("menu", "1", "1", "1", "1", "15:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
+        // Cliente manual (source == null) não tem limite: marca 3 horários futuros.
+        listOf("oi", "1", "1", "1", "1", "1", "1").forEach { sendTo(chat, "Cliente", it) }
+        listOf("menu", "1", "1", "1", "1", "1", "1").forEach { sendTo(chat, "Cliente", it) }
+        listOf("menu", "1", "1", "1", "1", "1", "1").forEach { sendTo(chat, "Cliente", it) }
         assertEquals(3, db.dao().upcoming("client", t).size)
     }
 
@@ -434,7 +438,7 @@ class OperationalMessageProcessorTest {
             return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
         }
 
-        listOf("oi", "1", "1", "1", "1", "10:00", "confirmar").forEach {
+        listOf("oi", "1", "1", "1", "1", "1", "1").forEach {
             assertEquals(SendResult.Sent, sendBody(it))
         }
         assertEquals("COMPLETE", db.dao().conversation(chat)!!.step)
@@ -447,7 +451,7 @@ class OperationalMessageProcessorTest {
             assertEquals(0, binding.invalidStreak)
         }
 
-        listOf("menu", "1", "1", "1", "1", "11:00", "confirmar").forEach {
+        listOf("menu", "1", "1", "1", "1", "1", "1").forEach {
             assertEquals(SendResult.Sent, sendBody(it))
         }
         assertEquals(2, db.dao().upcoming("client", t).size)

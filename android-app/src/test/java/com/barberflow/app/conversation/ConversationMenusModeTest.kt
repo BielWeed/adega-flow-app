@@ -132,11 +132,51 @@ class ConversationMenusModeTest {
         assertTrue(reply.contains("Faz um tempinho"))
         assertTrue(reply.contains("1️⃣ *Agendar horário*"))
     }
-    @Test fun `hybrid default keeps free text shortcuts working`() = runBlocking {
+    @Test fun `stored menusOnly false still enforces numbers only refuses typed time and shows zero footer`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
         send("oi")
+        val services = send("1")
+        assertTrue(services.reply!!.contains("0️⃣ Menu principal"))
+
+        val freeTextService = send("Corte")
+        assertEquals(Step.SERVICE, freeTextService.session.step)
+        assertTrue(freeTextService.reply!!.contains("Escolha um serviço pelo *número*:"))
+
         send("1")
-        val picked = send("Corte")
-        assertEquals(Step.PROFESSIONAL, picked.session.step)
+        val dates = send("1")
+        assertEquals(Step.DATE, dates.session.step)
+        assertTrue(dates.reply!!.contains("0️⃣ Menu principal"))
+
+        val times = send("1")
+        assertEquals(Step.TIME, times.session.step)
+        assertTrue(times.reply!!.contains("0️⃣ Menu principal"))
+
+        val typedTime = send("14:30")
+        assertEquals(Step.TIME, typedTime.session.step)
+        assertTrue(typedTime.unrecognizedInput)
+        assertTrue(typedTime.reply!!.contains("Responda com o *número* do horário."))
+        assertTrue(typedTime.reply.contains("0️⃣ Menu principal"))
+        assertTrue(db.dao().upcoming("client", now).isEmpty())
+
+        val backToMenu = send("menu")
+        assertEquals(Step.SERVICE, backToMenu.session.step)
+        assertTrue(backToMenu.reply!!.contains("1️⃣ *Agendar horário*"))
+    }
+    @Test fun `new client name prompt still accepts free text while numbers only is enforced`() = runBlocking {
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = false))
+        db.dao().saveClient(ClientEntity("new-client", "Contato", "", source = "whatsapp", nameConfirmed = false))
+
+        val ask = PersistentConversationCoordinator(db).process("name-1", "new-chat", "new-client", "oi", now)
+        assertEquals(Step.ASK_NAME, ask.session.step)
+        assertTrue(ask.reply!!.contains("qual é o seu *nome*?"))
+
+        val named = PersistentConversationCoordinator(db).process("name-2", "new-chat", "new-client", "Carlos Silva", now)
+        assertEquals(Step.SERVICE, named.session.step)
+        assertFalse(named.unrecognizedInput)
+        assertTrue(named.reply!!.contains("Prazer, *Carlos Silva*!"))
+        assertTrue(named.reply.contains("1️⃣ *Agendar horário*"))
+        val saved = db.dao().client("new-client")!!
+        assertEquals("Carlos Silva", saved.name)
+        assertTrue(saved.nameConfirmed)
     }
 }

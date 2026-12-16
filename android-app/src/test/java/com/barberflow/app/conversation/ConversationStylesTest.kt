@@ -21,13 +21,24 @@ class ConversationStylesTest {
         assertTrue(ConversationStyles.body("greeting", ConversationStyles.DESCONTRAIDO, true, false, false) != default)
         assertTrue(ConversationStyles.body("choose_service", ConversationStyles.ENXUTO, false, false, true).length < default.length + 10)
     }
-    @Test fun `personalizado composes formal then concise then strips emojis`() {
-        val greeting = MessageTemplates.defaultBody("greeting")
-        assertTrue(ConversationStyles.body("greeting", ConversationStyles.PERSONALIZADO, true, true, false).contains("bem-vindo"))
-        assertEquals(ConversationStyles.body("greeting", ConversationStyles.ENXUTO, false, false, true),
-            ConversationStyles.body("greeting", ConversationStyles.PERSONALIZADO, false, false, true))
-        assertFalse(ConversationStyles.body("greeting", ConversationStyles.PERSONALIZADO, false, false, false).contains("✂"))
-        assertEquals(greeting, ConversationStyles.body("greeting", ConversationStyles.PERSONALIZADO, true, false, false))
+    @Test fun `personalizado falls back to padrao ignoring legacy style flags`() {
+        keys.forEach { key ->
+            val expected = MessageTemplates.defaultBody(key)
+            for ((emojis, formal, concise) in listOf(
+                Triple(false, true, true),
+                Triple(true, true, false),
+                Triple(false, false, true),
+                Triple(false, false, false),
+                Triple(true, false, false),
+            )) {
+                assertEquals(
+                    "key=$key emojis=$emojis formal=$formal concise=$concise",
+                    expected,
+                    ConversationStyles.body(key, ConversationStyles.PERSONALIZADO, emojis, formal, concise),
+                )
+            }
+        }
+        assertEquals("Padrão", ConversationStyles.label(ConversationStyles.PERSONALIZADO))
     }
     @Test fun `stripping emojis never leaves double spaces or trailing blanks`() {
         val stripped = ConversationStyles.stripEmojis("Olá! Que bom ter você por aqui. ✂️\n1 — Corte")
