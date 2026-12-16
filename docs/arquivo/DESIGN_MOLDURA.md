@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o dono removeu a moldura das mensagens.
+
 # DESIGN — Interface visual das mensagens do bot (moldura 24 col)
 
 Pesquisa consolidada de 4 agentes (20/09/2026): renderização mono do WhatsApp (A1),

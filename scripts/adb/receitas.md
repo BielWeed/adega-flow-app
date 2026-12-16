@@ -78,7 +78,7 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 - Comandos: `bash scripts/painel/abrir-painel.sh "Pergunta?" "Opção A" "Opção B" [--timeout N]`
 - Abre AUTOMATICAMENTE no CELULAR do Gabriel via intent VIEW do ADB (se o celular estiver no ADB); fallback: navegador do PC. Servidor TcpListener 0.0.0.0:8777, DETACHED fora da sandbox (via Start-Process), URL = IP local do PC (ipconfig). Servir via HttpListener/loopback NÃO funciona (navegador do hospedeiro/celular recebe conexão recusada).
 - Verificação: saída JSON `{"decisao": "...", "hora": "..."}` (também em `.adb/painel/decisao.json`).
-- Quando usar: ANTES de qualquer ação no celular físico que o Gabriel não tenha pedido explicitamente; decisões de produto (moldura, estilo, mensagens); aviso de teste final.
+- Quando usar: ANTES de qualquer ação no celular físico que o Gabriel não tenha pedido explicitamente; decisões de produto (estilo, mensagens); aviso de teste final.
 - Fallback: TIMEOUT → NÃO agir no celular; relatar no chat e seguir o trabalho no emulador.
 
 ## R14 — Build do APK debug (ativação offline)

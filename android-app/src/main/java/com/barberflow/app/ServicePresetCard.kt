@@ -8,13 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,10 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.conversation.ConversationStyles
-import com.barberflow.app.conversation.MessageFrame
 import com.barberflow.app.conversation.PresetPreview
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
@@ -38,7 +32,7 @@ import com.barberflow.app.data.LocalConversationSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Service preset picker: interaction mode, text style and visual frame, with a live sample preview. */
+/** Service preset picker: interaction mode and text style, with a live sample preview. */
 @Composable
 fun ServicePresetCard(db: AppDatabase) {
     val settings = remember(db) { LocalConversationSettings(db) }
@@ -52,8 +46,6 @@ fun ServicePresetCard(db: AppDatabase) {
     var styleEmojis by remember { mutableStateOf(true) }
     var styleFormal by remember { mutableStateOf(false) }
     var styleConcise by remember { mutableStateOf(false) }
-    var frameStyle by remember { mutableStateOf("NENHUMA") }
-    var frameTitle by remember { mutableStateOf("") }
     var savedTemplates by remember(db) { mutableStateOf(emptyMap<String, String>()) }
 
     LaunchedEffect(db) {
@@ -73,8 +65,6 @@ fun ServicePresetCard(db: AppDatabase) {
                 styleEmojis = current.styleEmojis
                 styleFormal = current.styleFormal
                 styleConcise = current.styleConcise
-                frameStyle = current.frameStyle
-                frameTitle = current.frameTitle
                 loaded = true
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -84,7 +74,7 @@ fun ServicePresetCard(db: AppDatabase) {
         scope.launch {
             busy = true
             try {
-                settings.saveServicePreset(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, frameStyle, frameTitle)
+                settings.saveServicePreset(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise)
                 touched = false
                 feedback = "Preset salvo neste aparelho. Vale para as próximas mensagens."
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -135,34 +125,15 @@ fun ServicePresetCard(db: AppDatabase) {
                     Text("Mensagens enxutas")
                 }
             }
-            Text("Moldura visual", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                var open by remember { mutableStateOf(false) }
-                OutlinedButton(onClick = { open = true }) { Text("Moldura: ${MessageFrame.forName(frameStyle)?.label ?: "Nenhuma"}") }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    MessageFrame.values().forEach { frame ->
-                        DropdownMenuItem(text = { Text(frame.label) }, onClick = { touched = true; frameStyle = frame.name; open = false })
-                    }
-                }
-            }
-            OutlinedTextField(value = frameTitle, onValueChange = { value -> touched = true; frameTitle = value.take(60) },
-                label = { Text("Nome no topo da moldura (opcional)") }, singleLine = true, enabled = !busy,
-                supportingText = { Text("Exemplo: o nome da sua barbearia. Deixe vazio para não mostrar título.") },
-                modifier = Modifier.fillMaxWidth())
             Text("Prévia da conversa", style = MaterialTheme.typography.titleMedium)
-            PresetPreview.bubbles(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, frameStyle, frameTitle, savedTemplates).forEachIndexed { index, bubble ->
+            PresetPreview.bubbles(menusOnly, stylePresetId, styleEmojis, styleFormal, styleConcise, savedTemplates).forEachIndexed { index, bubble ->
                 Card(Modifier.fillMaxWidth()) {
-                    // Mensagem moldurada chega ao WhatsApp dentro de ``` (mono): a prévia espelha isso.
-                    val mono = bubble.startsWith("```")
-                    val visivel = if (mono) bubble.removePrefix("```\n").removeSuffix("\n```") else bubble
-                    val estilo = if (mono) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                                 else MaterialTheme.typography.bodySmall
-                    Text(visivel, style = estilo, modifier = Modifier.padding(12.dp))
+                    Text(bubble, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
                 }
                 if (index == 0) Text("…o cliente responde 1…", style = MaterialTheme.typography.labelSmall)
             }
             Button(enabled = loaded && !busy, onClick = { apply() }) { Text("Aplicar preset") }
-            Text("Mensagens que você editou nas Configurações continuam valendo em qualquer preset. A moldura e o modo se aplicam a todas as respostas.")
+            Text("Mensagens que você editou nas Configurações continuam valendo em qualquer preset. O modo se aplica a todas as respostas.")
         }
     }
 }

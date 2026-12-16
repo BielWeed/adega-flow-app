@@ -10,3 +10,6 @@ object MenuCopy {
     const val MAIN_FOOTER = "Responda com o número da opção."
     fun menusFooter(menusOnly: Boolean) = if (menusOnly) "\n0 — Menu principal" else ""
 }
+
+/** Joins the screen bands (question, options, instruction) with a newline, skipping blank bands. */
+internal fun joinBands(vararg bands: String): String = bands.filter { it.isNotBlank() }.joinToString("\n")

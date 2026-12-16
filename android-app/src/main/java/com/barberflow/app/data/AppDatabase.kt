@@ -50,6 +50,7 @@ data class ConversationPreferencesEntity(@PrimaryKey val singleton: Int = 1, val
     @ColumnInfo(defaultValue = "1") val styleEmojis: Boolean = true,
     @ColumnInfo(defaultValue = "0") val styleFormal: Boolean = false,
     @ColumnInfo(defaultValue = "0") val styleConcise: Boolean = false,
+    // Sem uso desde 15/12/2026: moldura removida; colunas mantidas para não exigir migração.
     @ColumnInfo(defaultValue = "'NENHUMA'") val frameStyle: String = "NENHUMA",
     @ColumnInfo(defaultValue = "''") val frameTitle: String = "") {
     init {
@@ -282,11 +283,10 @@ class LocalConversationSettings(private val db: AppDatabase) {
     }
     /** Service preset is a formatting choice: it never touches pause, messaging safety or license state. */
     suspend fun saveServicePreset(menusOnly: Boolean, stylePresetId: String, styleEmojis: Boolean, styleFormal: Boolean,
-        styleConcise: Boolean, frameStyle: String, frameTitle: String) = db.withTransaction {
+        styleConcise: Boolean) = db.withTransaction {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
         db.dao().saveConversationPreferences(current.copy(menusOnly = menusOnly, stylePresetId = stylePresetId.trim().uppercase(),
-            styleEmojis = styleEmojis, styleFormal = styleFormal, styleConcise = styleConcise,
-            frameStyle = frameStyle.trim().uppercase(), frameTitle = frameTitle.trim().take(60)))
+            styleEmojis = styleEmojis, styleFormal = styleFormal, styleConcise = styleConcise))
     }
     suspend fun resetDefaults() = db.withTransaction {
         val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()

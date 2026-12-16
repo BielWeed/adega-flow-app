@@ -6,8 +6,7 @@ import org.junit.Test
 /** The preset preview must show the owner's edited wording, not only the style's factory text. */
 class PresetPreviewTest {
     private fun bubbles(saved: Map<String, String> = emptyMap(), menusOnly: Boolean = false, style: String = "PADRAO") =
-        PresetPreview.bubbles(menusOnly, style, emojis = true, formal = false, concise = false,
-            frameStyle = "NENHUMA", frameTitle = "", saved = saved)
+        PresetPreview.bubbles(menusOnly, style, emojis = true, formal = false, concise = false, saved = saved)
 
     @Test fun `empty saved map keeps the factory sample conversation`() {
         val bubbles = bubbles()
@@ -31,15 +30,6 @@ class PresetPreviewTest {
         assertTrue(bubbles[3].contains("Corte marcado com Rafa!"))
         assertFalse(bubbles[3].contains("Agendamento confirmado!"))
         bubbles.forEach { assertFalse(it.contains("{{")) }
-    }
-
-    @Test fun `edited text still receives the chosen style frame`() {
-        val saved = mapOf("confirmed_details" to "Fechado, {{client}}!")
-        val framed = PresetPreview.bubbles(menusOnly = false, stylePresetId = "PADRAO", emojis = true, formal = false, concise = false,
-            frameStyle = "CLASSICA", frameTitle = "Barber do Gabriel", saved = saved)
-        assertTrue(framed[3].startsWith("```\n┌"))
-        assertTrue(framed[3].endsWith("\n```"))
-        assertTrue(framed[3].contains("Fechado, Alex!"))
     }
 
     @Test fun `menus mode shows the menus cta and hybrid shows the typed cta`() {

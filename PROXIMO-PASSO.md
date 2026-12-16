@@ -132,8 +132,7 @@ WhatsApp, e-mail ou nuvem).
    ferramenta), o que basta para continuar emitindo códigos. Mas o código do app só existe neste
    PC (o GitHub está 20 commits atrás, de 20/09). Perder o PC impede montar atualizações do app.
 3. Pendências de produto que continuam valendo desde setembro (nenhuma depende de servidor):
-   validação física da moldura das mensagens no WhatsApp real (passo 3 do pipeline), matriz de
-   mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
+   matriz de mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
    sem ADB (o barbeiro instala e configura tudo sozinho no celular) e revisão jurídica.
 4. Preço da venda: decisão do dono.
 

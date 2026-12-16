@@ -28,40 +28,33 @@ class StyledConversationTest {
         db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
         db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
         db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 3, 540, 1080))
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(stylePresetId = "FORMAL", frameStyle = "CLASSICA", frameTitle = "Barber do Gabriel"))
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(stylePresetId = "FORMAL"))
     }
     @After fun cleanup() { db.close() }
 
-    @Test fun `formal style and frame reach the real reply`() = runBlocking {
+    @Test fun `formal style reaches the real reply`() = runBlocking {
         val reply = send("oi").reply!!
-        assertTrue(reply.contains("Seja bem-vindo"))
+        assertTrue(reply.startsWith("Olá! Seja bem-vindo"))
         assertFalse(reply.contains("Que bom ter você por aqui"))
-        assertTrue(reply.startsWith("```\n┌"))
-        assertTrue(reply.endsWith("\n```"))
-        assertTrue(reply.contains("┌─ Barber do Gabriel"))
-        assertTrue(reply.contains("│ 1 — Agendar horário"))
+        assertTrue(reply.contains("1 — Agendar horário"))
         assertFalse(reply.any { it in '\uE000'..'\uF8FF' })
     }
-    @Test fun `owners edited template beats the style but keeps the frame`() = runBlocking {
+    @Test fun `owners edited template beats the style`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}!"))
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Bem-vinda, Maria!"))
         assertFalse(reply.contains("Seja bem-vindo"))
-        assertTrue(reply.startsWith("```\n┌"))
-        assertTrue(reply.contains("│ 1 — Agendar horário"))
+        assertTrue(reply.contains("1 — Agendar horário"))
     }
     @Test fun `saved row equal to factory body is a restore and still receives the style`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", MessageTemplates.defaultBody("greeting")))
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Seja bem-vindo"))
-        assertTrue(reply.startsWith("```\n┌"))
     }
     @Test fun `factory defaults keep replies exactly as before presets`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity())
         val reply = send("oi").reply!!
         assertTrue(reply.startsWith("Olá! Que bom ter você por aqui. ✂️"))
-        assertFalse(reply.contains("┌"))
-        assertFalse(reply.contains("│ "))
     }
     @Test fun `style intros never duplicate the fixed question the coordinator appends`() = runBlocking {
         val walk = mapOf(

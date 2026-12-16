@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 class ConversationReplyFormatter(private val db: AppDatabase) {
     suspend fun format(transition: Transition, clientId: String, preferences: ConversationPreferencesEntity): String {
         val key = transition.messageKey
-        if (key == null || MessageTemplates.definitions.none { it.key == key }) return framed(transition.reply, preferences)
+        if (key == null || MessageTemplates.definitions.none { it.key == key }) return transition.reply
         val session = transition.session
         val target = session.targetAppointmentId?.let { db.dao().appointment(it) }
         val zone = try { ZoneId.of(db.dao().settingsValue()?.timezone ?: "America/Sao_Paulo") }
@@ -49,9 +49,6 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             "${values.getValue("service")} com ${values.getValue("professional")}, ${values.getValue("date")} às ${values.getValue("time")}."
         } else ""
         val body = listOf(intro, instructions, summary).filter { it.isNotBlank() }.joinToString("\n")
-        return framed(body, preferences)
+        return body
     }
-
-    private fun framed(text: String, preferences: ConversationPreferencesEntity): String =
-        MessageFrameRenderer.render(text, preferences.frameStyle, preferences.frameTitle)
 }

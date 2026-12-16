@@ -48,8 +48,9 @@ class ConversationStylesTest {
         ConversationStyles.presetIds.forEach { preset ->
             com.barberflow.app.data.ConversationPreferencesEntity(stylePresetId = preset)
         }
-        MessageFrame.values().forEach { frame ->
-            com.barberflow.app.data.ConversationPreferencesEntity(frameStyle = frame.name)
+        // Colunas da moldura removida seguem no banco: aparelhos antigos ainda carregam esses valores.
+        listOf("NENHUMA", "CLASSICA", "ARREDONDADA", "DUPLA", "TRACEJADA", "PONTILHADA", "MINIMA", "ESTRELAS", "SETAS", "PESOS", "SOMBRITA").forEach { frame ->
+            com.barberflow.app.data.ConversationPreferencesEntity(frameStyle = frame)
         }
     }
 }
