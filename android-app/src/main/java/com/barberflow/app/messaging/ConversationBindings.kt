@@ -54,6 +54,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 clientId = clientId,
                 invalidStreak = 0,
                 automationSince = nextGeneration(current.automationSince, now),
+                lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
         true
@@ -89,6 +90,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 paused = false,
                 invalidStreak = 0,
                 automationSince = nextGeneration(current.automationSince, now),
+                lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
         true
@@ -115,6 +117,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 paused = false,
                 invalidStreak = 0,
                 automationSince = nextGeneration(current.automationSince, now),
+                lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
         true
@@ -151,6 +154,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 paused = false,
                 invalidStreak = 0,
                 automationSince = nextGeneration(current.automationSince, now),
+                lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
         true

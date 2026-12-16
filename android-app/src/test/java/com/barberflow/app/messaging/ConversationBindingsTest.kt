@@ -29,6 +29,17 @@ class ConversationBindingsTest {
         db.dao().saveClient(ClientEntity("c2", "Maria", ""))
     }
     @After fun close() = db.close()
+    @Test fun `resume after the clock was ahead pulls generation and last processed time back to now`() = runBlocking {
+        val now = 1_000_000L
+        val ahead = now + 86_400_000L
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(id, "Maria", "c1", paused = true, lastSeenAt = now, automationSince = ahead, lastProcessedAt = ahead),
+        )
+        assertTrue(bindings.resume(id, now))
+        val resumed = bindings.get(id)!!
+        assertEquals(now, resumed.automationSince)
+        assertEquals(now, resumed.lastProcessedAt)
+    }
     @Test fun `observed names never link clients and rename preserves confirmed link`() = runBlocking {
         bindings.observe(id, "Maria", 10)
         bindings.observe(other, "Maria", 10)
