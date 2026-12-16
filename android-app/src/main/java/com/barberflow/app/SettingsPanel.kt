@@ -373,37 +373,32 @@ fun SettingsPanel(db: AppDatabase) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        for ((source, label) in listOf(
-                            "operational" to "Atendimentos no WhatsApp",
-                            "simulator" to "Testes no simulador",
-                        )) {
-                            val count = metrics.firstOrNull { it.source == source } ?: ConversationMetricsEntity(source)
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = GuiaCardFutureBackground,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        val count = metrics.firstOrNull { it.source == "operational" } ?: ConversationMetricsEntity("operational")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = GuiaCardFutureBackground,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = "Agendamentos iniciados: ${count.started}\n" +
-                                            "Agendamentos confirmados: ${count.completed}\n" +
-                                            "Tentativas recusadas: ${count.failed}\n" +
-                                            "Pedidos de atendente: ${count.human}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                Text(
+                                    text = "Atendimentos no WhatsApp",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Agendamentos iniciados: ${count.started}\n" +
+                                        "Agendamentos confirmados: ${count.completed}\n" +
+                                        "Tentativas recusadas: ${count.failed}\n" +
+                                        "Pedidos de atendente: ${count.human}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                         Text(

@@ -159,6 +159,48 @@ class LocalDataTransfer(private val db: AppDatabase) {
                 invalidStreak = 0,
             )
         }
+        val preferenceRows = if (tables.has("conversation_preferences")) rows("conversation_preferences") else emptyList()
+        require(preferenceRows.size <= 1) { "Duplicate conversation preferences" }
+        val defaultPreferences = ConversationPreferencesEntity()
+        val preferences = preferenceRows.singleOrNull()?.let {
+            require(it.integer("singleton") == 1L) { "Invalid conversation preferences identity" }
+            ConversationPreferencesEntity(
+                singleton = 1,
+                timeoutMinutes = if (it.has("timeoutMinutes") && !it.isNull("timeoutMinutes")) it.intValue("timeoutMinutes") else defaultPreferences.timeoutMinutes,
+                greeting = if (it.has("greeting") && !it.isNull("greeting")) it.text("greeting") else defaultPreferences.greeting,
+                invalidInput = if (it.has("invalidInput") && !it.isNull("invalidInput")) it.text("invalidInput") else defaultPreferences.invalidInput,
+                metricsConsent = if (it.has("metricsConsent") && !it.isNull("metricsConsent")) it.flag("metricsConsent") else defaultPreferences.metricsConsent,
+                menusOnly = if (it.has("menusOnly") && !it.isNull("menusOnly")) it.flag("menusOnly") else defaultPreferences.menusOnly,
+                stylePresetId = if (it.has("stylePresetId") && !it.isNull("stylePresetId")) it.text("stylePresetId") else defaultPreferences.stylePresetId,
+                styleEmojis = if (it.has("styleEmojis") && !it.isNull("styleEmojis")) it.flag("styleEmojis") else defaultPreferences.styleEmojis,
+                styleFormal = if (it.has("styleFormal") && !it.isNull("styleFormal")) it.flag("styleFormal") else defaultPreferences.styleFormal,
+                styleConcise = if (it.has("styleConcise") && !it.isNull("styleConcise")) it.flag("styleConcise") else defaultPreferences.styleConcise,
+                frameStyle = if (it.has("frameStyle") && !it.isNull("frameStyle")) it.text("frameStyle") else defaultPreferences.frameStyle,
+                frameTitle = if (it.has("frameTitle") && !it.isNull("frameTitle")) it.text("frameTitle", allowBlank = true) else defaultPreferences.frameTitle,
+            )
+        }
+        val metricRows = if (tables.has("conversation_metrics")) rows("conversation_metrics") else emptyList()
+        uniqueIds(metricRows.map { it.text("source") })
+        // Counter rows are validated so a malformed backup is rejected as a whole, but never imported:
+        // metrics consent is an act on this device (LGPD) and is not restored from a file, so neither are
+        // the counters it guards. Legacy greeting/invalidInput texts are unused by the robot and stay default.
+        metricRows.forEach {
+            when (val source = it.text("source")) {
+                "simulator", "operational" -> ConversationMetricsEntity(
+                    source = source,
+                    started = it.integer("started"),
+                    completed = it.integer("completed"),
+                    failed = it.integer("failed"),
+                    human = it.integer("human"),
+                )
+                else -> throw IllegalArgumentException("Invalid conversation metrics source")
+            }
+        }
+        val restoredPreferences = preferences?.copy(
+            metricsConsent = false,
+            greeting = defaultPreferences.greeting,
+            invalidInput = defaultPreferences.invalidInput,
+        )
 
         db.withTransaction {
             // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
@@ -174,6 +216,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
             // Historical intervals survive changes to service duration, active flags and working hours.
             appointments.forEach { dao.insertAppointment(it) }
             bindings.forEach { dao.saveMessagingBinding(it) }
+            restoredPreferences?.let { dao.saveConversationPreferences(it) }
             dao.saveSettings(settings)
         }
     }

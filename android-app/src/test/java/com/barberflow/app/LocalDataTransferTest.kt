@@ -323,6 +323,211 @@ class LocalDataTransferTest {
         assertRejectedPreservingData(db, badBlocked.toString())
     }
 
+    @Test fun `restore roundtrip preserves style and timeout but never consent or metrics while keeping bot paused`() = withDatabase { db ->
+        seedBackup(db)
+        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+        val expectedPreferences = ConversationPreferencesEntity(
+            timeoutMinutes = 45,
+            greeting = "Boas-vindas!",
+            invalidInput = "Resposta inválida.",
+            metricsConsent = true,
+            menusOnly = true,
+            stylePresetId = "FORMAL",
+            styleEmojis = false,
+            styleFormal = true,
+            styleConcise = false,
+        )
+        val expectedMetrics = ConversationMetricsEntity(
+            source = "operational",
+            started = 5L,
+            completed = 3L,
+            failed = 1L,
+            human = 2L,
+        )
+        db.dao().saveConversationPreferences(expectedPreferences)
+        db.dao().saveConversationMetrics(expectedMetrics)
+
+        val transfer = LocalDataTransfer(db)
+        val backup = transfer.exportJson()
+        transfer.erase()
+        assertNull(db.dao().conversationPreferences())
+        assertNull(db.dao().conversationMetrics("operational"))
+
+        transfer.restoreJson(backup)
+
+        // Consent is given on the device (LGPD), never imported; unused legacy texts stay default.
+        val defaults = ConversationPreferencesEntity()
+        assertEquals(
+            expectedPreferences.copy(metricsConsent = false, greeting = defaults.greeting, invalidInput = defaults.invalidInput),
+            db.dao().conversationPreferences(),
+        )
+        assertNull(db.dao().conversationMetrics("operational"))
+        assertEquals(BotSettingsEntity(paused = true, timezone = "America/Manaus"), db.dao().settingsValue())
+    }
+
+    @Test fun `restore does not import operational metrics when metricsConsent is false`() = withDatabase { db ->
+        seedBackup(db)
+        val expectedPreferences = ConversationPreferencesEntity(
+            timeoutMinutes = 20,
+            metricsConsent = false,
+            stylePresetId = "ENXUTO",
+        )
+        db.dao().saveConversationPreferences(expectedPreferences)
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 5L, completed = 2L, failed = 1L, human = 0L))
+
+        val transfer = LocalDataTransfer(db)
+        val backup = transfer.exportJson()
+        transfer.erase()
+        transfer.restoreJson(backup)
+
+        assertEquals(expectedPreferences, db.dao().conversationPreferences())
+        assertNull(db.dao().conversationMetrics("operational"))
+        assertTrue(db.dao().conversationMetricsFlow().first().isEmpty())
+    }
+
+    @Test fun `restore ignores simulator metrics without rejecting backup`() = withDatabase { db ->
+        seedBackup(db)
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("simulator", started = 7L, completed = 4L, failed = 2L, human = 1L))
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 3L, completed = 2L, failed = 0L, human = 1L))
+
+        val transfer = LocalDataTransfer(db)
+        val withBoth = transfer.exportJson()
+        transfer.erase()
+        transfer.restoreJson(withBoth)
+
+        assertNull(db.dao().conversationMetrics("simulator"))
+        assertNull(db.dao().conversationMetrics("operational"))
+
+        // Backup containing only simulator metrics must also succeed without restoring them.
+        val simulatorOnly = JSONObject(withBoth)
+        val onlySim = JSONArray().put(
+            JSONObject()
+                .put("source", "simulator")
+                .put("started", 9)
+                .put("completed", 1)
+                .put("failed", 0)
+                .put("human", 0),
+        )
+        simulatorOnly.getJSONObject("tables").put("conversation_metrics", onlySim)
+        transfer.restoreJson(simulatorOnly.toString())
+
+        assertNull(db.dao().conversationMetrics("simulator"))
+        assertNull(db.dao().conversationMetrics("operational"))
+    }
+
+    @Test fun `restore accepts legacy backup without conversation_preferences table leaving defaults`() = withDatabase { db ->
+        seedBackup(db)
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(timeoutMinutes = 45, metricsConsent = true, stylePresetId = "FORMAL"))
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 9L))
+
+        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 6)
+        legacy.getJSONObject("tables").remove("conversation_preferences")
+        legacy.getJSONObject("tables").remove("conversation_metrics")
+
+        LocalDataTransfer(db).restoreJson(legacy.toString())
+
+        assertNotNull(db.dao().appointment("booking"))
+        assertNull(db.dao().conversationPreferences())
+        assertEquals(ConversationPreferencesEntity(), db.dao().conversationPreferences() ?: ConversationPreferencesEntity())
+        assertNull(db.dao().conversationMetrics("operational"))
+    }
+
+    @Test fun `restore rejects invalid conversation preferences and metrics preserving existing data`() = withDatabase { db ->
+        seedBackup(db)
+        val currentPreferences = ConversationPreferencesEntity(
+            timeoutMinutes = 25,
+            metricsConsent = true,
+            stylePresetId = "DESCONTRAIDO",
+        )
+        val currentMetrics = ConversationMetricsEntity("operational", started = 4L)
+        db.dao().saveConversationPreferences(currentPreferences)
+        db.dao().saveConversationMetrics(currentMetrics)
+
+        val original = LocalDataTransfer(db).exportJson()
+
+        val badTimeout = JSONObject(original)
+        badTimeout.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0).put("timeoutMinutes", 500)
+        assertRejectedPreservingData(db, badTimeout.toString())
+
+        val duplicatePrefs = JSONObject(original)
+        val prefRows = duplicatePrefs.getJSONObject("tables").getJSONArray("conversation_preferences")
+        prefRows.put(JSONObject(prefRows.getJSONObject(0).toString()))
+        assertRejectedPreservingData(db, duplicatePrefs.toString())
+
+        val prefMutations = listOf<Pair<String, Any>>(
+            "singleton" to 2,
+            "timeoutMinutes" to "45",
+            "menusOnly" to 2,
+            "stylePresetId" to 123,
+            "stylePresetId" to "INVALIDO",
+            "frameTitle" to 99,
+        )
+        for ((field, value) in prefMutations) {
+            val mutated = JSONObject(original)
+            mutated.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0).put(field, value)
+            assertRejectedPreservingData(db, mutated.toString())
+        }
+
+        val unknownSource = JSONObject(original)
+        unknownSource.getJSONObject("tables").getJSONArray("conversation_metrics").getJSONObject(0).put("source", "whatsapp")
+        assertRejectedPreservingData(db, unknownSource.toString())
+
+        val duplicateMetrics = JSONObject(original)
+        val metricRows = duplicateMetrics.getJSONObject("tables").getJSONArray("conversation_metrics")
+        metricRows.put(JSONObject(metricRows.getJSONObject(0).toString()))
+        assertRejectedPreservingData(db, duplicateMetrics.toString())
+
+        for (badStarted in listOf<Any>(-1, "5")) {
+            val mutated = JSONObject(original)
+            mutated.getJSONObject("tables").getJSONArray("conversation_metrics").getJSONObject(0).put("started", badStarted)
+            assertRejectedPreservingData(db, mutated.toString())
+        }
+
+        assertEquals(currentPreferences, db.dao().conversationPreferences())
+        assertEquals(currentMetrics, db.dao().conversationMetrics("operational"))
+    }
+
+    @Test fun `restore defaults missing legacy columns in conversation_preferences`() = withDatabase { db ->
+        seedBackup(db)
+        db.dao().saveConversationPreferences(
+            ConversationPreferencesEntity(
+                timeoutMinutes = 40,
+                greeting = "Oi antigo",
+                invalidInput = "Tente de novo",
+                metricsConsent = true,
+                menusOnly = true,
+                stylePresetId = "FORMAL",
+                styleEmojis = false,
+                styleFormal = true,
+                styleConcise = true,
+            ),
+        )
+
+        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 9)
+        val row = legacy.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0)
+        listOf("stylePresetId", "menusOnly", "styleEmojis", "styleFormal", "styleConcise", "frameStyle", "frameTitle")
+            .forEach { row.remove(it) }
+
+        val transfer = LocalDataTransfer(db)
+        transfer.erase()
+        transfer.restoreJson(legacy.toString())
+
+        val defaults = ConversationPreferencesEntity()
+        val restored = requireNotNull(db.dao().conversationPreferences())
+        assertEquals(40, restored.timeoutMinutes)
+        assertEquals(defaults.greeting, restored.greeting)
+        assertEquals(defaults.invalidInput, restored.invalidInput)
+        assertEquals(false, restored.metricsConsent)
+        assertEquals(defaults.stylePresetId, restored.stylePresetId)
+        assertEquals(defaults.menusOnly, restored.menusOnly)
+        assertEquals(defaults.styleEmojis, restored.styleEmojis)
+        assertEquals(defaults.styleFormal, restored.styleFormal)
+        assertEquals(defaults.styleConcise, restored.styleConcise)
+        assertEquals(defaults.frameStyle, restored.frameStyle)
+        assertEquals(defaults.frameTitle, restored.frameTitle)
+    }
+
     private fun withDatabase(block: suspend (AppDatabase) -> Unit) = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
         try { block(db) } finally { db.close() }

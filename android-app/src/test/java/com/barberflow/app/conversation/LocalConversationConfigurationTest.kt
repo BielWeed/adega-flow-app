@@ -137,14 +137,22 @@ class LocalConversationConfigurationTest {
         assertEquals(1L, db.dao().conversationMetrics("simulator")!!.started)
     }
 
-    @Test fun `restore accepts version seven but never imports metrics consent or configured messages`() = runBlocking {
+    @Test fun `restore accepts version seven restores timeout but never metrics consent or configured messages`() = runBlocking {
         settings.save(5, "Saudação privada", "Entrada privada")
         settings.setMetricsConsent(true)
         send("count")
-        val backup = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 7).toString()
+        val exported = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 7)
+        val prefRow = exported.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0)
+        listOf("menusOnly", "stylePresetId", "styleEmojis", "styleFormal", "styleConcise", "frameStyle", "frameTitle")
+            .forEach { prefRow.remove(it) }
+        val backup = exported.toString()
         assertEquals(7, JSONObject(backup).getInt("databaseVersion"))
         LocalDataTransfer(db).restoreJson(backup)
-        assertEquals(ConversationPreferencesEntity(), db.dao().conversationPreferences() ?: ConversationPreferencesEntity())
+        assertEquals(
+            // Timeout comes back; consent and the private legacy texts are never imported.
+            ConversationPreferencesEntity(timeoutMinutes = 5),
+            db.dao().conversationPreferences(),
+        )
         assertNull(db.dao().conversationMetrics("simulator"))
         assertNull(db.dao().conversationMetrics("operational"))
         assertNotNull(db.dao().client("client"))

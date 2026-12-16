@@ -3,6 +3,7 @@ package com.barberflow.app.mensagens
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.conversation.ConversationStyles
+import com.barberflow.app.data.ConversationMetricsEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.MessageTemplateEntity
 import com.barberflow.app.ui.FreshSandboxRunner
@@ -197,5 +198,29 @@ class MensagensScreenTest : ShellHarness() {
 
         val stillFormal = runBlocking { db.dao().conversationPreferences() }
         assertEquals(ConversationStyles.FORMAL, stillFormal?.stylePresetId)
+    }
+
+    @Test
+    fun `more options shows only whatsapp operational metrics card and hides simulator card`() {
+        runBlocking {
+            db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
+            db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 5L, completed = 3L, failed = 1L, human = 2L))
+            db.dao().saveConversationMetrics(ConversationMetricsEntity("simulator", started = 9L, completed = 4L, failed = 2L, human = 1L))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.click("Mais opções")
+        activity.shows(
+            "Contagens neste aparelho",
+            "Atendimentos no WhatsApp",
+            "Agendamentos iniciados: 5",
+            "Agendamentos confirmados: 3",
+            "Tentativas recusadas: 1",
+            "Pedidos de atendente: 2",
+        )
+        activity.doesNotShow("Testes no simulador")
+        val allTexts = texts(activity).joinToString("\n")
+        assertFalse("Simulator card must not appear", allTexts.contains("Testes no simulador"))
+        assertFalse("Simulator counts must not appear", allTexts.contains("Agendamentos iniciados: 9"))
     }
 }
