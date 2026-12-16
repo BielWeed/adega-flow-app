@@ -116,7 +116,7 @@ goto :run_tool
 
 :invalid_code
 echo.
-echo Nao recebi nenhum codigo. Peca para o barbeiro copiar de novo na aba Ativacao do app.
+echo Nao recebi nenhum codigo. Peca para o barbeiro copiar de novo em Instalacao ^> Ativacao no app.
 echo.
 pause
 exit /b 2

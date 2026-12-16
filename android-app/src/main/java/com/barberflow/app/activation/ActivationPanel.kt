@@ -71,8 +71,8 @@ fun ActivationPanel() {
         while (true) { view = active.view(); delay(1000) }
     }
 
+    // O título "Ativação" vem do cabeçalho da Instalação › item; repetir aqui mostrava a palavra duas vezes.
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Ativação", style = MaterialTheme.typography.titleLarge)
         val state = view
         if (state == null || !state.initialized) {
             LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -16,7 +16,7 @@ Agenda, motor e ativação são locais. A ativação é um código vitalício co
 
 ## Por que não respondeu?
 
-Confira pausa, atendimento humano, acesso às notificações, bateria, ativação (aba Ativação) e tela de diagnóstico. Algumas notificações não oferecem ação de resposta; siga o runbook e não habilite permissões alternativas sem documentação.
+Confira pausa, atendimento humano, acesso às notificações, bateria, ativação (Instalação › Ativação) e a tela de diagnóstico (Instalação › Funcionamento). Algumas notificações não oferecem ação de resposta; siga o runbook e não habilite permissões alternativas sem documentação.
 
 ## O código de ativação vence?
 
@@ -24,10 +24,10 @@ Não. O código é vitalício e vale só no aparelho para o qual foi gerado. Sem
 
 ## Posso trocar de aparelho?
 
-O código de ativação não passa de um aparelho para outro. No aparelho novo, abra a aba Ativação, copie o código do aparelho e mande para quem vendeu o Barber Flow, que gera um código novo. O backup transfere catálogo e agenda separadamente e não transfere a ativação; conversas antigas não são reativadas. Limites de restauração: 5 MiB e 10 mil registros.
+O código de ativação não passa de um aparelho para outro. No aparelho novo, abra Instalação › Ativação, copie o código do aparelho e mande para quem vendeu o Barber Flow, que gera um código novo. O backup transfere catálogo e agenda separadamente e não transfere a ativação; conversas antigas não são reativadas. Limites de restauração: 5 MiB e 10 mil registros.
 
 O código do aparelho muda depois de restaurar o celular de fábrica e também quando o app é instalado com outra assinatura (por exemplo, trocar a versão de teste pela versão de venda). Reinstalar o mesmo app no mesmo celular mantém o código, e o código de ativação guardado volta a valer. Instale no perfil principal do celular, fora de Apps Duplos ou Segundo Espaço.
 
 ## Onde ficam meus dados?
 
-Agenda, catálogo e conversas ficam no aparelho. Não existe servidor, conta nem login: a aba Ativação só guarda o código de ativação no armazenamento privado do app. O app acessa a rede apenas na consulta manual de atualização, que não envia dados de clientes. Veja `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md` para o desenho da ativação.
+Agenda, catálogo e conversas ficam no aparelho. Não existe servidor, conta nem login: a tela Instalação › Ativação só guarda o código de ativação no armazenamento privado do app. O app acessa a rede apenas na consulta manual de atualização, que não envia dados de clientes. Veja `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md` para o desenho da ativação.

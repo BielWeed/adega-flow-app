@@ -9,7 +9,7 @@ import java.util.UUID
 import kotlin.system.exitProcess
 
 private const val INVALID_DEVICE_CODE_MESSAGE =
-    "Código do aparelho inválido. Peça para o barbeiro copiar de novo na aba Ativação."
+    "Código do aparelho inválido. Peça para o barbeiro copiar de novo em Instalação > Ativação."
 
 private const val REGISTER_LOCKED_MESSAGE =
     "O arquivo registro.csv está aberto em outro programa (ex.: Excel). Feche-o e tente de novo."

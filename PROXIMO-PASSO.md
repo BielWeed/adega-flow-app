@@ -17,8 +17,9 @@ mensal) foi trocado por este. A versão anterior continua no histórico do git
 ## Receita 1 — vender: gerar o código de ativação
 
 1. O barbeiro instala o **APK de venda** (receita 2) no celular dele e abre o app.
-2. Ele toca em **Ativação** (menu de três risquinhos, no alto à esquerda) e em **Enviar pelo
-   WhatsApp** (ou **Copiar**). Isso manda para você o código do aparelho dele, parecido com
+2. Ele abre **Instalação › Ativação** (pílula **Instalação**, no alto à direita; o primeiro item da
+   lista, "Ativar o aparelho", também leva lá) e toca em **Enviar pelo WhatsApp** (ou **Copiar**).
+   Isso manda para você o código do aparelho dele, parecido com
    `GR9T-PAS9-3J6K-Q96N-01C6-M800-V8QA`.
 3. No seu computador, abra a pasta do projeto `barber-flow` e dê **duplo clique** em
    `Gerar-Codigo-de-Ativacao.bat`.
@@ -26,14 +27,14 @@ mensal) foi trocado por este. A versão anterior continua no histórico do git
    (pode deixar em branco) e aperte **Enter**.
 5. Aparece **"PRONTO! O codigo de ativacao foi COPIADO"**. Abra o WhatsApp do barbeiro, cole
    (**Ctrl + V**) e envie. É um texto longo, e está certo ser longo.
-6. O barbeiro copia a mensagem, abre **Ativação**, toca em **Colar** e depois em **Ativar**. Pode
+6. O barbeiro copia a mensagem, abre **Instalação › Ativação**, toca em **Colar** e depois em **Ativar**. Pode
    colar a mensagem inteira, com "Pronto, tá liberado" junto: o app acha o código sozinho. Deve
    aparecer **"Pronto! Barber Flow ativado neste aparelho."**
 7. Cada código emitido fica anotado em `BarberFlow-Licencas\registro.csv` (data, cliente, código
    do aparelho e código de ativação).
 
 Se aparecer **"Este código é de outro aparelho"**: o código de ativação foi feito para outro
-celular. Peça o código do aparelho de novo (na aba Ativação do celular certo) e gere outro.
+celular. Peça o código do aparelho de novo (em **Instalação › Ativação** do celular certo) e gere outro.
 
 Na primeira vez depois de uma atualização do projeto, o `.bat` escreve "Atualizando a ferramenta"
 e demora alguns segundos. É normal.
@@ -111,8 +112,8 @@ WhatsApp, e-mail ou nuvem).
 
 ## O que já está pronto
 
-- Ativação offline por código (venda única) no app, com a aba **Ativação** no lugar da antiga
-  aba Conta; o app abre sem login.
+- Ativação offline por código (venda única) no app, com a tela **Instalação › Ativação** no lugar da
+  antiga aba Conta; o app abre sem login.
 - Ferramenta do dono (`Gerar-Codigo-de-Ativacao.bat`) e a pasta de chaves criadas; a chave pública
   de venda (`bf-venda-2026-12`) está em `android-app/licensing-keys.json`.
 - A chave pública de teste antiga (`bf-teste-2026-09-a`) está **aposentada**: o build recusa
@@ -125,12 +126,12 @@ WhatsApp, e-mail ou nuvem).
 1. **Teste no celular do dono:** o app que está nele é o de TESTE (debug). O APK de venda tem outro
    selo e o Android NÃO deixa instalá-lo por cima: só desinstalando, o que apaga a agenda do
    celular. Por isso o celular de teste do dono continua no APK de teste: atualizar com
-   `adb install -r` do debug novo (nunca desinstalar nem limpar dados), abrir a aba Ativação, gerar
+   `adb install -r` do debug novo (nunca desinstalar nem limpar dados), abrir **Instalação › Ativação**, gerar
    o código com o `.bat` a partir do código do aparelho que aparece NESSE app, e ativar. Conferir
    também que o app abre sem login (a conta antiga some sozinha).
 2. **Backup do código do app:** o pen drive salva a pasta `BarberFlow-Licencas` (chave, selo e
-   ferramenta), o que basta para continuar emitindo códigos. Mas o código do app só existe neste
-   PC (o GitHub está 20 commits atrás, de 20/09). Perder o PC impede montar atualizações do app.
+   ferramenta), o que basta para continuar emitindo códigos. Código do app: GitHub em dia (CI verde
+   em bdd1371, 16/12/2026).
 3. Pendências de produto que continuam valendo desde setembro (nenhuma depende de servidor):
    matriz de mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
    sem ADB (o barbeiro instala e configura tudo sozinho no celular) e revisão jurídica.

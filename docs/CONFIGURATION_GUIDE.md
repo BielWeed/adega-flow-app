@@ -4,18 +4,18 @@
 
 ## Testar agora, sem fornecedor externo
 
-1. Instale o APK debug. Em Painel, adicione os dados de demonstração (nomes identificados como DEMONSTRAÇÃO), ou cadastre serviços, profissionais, expediente e clientes.
+1. Instale o APK debug. Em Instalação › Cópia de segurança, adicione os dados de demonstração (nomes identificados como DEMONSTRAÇÃO), ou cadastre serviços, profissionais, expediente e clientes.
 2. Em Agenda, crie uma reserva manual usando cliente, profissional, serviço e data/horário dentro do expediente. Confira as visões diária, semanal e completa, cancelamento e reagendamento.
-3. Em Simulador, selecione Cliente DEMONSTRAÇÃO e ative o simulador local. Envie `oi`, `demo-service`, `demo-professional`, uma data futura em `DD/MM/AAAA`, horário disponível em `HH:mm` e `confirmar`. Essa confirmação grava na agenda local; não envia nada ao WhatsApp.
+3. Em Instalação › Testar o robô (sem WhatsApp), selecione Cliente DEMONSTRAÇÃO e ative o simulador local. Envie `oi`, `demo-service`, `demo-professional`, uma data futura em `DD/MM/AAAA`, horário disponível em `HH:mm` e `confirmar`. Essa confirmação grava na agenda local; não envia nada ao WhatsApp.
 4. Digite `agendamentos` para listar as reservas futuras do cliente selecionado. Use `cancelar ID` e depois `confirmar`, ou `reagendar ID`, nova data, novo horário e `confirmar`. Copie o identificador da lista. Um conflito mantém o agendamento original. `menu` abandona a ação; `voltar` permite rever a etapa antes de confirmar.
 5. Digite `atendente` para suspender a conversa; use o controle explícito de retomada na tela. Pausa do simulador e consentimento do teste de WhatsApp são controles separados e identificados.
-6. Exportação JSON, restauração e exclusão confirmada ficam no Painel. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restaurar substitui catálogo e agenda, limpa sessões/respostas e mantém automação pausada. Limites:5MiB e10milregistros; versões aceitas em `OPERATIONS.md`. A exportação permanece completa acima desses limites e avisa que não poderá ser restaurada nesta versão. Exporte os dados atuais antes de substituir.
-7. Em Configurações, ajuste saudação, entrada inválida e timeout. Métricas exigem consentimento separado e distinguem simulador de operação. Em Saúde, salve diagnóstico sem dados pessoais; ele é diferente do backup completo.
-8. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O teste técnico responde à frase de teste; o modo operacional separado fica em Conversas e exige vínculo explícito, ativação e consentimento. Nunca deduza a identidade somente pelo nome exibido.
+6. Exportação JSON, restauração e exclusão confirmada ficam em Instalação › Cópia de segurança. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restaurar substitui catálogo e agenda, limpa sessões/respostas e mantém automação pausada. Limites:5MiB e10milregistros; versões aceitas em `OPERATIONS.md`. A exportação permanece completa acima desses limites e avisa que não poderá ser restaurada nesta versão. Exporte os dados atuais antes de substituir.
+7. Em Instalação › Mensagens do robô, ajuste saudação, entrada inválida e timeout. Métricas exigem consentimento separado e distinguem simulador de operação. Em Instalação › Funcionamento, salve diagnóstico sem dados pessoais; ele é diferente do backup completo.
+8. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O teste técnico responde à frase de teste; o modo operacional separado fica em Instalação › Conversas e exige vínculo explícito, ativação e consentimento. Nunca deduza a identidade somente pelo nome exibido.
 
 ## Roteiro de piloto — validações externas obrigatórias
 
-1. **Ativação:** na aba Ativação, copie o código do aparelho e envie a quem vendeu o Barber Flow (botão "Enviar pelo WhatsApp"). Cole o código de ativação recebido e toque em Ativar; a aba deve mostrar "Ativado neste aparelho". Não precisa de internet nem de conta. Instale no perfil principal do celular, fora de Apps Duplos ou Segundo Espaço.
+1. **Ativação:** em Instalação › Ativação, copie o código do aparelho e envie a quem vendeu o Barber Flow (botão "Enviar pelo WhatsApp"). Cole o código de ativação recebido e toque em Ativar; a tela deve mostrar "Ativado neste aparelho ✓". Não precisa de internet nem de conta. Instale no perfil principal do celular, fora de Apps Duplos ou Segundo Espaço.
 2. **Negócio:** informe nome, fuso (`America/Sao_Paulo` por padrão) e dados públicos usados nas respostas.
 3. **Profissionais:** crie cada barbeiro, jornada, intervalos, folgas e bloqueios.
 4. **Serviços:** informe nome, duração inteira e preço em reais; revise combinações com profissionais.

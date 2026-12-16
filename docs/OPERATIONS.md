@@ -10,21 +10,21 @@ O backup local é versionado. Exporte para destino escolhido conscientemente pel
 
 ## Atualização segura
 
-A aba Atualizações permite consulta manual de manifesto assinado por chave pública independente via HTTPS. Configuração e formato estão em `UPDATE_CHANNEL.md`; sem chave/endereço configurados não há consulta. Versão, pacote, validade, assinatura e origem do link são verificados. O app mostra hash publicado, mas não baixa/verifica bytes do APK; abre navegador por toque. Não há instalador automático. Instalação manual segue `INSTALLATION.md`. Migrações Room são aplicadas ao abrir o banco.
+A tela Instalação › Atualizações permite consulta manual de manifesto assinado por chave pública independente via HTTPS. Configuração e formato estão em `UPDATE_CHANNEL.md`; sem chave/endereço configurados não há consulta. Versão, pacote, validade, assinatura e origem do link são verificados. O app mostra hash publicado, mas não baixa/verifica bytes do APK; abre navegador por toque. Não há instalador automático. Instalação manual segue `INSTALLATION.md`. Migrações Room são aplicadas ao abrir o banco.
 
 ## Configuração e métricas
 
-A aba Configurações salva timeout de1a120minutos, saudação e texto de entrada inválida (até240caracteres cada). O motor preserva instruções necessárias; alterações valem para a próxima entrada. Restaurar padrões desses campos não ativa automação nem altera consentimento.
+A tela Instalação › Mensagens do robô salva timeout de1a120minutos, saudação e texto de entrada inválida (até240caracteres cada). O motor preserva instruções necessárias; alterações valem para a próxima entrada. Restaurar padrões desses campos não ativa automação nem altera consentimento.
 
 Métricas são locais e desligadas inicialmente. Consentimento habilita contagens agregadas de início, confirmação/recusa de nova reserva e transferência humana, separadas entre operação e simulador. Dedupe e pausa não contam; cancelamento/reagendamento não são novas reservas. As contagens não provam entrega de resposta. Revogar consentimento apaga ambas as fontes, com confirmação; restaurar backup não reativa coleta. Nenhum upload de métricas existe.
 
 ## Exportação diagnóstica
 
-A aba Saúde apresenta permissões, licença local, estado da automação e contagens da outbox, incluindo o simulador. “Salvar diagnóstico sem dados pessoais” grava somente versões, estados booleanos e contagens, sem conteúdo, nomes, telefones, identificadores ou tokens. O destino é escolhido pelo operador; nenhum upload é feito. A exportação JSON do Painel contém dados comerciais e respostas: **não deve ser tratada como diagnóstico anonimizado** nem enviada integralmente ao suporte.
+A tela Instalação › Funcionamento apresenta permissões, licença local, estado da automação e contagens da outbox, incluindo o simulador. “Salvar diagnóstico sem dados pessoais” grava somente versões, estados booleanos e contagens, sem conteúdo, nomes, telefones, identificadores ou tokens. O destino é escolhido pelo operador; nenhum upload é feito. A exportação JSON de Instalação › Cópia de segurança contém dados comerciais e respostas: **não deve ser tratada como diagnóstico anonimizado** nem enviada integralmente ao suporte.
 
 ## Acompanhamento e histórico
 
-A aba Acompanhamento permite criar lembretes locais para agendamentos futuros. Eles são uma lista de conferência nesta tela: não disparam alarme nem iniciam mensagens. O operador atualiza a lista e marca conferido ou cancela. Repetir o mesmo pedido não duplica o lembrete nem reativa um registro encerrado. Cancelar ou reagendar a reserva cancela os lembretes pendentes; crie outro para o novo horário.
+A tela Instalação › Histórico e lembretes permite criar lembretes locais para agendamentos futuros. Eles são uma lista de conferência nesta tela: não disparam alarme nem iniciam mensagens. O operador atualiza a lista e marca conferido ou cancela. Repetir o mesmo pedido não duplica o lembrete nem reativa um registro encerrado. Cancelar ou reagendar a reserva cancela os lembretes pendentes; crie outro para o novo horário.
 
 Reserva, cancelamento e reagendamento geram auditoria local mínima na mesma transação, com tipo, referência interna e instante. Falha de auditoria reverte a operação inteira. A tela mostra até 100 eventos recentes; a exportação contém todos. Não há histórico retroativo de versões anteriores, comprovação de mensagem entregue ou importação de auditoria antiga na restauração.
 
