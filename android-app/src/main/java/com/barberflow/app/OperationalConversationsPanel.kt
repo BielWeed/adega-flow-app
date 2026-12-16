@@ -1,6 +1,9 @@
 package com.barberflow.app
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +16,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.instalacao.NotificationAccessProblem
+import com.barberflow.app.instalacao.notificationAccessProblem
+import com.barberflow.app.instalacao.notificationAccessSteps
+import com.barberflow.app.instalacao.notificationAccessTitle
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +39,9 @@ fun OperationalConversationsPanel(db: AppDatabase) {
     var consent by remember { mutableStateOf(settings.operationalEnabled) }
     var paused by remember { mutableStateOf(settings.paused) }
     var licensed by remember { mutableStateOf(false) }
-    var permission by remember { mutableStateOf(false) }
-    var serviceBound by remember { mutableStateOf(false) }
+    // Começa no estado real: com `false` o guia "Como liberar as notificações" piscaria até a primeira leitura.
+    var permission by remember { mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)) }
+    var serviceBound by remember { mutableStateOf(settings.listenerConnected) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -62,6 +70,14 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             delay(1500)
         }
     }
+    val problem = notificationAccessProblem(permission, serviceBound)
+    val openSettings: (Intent) -> Unit = { intent ->
+        try { context.startActivity(intent) }
+        catch (_: ActivityNotFoundException) { feedback = "Abra as Configurações do celular e procure “Acesso a notificações”." }
+    }
+    LaunchedEffect(problem) {
+        if (problem == NotificationAccessProblem.DISCONNECTED) AppStartup.rebindListener(context)
+    }
     Text("Conversas do WhatsApp Business", style = MaterialTheme.typography.titleLarge)
     Text("Autorize a observação e confira a conversa original antes de vinculá-la a um cliente. O nome mostrado pela notificação não comprova a identidade da pessoa.")
     Row {
@@ -72,7 +88,29 @@ fun OperationalConversationsPanel(db: AppDatabase) {
         Text("Autorizo observar conversas e automatizar agendamentos nas conversas que eu vincular e retomar.", Modifier.weight(1f))
     }
     Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Ativação pendente (Instalação › Ativar o aparelho)"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
-    if (permission && !serviceBound) Text("O serviço de notificações está desconectado. Feche e abra o app para reconectar; se persistir, religue o acesso nas configurações.", color = MaterialTheme.colorScheme.error)
+    if (problem != NotificationAccessProblem.NONE) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(notificationAccessTitle(problem), style = MaterialTheme.typography.titleMedium)
+                notificationAccessSteps(problem, Build.VERSION.SDK_INT).forEachIndexed { i, passo ->
+                    Text("${i + 1}. $passo")
+                }
+                Button(onClick = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+                    Text("Abrir acesso a notificações")
+                }
+                if (problem == NotificationAccessProblem.PERMISSION_MISSING && Build.VERSION.SDK_INT >= 33) {
+                    OutlinedButton(onClick = {
+                        openSettings(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            ),
+                        )
+                    }) { Text("Abrir informações do app") }
+                }
+            }
+        }
+    }
     Button(enabled = !busy && (!paused || consent && permission && licensed), onClick = { execute {
         if (!settings.paused) {
             settings.paused = true
@@ -83,7 +121,11 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             else { settings.paused = false; "Automação ativada apenas para conversas vinculadas e retomadas." }
         }
     } }) { Text(if (paused) "Ativar automação" else "Pausar todas as respostas") }
-    OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("Configurar acesso às notificações") }
+    if (problem == NotificationAccessProblem.NONE) {
+        OutlinedButton(onClick = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+            Text("Configurar acesso às notificações")
+        }
+    }
     Text("Validação física pendente. Android 9 ou superior e metadados compatíveis são necessários para este modo. Uma resposta própria detectada pausa a conversa para conferência do atendente.")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (feedback.isNotBlank()) Text(feedback)

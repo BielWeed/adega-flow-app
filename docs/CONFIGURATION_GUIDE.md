@@ -32,3 +32,6 @@
 - [ ] Operadores treinados em pausa, atendimento humano e conflito manual.
 - [ ] Testes de criação, consulta, cancelamento e reagendamento aprovados.
 - [ ] Backup/exportação e contato de suporte conhecidos.
+- [ ] Aviso do Google Play Protect (vigia de segurança do Android) liberado na instalação ("Mais detalhes" › "Instalar assim mesmo").
+- [ ] No Android 13 ou mais novo, se aparecer "Acesso negado ao app" ao ligar o acesso a notificações, liberar "Permitir configurações restritas" em Informações do app (⋮) e ligar o acesso de novo.
+- [ ] Conferido em Instalação que "Serviço conectado" está verde.

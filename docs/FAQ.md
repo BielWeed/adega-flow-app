@@ -2,6 +2,35 @@
 
 **Estado atual:** versão de desenvolvimento. Agenda, simulador, restauração, configuração, métricas e ativação são locais: o produto é de venda única, sem servidor e sem conta. A integração operacional de WhatsApp exige a ativação do aparelho por código e tem implementação e testes locais; ainda faltam validações físicas. O teste técnico de resposta permanece separado.
 
+## O celular disse que o app não é seguro. É vírus?
+
+Não é vírus. O Google Play Protect (o vigia de segurança do Android) costuma mostrar esse aviso para aplicativo que vem por arquivo, fora da loja, e pede para ler notificações — que é o que o robô precisa para ver as mensagens do WhatsApp.
+
+1. Na tela do aviso, toque em **Mais detalhes**.
+2. Toque em **Instalar assim mesmo**.
+3. Se você já tem o app e estiver atualizando, a tela mostra "Deseja atualizar este app?": toque em **Atualizar**.
+
+## Apareceu “Acesso negado ao app” ao liberar as notificações
+
+Em celulares com Android 13 ou mais novo, o sistema trava essa permissão por padrão quando o aplicativo é instalado por arquivo. Você libera uma vez nas configurações do celular:
+
+1. Abra as **Configurações** do celular e busque por **Barber Flow**.
+2. Toque em **Informações do app**.
+3. Toque nos **três pontinhos (⋮)** no canto de cima da tela.
+4. Toque em **Permitir configurações restritas** e confirme com seu PIN ou digital.
+5. Volte em **Acesso a notificações**, ligue o **Barber Flow** e toque em **Permitir**.
+
+## Depois de atualizar, o serviço ficou desconectado
+
+Depois de atualizar o app, o serviço de notificações pode ficar como "Desconectado". Fechar e abrir o aplicativo não resolve; é preciso religar a permissão:
+
+1. Abra **Acesso a notificações** nas configurações do celular.
+2. Desligue o **Barber Flow**.
+3. Ligue o **Barber Flow** de novo e toque em **Permitir**.
+4. Volte ao app e confira em **Instalação** se **Serviço conectado** ficou verde.
+
+**Importante:** atualizar por cima não apaga a agenda; **desinstalar** apaga. Se o celular oferecer desinstalar o app antigo, toque em **Cancelar**.
+
 ## O app lê todas as notificações?
 
 O Android concede acesso amplo ao serviço, mas o Barber Flow deve filtrar somente pacotes configurados do WhatsApp Business e processar o mínimo necessário. A permissão pode ser revogada a qualquer momento.

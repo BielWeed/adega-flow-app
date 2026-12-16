@@ -136,6 +136,11 @@ WhatsApp, e-mail ou nuvem).
    matriz de mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
    sem ADB (o barbeiro instala e configura tudo sozinho no celular) e revisão jurídica.
 4. Preço da venda: decisão do dono.
+5. Conta de desenvolvedor Google Play (US$ 25, taxa única) para entregar pela Play Store: tira o aviso do
+   Play Protect e o "Acesso negado ao app". Decisão do dono em 16/12/2026: pagar em janeiro/2027. Contexto: desde
+   30/09/2026 o Brasil exige desenvolvedor cadastrado nas lojas participantes; para app instalado por arquivo o
+   Google prevê a exigência em 2027 (developer.android.com/developer-verification). A Play exige `targetSdk` 36.
+6. Guia de instalação com fotos dos avisos do Android para mandar ao barbeiro junto com o APK.
 
 ## Ambiente de trabalho (Windows, PowerShell)
 

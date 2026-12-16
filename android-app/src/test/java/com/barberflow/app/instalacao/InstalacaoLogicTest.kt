@@ -108,7 +108,11 @@ class InstalacaoLogicTest {
         assertEquals(InstallStatus.ATTENTION, summary.status)
         assertEquals("Atenção", summary.title)
         assertEquals(InstallItem.CONVERSAS, summary.actionItem)
-        assertTrue(summary.detail.contains("desconectado"))
+        assertEquals(
+            "Serviço de notificações desconectado. Desligue e ligue o acesso a notificações do Barber Flow.",
+            summary.detail,
+        )
+        assertFalse(summary.detail.contains("feche e abra", ignoreCase = true))
     }
 
     @Test
@@ -325,7 +329,8 @@ class InstalacaoLogicTest {
         )
         assertEquals(CheckState.PENDING, disconnectedWithPermission[2].state)
         assertEquals("Conectar o serviço", disconnectedWithPermission[2].title)
-        assertTrue(disconnectedWithPermission[2].subtitle.contains("Desconectado"))
+        assertEquals("Desconectado · desligue e ligue o acesso", disconnectedWithPermission[2].subtitle)
+        assertFalse(disconnectedWithPermission[2].subtitle.contains("feche e abra", ignoreCase = true))
         assertEquals(CheckState.PENDING, disconnectedWithPermission[4].state)
         assertEquals("Liberar a bateria", disconnectedWithPermission[4].title)
     }

@@ -98,7 +98,7 @@ fun summarizeInstallation(
         return InstallSummary(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
-            detail = "Serviço de notificações desconectado. Feche e abra o app ou religue o acesso.",
+            detail = "Serviço de notificações desconectado. Desligue e ligue o acesso a notificações do Barber Flow.",
             actionItem = InstallItem.CONVERSAS,
         )
     }
@@ -267,7 +267,7 @@ fun buildChecklistItems(
         subtitle = when {
             robot == null -> "Conferindo conexão do serviço…"
             robot.listenerConnected -> "Escutando mensagens do WhatsApp"
-            robot.notificationPermission -> "Desconectado · feche e abra o app"
+            robot.notificationPermission -> "Desconectado · desligue e ligue o acesso"
             else -> "Aguardando a permissão de notificações"
         },
         state = when {
