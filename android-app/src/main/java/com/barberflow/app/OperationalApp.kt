@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -169,6 +170,8 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         },
     )
     val destination = nav.destination
+    // Cada aba guarda o próprio estado (filtro, dia, Dia/Semana) quando o usuário sai para outra tela e volta.
+    val tabStates = rememberSaveableStateHolder()
     // Exportar, restaurar ou apagar em andamento: o voltar do Android não tira o usuário da Cópia de segurança no meio.
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
     AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
@@ -177,12 +180,12 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
             if (nav.showOnboarding) ScreenColumn {
                 OnboardingPanel(db, onNavigate = navigate, onOpenBarbearia = { go(nav.openBarbearia(it)) }, onFinish = finishOnboarding)
             } else when (destination) {
-                is Destination.Tab -> when (destination.tab) {
+                is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
                     MainTab.HOJE -> HojeScreen(db, data, host)
                     MainTab.AGENDA -> AgendaScreen(db, data, host)
                     MainTab.CLIENTES -> ClientesScreen(db, data, host)
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection)
-                }
+                } }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
                 Destination.Bateria -> BateriaScreen(onBack = { nav.onBack()?.let(go) })
                 Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })

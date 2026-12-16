@@ -73,6 +73,7 @@ import com.barberflow.app.instalacao.InstalacaoActionRow
 import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.instalacao.InstalacaoDivider
 import com.barberflow.app.instalacao.InstalacaoSectionHeader
+import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
 import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
@@ -80,6 +81,7 @@ import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.instalacao.formatConversationCounts
 import com.barberflow.app.instalacao.funcionamentoStatusLabel
 import com.barberflow.app.instalacao.readInstallationHealth
+import com.barberflow.app.instalacao.shouldShowSummaryCard
 import com.barberflow.app.instalacao.summarizeConversations
 import com.barberflow.app.instalacao.summarizeInstallation
 import com.barberflow.app.messaging.MessagingSettings
@@ -247,6 +249,13 @@ internal fun InstalacaoScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            if (shouldShowSummaryCard(summary)) {
+                InstalacaoSummaryCard(
+                    summary = summary,
+                    onAction = onOpen,
+                )
+            }
 
             InstalacaoCard {
                 Text(

@@ -426,4 +426,64 @@ class InstalacaoLogicTest {
         assertEquals("Código de ativação aceito", activationStatusSubtitle(activeRobot))
         assertEquals("Ativação pendente neste aparelho", activationStatusSubtitle(activeRobot.copy(licensed = false)))
     }
+
+    @Test
+    fun `summary card shows only for non activation attention reasons`() {
+        val pendingActivation = summarizeInstallation(
+            robot = activeRobot.copy(licensed = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertFalse(shouldShowSummaryCard(pendingActivation))
+
+        val allGood = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertFalse(shouldShowSummaryCard(allGood))
+
+        val checking = summarizeInstallation(
+            robot = null,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertFalse(shouldShowSummaryCard(checking))
+
+        val uncertainReplies = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = 2L),
+            batteryRestricted = false,
+        )
+        assertTrue(shouldShowSummaryCard(uncertainReplies))
+
+        val unknownBattery = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = null,
+        )
+        assertTrue(shouldShowSummaryCard(unknownBattery))
+
+        val restrictedBattery = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = true,
+        )
+        assertTrue(shouldShowSummaryCard(restrictedBattery))
+
+        val pausedRobot = summarizeInstallation(
+            robot = activeRobot.copy(paused = true),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertTrue(shouldShowSummaryCard(pausedRobot))
+
+        val failedDiagnostic = summarizeInstallation(
+            robot = activeRobot,
+            outbox = null,
+            batteryRestricted = null,
+            diagnosticFailed = true,
+        )
+        assertTrue(shouldShowSummaryCard(failedDiagnostic))
+    }
 }

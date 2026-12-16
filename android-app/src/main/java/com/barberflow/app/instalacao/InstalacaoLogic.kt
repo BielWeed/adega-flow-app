@@ -203,6 +203,13 @@ fun summarizeInstallation(
 }
 
 /**
+ * Mostra o cartão-resumo no topo da Instalação somente quando há alerta que não é a ativação
+ * (que já aparece como primeiro item do checklist).
+ */
+internal fun shouldShowSummaryCard(summary: InstallSummary): Boolean =
+    summary.status == InstallStatus.ATTENTION && summary.actionItem != InstallItem.ATIVACAO
+
+/**
  * Monta os 5 itens reais do checklist "Para o robô funcionar".
  * Cada título mostra a ação quando pendente, o fato quando ok e um rótulo neutro enquanto confere.
  * O texto do consentimento permanece exclusivo da tela Conversas; aqui aparece apenas o estado.

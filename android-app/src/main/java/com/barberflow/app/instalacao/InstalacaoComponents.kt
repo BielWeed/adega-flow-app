@@ -125,6 +125,114 @@ internal fun InstalacaoCard(
     }
 }
 
+/**
+ * Cartão-resumo do topo da Instalação: mostra o motivo do alerta e, quando há destino
+ * ([InstallSummary.actionItem]), o toque leva direto ao item que resolve.
+ */
+@Composable
+internal fun InstalacaoSummaryCard(
+    summary: InstallSummary,
+    onAction: (InstallItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = when (summary.status) {
+        InstallStatus.OK -> MaterialTheme.colorScheme.tertiaryContainer
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primaryContainer
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = when (summary.status) {
+        InstallStatus.OK -> BarberColors.Ok.copy(alpha = 0.25f)
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val badgeColor = when (summary.status) {
+        InstallStatus.OK -> BarberColors.Ok
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primary
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val icon = when (summary.status) {
+        InstallStatus.OK -> Icons.Rounded.Check
+        InstallStatus.ATTENTION -> Icons.Outlined.PriorityHigh
+        InstallStatus.CHECKING -> Icons.Outlined.QuestionMark
+    }
+    val iconTint = when (summary.status) {
+        InstallStatus.OK -> MaterialTheme.colorScheme.onTertiary
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimary
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val titleColor = when (summary.status) {
+        InstallStatus.OK -> MaterialTheme.colorScheme.onTertiaryContainer
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimaryContainer
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurface
+    }
+    val detailColor = when (summary.status) {
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+        InstallStatus.OK, InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onSurface
+    }
+    val actionItem = summary.actionItem
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .let { base ->
+                    if (actionItem != null) {
+                        base.clickable(role = Role.Button) { onAction(actionItem) }
+                    } else {
+                        base
+                    }
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = iconTint,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = titleColor,
+                )
+                Text(
+                    text = summary.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = detailColor,
+                )
+            }
+            if (actionItem != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = titleColor,
+                )
+            }
+        }
+    }
+}
+
 /** Divisória interna alinhada com o texto das linhas (16dp margem + 24dp ícone + 12dp espaço). */
 @Composable
 internal fun InstalacaoDivider(modifier: Modifier = Modifier) {

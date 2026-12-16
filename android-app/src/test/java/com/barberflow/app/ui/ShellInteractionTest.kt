@@ -3,6 +3,7 @@ package com.barberflow.app.ui
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
@@ -182,6 +183,31 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("sem horário escolhido o botão de confirmar fica desligado", activity.isDisabled("Confirmar novo horário"))
     }
 
+    @Test fun `reschedule sheet closes when its appointment is deleted from the database`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+        activity.shows("Maria")
+        activity.click("Maria")
+        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
+
+        runBlocking {
+            db.withTransaction {
+                db.openHelper.writableDatabase.execSQL("DELETE FROM appointments WHERE id = 'a1'")
+            }
+        }
+        settle()
+        activity.shows("Nenhum agendamento neste dia.")
+        settle()
+        activity.doesNotShow("Remarcar horário", "Cancelar agendamento")
+    }
+
     /** O botão com este texto está desligado (a semântica do Compose marca `disabled`)? */
     private fun ShellTestActivity.isDisabled(label: String): Boolean {
         val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
@@ -325,7 +351,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.doesNotShow("Cliente salvo.")
     }
 
-    @Test fun `warning feedback banner stays visible after advancing clock past 10s and dismisses on tap`() {
+    @Test fun `warning feedback banner stays visible after the success timeout and dismisses on tap`() {
         runBlocking { DemoData.create(db) }
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
         activity.shows("Adicionar dados de demonstração")
@@ -496,6 +522,24 @@ class ShellInteractionTest : ShellHarness() {
         activity.click("Rafael")
         activity.shows("Livre até")
         activity.doesNotShow("Nenhum agendamento neste dia.")
+
+        // Abrir Novo agendamento pelo livre e fechar no X: a Agenda volta com "Rafael" ainda escolhido.
+        activity.click("+ Agendar")
+        activity.shows("Confirmar agendamento")
+        val closeButton = roots(activity).flatMap { it.walk().toList() }.first { node ->
+            node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) &&
+                node.walk().any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Fechar") }
+        }
+        closeButton.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+        settle()
+        activity.shows("Livre até")
+        activity.doesNotShow("Nenhum agendamento neste dia.")
+    }
+
+    @Test fun `activation screen title does not claim the device is activated`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+        activity.shows("Ativação")
+        activity.doesNotShow("Aparelho ativado")
     }
 
     // --- orientação inicial (Foco 5) ---
