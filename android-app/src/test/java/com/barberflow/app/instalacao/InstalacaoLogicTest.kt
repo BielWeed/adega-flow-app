@@ -1,0 +1,397 @@
+package com.barberflow.app.instalacao
+
+import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
+import com.barberflow.app.messaging.RobotStatus
+import com.barberflow.app.ui.shell.InstallItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class InstalacaoLogicTest {
+    private val activeRobot = RobotStatus(
+        licensed = true,
+        notificationPermission = true,
+        listenerConnected = true,
+        operationalConsent = true,
+        paused = false,
+    )
+
+    private val cleanOutbox = DiagnosticOutboxCounts(
+        pending = 0L,
+        sent = 0L,
+        failed = 0L,
+        uncertain = 0L,
+        cancelled = 0L,
+        unknown = 0L,
+    )
+
+    @Test
+    fun `null robot returns checking and never tudo certo`() {
+        val summary = summarizeInstallation(
+            robot = null,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.CHECKING, summary.status)
+        assertEquals("Conferindo…", summary.title)
+        assertNull(summary.actionItem)
+    }
+
+    @Test
+    fun `all signals active clean outbox and unrestricted battery return tudo certo`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.OK, summary.status)
+        assertEquals("Tudo certo", summary.title)
+        assertEquals(InstallItem.FUNCIONAMENTO, summary.actionItem)
+    }
+
+    @Test
+    fun `old simulator failures and normal outbox counts do not block tudo certo`() {
+        val withSimulatorHistory = DiagnosticOutboxCounts(
+            pending = 2L,
+            sent = 140L,
+            failed = 37L,
+            uncertain = 0L,
+            cancelled = 19L,
+            unknown = 0L,
+        )
+        val summary = summarizeInstallation(
+            robot = activeRobot,
+            outbox = withSimulatorHistory,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.OK, summary.status)
+        assertEquals("Tudo certo", summary.title)
+    }
+
+    @Test
+    fun `missing license triggers attention pointing to ativacao`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot.copy(licensed = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, summary.status)
+        assertEquals("Atenção", summary.title)
+        assertEquals(InstallItem.ATIVACAO, summary.actionItem)
+        assertTrue(summary.detail.contains("Ative"))
+    }
+
+    @Test
+    fun `missing notification permission triggers attention pointing to conversas`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot.copy(notificationPermission = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, summary.status)
+        assertEquals("Atenção", summary.title)
+        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
+        assertTrue(summary.detail.contains("notificações"))
+    }
+
+    @Test
+    fun `disconnected listener triggers attention pointing to conversas`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot.copy(listenerConnected = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, summary.status)
+        assertEquals("Atenção", summary.title)
+        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
+        assertTrue(summary.detail.contains("desconectado"))
+    }
+
+    @Test
+    fun `missing operational consent triggers attention pointing to conversas`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot.copy(operationalConsent = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, summary.status)
+        assertEquals("Atenção", summary.title)
+        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
+        assertTrue(summary.detail.contains("Conversas"))
+    }
+
+    @Test
+    fun `paused robot triggers attention without forcing navigation`() {
+        val summary = summarizeInstallation(
+            robot = activeRobot.copy(paused = true),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, summary.status)
+        assertEquals("Atenção", summary.title)
+        assertNull(summary.actionItem)
+        assertTrue(summary.detail.contains("desligado"))
+    }
+
+    @Test
+    fun `outbox uncertain triggers attention with singular and plural copy`() {
+        val one = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = 1L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, one.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, one.actionItem)
+        assertTrue(one.detail.contains("1 resposta com resultado incerto"))
+
+        val many = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = 3L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, many.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, many.actionItem)
+        assertTrue(many.detail.contains("3 respostas com resultado incerto"))
+
+        // Mesmo se o robô pausou após um envio incerto, o alerta de envio incerto aparece primeiro.
+        val pausedWithUncertain = summarizeInstallation(
+            robot = activeRobot.copy(paused = true),
+            outbox = cleanOutbox.copy(uncertain = 1L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, pausedWithUncertain.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, pausedWithUncertain.actionItem)
+        assertTrue(pausedWithUncertain.detail.contains("incerto"))
+    }
+
+    @Test
+    fun `outbox unknown triggers attention with singular and plural copy`() {
+        val one = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(unknown = 1L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, one.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, one.actionItem)
+        assertTrue(one.detail.contains("1 registro de resposta não reconhecido"))
+
+        val many = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(unknown = 4L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, many.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, many.actionItem)
+        assertTrue(many.detail.contains("4 registros de resposta não reconhecidos"))
+    }
+
+    @Test
+    fun `restricted or unknown battery prevents tudo certo`() {
+        val restricted = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = true,
+        )
+        assertEquals(InstallStatus.ATTENTION, restricted.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, restricted.actionItem)
+        assertTrue(restricted.detail.contains("bateria"))
+
+        val unknownBattery = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = null,
+        )
+        assertEquals(InstallStatus.ATTENTION, unknownBattery.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, unknownBattery.actionItem)
+    }
+
+    @Test
+    fun `unloaded or failed diagnostic never claims tudo certo`() {
+        val loading = summarizeInstallation(
+            robot = activeRobot,
+            outbox = null,
+            batteryRestricted = null,
+            diagnosticFailed = false,
+        )
+        assertEquals(InstallStatus.CHECKING, loading.status)
+        assertEquals("Conferindo…", loading.title)
+
+        val failed = summarizeInstallation(
+            robot = activeRobot,
+            outbox = null,
+            batteryRestricted = null,
+            diagnosticFailed = true,
+        )
+        assertEquals(InstallStatus.ATTENTION, failed.status)
+        assertEquals(InstallItem.FUNCIONAMENTO, failed.actionItem)
+
+        val negativeDefensive = summarizeInstallation(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = -1L),
+            batteryRestricted = false,
+        )
+        assertEquals(InstallStatus.ATTENTION, negativeDefensive.status)
+    }
+
+    @Test
+    fun `only the single fully active robot combination can produce tudo certo`() {
+        var okCount = 0
+        for (mask in 0 until 32) {
+            val status = RobotStatus(
+                licensed = mask and 1 != 0,
+                notificationPermission = mask and 2 != 0,
+                listenerConnected = mask and 4 != 0,
+                operationalConsent = mask and 8 != 0,
+                paused = mask and 16 != 0,
+            )
+            if (summarizeInstallation(status, cleanOutbox, batteryRestricted = false).status == InstallStatus.OK) {
+                okCount++
+            }
+        }
+        assertEquals(1, okCount)
+    }
+
+    @Test
+    fun `checklist maps every requirement state and destination item`() {
+        val checking = buildChecklistItems(robot = null, batteryRestricted = null)
+        assertEquals(5, checking.size)
+        assertTrue(checking.all { it.state == CheckState.CHECKING })
+
+        val allOk = buildChecklistItems(robot = activeRobot, batteryRestricted = false)
+        assertEquals(listOf("licensed", "notifications", "listener", "consent", "battery"), allOk.map { it.id })
+        assertTrue(allOk.all { it.state == CheckState.OK })
+        assertEquals(
+            listOf(
+                InstallItem.ATIVACAO,
+                InstallItem.CONVERSAS,
+                InstallItem.CONVERSAS,
+                InstallItem.CONVERSAS,
+                InstallItem.FUNCIONAMENTO,
+            ),
+            allOk.map { it.target },
+        )
+
+        val allPending = buildChecklistItems(
+            robot = RobotStatus(
+                licensed = false,
+                notificationPermission = false,
+                listenerConnected = false,
+                operationalConsent = false,
+                paused = true,
+            ),
+            batteryRestricted = true,
+        )
+        assertTrue(allPending.all { it.state == CheckState.PENDING })
+        assertTrue(allPending[2].subtitle.contains("permissão"))
+
+        val disconnectedWithPermission = buildChecklistItems(
+            robot = activeRobot.copy(listenerConnected = false),
+            batteryRestricted = null,
+            diagnosticFailed = true,
+        )
+        assertEquals(CheckState.PENDING, disconnectedWithPermission[2].state)
+        assertTrue(disconnectedWithPermission[2].subtitle.contains("Desconectado"))
+        assertEquals(CheckState.PENDING, disconnectedWithPermission[4].state)
+    }
+
+    @Test
+    fun `robot switch enforces turn on prerequisites and always allows pausing`() {
+        val checking = evaluateRobotSwitch(null)
+        assertFalse(checking.checked)
+        assertFalse(checking.switchEnabled)
+        assertFalse(checking.canForcePause)
+        assertNull(checking.fixItem)
+
+        val active = evaluateRobotSwitch(activeRobot)
+        assertTrue(active.checked)
+        assertTrue(active.switchEnabled)
+        assertFalse(active.canForcePause)
+        assertNull(active.fixItem)
+
+        val readyToTurnOn = evaluateRobotSwitch(activeRobot.copy(paused = true))
+        assertFalse(readyToTurnOn.checked)
+        assertTrue(readyToTurnOn.switchEnabled)
+        assertFalse(readyToTurnOn.canForcePause)
+
+        val readyToTurnOnDisconnected = evaluateRobotSwitch(activeRobot.copy(paused = true, listenerConnected = false))
+        assertFalse(readyToTurnOnDisconnected.checked)
+        assertTrue(readyToTurnOnDisconnected.switchEnabled)
+        assertEquals(InstallItem.CONVERSAS, readyToTurnOnDisconnected.fixItem)
+
+        val noLicense = evaluateRobotSwitch(activeRobot.copy(paused = true, licensed = false))
+        assertFalse(noLicense.checked)
+        assertFalse(noLicense.switchEnabled)
+        assertEquals(InstallItem.ATIVACAO, noLicense.fixItem)
+
+        val noPermission = evaluateRobotSwitch(activeRobot.copy(paused = true, notificationPermission = false))
+        assertFalse(noPermission.checked)
+        assertFalse(noPermission.switchEnabled)
+        assertEquals(InstallItem.CONVERSAS, noPermission.fixItem)
+
+        val noConsent = evaluateRobotSwitch(activeRobot.copy(paused = true, operationalConsent = false))
+        assertFalse(noConsent.checked)
+        assertFalse(noConsent.switchEnabled)
+        assertEquals(InstallItem.CONVERSAS, noConsent.fixItem)
+
+        // Se paused == false mas algum sinal caiu, nunca aparece ligado e ainda permite pausar.
+        val degradedListener = evaluateRobotSwitch(activeRobot.copy(paused = false, listenerConnected = false))
+        assertFalse(degradedListener.checked)
+        assertFalse(degradedListener.switchEnabled)
+        assertTrue(degradedListener.canForcePause)
+        assertEquals(InstallItem.CONVERSAS, degradedListener.fixItem)
+
+        val degradedLicense = evaluateRobotSwitch(activeRobot.copy(paused = false, licensed = false))
+        assertFalse(degradedLicense.checked)
+        assertTrue(degradedLicense.canForcePause)
+        assertEquals(InstallItem.ATIVACAO, degradedLicense.fixItem)
+    }
+
+    @Test
+    fun `conversation counts distinguish active paused human and unlinked`() {
+        fun binding(id: String, clientId: String?, paused: Boolean) =
+            MessagingBindingEntity(id, "Contato $id", clientId, paused, 0L)
+
+        fun session(id: String, step: String) =
+            ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0L, "k")
+
+        assertEquals(ConversationCounts(0, 0, 0), summarizeConversations(emptyList(), emptyList()))
+        assertEquals("Nenhuma conversa ainda", formatConversationCounts(ConversationCounts(0, 0, 0)))
+
+        val bindings = listOf(
+            binding("b1", "c1", paused = false), // ativa
+            binding("b2", "c2", paused = false), // ativa (sessão MENU)
+            binding("b3", "c3", paused = true),  // pausada
+            binding("b4", null, paused = true),  // sem vínculo (pausa sem cliente não conta duplicada)
+        )
+        val sessions = listOf(session("b2", "MENU"))
+        val counts = summarizeConversations(bindings, sessions)
+        assertEquals(ConversationCounts(active = 2, paused = 1, unlinked = 1), counts)
+        assertEquals("2 ativas · 1 pausada · 1 sem vínculo", formatConversationCounts(counts))
+
+        // Conversa em atendimento humano conta como pausada.
+        val withHuman = summarizeConversations(
+            bindings = listOf(binding("h1", "c1", paused = false), binding("h2", "c2", paused = false)),
+            sessions = listOf(session("h1", "HUMAN")),
+        )
+        assertEquals(ConversationCounts(active = 1, paused = 1, unlinked = 0), withHuman)
+        assertEquals("1 ativa · 1 pausada", formatConversationCounts(withHuman))
+
+        assertEquals("3 ativas", formatConversationCounts(ConversationCounts(3, 0, 0)))
+        assertEquals("2 pausadas · 2 sem vínculo", formatConversationCounts(ConversationCounts(0, 2, 2)))
+    }
+
+    @Test
+    fun `status labels match summary and robot activation state`() {
+        assertEquals("Tudo certo", funcionamentoStatusLabel(summarizeInstallation(activeRobot, cleanOutbox, false)))
+        assertEquals("Conferindo…", funcionamentoStatusLabel(summarizeInstallation(null, cleanOutbox, false)))
+        assertEquals("Atenção", funcionamentoStatusLabel(summarizeInstallation(activeRobot.copy(paused = true), cleanOutbox, false)))
+
+        assertEquals("Conferindo ativação…", activationStatusSubtitle(null))
+        assertEquals("Código de ativação aceito", activationStatusSubtitle(activeRobot))
+        assertEquals("Ativação pendente neste aparelho", activationStatusSubtitle(activeRobot.copy(licensed = false)))
+    }
+}

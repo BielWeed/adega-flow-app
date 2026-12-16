@@ -1,0 +1,486 @@
+package com.barberflow.app.instalacao
+
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import com.barberflow.app.BuildConfig
+import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
+import com.barberflow.app.diagnostics.DiagnosticReport
+import com.barberflow.app.diagnostics.DiagnosticSafetySnapshot
+import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+private val INSTALACAO_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+
+/** Leitura local do diagnóstico (outbox + bateria) feita fora da thread principal. */
+internal data class InstallationHealth(
+    val outbox: DiagnosticOutboxCounts? = null,
+    val batteryRestricted: Boolean? = null,
+    val failed: Boolean = false,
+)
+
+/**
+ * Mesma fonte de [com.barberflow.app.HealthPanel]: captura o diagnóstico do banco e consulta
+ * o [PowerManager] fora da thread principal, para que Instalação e Funcionamento nunca discordem.
+ */
+internal suspend fun readInstallationHealth(context: Context, db: AppDatabase): InstallationHealth =
+    withContext(Dispatchers.IO) {
+        val settings = MessagingSettings(context)
+        val activation = ActivationRuntime.get(context).also { it.initialize() }
+        val safety = DiagnosticSafetySnapshot(
+            paused = settings.paused,
+            operationalConsent = settings.operationalEnabled,
+            testConsent = settings.testRepliesEnabled,
+            listenerConnected = settings.listenerConnected,
+            notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+            licenseAllowed = activation.view().automationAllowed,
+            androidApi = Build.VERSION.SDK_INT,
+            appVersionCode = BuildConfig.VERSION_CODE,
+        )
+        val report = DiagnosticReport.capture(db, safety)
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val unrestrictedBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName)
+        InstallationHealth(
+            outbox = report.outbox,
+            batteryRestricted = unrestrictedBattery?.not(),
+            failed = false,
+        )
+    }
+
+@Composable
+internal fun InstalacaoSectionHeader(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title.uppercase(INSTALACAO_LOCALE),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+            .padding(top = 8.dp)
+            .semantics { heading() },
+    )
+}
+
+/** Cartão branco do desenho 07: fundo #FFFFFF, borda 1dp `outlineVariant` (#E9E4DC), cantos 16dp, sem sombra. */
+@Composable
+internal fun InstalacaoCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** Divisória interna alinhada com o texto das linhas (16dp margem + 24dp ícone + 12dp espaço). */
+@Composable
+internal fun InstalacaoDivider(modifier: Modifier = Modifier) {
+    HorizontalDivider(
+        modifier = modifier.padding(start = 52.dp, end = 16.dp),
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    )
+}
+
+/** Cartão-resumo no topo da Instalação ("Tudo certo", "Atenção" ou "Conferindo…"). */
+@Composable
+internal fun InstalacaoSummaryCard(
+    summary: InstallSummary,
+    onOpen: (InstallItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = when (summary.status) {
+        InstallStatus.OK -> MaterialTheme.colorScheme.tertiaryContainer
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primaryContainer
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surface
+    }
+    val badgeColor = when (summary.status) {
+        InstallStatus.OK -> BarberColors.Ok
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primary
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val badgeIcon = when (summary.status) {
+        InstallStatus.OK -> Icons.Rounded.Check
+        InstallStatus.ATTENTION -> Icons.Outlined.PriorityHigh
+        InstallStatus.CHECKING -> Icons.Outlined.Schedule
+    }
+    val badgeIconTint = when (summary.status) {
+        InstallStatus.OK -> MaterialTheme.colorScheme.onTertiary
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimary
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val titleColor = when (summary.status) {
+        InstallStatus.OK -> BarberColors.OkText
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimaryContainer
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurface
+    }
+    val detailColor = when (summary.status) {
+        InstallStatus.OK -> BarberColors.OkText
+        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onSurface
+        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val body: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = badgeIconTint,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = titleColor,
+                )
+                Text(
+                    text = summary.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = detailColor,
+                )
+            }
+            if (summary.actionItem != null) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = titleColor,
+                )
+            }
+        }
+    }
+
+    val action = summary.actionItem
+    if (action != null) {
+        Surface(
+            onClick = { onOpen(action) },
+            modifier = modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = containerColor,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            content = body,
+        )
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = containerColor,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            content = body,
+        )
+    }
+}
+
+/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + subtítulo + seta. */
+@Composable
+internal fun ChecklistItemRow(
+    item: ChecklistItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val circleColor = when (item.state) {
+        CheckState.OK -> BarberColors.Ok
+        CheckState.PENDING -> MaterialTheme.colorScheme.primaryContainer
+        CheckState.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val icon = when (item.state) {
+        CheckState.OK -> Icons.Rounded.Check
+        CheckState.PENDING -> Icons.Outlined.PriorityHigh
+        CheckState.CHECKING -> Icons.Outlined.Schedule
+    }
+    val iconTint = when (item.state) {
+        CheckState.OK -> MaterialTheme.colorScheme.onTertiary
+        CheckState.PENDING -> MaterialTheme.colorScheme.onPrimaryContainer
+        CheckState.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val accessibilityState = when (item.state) {
+        CheckState.OK -> "Concluído"
+        CheckState.PENDING -> "Pendente"
+        CheckState.CHECKING -> "Conferindo"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { stateDescription = accessibilityState }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(circleColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = iconTint,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = item.subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Linha "Robô ligado" com Switch.
+ * Quando ligar está bloqueado, o Switch fica desabilitado e tocar na linha leva ao item que resolve.
+ * Quando `!paused` mas outro sinal caiu (`canForcePause`), oferece botão explícito para pausar.
+ */
+@Composable
+internal fun RobotToggleRow(
+    state: RobotSwitchState,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onFix: (InstallItem) -> Unit,
+    onForcePause: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fixItem = state.fixItem
+    val rowModifier = if (!state.switchEnabled && fixItem != null) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(enabled = !busy, role = Role.Button) { onFix(fixItem) }
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = rowModifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PowerSettingsNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (state.checked) BarberColors.Ok else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            val textColumnModifier = if (state.switchEnabled && fixItem != null) {
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !busy, role = Role.Button) { onFix(fixItem) }
+            } else {
+                Modifier.weight(1f)
+            }
+            Column(
+                modifier = textColumnModifier,
+                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            ) {
+                Text(
+                    text = "Robô ligado",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = state.subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    color = if (fixItem != null) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = state.checked,
+                onCheckedChange = onToggle,
+                enabled = !busy && state.switchEnabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    checkedBorderColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.surface,
+                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+            )
+        }
+        if (state.canForcePause) {
+            TextButton(
+                onClick = onForcePause,
+                enabled = !busy,
+                modifier = Modifier
+                    .padding(start = 40.dp, end = 16.dp, bottom = 4.dp)
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Pausar robô agora")
+            }
+        }
+    }
+}
+
+/** Linha padrão de item da Instalação: ícone Outlined, título, subtítulo curto, rótulo opcional e seta. */
+@Composable
+internal fun InstalacaoActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingLabel: String? = null,
+    trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!trailingLabel.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = trailingLabel,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = trailingColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

@@ -172,6 +172,32 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Confirmado", "Cancelar agendamento")
     }
 
+    // --- Instalação: o robô nunca aparece ligado sem prova ---
+
+    @Test fun `on a fresh device Instalacao asks for attention, never says all good, and the robot switch is off and locked`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val before = com.barberflow.app.messaging.MessagingSettings(context).let { it.paused to it.operationalEnabled }
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Atenção", "Ative este aparelho para o robô poder responder.", "Robô ligado", "Ative o aparelho para poder ligar")
+        activity.doesNotShow("Tudo certo")
+        val switches = roots(activity).flatMap { it.walk().toList() }.filter { it.config.contains(SemanticsProperties.ToggleableState) }
+        assertEquals("a chave Robô ligado precisa existir (uma só)", 1, switches.size)
+        assertEquals(androidx.compose.ui.state.ToggleableState.Off, switches.single().config[SemanticsProperties.ToggleableState])
+        assertTrue("sem licença a chave fica travada", switches.single().config.contains(SemanticsProperties.Disabled))
+        // olhar a tela não pode gravar nada nas preferências do robô: consentimento e pausa ficam como estavam
+        val after = com.barberflow.app.messaging.MessagingSettings(context).let { it.paused to it.operationalEnabled }
+        assertEquals(before, after)
+        assertTrue("sem consentimento o robô segue pausado", after.first && !after.second)
+    }
+
+    @Test fun `the locked robot row takes the owner to the item that fixes it`() {
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Ative o aparelho para poder ligar")
+        activity.click("Ative o aparelho para poder ligar")
+        activity.shows("Ativação")
+        activity.doesNotShow(*barLabels.toTypedArray())
+    }
+
     // --- Clientes e Barbearia ---
 
     /** Espera o Room (outra thread) gravar: devolve o primeiro valor que satisfaz [ok], ou o último lido. */
