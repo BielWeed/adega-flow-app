@@ -735,9 +735,12 @@ class PersistentConversationCoordinator(
         // Only offer days that still have a free slot: "Hoje" after the last slot of the day (or a fully
         // booked day) would lead the client straight to "no times available".
         val durationMs = sessionDurationMs(session)
-        val days = (0..6L).map { today.plusDays(it) }.filter { day ->
-            if (durationMs > 0L) availableSlots(session.professional.orEmpty(), day, durationMs, now, zone).isNotEmpty()
-            else dayHasHours(session.professional.orEmpty(), day)
+        val week = (0..6L).map { today.plusDays(it) }
+        val days = if (durationMs > 0L) {
+            val snapshot = slotSnapshot(session.professional.orEmpty(), week.map { it.dayOfWeek.value }.toSet())
+            week.filter { day -> snapshot.slotsFor(day, durationMs, now, zone).isNotEmpty() }
+        } else {
+            week.filter { dayHasHours(session.professional.orEmpty(), it) }
         }
         val expected = MenuSnapshot.read(db.menus().get(id))
         val menu = MenuSnapshot("DATE", days.map { day ->
@@ -827,21 +830,36 @@ class PersistentConversationCoordinator(
         return Transition(session.copy(step = Step.TIME, time = null), body, messageKey = "choose_time", menuRendered = true)
     }
     private suspend fun availableSlots(professionalId: String, date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<String> {
+        val formatter = DateTimeFormatter.ofPattern("HH:mm")
+        return slotSnapshot(professionalId, setOf(date.dayOfWeek.value)).slotsFor(date, durationMs, now, zone).map { it.format(formatter) }
+    }
+
+    /** Agenda data read once, so a whole week can be checked without re-reading the tables per day. */
+    private inner class SlotSnapshot(
+        val professionals: List<String>,
+        val workingHoursByDay: Map<Int, List<com.barberflow.app.data.WorkingHoursEntity>>,
+        val blocks: List<com.barberflow.app.data.TimeBlockEntity>,
+        val appointments: List<com.barberflow.app.data.AppointmentEntity>,
+    ) {
+        fun slotsFor(date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<LocalTime> {
+            if (professionals.isEmpty()) return emptyList()
+            val workingHours = workingHoursByDay[date.dayOfWeek.value].orEmpty()
+            if (workingHours.isEmpty()) return emptyList()
+            return professionals
+                .flatMapTo(sortedSetOf<LocalTime>()) { pid ->
+                    freeSlots(date, durationMs, now, zone, workingHours, blocks, appointments, pid)
+                }
+                .filter { time -> zone.rules.getValidOffsets(date.atTime(time)).size == 1 }
+        }
+    }
+
+    private suspend fun slotSnapshot(professionalId: String, daysOfWeek: Set<Int>): SlotSnapshot {
         val dao = db.dao()
         val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id }
         else listOfNotNull(dao.professional(professionalId)?.takeIf { it.active }?.id)
-        if (professionals.isEmpty()) return emptyList()
-        val workingHours = professionals.flatMap { dao.workingHoursFor(it, date.dayOfWeek.value) }
-        if (workingHours.isEmpty()) return emptyList()
-        val blocks = dao.timeBlocks().first()
-        val appointments = dao.appointments().first()
-        val formatter = DateTimeFormatter.ofPattern("HH:mm")
-        return professionals
-            .flatMapTo(sortedSetOf<LocalTime>()) { pid ->
-                freeSlots(date, durationMs, now, zone, workingHours, blocks, appointments, pid)
-            }
-            .filter { time -> zone.rules.getValidOffsets(date.atTime(time)).size == 1 }
-            .map { it.format(formatter) }
+        if (professionals.isEmpty()) return SlotSnapshot(emptyList(), emptyMap(), emptyList(), emptyList())
+        val byDay = daysOfWeek.associateWith { day -> professionals.flatMap { dao.workingHoursFor(it, day) } }
+        return SlotSnapshot(professionals, byDay, dao.timeBlocks().first(), dao.appointments().first())
     }
     private suspend fun sessionDurationMs(session: Session): Long {
         val dao = db.dao()
