@@ -1,0 +1,135 @@
+package com.barberflow.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.barberflow.app.ScheduleInputException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal const val FEEDBACK_SUCCESS_DURATION_MS = 4_000L
+
+internal enum class FeedbackKind { SUCCESS, WARNING, ERROR }
+
+/**
+ * Lançada por um bloco de `execute` para avisar falha, recusa ou ressalva sem derrubar a ação:
+ * o host exibe a mensagem como [FeedbackKind.WARNING] e não a fecha sozinho.
+ */
+class FeedbackNotice(message: String) : Exception(message)
+
+/** Quanto tempo a faixa fica visível antes de sumir sozinha; `null` = só fecha ao toque ou troca de tela. */
+internal fun feedbackAutoDismissMs(kind: FeedbackKind): Long? = when (kind) {
+    FeedbackKind.SUCCESS -> FEEDBACK_SUCCESS_DURATION_MS
+    FeedbackKind.WARNING, FeedbackKind.ERROR -> null
+}
+
+internal fun feedbackLiveRegion(kind: FeedbackKind): LiveRegionMode = when (kind) {
+    FeedbackKind.SUCCESS, FeedbackKind.WARNING -> LiveRegionMode.Polite
+    FeedbackKind.ERROR -> LiveRegionMode.Assertive
+}
+
+internal fun parseFeedbackKind(name: String): FeedbackKind =
+    FeedbackKind.entries.firstOrNull { it.name == name } ?: FeedbackKind.SUCCESS
+
+internal fun operationalExecute(
+    scope: CoroutineScope,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    onBusyChange: (Boolean) -> Unit,
+    onFeedback: (String, FeedbackKind) -> Unit,
+): (suspend () -> String) -> Unit = { block ->
+    scope.launch {
+        onBusyChange(true)
+        try {
+            onFeedback(withContext(dispatcher) { block() }, FeedbackKind.SUCCESS)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (notice: FeedbackNotice) {
+            onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)
+        } catch (failure: ScheduleInputException) {
+            onFeedback(failure.message ?: "Confira os horários selecionados.", FeedbackKind.ERROR)
+        } catch (_: IllegalArgumentException) {
+            onFeedback("Confira os campos: valores ou intervalo inválidos.", FeedbackKind.ERROR)
+        } catch (_: Exception) {
+            onFeedback("Não foi possível salvar. Seus dados anteriores foram preservados.", FeedbackKind.ERROR)
+        } finally {
+            onBusyChange(false)
+        }
+    }
+}
+
+@Composable
+internal fun FeedbackBanner(
+    message: String,
+    kind: FeedbackKind,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerColor = when (kind) {
+        FeedbackKind.SUCCESS, FeedbackKind.WARNING -> MaterialTheme.colorScheme.inverseSurface
+        FeedbackKind.ERROR -> MaterialTheme.colorScheme.errorContainer
+    }
+    val contentColor = when (kind) {
+        FeedbackKind.SUCCESS, FeedbackKind.WARNING -> MaterialTheme.colorScheme.inverseOnSurface
+        FeedbackKind.ERROR -> MaterialTheme.colorScheme.onErrorContainer
+    }
+    val icon = when (kind) {
+        FeedbackKind.SUCCESS -> null
+        FeedbackKind.WARNING -> Icons.Outlined.Info
+        FeedbackKind.ERROR -> Icons.Outlined.ErrorOutline
+    }
+    val regionMode = feedbackLiveRegion(kind)
+    Surface(
+        onClick = onDismiss,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = regionMode },
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = contentColor,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}

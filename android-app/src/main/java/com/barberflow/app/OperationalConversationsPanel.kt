@@ -71,7 +71,7 @@ fun OperationalConversationsPanel(db: AppDatabase) {
         } })
         Text("Autorizo observar conversas e automatizar agendamentos nas conversas que eu vincular e retomar.", Modifier.weight(1f))
     }
-    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Ativação pendente (Instalação › Aparelho ativado)"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
+    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Ativação pendente (Instalação › Ativar o aparelho)"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
     if (permission && !serviceBound) Text("O serviço de notificações está desconectado. Feche e abra o app para reconectar; se persistir, religue o acesso nas configurações.", color = MaterialTheme.colorScheme.error)
     Button(enabled = !busy && (!paused || consent && permission && licensed), onClick = { execute {
         if (!settings.paused) {

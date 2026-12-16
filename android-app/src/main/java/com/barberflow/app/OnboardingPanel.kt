@@ -147,7 +147,7 @@ internal fun activationSummary(activation: ActivationView?, error: Boolean): Str
     activation == null || !activation.initialized -> "Consultando ativação…"
     activation.automationAllowed -> "Ativado neste aparelho"
     activation.problem == ActivationProblem.NO_DEVICE_ID -> "Não foi possível ler o código deste aparelho"
-    else -> "Falta ativar: abra Instalação › Aparelho ativado"
+    else -> "Falta ativar: abra Instalação › Ativar o aparelho"
 }
 
 @Composable

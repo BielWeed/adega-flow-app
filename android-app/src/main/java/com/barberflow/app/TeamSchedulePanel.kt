@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.room.withTransaction
 import com.barberflow.app.data.*
+import com.barberflow.app.ui.FeedbackNotice
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -140,7 +141,7 @@ fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, 
                     requireSchedule(dao.blocked(person,range.first,range.second) == 0) { "Já existe um bloqueio nesse período." }
                     dao.saveTimeBlock(TimeBlockEntity(UUID.randomUUID().toString(),person,range.first,range.second,if(full) "Folga — dia inteiro" else "Bloqueio manual"))
                 }
-                "Bloqueio salvo. Confira os agendamentos já marcados."
+                throw FeedbackNotice("Bloqueio salvo. Confira os agendamentos já marcados.")
             }
         }) { Text("Salvar bloqueio") }
         val ownBlocks = blocks.filter { it.professionalId == selected }

@@ -118,6 +118,7 @@ internal fun NovoAgendamentoScreen(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var encaixeError by rememberSaveable { mutableStateOf<String?>(null) }
+    var reserveError by rememberSaveable { mutableStateOf<String?>(null) }
     val permitirEncaixe by rememberPermitirEncaixe()
 
     val activeProfessionals = remember(data.professionals) { data.professionals.filter { it.active } }
@@ -284,6 +285,7 @@ internal fun NovoAgendamentoScreen(
                         onChangeClient = {
                             clientId = ""
                             clientSearch = ""
+                            reserveError = null
                         },
                     )
                 } else {
@@ -298,6 +300,7 @@ internal fun NovoAgendamentoScreen(
                         onSelectClient = { picked ->
                             clientId = picked.id
                             clientSearch = ""
+                            reserveError = null
                         },
                         onRequestNewClient = {
                             val trimmed = clientSearch.trim()
@@ -341,6 +344,7 @@ internal fun NovoAgendamentoScreen(
                                 onClick = {
                                     serviceId = service.id
                                     encaixeError = null
+                                    reserveError = null
                                     if (selectedProfessional != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -398,6 +402,7 @@ internal fun NovoAgendamentoScreen(
                                 onClick = {
                                     professionalId = professional.id
                                     encaixeError = null
+                                    reserveError = null
                                     if (selectedService != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -443,6 +448,7 @@ internal fun NovoAgendamentoScreen(
                     onSelectDate = { picked ->
                         selectedDateText = picked.toString()
                         encaixeError = null
+                        reserveError = null
                         if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                             val nextSlots = bookingFreeSlots(
                                 date = picked,
@@ -494,6 +500,7 @@ internal fun NovoAgendamentoScreen(
                             onSelectTime = { slot ->
                                 selectedTimeText = slot.format(TIME_FORMATTER)
                                 encaixeError = null
+                                reserveError = null
                             },
                             emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
                             hideEmptyState = selectedEncaixe != null,
@@ -552,6 +559,15 @@ internal fun NovoAgendamentoScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    reserveError?.takeIf { it.isNotBlank() }?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     val canSave = !host.busy &&
                         selectedClient != null &&
                         selectedProfessional != null &&
@@ -564,6 +580,7 @@ internal fun NovoAgendamentoScreen(
                             val service = selectedService ?: return@Button
                             val slot = readySlot ?: return@Button
                             val date = selectedDate
+                            reserveError = null
                             host.execute {
                                 val start = LocalDateTime.of(date, slot).atZone(zone).toInstant()
                                 val saved = BookingStore(db).reserve(
@@ -578,10 +595,16 @@ internal fun NovoAgendamentoScreen(
                                     ),
                                 )
                                 if (saved) {
-                                    withContext(Dispatchers.Main) { onBack() }
+                                    withContext(Dispatchers.Main) {
+                                        reserveError = null
+                                        onBack()
+                                    }
                                     "Agendamento salvo."
                                 } else {
-                                    "Horário indisponível. Confira expediente e conflitos."
+                                    withContext(Dispatchers.Main) {
+                                        reserveError = "Horário indisponível. Confira expediente e conflitos."
+                                    }
+                                    ""
                                 }
                             }
                         },
@@ -615,6 +638,7 @@ internal fun NovoAgendamentoScreen(
                 selectedDateText = picked.toString()
                 showDatePicker = false
                 encaixeError = null
+                reserveError = null
                 if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                     val nextSlots = bookingFreeSlots(
                         date = picked,
@@ -662,6 +686,7 @@ internal fun NovoAgendamentoScreen(
             onDismiss = { showTimePicker = false },
             onSelect = { picked ->
                 showTimePicker = false
+                reserveError = null
                 val currentNow = System.currentTimeMillis()
                 nowEpochMs = currentNow
                 val resultado = encaixeValido(
@@ -720,6 +745,7 @@ internal fun NovoAgendamentoScreen(
                             withContext(Dispatchers.Main) {
                                 clientId = createdId
                                 clientSearch = ""
+                                reserveError = null
                                 showNewClientDialog = false
                                 newClientName = ""
                                 newClientPhone = ""

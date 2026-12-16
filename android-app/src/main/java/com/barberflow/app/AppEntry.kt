@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Sem login: o app abre direto na área de trabalho. A ativação só liga ou desliga o robô do WhatsApp
- * (Instalação › Aparelho ativado); agenda, clientes e exportação nunca dependem dela.
+ * (Instalação › Ativar o aparelho); agenda, clientes e exportação nunca dependem dela.
  */
 @Composable
 fun AppEntry(db: AppDatabase) {

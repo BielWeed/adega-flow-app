@@ -85,6 +85,7 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.readRobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
+import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -187,6 +188,7 @@ internal fun InstalacaoScreen(
     val toggleRobot: (Boolean) -> Unit = { turnOn ->
         host.execute {
             val settings = MessagingSettings(context)
+            var notice: String? = null
             val feedback = if (!turnOn) {
                 settings.paused = true
                 "Automação pausada."
@@ -194,7 +196,8 @@ internal fun InstalacaoScreen(
                 val activation = ActivationRuntime.get(context).also { it.initialize() }
                 val permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
                 if (!settings.operationalEnabled || !permission || !activation.view().automationAllowed) {
-                    "Confira ativação, notificações e autorização em Conversas."
+                    notice = "Confira ativação, notificações e autorização em Conversas."
+                    ""
                 } else {
                     settings.paused = false
                     "Automação ativada apenas para conversas vinculadas e retomadas."
@@ -211,6 +214,7 @@ internal fun InstalacaoScreen(
                 toggledRobot = refreshed
                 healthRefresh++
             }
+            notice?.let { throw FeedbackNotice(it) }
             feedback
         }
     }
@@ -371,7 +375,7 @@ internal fun InstalacaoItemScreen(
 @Composable
 private fun FuncionamentoPanel(db: AppDatabase, zone: ZoneId, busy: Boolean, execute: Execute) {
     Text(
-        text = "Consulte a ativação em Instalação › Aparelho ativado. O teste técnico de mensagens precisa de validação em aparelho físico.",
+        text = "Consulte a ativação em Instalação › Ativar o aparelho. O teste técnico de mensagens precisa de validação em aparelho físico.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

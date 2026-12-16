@@ -14,6 +14,8 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import android.content.Context
+import android.os.Looper
+import com.barberflow.app.DemoData
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -23,7 +25,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * Toque, botão voltar do Android e rotação, com o app inteiro. Cada teste roda num Robolectric novo
@@ -315,6 +319,25 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("a faixa de confirmação precisa usar liveRegion Polite", politeBanner != null)
         activity.click("Cliente salvo.")
         activity.doesNotShow("Cliente salvo.")
+    }
+
+    @Test fun `warning feedback banner stays visible after advancing clock past 10s and dismisses on tap`() {
+        runBlocking { DemoData.create(db) }
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
+        activity.shows("Adicionar dados de demonstração")
+        activity.click("Adicionar dados de demonstração")
+        val expected = "Catálogo de demonstração já existe; seus dados foram mantidos."
+        activity.shows(expected)
+        val politeWarning = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expected } }
+        }
+        assertTrue("o aviso precisa anunciar com liveRegion Polite", politeWarning != null)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        settle()
+        activity.shows(expected)
+        activity.click(expected)
+        activity.doesNotShow(expected)
     }
 
     @Test fun `editing a deactivated service keeps it deactivated`() {

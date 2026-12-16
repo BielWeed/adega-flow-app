@@ -52,6 +52,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BookingStore
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.FeedbackNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -99,6 +100,7 @@ internal fun RemarcarSheet(
     var showDatePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
     var showTimePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
     var encaixeError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
+    var rescheduleError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var confirmCancel by rememberSaveable(appointment.id) { mutableStateOf(false) }
     val permitirEncaixe by rememberPermitirEncaixe()
     // ID de idempotência do BookingStore.reschedule preservado em rotação/retry para o mesmo alvo.
@@ -192,6 +194,7 @@ internal fun RemarcarSheet(
         }
         if (!isConfirmed || !canReschedule) {
             isPickingNewSlot = false
+            rescheduleError = null
         }
     }
 
@@ -384,6 +387,7 @@ internal fun RemarcarSheet(
                         onClick = {
                             isPickingNewSlot = false
                             encaixeError = null
+                            rescheduleError = null
                         },
                         enabled = !host.busy,
                     ) {
@@ -426,6 +430,7 @@ internal fun RemarcarSheet(
                             targetDateText = picked.toString()
                             selectedTimeText = ""
                             encaixeError = null
+                            rescheduleError = null
                         },
                         onOpenDatePicker = { showDatePicker = true },
                     )
@@ -443,6 +448,7 @@ internal fun RemarcarSheet(
                         onSelectTime = { slot ->
                             selectedTimeText = slot.format(TIME_FORMATTER)
                             encaixeError = null
+                            rescheduleError = null
                         },
                         emptyMessage = "Sem horários livres neste dia. Escolha outra data.",
                         hideEmptyState = selectedEncaixe != null,
@@ -457,11 +463,21 @@ internal fun RemarcarSheet(
                     }
                 }
 
+                rescheduleError?.takeIf { it.isNotBlank() }?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+
                 Button(
                     onClick = {
                         val slot = readySlot ?: return@Button
                         val date = targetDate
                         val opId = operationId
+                        rescheduleError = null
                         host.execute {
                             val newStart = LocalDateTime.of(date, slot).atZone(zone).toInstant().toEpochMilli()
                             val updated = BookingStore(db).reschedule(
@@ -471,10 +487,16 @@ internal fun RemarcarSheet(
                                 operationId = opId,
                             )
                             if (updated) {
-                                withContext(Dispatchers.Main) { onDismiss() }
+                                withContext(Dispatchers.Main) {
+                                    rescheduleError = null
+                                    onDismiss()
+                                }
                                 "Agendamento atualizado."
                             } else {
-                                "Horário indisponível; agendamento original preservado."
+                                withContext(Dispatchers.Main) {
+                                    rescheduleError = "Horário indisponível; agendamento original preservado."
+                                }
+                                ""
                             }
                         }
                     },
@@ -508,6 +530,7 @@ internal fun RemarcarSheet(
                 targetDateText = picked.toString()
                 selectedTimeText = ""
                 encaixeError = null
+                rescheduleError = null
                 showDatePicker = false
             },
         )
@@ -528,6 +551,7 @@ internal fun RemarcarSheet(
             onDismiss = { showTimePicker = false },
             onSelect = { picked ->
                 showTimePicker = false
+                rescheduleError = null
                 val currentNow = System.currentTimeMillis()
                 nowEpochMs = currentNow
                 val candidateEpochMs = LocalDateTime.of(targetDate, picked).atZone(zone).toInstant().toEpochMilli()
@@ -570,7 +594,7 @@ internal fun RemarcarSheet(
                         host.execute {
                             val cancelled = BookingStore(db).cancel(appointment.id)
                             withContext(Dispatchers.Main) { onDismiss() }
-                            if (cancelled) "Agendamento cancelado." else "Agendamento não encontrado."
+                            if (cancelled) "Agendamento cancelado." else throw FeedbackNotice("Agendamento não encontrado.")
                         }
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),

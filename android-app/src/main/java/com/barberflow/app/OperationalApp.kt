@@ -3,18 +3,13 @@ package com.barberflow.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.barberflow.app.data.*
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.RemarcarSheet
@@ -28,6 +23,12 @@ import com.barberflow.app.screens.HojeScreen
 import com.barberflow.app.screens.InstalacaoItemScreen
 import com.barberflow.app.screens.InstalacaoScreen
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.FeedbackBanner
+import com.barberflow.app.ui.FeedbackKind
+import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.feedbackAutoDismissMs
+import com.barberflow.app.ui.operationalExecute
+import com.barberflow.app.ui.parseFeedbackKind
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.AppShell
 import com.barberflow.app.ui.shell.Destination
@@ -39,9 +40,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.*
-
-private const val FEEDBACK_SUCCESS_DURATION_MS = 4_000L
-private const val FEEDBACK_ERROR_DURATION_MS = 8_000L
 
 /**
  * Dono do banco e das ações que gravam (exportar, restaurar, apagar, `execute`, aviso de resultado).
@@ -68,21 +66,25 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         mutableStateOf(initialState ?: AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false)))
     }
     var feedback by rememberSaveable { mutableStateOf("") }
-    var feedbackIsError by rememberSaveable { mutableStateOf(false) }
+    var feedbackKindName by rememberSaveable { mutableStateOf(FeedbackKind.SUCCESS.name) }
     var feedbackSeq by rememberSaveable { mutableIntStateOf(0) }
-    val showFeedback: (String, Boolean) -> Unit = { message, isError ->
+    val feedbackKind = parseFeedbackKind(feedbackKindName)
+    val showFeedback: (String, FeedbackKind) -> Unit = { message, kind ->
         feedback = message
-        feedbackIsError = isError && message.isNotEmpty()
+        feedbackKindName = if (message.isNotEmpty()) kind.name else FeedbackKind.SUCCESS.name
         if (message.isNotEmpty()) feedbackSeq += 1
     }
     val clearFeedback = {
         feedback = ""
-        feedbackIsError = false
+        feedbackKindName = FeedbackKind.SUCCESS.name
     }
-    LaunchedEffect(feedback, feedbackSeq) {
+    LaunchedEffect(feedback, feedbackKind, feedbackSeq) {
         if (feedback.isNotEmpty()) {
-            delay(if (feedbackIsError) FEEDBACK_ERROR_DURATION_MS else FEEDBACK_SUCCESS_DURATION_MS)
-            clearFeedback()
+            val dismissMs = feedbackAutoDismissMs(feedbackKind)
+            if (dismissMs != null) {
+                delay(dismissMs)
+                clearFeedback()
+            }
         }
     }
     var busy by remember { mutableStateOf(false) }
@@ -103,36 +105,31 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                 showFeedback(
                     if (supportsRestore) "Dados exportados no arquivo escolhido."
                     else "Todos os dados foram exportados. Este arquivo excede 5 MB ou 10 mil registros e não pode ser restaurado nesta versão. Guarde-o para consulta ou migração assistida.",
-                    false,
+                    if (supportsRestore) FeedbackKind.SUCCESS else FeedbackKind.WARNING,
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { showFeedback("Exportação não concluída. Seus dados locais permanecem disponíveis.", true) }
+            catch (_: Exception) { showFeedback("Exportação não concluída. Seus dados locais permanecem disponíveis.", FeedbackKind.ERROR) }
             finally { busy = false }
         }
     }
-    val execute: (suspend () -> String) -> Unit = { block ->
-        scope.launch {
-            busy = true
-            try { showFeedback(withContext(Dispatchers.IO) { block() }, false) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: ScheduleInputException) { showFeedback(failure.message ?: "Confira os horários selecionados.", true) }
-            catch (_: IllegalArgumentException) { showFeedback("Confira os campos: valores ou intervalo inválidos.", true) }
-            catch (_: Exception) { showFeedback("Não foi possível salvar. Seus dados anteriores foram preservados.", true) }
-            finally { busy = false }
-        }
-    }
+    val execute = operationalExecute(scope = scope, onBusyChange = { busy = it }, onFeedback = showFeedback)
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
     val finishOnboarding = {
         if (onboardingPreferences.edit().putBoolean("completed", true).commit()) nav = nav.navigate(Destination.Tab(MainTab.HOJE))
-        else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", true)
+        else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
     }
     val data = AppData(services, professionals, clients, appointments, workingHours, timeBlocks, messagingBindings, botSettings, zone)
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
-        onDemo = { execute { if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use Instalação › Testar o robô para agendar." else "Catálogo de demonstração já existe; seus dados foram mantidos." } },
+        onDemo = {
+            execute {
+                if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use Instalação › Testar o robô para agendar."
+                else throw FeedbackNotice("Catálogo de demonstração já existe; seus dados foram mantidos.")
+            }
+        },
         onExport = { export.launch("barber-flow-dados.json") },
         onPickBackup = { pickBackup.launch(arrayOf("application/json", "text/plain")) },
         onRestoreDismiss = { restoreUriText = null },
@@ -147,7 +144,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                     clearPreferences = { messaging.clearLocalData() }
                 )) {
                     RestoreCompletion.COMPLETE -> "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> "Catálogo e agenda restaurados. O teste de mensagens permanece pausado, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Funcionamento antes de reativar."
+                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice("Catálogo e agenda restaurados. O teste de mensagens permanece pausado, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Funcionamento antes de reativar.")
                 }
             }
         },
@@ -185,6 +182,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
             if (feedback.isNotEmpty()) {
                 FeedbackBanner(
                     message = feedback,
+                    kind = feedbackKind,
                     onDismiss = clearFeedback,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -194,30 +192,6 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         }
     }
     appointmentActionsId?.let { id -> RemarcarSheet(db, data, host, id, onDismiss = { appointmentActionsId = null }) }
-}
-
-@Composable
-private fun FeedbackBanner(
-    message: String,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onDismiss,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-            color = MaterialTheme.colorScheme.inverseOnSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
-    }
 }
 
 private fun readBackup(context: android.content.Context, uri: android.net.Uri): String {
