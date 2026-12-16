@@ -835,7 +835,7 @@ class PersistentConversationCoordinator(
     }
 
     /** Agenda data read once, so a whole week can be checked without re-reading the tables per day. */
-    private inner class SlotSnapshot(
+    private class SlotSnapshot(
         val professionals: List<String>,
         val workingHoursByDay: Map<Int, List<com.barberflow.app.data.WorkingHoursEntity>>,
         val blocks: List<com.barberflow.app.data.TimeBlockEntity>,
@@ -858,7 +858,11 @@ class PersistentConversationCoordinator(
         val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id }
         else listOfNotNull(dao.professional(professionalId)?.takeIf { it.active }?.id)
         if (professionals.isEmpty()) return SlotSnapshot(emptyList(), emptyMap(), emptyList(), emptyList())
-        val byDay = daysOfWeek.associateWith { day -> professionals.flatMap { dao.workingHoursFor(it, day) } }
+        val professionalSet = professionals.toSet()
+        val byDay = dao.workingHours().first()
+            .filter { it.professionalId in professionalSet && it.dayOfWeek in daysOfWeek }
+            .groupBy { it.dayOfWeek }
+        if (byDay.isEmpty()) return SlotSnapshot(professionals, emptyMap(), emptyList(), emptyList())
         return SlotSnapshot(professionals, byDay, dao.timeBlocks().first(), dao.appointments().first())
     }
     private suspend fun sessionDurationMs(session: Session): Long {

@@ -276,7 +276,8 @@ class OperationalConversationsPanelTest : ShellHarness() {
         assertNull(separated?.clientId)
         activity.shows("Conversa separada do cliente.")
         // Same Room flow: wait until the card no longer carries the old client before opening the next dialog.
-        repeat(40) { if (texts(activity).none { it.contains("Pedro") }) return@repeat; Thread.sleep(25); settle() }
+        var tries = 0
+        while (texts(activity).any { it.contains("Pedro") } && tries++ < 40) { Thread.sleep(25); settle() }
         activity.doesNotShow("Pedro")
 
         // 3) Toque duplo em "Bloquear" do diálogo de bloqueio
