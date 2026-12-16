@@ -1,5 +1,6 @@
 package com.barberflow.app.agenda
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,11 +65,13 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.util.UUID
 
+private enum class RemarcarSheetStep { SUMMARY, RESCHEDULE, CHANGE_CLIENT }
+
 /**
- * Remarcar ou cancelar um agendamento (tela 04 do desenho aprovado): ModalBottomSheet com resumo,
+ * Remarcar, trocar cliente ou cancelar um agendamento (tela 04 do desenho aprovado): ModalBottomSheet com resumo,
  * escolha por toque de novo dia e novo horário livre (preservando a duração original e excluindo o
- * próprio agendamento), botão "Remarcar" (com `operationId` idempotente em `rememberSaveable`) e
- * botão "Cancelar agendamento" com diálogo de confirmação. Assinatura congelada.
+ * próprio agendamento), botão "Remarcar" (com `operationId` idempotente em `rememberSaveable`),
+ * botão "Trocar cliente" e botão "Cancelar agendamento" com diálogo de confirmação. Assinatura congelada.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,13 +105,17 @@ internal fun RemarcarSheet(
     val originalEndZoned = Instant.ofEpochMilli(appointment.endsAtEpochMs).atZone(zone)
     val initialTargetDate = maxOf(today, originalStartZoned.toLocalDate())
 
-    var isPickingNewSlot by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var sheetStepName by rememberSaveable(appointment.id) { mutableStateOf(RemarcarSheetStep.SUMMARY.name) }
+    val sheetStep = RemarcarSheetStep.entries.firstOrNull { it.name == sheetStepName } ?: RemarcarSheetStep.SUMMARY
     var targetDateText by rememberSaveable(appointment.id) { mutableStateOf(initialTargetDate.toString()) }
     var selectedTimeText by rememberSaveable(appointment.id) { mutableStateOf("") }
     var showDatePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
     var showTimePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
     var encaixeError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var rescheduleError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
+    var clientSearch by rememberSaveable(appointment.id) { mutableStateOf("") }
+    var pendingNewClientId by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
+    var changeClientError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var confirmCancel by rememberSaveable(appointment.id) { mutableStateOf(false) }
     val permitirEncaixe by rememberPermitirEncaixe()
     // ID de idempotência do BookingStore.reschedule preservado em rotação/retry para o mesmo alvo.
@@ -191,7 +199,9 @@ internal fun RemarcarSheet(
     val readySlot = selectedLocalTime?.takeIf { it in availableSlots || selectedEncaixeValid }
     val selectedEncaixe = readySlot?.takeIf { it !in availableSlots }
 
-    LaunchedEffect(availableSlots, selectedEncaixeValid, permitirEncaixe, canReschedule, isConfirmed) {
+    val pendingNewClient = pendingNewClientId?.let { id -> data.clients.find { it.id == id } }
+
+    LaunchedEffect(availableSlots, selectedEncaixeValid, permitirEncaixe, canReschedule, isConfirmed, sheetStep) {
         if (selectedLocalTime != null && readySlot == null) {
             selectedTimeText = ""
         }
@@ -199,9 +209,24 @@ internal fun RemarcarSheet(
             encaixeError = null
             showTimePicker = false
         }
-        if (!isConfirmed || !canReschedule) {
-            isPickingNewSlot = false
+        if (!isConfirmed) {
+            sheetStepName = RemarcarSheetStep.SUMMARY.name
             rescheduleError = null
+            changeClientError = null
+            pendingNewClientId = null
+            clientSearch = ""
+        } else if (!canReschedule && sheetStep == RemarcarSheetStep.RESCHEDULE) {
+            sheetStepName = RemarcarSheetStep.SUMMARY.name
+            rescheduleError = null
+        }
+    }
+
+    LaunchedEffect(data.clients, pendingNewClientId, pendingNewClient) {
+        if (!shouldShowClientSearch(data.clients.size) && clientSearch.isNotEmpty()) {
+            clientSearch = ""
+        }
+        if (pendingNewClientId != null && pendingNewClient == null) {
+            pendingNewClientId = null
         }
     }
 
@@ -215,8 +240,9 @@ internal fun RemarcarSheet(
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = AgendaDragHandleColor) },
     ) {
-        if (!isPickingNewSlot) {
-            // Passo 1: folha curta com resumo, "Remarcar horário" (ligado) e "Cancelar agendamento" visível.
+        when (sheetStep) {
+            RemarcarSheetStep.SUMMARY -> {
+            // Passo 1: folha curta com resumo, "Remarcar horário", "Trocar cliente" e "Cancelar agendamento".
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -329,7 +355,7 @@ internal fun RemarcarSheet(
                     Spacer(Modifier.height(4.dp))
 
                     Button(
-                        onClick = { isPickingNewSlot = true },
+                        onClick = { sheetStepName = RemarcarSheetStep.RESCHEDULE.name },
                         enabled = !host.busy && canReschedule,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -342,6 +368,38 @@ internal fun RemarcarSheet(
                     ) {
                         Text(
                             text = "Remarcar horário",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            sheetStepName = RemarcarSheetStep.CHANGE_CLIENT.name
+                            clientSearch = ""
+                            changeClientError = null
+                            pendingNewClientId = null
+                        },
+                        enabled = !host.busy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (!host.busy) {
+                                MaterialTheme.colorScheme.outline
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Text(
+                            text = "Trocar cliente",
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -374,7 +432,8 @@ internal fun RemarcarSheet(
                     }
                 }
             }
-        } else {
+            }
+            RemarcarSheetStep.RESCHEDULE -> {
             // Passo 2: escolha de novo dia e horário livre (ou encaixe) + "Confirmar novo horário".
             Column(
                 modifier = Modifier
@@ -392,7 +451,7 @@ internal fun RemarcarSheet(
                 ) {
                     IconButton(
                         onClick = {
-                            isPickingNewSlot = false
+                            sheetStepName = RemarcarSheetStep.SUMMARY.name
                             encaixeError = null
                             rescheduleError = null
                         },
@@ -529,6 +588,33 @@ internal fun RemarcarSheet(
                     )
                 }
             }
+            }
+            RemarcarSheetStep.CHANGE_CLIENT -> {
+                TrocarClienteStep(
+                    clients = data.clients,
+                    currentClientId = appointment.clientId,
+                    currentClientName = clientName,
+                    serviceName = serviceName,
+                    professionalName = professionalName,
+                    searchQuery = clientSearch,
+                    errorMessage = changeClientError,
+                    enabled = !host.busy,
+                    onSearchChange = {
+                        clientSearch = it
+                        changeClientError = null
+                    },
+                    onSelectClient = { picked ->
+                        changeClientError = null
+                        pendingNewClientId = picked.id
+                    },
+                    onBack = {
+                        sheetStepName = RemarcarSheetStep.SUMMARY.name
+                        clientSearch = ""
+                        changeClientError = null
+                        pendingNewClientId = null
+                    },
+                )
+            }
         }
     }
 
@@ -612,6 +698,53 @@ internal fun RemarcarSheet(
             },
             dismissButton = {
                 TextButton(onClick = { confirmCancel = false }) { Text("Voltar") }
+            },
+        )
+    }
+
+    pendingNewClient?.takeIf { isConfirmed }?.let { targetClient ->
+        val targetName = safeDisplayName(targetClient.name, DEFAULT_CLIENT_NAME)
+        TrocarClienteConfirmDialog(
+            startsAtEpochMs = appointment.startsAtEpochMs,
+            zone = zone,
+            currentClientName = clientName,
+            newClientName = targetName,
+            enabled = !host.busy,
+            onDismiss = { pendingNewClientId = null },
+            onConfirm = {
+                val apptId = appointment.id
+                val targetId = targetClient.id
+                val currentName = clientName
+                pendingNewClientId = null
+                changeClientError = null
+                host.execute {
+                    val changed = BookingStore(db).changeClient(
+                        appointmentId = apptId,
+                        newClientId = targetId,
+                    )
+                    if (changed) {
+                        withContext(Dispatchers.Main) {
+                            changeClientError = null
+                            onDismiss()
+                        }
+                        formatChangeClientSuccessMessage(targetName)
+                    } else {
+                        val failureMessage = formatChangeClientFailureMessage(currentName)
+                        val stillConfirmed = db.dao().appointment(apptId)?.status == STATUS_CONFIRMED
+                        if (stillConfirmed) {
+                            withContext(Dispatchers.Main) {
+                                changeClientError = failureMessage
+                            }
+                            ""
+                        } else {
+                            withContext(Dispatchers.Main) {
+                                changeClientError = null
+                                onDismiss()
+                            }
+                            throw FeedbackNotice(failureMessage)
+                        }
+                    }
+                }
             },
         )
     }

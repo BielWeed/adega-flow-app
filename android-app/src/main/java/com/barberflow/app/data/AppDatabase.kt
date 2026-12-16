@@ -382,6 +382,16 @@ class BookingStore(private val db: AppDatabase, private val now: () -> Long = Sy
         true
     }
 
+    suspend fun changeClient(appointmentId: String, newClientId: String): Boolean = db.withTransaction {
+        if (appointmentId.isBlank() || newClientId.isBlank()) return@withTransaction false
+        val current = db.dao().appointment(appointmentId) ?: return@withTransaction false
+        if (current.status != "CONFIRMED") return@withTransaction false
+        if (db.dao().client(newClientId) == null) return@withTransaction false
+        if (current.clientId == newClientId) return@withTransaction true
+        db.dao().updateAppointment(current.copy(clientId = newClientId))
+        true
+    }
+
     private suspend fun eligible(value: AppointmentEntity, bookedDurationMs: Long? = null): Boolean {
         if (value.id.isBlank() || value.startsAtEpochMs >= value.endsAtEpochMs) return false
         val dao = db.dao()

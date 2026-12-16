@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -50,5 +51,85 @@ class BookingStoreTest {
     @Test fun `adjacent intervals are allowed`() = runBlocking {
         assertTrue(store.reserve(booking()))
         assertTrue(store.reserve(booking("b", begins + duration)))
+    }
+
+    @Test fun `changeClient updates only clientId and preserves other bookings and old client`() = runBlocking {
+        val oldClient = ClientEntity("client", "Maria", "+5511999999999")
+        val newClient = ClientEntity("client-2", "Carlos", "+5511988888888")
+        db.dao().saveClient(newClient)
+        val first = booking("a", begins)
+        val second = booking("b", begins + duration)
+        assertTrue(store.reserve(first))
+        assertTrue(store.reserve(second))
+
+        assertTrue(store.changeClient("a", "client-2"))
+
+        val updated = db.dao().appointment("a")
+        assertEquals(first.copy(clientId = "client-2"), updated)
+        assertEquals("a", updated?.id)
+        assertEquals("client-2", updated?.clientId)
+        assertEquals("barber", updated?.professionalId)
+        assertEquals("cut", updated?.serviceId)
+        assertEquals(begins, updated?.startsAtEpochMs)
+        assertEquals(begins + duration, updated?.endsAtEpochMs)
+        assertEquals("CONFIRMED", updated?.status)
+        assertEquals(second, db.dao().appointment("b"))
+        assertEquals(oldClient, db.dao().client("client"))
+        assertEquals(newClient, db.dao().client("client-2"))
+    }
+
+    @Test fun `changeClient refuses missing appointment, cancelled appointment, and missing new client`() = runBlocking {
+        db.dao().saveClient(ClientEntity("client-2", "Carlos", "+5511988888888"))
+
+        assertFalse(store.changeClient("missing", "client-2"))
+
+        val confirmed = booking("a", begins)
+        assertTrue(store.reserve(confirmed))
+        assertFalse(store.changeClient("a", "unknown-client"))
+        assertFalse(store.changeClient("a", " "))
+        assertFalse(store.changeClient(" ", "client-2"))
+        assertEquals(confirmed, db.dao().appointment("a"))
+
+        assertTrue(store.cancel("a"))
+        val cancelled = db.dao().appointment("a")!!
+        assertFalse(store.changeClient("a", "client-2"))
+        assertFalse(store.changeClient("a", "client"))
+        assertEquals(cancelled, db.dao().appointment("a"))
+    }
+
+    @Test fun `changeClient with same client returns true without changing anything`() = runBlocking {
+        val original = booking("a", begins)
+        assertTrue(store.reserve(original))
+
+        assertTrue(store.changeClient("a", "client"))
+
+        assertEquals(original, db.dao().appointment("a"))
+        assertEquals(listOf(original), db.dao().appointments().first())
+    }
+
+    @Test fun `changeClient moves appointment from old client upcoming to new client upcoming`() = runBlocking {
+        db.dao().saveClient(ClientEntity("client-2", "Carlos", "+5511988888888"))
+        val original = booking("a", begins)
+        assertTrue(store.reserve(original))
+        val now = begins - 60_000L
+
+        assertEquals(listOf("a"), db.dao().upcoming("client", now).map { it.id })
+        assertTrue(db.dao().upcoming("client-2", now).isEmpty())
+
+        assertTrue(store.changeClient("a", "client-2"))
+
+        assertTrue(db.dao().upcoming("client", now).isEmpty())
+        assertEquals(listOf("a"), db.dao().upcoming("client-2", now).map { it.id })
+    }
+
+    @Test fun `changeClient allows transferring to a client who already has two bookings`() = runBlocking {
+        db.dao().saveClient(ClientEntity("client-2", "Carlos", "+5511988888888"))
+        assertTrue(store.reserve(booking("a", begins)))
+        assertTrue(store.reserve(booking("b1", begins + duration).copy(clientId = "client-2")))
+        assertTrue(store.reserve(booking("b2", begins + 2 * duration).copy(clientId = "client-2")))
+
+        assertTrue(store.changeClient("a", "client-2"))
+
+        assertEquals(listOf("a", "b1", "b2"), db.dao().upcoming("client-2", begins - 60_000L).map { it.id })
     }
 }
