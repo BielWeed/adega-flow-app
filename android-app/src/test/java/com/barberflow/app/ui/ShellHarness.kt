@@ -93,7 +93,25 @@ abstract class ShellHarness {
         return started.get()
     }
 
-    protected fun settle() { repeat(3) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) } }
+    /**
+     * Anda o relógio e esvazia a medida pendente do Compose. No aparelho, depois de uma recomposição o Compose
+     * pede um quadro (`invalidate`) e mede no `dispatchDraw`; o Robolectric nunca desenha, então item novo de
+     * LazyColumn/LazyRow/Pager (que só nasce na medida) não aparecia depois de um toque. Ver o laudo de 16/12/2026.
+     */
+    protected fun settle() {
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            flushPendingLayout()
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun flushPendingLayout() {
+        val activity = controller?.get() ?: return
+        val windows = listOf(activity.window.decorView) +
+            ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+        windows.filter { it.isAttachedToWindow }.mapNotNull { findRoot(it) }.forEach { it.measureAndLayoutForTest() }
+    }
 
     @OptIn(InternalComposeUiApi::class)
     protected fun findRoot(view: View): RootForTest? {

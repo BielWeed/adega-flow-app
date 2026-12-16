@@ -151,9 +151,10 @@ class AgendaLogicTest {
         assertNull(resolveFocusedProfessionalId(emptyList(), null))
         assertNull(resolveEffectiveProfessionalFilter(emptyList(), rafael.id))
 
-        // Único profissional ativo: sem filtro visível, mas automaticamente em foco para horários livres.
+        // Único profissional ativo: sem filtro visível, mas "Todos" foca nele automaticamente para horários livres.
         assertNull(resolveEffectiveProfessionalFilter(listOf(rafael), rafael.id))
         assertEquals(rafael.id, resolveFocusedProfessionalId(listOf(rafael), null))
+        assertEquals(rafael.id, resolveFocusedProfessionalId(listOf(rafael), ""))
 
         // Dois ativos: "Todos" não tem foco; chip específico tem foco; ID inativo/inválido volta para null.
         val twoActive = listOf(rafael, bruno)
@@ -161,6 +162,35 @@ class AgendaLogicTest {
         assertNull(resolveFocusedProfessionalId(twoActive, ""))
         assertEquals(bruno.id, resolveFocusedProfessionalId(twoActive, bruno.id))
         assertNull(resolveFocusedProfessionalId(twoActive, inactiveBarber.id))
+
+        // Com "Todos" e 1 ativo, a timeline traz os livres dele; com 2 ativos, "Todos" não traz livres.
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val wh = listOf(hours("wh-r", startHour = 9, endHour = 11, professionalId = rafael.id))
+        val singleTimeline = buildDayTimeline(
+            dayAppointments = emptyList(),
+            date = wednesday,
+            focusedProfessionalId = resolveFocusedProfessionalId(listOf(rafael), ""),
+            shortestDurationMs = 30 * 60_000L,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = emptyList(),
+        )
+        assertEquals(1, singleTimeline.count { it is AgendaTimelineRow.FreeSlot })
+
+        val allTwoActiveTimeline = buildDayTimeline(
+            dayAppointments = emptyList(),
+            date = wednesday,
+            focusedProfessionalId = resolveFocusedProfessionalId(twoActive, ""),
+            shortestDurationMs = 30 * 60_000L,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = emptyList(),
+        )
+        assertTrue(allTwoActiveTimeline.isEmpty())
     }
 
     @Test
@@ -535,61 +565,191 @@ class AgendaLogicTest {
     }
 
     @Test
-    fun `groupConsecutiveFreeSlots merges adjacent slots and separates gaps`() {
-        val thirtyMin = 30 * 60_000L
+    fun `freeGaps handles off-grid encaixe, time block in the middle, and cancelled appointment`() {
         val twentyMin = 20 * 60_000L
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
 
-        assertTrue(groupConsecutiveFreeSlots(emptyList(), thirtyMin).isEmpty())
-        assertTrue(groupConsecutiveFreeSlots(listOf(LocalTime.of(9, 0)), 0L).isEmpty())
-        assertTrue(groupConsecutiveFreeSlots(listOf(LocalTime.of(9, 0)), -thirtyMin).isEmpty())
-
-        // Único horário livre (11:00 com 30 min -> Livre até 11:30)
-        assertEquals(
-            listOf(FreeSlotRange(LocalTime.of(11, 0), LocalTime.of(11, 30))),
-            groupConsecutiveFreeSlots(listOf(LocalTime.of(11, 0)), thirtyMin),
-        )
-
-        // Vários consecutivos viram um bloco só
-        assertEquals(
-            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(11, 0))),
-            groupConsecutiveFreeSlots(
-                listOf(LocalTime.of(9, 0), LocalTime.of(9, 30), LocalTime.of(10, 0), LocalTime.of(10, 30)),
-                thirtyMin,
-            ),
-        )
-
-        // Intervalos com lacunas (agendamento às 09:30 e almoço 11:00..14:00)
+        // Encaixe fora da grade (09:30–09:50 com serviço de 20 min): livre real é 09:00–09:30 e 09:50–12:00.
+        val encaixe = appointment("enc", start = LocalTime.of(9, 30), durationMinutes = 20, serviceId = beard.id)
         assertEquals(
             listOf(
                 FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(9, 30)),
-                FreeSlotRange(LocalTime.of(10, 0), LocalTime.of(11, 0)),
-                FreeSlotRange(LocalTime.of(14, 0), LocalTime.of(15, 0)),
+                FreeSlotRange(LocalTime.of(9, 50), LocalTime.of(12, 0)),
             ),
-            groupConsecutiveFreeSlots(
-                listOf(
-                    LocalTime.of(9, 0),
-                    LocalTime.of(10, 0),
-                    LocalTime.of(10, 30),
-                    LocalTime.of(14, 0),
-                    LocalTime.of(14, 30),
-                ),
-                thirtyMin,
-            ),
+            freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), listOf(encaixe), twentyMin),
         )
 
-        // Passo de 20 min, desordenado e com duplicata
+        // Folga no meio do expediente divide o livre real; folga de dia inteiro zera os livres.
+        val fullDayHours = listOf(hours("wh-day", startHour = 9, endHour = 18))
+        val lunchBlock = TimeBlockEntity(
+            id = "blk-lunch",
+            professionalId = rafael.id,
+            startsAtEpochMs = epochMs(wednesday, LocalTime.of(12, 0)),
+            endsAtEpochMs = epochMs(wednesday, LocalTime.of(13, 30)),
+            reason = "Folga",
+        )
         assertEquals(
-            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(10, 0))),
-            groupConsecutiveFreeSlots(
-                listOf(LocalTime.of(9, 40), LocalTime.of(9, 0), LocalTime.of(9, 20), LocalTime.of(9, 20)),
-                twentyMin,
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(12, 0)),
+                FreeSlotRange(LocalTime.of(13, 30), LocalTime.of(18, 0)),
             ),
+            freeGaps(wednesday, rafael.id, zone, nowMs, fullDayHours, listOf(lunchBlock), emptyList(), twentyMin),
+        )
+        val fullDayOff = TimeBlockEntity(
+            id = "blk-all",
+            professionalId = rafael.id,
+            startsAtEpochMs = wednesday.atStartOfDay(zone).toInstant().toEpochMilli(),
+            endsAtEpochMs = wednesday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            reason = "Folga o dia inteiro",
+        )
+        assertTrue(freeGaps(wednesday, rafael.id, zone, nowMs, fullDayHours, listOf(fullDayOff), emptyList(), twentyMin).isEmpty())
+
+        // Agendamento cancelado não ocupa o horário.
+        val cancelled = appointment("canc", start = LocalTime.of(9, 30), durationMinutes = 30, status = "CANCELLED")
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(12, 0))),
+            freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), listOf(cancelled), twentyMin),
+        )
+    }
+
+    @Test
+    fun `freeGaps cuts today at now, discards gaps shorter than shortest service, and isolates professionals`() {
+        val twentyMin = 20 * 60_000L
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
+        val bookedAt1030 = appointment("a-1030", start = LocalTime.of(10, 30), durationMinutes = 30)
+
+        // Hoje cortado em now (09:40 -> 09:40..10:30 e 11:00..12:00).
+        assertEquals(
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 40), LocalTime.of(10, 30)),
+                FreeSlotRange(LocalTime.of(11, 0), LocalTime.of(12, 0)),
+            ),
+            freeGaps(wednesday, rafael.id, zone, epochMs(wednesday, LocalTime.of(9, 40)), wh, emptyList(), listOf(bookedAt1030), twentyMin),
+        )
+        // Com segundos > 0, arredonda o corte para o próximo minuto inteiro (09:40:30 -> 09:41).
+        assertEquals(
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 41), LocalTime.of(10, 30)),
+                FreeSlotRange(LocalTime.of(11, 0), LocalTime.of(12, 0)),
+            ),
+            freeGaps(wednesday, rafael.id, zone, epochMs(wednesday, LocalTime.of(9, 40)) + 30_000L, wh, emptyList(), listOf(bookedAt1030), twentyMin),
+        )
+        // Quando sobram menos de 20 min antes do próximo agendamento (10:15..10:30 = 15 min), esse buraco some.
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(11, 0), LocalTime.of(12, 0))),
+            freeGaps(wednesday, rafael.id, zone, epochMs(wednesday, LocalTime.of(10, 15)), wh, emptyList(), listOf(bookedAt1030), twentyMin),
+        )
+        // Dia passado não gera buracos livres.
+        assertTrue(
+            freeGaps(
+                wednesday.minusDays(1),
+                rafael.id,
+                zone,
+                epochMs(wednesday, LocalTime.of(8, 0)),
+                listOf(hours("wh-tue", dayOfWeek = wednesday.minusDays(1).dayOfWeek.value, startHour = 9, endHour = 12)),
+                emptyList(),
+                emptyList(),
+                twentyMin,
+            ).isEmpty(),
         )
 
-        // Virada da meia-noite (23:00 e 23:30 com 30 min -> 23:00 até 00:00)
+        // Buraco menor que o serviço mais curto (15 min entre 09:30 e 09:45) some; exatamente 20 min (09:30..09:50) fica.
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val firstBooking = appointment("a1", start = LocalTime.of(9, 0), durationMinutes = 30)
+        val tooCloseBooking = appointment("a2", start = LocalTime.of(9, 45), durationMinutes = 30)
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(10, 15), LocalTime.of(12, 0))),
+            freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), listOf(firstBooking, tooCloseBooking), twentyMin),
+        )
+        val exactFitBooking = appointment("a3", start = LocalTime.of(9, 50), durationMinutes = 30)
+        assertEquals(
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 30), LocalTime.of(9, 50)),
+                FreeSlotRange(LocalTime.of(10, 20), LocalTime.of(12, 0)),
+            ),
+            freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), listOf(firstBooking, exactFitBooking), twentyMin),
+        )
+
+        // Outro profissional não interfere em expediente, folgas nem agendamentos.
+        val brunoHours = hours("wh-bruno", startHour = 14, endHour = 18, professionalId = bruno.id)
+        val brunoBlock = TimeBlockEntity(
+            id = "blk-bruno",
+            professionalId = bruno.id,
+            startsAtEpochMs = epochMs(wednesday, LocalTime.of(9, 0)),
+            endsAtEpochMs = epochMs(wednesday, LocalTime.of(12, 0)),
+            reason = "Folga Bruno",
+        )
+        val brunoBooking = appointment("a-bruno", start = LocalTime.of(9, 30), durationMinutes = 60, professionalId = bruno.id)
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(12, 0))),
+            freeGaps(wednesday, rafael.id, zone, nowMs, wh + brunoHours, listOf(brunoBlock), listOf(brunoBooking), twentyMin),
+        )
+
+        // Guardas, dois turnos fora de ordem e virada da meia-noite.
+        assertTrue(freeGaps(wednesday, rafael.id, zone, nowMs, emptyList(), emptyList(), emptyList(), twentyMin).isEmpty())
+        assertTrue(freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), emptyList(), 0L).isEmpty())
+        assertTrue(freeGaps(wednesday, rafael.id, zone, nowMs, wh, emptyList(), emptyList(), -twentyMin).isEmpty())
+        val twoShifts = listOf(
+            hours("pm", startHour = 14, endHour = 16),
+            hours("am", startHour = 9, endHour = 11),
+        )
+        assertEquals(
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(11, 0)),
+                FreeSlotRange(LocalTime.of(14, 0), LocalTime.of(16, 0)),
+            ),
+            freeGaps(wednesday, rafael.id, zone, nowMs, twoShifts, emptyList(), emptyList(), twentyMin),
+        )
+        val lateShift = listOf(hours("late", startHour = 23, endHour = 24))
         assertEquals(
             listOf(FreeSlotRange(LocalTime.of(23, 0), LocalTime.MIDNIGHT)),
-            groupConsecutiveFreeSlots(listOf(LocalTime.of(23, 0), LocalTime.of(23, 30)), thirtyMin),
+            freeGaps(wednesday, rafael.id, zone, nowMs, lateShift, emptyList(), emptyList(), twentyMin),
+        )
+    }
+
+    @Test
+    fun `day timeline picks first grid slot inside gap or falls back to gap start when none fits`() {
+        val twentyMin = 20 * 60_000L
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
+        // Encaixe 09:30–09:50 e agendamento 10:15–10:45:
+        // - Buraco 09:00–09:30: grade de 20 min tem 09:00 -> bookingTime = 09:00
+        // - Buraco 09:50–10:15 (25 min): grade de 20 min (09:40 e 10:00) cruza os limites -> fallback bookingTime = 09:50
+        // - Buraco 10:45–12:00: primeiro da grade dentro é 11:00 -> bookingTime = 11:00
+        val encaixe = appointment("a-enc", start = LocalTime.of(9, 30), durationMinutes = 20, serviceId = beard.id)
+        val nextBooking = appointment("a-1015", start = LocalTime.of(10, 15), durationMinutes = 30, serviceId = cut.id)
+        val allAppointments = listOf(encaixe, nextBooking)
+        val dayItems = filterAgendaAppointments(
+            appointments = allAppointments,
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(beard, cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = nowMs,
+        )
+
+        val timeline = buildDayTimeline(
+            dayAppointments = dayItems,
+            date = wednesday,
+            focusedProfessionalId = rafael.id,
+            shortestDurationMs = twentyMin,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = allAppointments,
+        )
+        val freeRows = timeline.filterIsInstance<AgendaTimelineRow.FreeSlot>()
+        assertEquals(
+            listOf(
+                AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(9, 0), LocalTime.of(9, 30), rafael.id, LocalTime.of(9, 0)),
+                AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(9, 50), LocalTime.of(10, 15), rafael.id, LocalTime.of(9, 50)),
+                AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 45), LocalTime.of(12, 0), rafael.id, LocalTime.of(11, 0)),
+            ),
+            freeRows,
         )
     }
 }

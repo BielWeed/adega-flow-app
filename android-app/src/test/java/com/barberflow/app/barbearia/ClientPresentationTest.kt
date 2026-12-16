@@ -384,4 +384,31 @@ class ClientPresentationTest {
         assertEquals("Volta 26 dez", batch["cli-2"]?.text)
         assertFalse(batch.containsKey("cli-3"))
     }
+
+    @Test
+    fun `shouldTintClientAvatar highlights only when next appointment status is visible`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(9, 10))
+
+        val todayConfirmed = buildClientStatus("cli-1", listOf(appointment("a1", date = today, time = LocalTime.of(11, 0))), now, zone)
+        assertTrue(shouldTintClientAvatar(todayConfirmed))
+
+        val tomorrowConfirmed = buildClientStatus("cli-1", listOf(appointment("a2", date = today.plusDays(1), time = LocalTime.of(9, 30))), now, zone)
+        assertTrue(shouldTintClientAvatar(tomorrowConfirmed))
+
+        val cancelledToday = buildClientStatus(
+            "cli-1",
+            listOf(appointment("a3", date = today, time = LocalTime.of(11, 0), status = "CANCELLED")),
+            now,
+            zone,
+        )
+        assertEquals("", cancelledToday.text)
+        assertFalse(shouldTintClientAvatar(cancelledToday))
+
+        val pastOnly = buildClientStatus("cli-1", listOf(appointment("a4", date = today.minusDays(2), time = LocalTime.of(10, 0))), now, zone)
+        assertEquals("", pastOnly.text)
+        assertFalse(shouldTintClientAvatar(pastOnly))
+
+        assertFalse(shouldTintClientAvatar(EMPTY_CLIENT_STATUS))
+    }
 }

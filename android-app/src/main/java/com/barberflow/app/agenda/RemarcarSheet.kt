@@ -43,6 +43,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,12 +77,16 @@ internal fun RemarcarSheet(
     host: ScreenHost,
     appointmentId: String,
     onDismiss: () -> Unit,
+    appointmentsLoaded: Boolean = true,
 ) {
     val appointment = data.appointments.find { it.id == appointmentId }
     if (appointment == null) {
-        LaunchedEffect(appointmentId) { onDismiss() }
+        if (appointmentsLoaded) {
+            LaunchedEffect(appointmentId) { onDismiss() }
+        }
         return
     }
+    if (!appointmentsLoaded) return
 
     val zone = data.zone
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -468,7 +475,10 @@ internal fun RemarcarSheet(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 24.dp),
+                        // Lido em voz alta pelo TalkBack, como a faixa fazia antes.
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
 

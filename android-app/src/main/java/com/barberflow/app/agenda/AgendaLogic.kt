@@ -90,6 +90,7 @@ internal sealed interface AgendaTimelineRow {
         val time: LocalTime,
         val endTime: LocalTime,
         val professionalId: String,
+        val bookingTime: LocalTime = time,
     ) : AgendaTimelineRow {
         override val sortTime: LocalTime get() = time
     }
@@ -120,35 +121,118 @@ internal fun weekMondayForPage(page: Int): LocalDate =
     AGENDA_WEEK_ANCHOR.plusWeeks(page.coerceIn(0, AGENDA_WEEK_PAGE_COUNT - 1).toLong())
 
 /**
- * Agrupa horários livres consecutivos (separados exatamente por [durationMs]) em blocos contínuos
- * `[start, end)`.
+ * Calcula os intervalos livres reais `[start, end)` de [professionalId] em [date] (no fuso [zone]):
+ * janelas de expediente do profissional naquele dia (mesmo cálculo de `freeSlots`) menos folgas/bloqueios
+ * e agendamentos `CONFIRMED` dele, cortando o início em [nowEpochMs] quando já tiver passado e descartando
+ * buracos menores que [minDurationMs].
  */
-internal fun groupConsecutiveFreeSlots(
-    slots: List<LocalTime>,
-    durationMs: Long,
-): List<FreeSlotRange> {
-    if (slots.isEmpty() || durationMs <= 0L) return emptyList()
-    val stepSeconds = durationMs / 1000L
-    if (stepSeconds <= 0L) return emptyList()
+internal fun freeGaps(
+    date: LocalDate,
+    professionalId: String,
+    zone: ZoneId,
+    nowEpochMs: Long,
+    workingHours: List<WorkingHoursEntity>,
+    timeBlocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+    minDurationMs: Long,
+): List<FreeSlotRange> = freeGapEpochRanges(
+    date = date,
+    professionalId = professionalId,
+    zone = zone,
+    nowEpochMs = nowEpochMs,
+    workingHours = workingHours,
+    timeBlocks = timeBlocks,
+    appointments = appointments,
+    minDurationMs = minDurationMs,
+).map { (startMs, endMs) ->
+    FreeSlotRange(
+        start = Instant.ofEpochMilli(startMs).atZone(zone).toLocalTime(),
+        end = Instant.ofEpochMilli(endMs).atZone(zone).toLocalTime(),
+    )
+}
 
-    val sorted = slots.distinct().sorted()
-    val ranges = mutableListOf<FreeSlotRange>()
-    var blockStart = sorted.first()
-    var blockEndSeconds = blockStart.toSecondOfDay().toLong() + stepSeconds
+private fun freeGapEpochRanges(
+    date: LocalDate,
+    professionalId: String,
+    zone: ZoneId,
+    nowEpochMs: Long,
+    workingHours: List<WorkingHoursEntity>,
+    timeBlocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+    minDurationMs: Long,
+): List<Pair<Long, Long>> {
+    if (minDurationMs <= 0L || professionalId.isBlank()) return emptyList()
 
-    for (index in 1 until sorted.size) {
-        val slot = sorted[index]
-        val slotSeconds = slot.toSecondOfDay().toLong()
-        if (slotSeconds == blockEndSeconds) {
-            blockEndSeconds += stepSeconds
+    val dayOfWeek = date.dayOfWeek.value
+    val dayWindows = workingHours
+        .filter { it.professionalId == professionalId && it.dayOfWeek == dayOfWeek }
+        .mapNotNull { hours ->
+            val from = date.atStartOfDay()
+                .plusMinutes(hours.startMinute.toLong())
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+            val until = date.atStartOfDay()
+                .plusMinutes(hours.endMinute.toLong())
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+            if (until > from) from to until else null
+        }
+        .sortedWith(compareBy<Pair<Long, Long>>({ it.first }, { it.second }))
+    if (dayWindows.isEmpty()) return emptyList()
+
+    val mergedWindows = mutableListOf<Pair<Long, Long>>()
+    for (window in dayWindows) {
+        val last = mergedWindows.lastOrNull()
+        if (last != null && window.first < last.second) {
+            mergedWindows[mergedWindows.lastIndex] = last.first to maxOf(last.second, window.second)
         } else {
-            ranges.add(FreeSlotRange(blockStart, LocalTime.ofSecondOfDay(blockEndSeconds % 86_400L)))
-            blockStart = slot
-            blockEndSeconds = slotSeconds + stepSeconds
+            mergedWindows.add(window)
         }
     }
-    ranges.add(FreeSlotRange(blockStart, LocalTime.ofSecondOfDay(blockEndSeconds % 86_400L)))
-    return ranges
+
+    val remainderMs = Math.floorMod(nowEpochMs, 60_000L)
+    val cutoffMs = if (remainderMs == 0L) nowEpochMs else nowEpochMs + (60_000L - remainderMs)
+
+    val busy = buildList {
+        for (block in timeBlocks) {
+            if (block.professionalId == professionalId && block.endsAtEpochMs > block.startsAtEpochMs) {
+                add(block.startsAtEpochMs to block.endsAtEpochMs)
+            }
+        }
+        for (appointment in appointments) {
+            if (appointment.professionalId == professionalId &&
+                appointment.status == STATUS_CONFIRMED &&
+                appointment.endsAtEpochMs > appointment.startsAtEpochMs
+            ) {
+                add(appointment.startsAtEpochMs to appointment.endsAtEpochMs)
+            }
+        }
+    }.sortedWith(compareBy<Pair<Long, Long>>({ it.first }, { it.second }))
+
+    val gaps = mutableListOf<Pair<Long, Long>>()
+    for ((from, until) in mergedWindows) {
+        var cursor = maxOf(from, cutoffMs)
+        if (until - cursor < minDurationMs) continue
+
+        for ((busyStart, busyEnd) in busy) {
+            if (busyEnd <= cursor) continue
+            if (busyStart >= until) break
+            if (busyStart > cursor) {
+                val gapEnd = minOf(busyStart, until)
+                if (gapEnd - cursor >= minDurationMs) {
+                    gaps.add(cursor to gapEnd)
+                }
+            }
+            cursor = maxOf(cursor, busyEnd)
+            if (cursor >= until) break
+        }
+        if (until - cursor >= minDurationMs) {
+            gaps.add(cursor to until)
+        }
+    }
+    return gaps
 }
 
 internal fun agendaHeaderOverline(selectedDate: LocalDate): String =
@@ -414,22 +498,44 @@ internal fun buildDayTimeline(
 ): List<AgendaTimelineRow> {
     val bookedRows = dayAppointments.map { AgendaTimelineRow.Booked(it) }
     val freeRows = if (focusedProfessionalId != null && shortestDurationMs != null && shortestDurationMs > 0L) {
-        val rawSlots = freeSlots(
+        val gaps = freeGapEpochRanges(
             date = date,
-            durationMs = shortestDurationMs,
-            nowEpochMs = nowEpochMs,
-            zone = zone,
-            workingHours = workingHours,
-            blocks = blocks,
-            appointments = allAppointments,
             professionalId = focusedProfessionalId,
+            zone = zone,
+            nowEpochMs = nowEpochMs,
+            workingHours = workingHours,
+            timeBlocks = blocks,
+            appointments = allAppointments,
+            minDurationMs = shortestDurationMs,
         )
-        groupConsecutiveFreeSlots(rawSlots, shortestDurationMs).map { range ->
+        val gridSlotEpochs = if (gaps.isEmpty()) {
+            emptyList()
+        } else {
+            freeSlots(
+                date = date,
+                durationMs = shortestDurationMs,
+                nowEpochMs = nowEpochMs,
+                zone = zone,
+                workingHours = workingHours,
+                blocks = blocks,
+                appointments = allAppointments,
+                professionalId = focusedProfessionalId,
+            ).map { slot ->
+                slot to LocalDateTime.of(date, slot).atZone(zone).toInstant().toEpochMilli()
+            }
+        }
+        gaps.map { (gapStartMs, gapEndMs) ->
+            val startTime = Instant.ofEpochMilli(gapStartMs).atZone(zone).toLocalTime()
+            val endTime = Instant.ofEpochMilli(gapEndMs).atZone(zone).toLocalTime()
+            val firstGridSlot = gridSlotEpochs.firstOrNull { (_, slotMs) ->
+                slotMs in gapStartMs until gapEndMs
+            }?.first
             AgendaTimelineRow.FreeSlot(
                 date = date,
-                time = range.start,
-                endTime = range.end,
+                time = startTime,
+                endTime = endTime,
                 professionalId = focusedProfessionalId,
+                bookingTime = firstGridSlot ?: startTime,
             )
         }
     } else {

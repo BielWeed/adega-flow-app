@@ -73,6 +73,7 @@ import com.barberflow.app.barbearia.buildClientVisitSummary
 import com.barberflow.app.barbearia.filterClients
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.barbearia.nameInitials
+import com.barberflow.app.barbearia.shouldTintClientAvatar
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.ui.shell.TabHeader
@@ -410,11 +411,18 @@ private fun ClientRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val tintAvatar = shouldTintClientAvatar(status)
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .background(
+                    if (tintAvatar) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -423,7 +431,11 @@ private fun ClientRow(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = if (tintAvatar) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 softWrap = false,
             )

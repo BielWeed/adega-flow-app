@@ -486,6 +486,7 @@ internal fun EncaixeSlotControls(
             onClick = onOpenTimePicker,
             enabled = enabled,
             modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
         ) {
             Icon(

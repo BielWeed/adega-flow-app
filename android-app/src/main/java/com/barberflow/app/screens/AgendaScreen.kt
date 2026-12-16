@@ -369,22 +369,11 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             if (viewMode == AgendaViewMode.DAY) {
-                if (periodAppointments.isEmpty() && dayTimeline.isEmpty()) {
+                if (dayTimeline.isEmpty()) {
                     item(key = "empty-day") {
                         EmptyAgendaCard("Nenhum agendamento neste dia.")
                     }
                 } else {
-                    if (periodAppointments.isEmpty()) {
-                        item(key = "no-bookings-day") {
-                            Text(
-                                text = "Nenhum agendamento neste dia.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                     items(
                         items = dayTimeline,
                         key = { row ->
@@ -407,7 +396,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     host.navigate(
                                         Destination.NovoAgendamento(
                                             date = row.date.toString(),
-                                            time = row.time.format(TIME_FORMATTER),
+                                            time = row.bookingTime.format(TIME_FORMATTER),
                                             professionalId = row.professionalId,
                                         ),
                                     )

@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.QuestionMark
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -136,115 +135,7 @@ internal fun InstalacaoDivider(modifier: Modifier = Modifier) {
     )
 }
 
-/** Cartão-resumo no topo da Instalação ("Tudo certo", "Atenção" ou "Conferindo…"). */
-@Composable
-internal fun InstalacaoSummaryCard(
-    summary: InstallSummary,
-    onOpen: (InstallItem) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val containerColor = when (summary.status) {
-        InstallStatus.OK -> MaterialTheme.colorScheme.tertiaryContainer
-        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primaryContainer
-        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surface
-    }
-    val badgeColor = when (summary.status) {
-        InstallStatus.OK -> BarberColors.Ok
-        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.primary
-        InstallStatus.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val badgeIcon = when (summary.status) {
-        InstallStatus.OK -> Icons.Rounded.Check
-        InstallStatus.ATTENTION -> Icons.Outlined.PriorityHigh
-        InstallStatus.CHECKING -> Icons.Outlined.Schedule
-    }
-    val badgeIconTint = when (summary.status) {
-        InstallStatus.OK -> MaterialTheme.colorScheme.onTertiary
-        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimary
-        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val titleColor = when (summary.status) {
-        InstallStatus.OK -> BarberColors.OkText
-        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimaryContainer
-        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurface
-    }
-    val detailColor = when (summary.status) {
-        InstallStatus.OK -> BarberColors.OkText
-        InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onSurface
-        InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    val body: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(badgeColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = badgeIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = badgeIconTint,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = summary.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = titleColor,
-                )
-                Text(
-                    text = summary.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = detailColor,
-                )
-            }
-            if (summary.actionItem != null) {
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = titleColor,
-                )
-            }
-        }
-    }
-
-    val action = summary.actionItem
-    if (action != null) {
-        Surface(
-            onClick = { onOpen(action) },
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = containerColor,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            content = body,
-        )
-    } else {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = containerColor,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            content = body,
-        )
-    }
-}
-
-/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + detalhe em 1 linha + seta opcional. */
+/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + detalhe em até 2 linhas + seta opcional. */
 @Composable
 internal fun ChecklistItemRow(
     item: ChecklistItem,
@@ -320,7 +211,7 @@ internal fun ChecklistItemRow(
                 text = item.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }

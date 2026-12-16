@@ -52,12 +52,24 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     val context = LocalContext.current
     val dao = db.dao()
     val scope = rememberCoroutineScope()
-    val services by dao.services().collectAsState(emptyList())
-    val professionals by dao.professionals().collectAsState(emptyList())
-    val clients by dao.clients().collectAsState(emptyList())
-    val appointments by dao.appointments().collectAsState(emptyList())
-    val workingHours by dao.workingHours().collectAsState(emptyList())
-    val timeBlocks by dao.timeBlocks().collectAsState(emptyList())
+    val servicesOrNull: List<ServiceEntity>? by dao.services().collectAsState(initial = null)
+    val professionalsOrNull: List<ProfessionalEntity>? by dao.professionals().collectAsState(initial = null)
+    val clientsOrNull: List<ClientEntity>? by dao.clients().collectAsState(initial = null)
+    val appointmentsOrNull: List<AppointmentEntity>? by dao.appointments().collectAsState(initial = null)
+    val workingHoursOrNull: List<WorkingHoursEntity>? by dao.workingHours().collectAsState(initial = null)
+    val timeBlocksOrNull: List<TimeBlockEntity>? by dao.timeBlocks().collectAsState(initial = null)
+    val services = servicesOrNull.orEmpty()
+    val professionals = professionalsOrNull.orEmpty()
+    val clients = clientsOrNull.orEmpty()
+    val appointments = appointmentsOrNull.orEmpty()
+    val workingHours = workingHoursOrNull.orEmpty()
+    val timeBlocks = timeBlocksOrNull.orEmpty()
+    val appointmentsLoaded = appointmentsOrNull != null &&
+        servicesOrNull != null &&
+        professionalsOrNull != null &&
+        clientsOrNull != null &&
+        workingHoursOrNull != null &&
+        timeBlocksOrNull != null
     val messagingBindings by dao.messagingBindings().collectAsState(emptyList())
     val botSettings by dao.settings().collectAsState(null)
     val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
@@ -191,7 +203,16 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
             }
         }
     }
-    appointmentActionsId?.let { id -> RemarcarSheet(db, data, host, id, onDismiss = { appointmentActionsId = null }) }
+    appointmentActionsId?.let { id ->
+        RemarcarSheet(
+            db = db,
+            data = data,
+            host = host,
+            appointmentId = id,
+            onDismiss = { appointmentActionsId = null },
+            appointmentsLoaded = appointmentsLoaded,
+        )
+    }
 }
 
 private fun readBackup(context: android.content.Context, uri: android.net.Uri): String {

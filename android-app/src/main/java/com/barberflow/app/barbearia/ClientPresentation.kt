@@ -32,6 +32,9 @@ internal val EMPTY_CLIENT_STATUS = ClientStatusLabel(
     isToday = false,
 )
 
+/** Tinge o avatar do cliente somente quando há status de próximo horário visível à direita. */
+internal fun shouldTintClientAvatar(status: ClientStatusLabel): Boolean = status.text.isNotEmpty()
+
 internal data class ClientVisitSummary(
     val text: String,
     val hasUpcoming: Boolean,

@@ -1,6 +1,7 @@
 package com.barberflow.app.screens
 
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -71,7 +73,6 @@ import com.barberflow.app.instalacao.InstalacaoActionRow
 import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.instalacao.InstalacaoDivider
 import com.barberflow.app.instalacao.InstalacaoSectionHeader
-import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
 import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
@@ -221,15 +222,22 @@ internal fun InstalacaoScreen(
 
     Column(Modifier.fillMaxSize()) {
         SubHeader("Instalação", onBack) {
-            // SubHeader termina com Spacer(16.dp); end = 8.dp alinha o texto à margem de 24.dp dos cartões.
-            TextButton(
+            OutlinedButton(
                 onClick = { onOpen(InstallItem.AJUDA) },
                 modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(start = 12.dp, top = 0.dp, end = 8.dp, bottom = 0.dp),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
             ) {
                 Text(
                     text = InstallItem.AJUDA.label,
                     style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -239,8 +247,6 @@ internal fun InstalacaoScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-            InstalacaoSummaryCard(summary = summary, onOpen = onOpen)
 
             InstalacaoCard {
                 Text(
@@ -375,7 +381,7 @@ internal fun InstalacaoItemScreen(
 @Composable
 private fun FuncionamentoPanel(db: AppDatabase, zone: ZoneId, busy: Boolean, execute: Execute) {
     Text(
-        text = "Consulte a ativação em Instalação › Ativar o aparelho. O teste técnico de mensagens precisa de validação em aparelho físico.",
+        text = "Consulte a ativação no primeiro item da lista da Instalação. O teste técnico de mensagens precisa de validação em aparelho físico.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

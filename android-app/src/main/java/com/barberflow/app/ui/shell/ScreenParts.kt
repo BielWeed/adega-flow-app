@@ -6,13 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -75,14 +73,18 @@ fun TabHeader(overline: String, title: String, onOpenInstalacao: () -> Unit, mod
 /** Cabeçalho da Instalação e dos seus itens: seta de voltar + título (+ ação opcional à direita). */
 @Composable
 fun SubHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    // start = 12.dp + 12.dp internos do IconButton (48.dp) alinha o ícone de 24.dp à margem de 24.dp do conteúdo.
     Row(
-        modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(start = 12.dp, end = ScreenMargin, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar") }
-        Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).semantics { heading() })
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+        )
         trailing()
-        Spacer(Modifier.width(16.dp))
     }
 }
 

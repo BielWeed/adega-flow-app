@@ -230,8 +230,8 @@ class ShellInteractionTest : ShellHarness() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val before = com.barberflow.app.messaging.MessagingSettings(context).let { it.paused to it.operationalEnabled }
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
-        activity.shows("Atenção", "Ative este aparelho para o robô poder responder.", "Robô ligado", "Ative o aparelho para poder ligar")
-        activity.doesNotShow("Tudo certo")
+        activity.shows("Atenção", "Ativar o aparelho", "Informe o código de ativação", "Robô ligado", "Ative o aparelho para poder ligar")
+        activity.doesNotShow("Tudo certo", "Ative este aparelho para o robô poder responder.")
         val switches = roots(activity).flatMap { it.walk().toList() }.filter { it.config.contains(SemanticsProperties.ToggleableState) }
         assertEquals("a chave Robô ligado precisa existir (uma só)", 1, switches.size)
         assertEquals(androidx.compose.ui.state.ToggleableState.Off, switches.single().config[SemanticsProperties.ToggleableState])
@@ -240,6 +240,10 @@ class ShellInteractionTest : ShellHarness() {
         val after = com.barberflow.app.messaging.MessagingSettings(context).let { it.paused to it.operationalEnabled }
         assertEquals(before, after)
         assertTrue("sem consentimento o robô segue pausado", after.first && !after.second)
+        // o item do checklist continua visível e leva à tela de ativação
+        activity.click("Ativar o aparelho")
+        activity.shows("Ativação")
+        activity.doesNotShow(*barLabels.toTypedArray())
     }
 
     @Test fun `the locked robot row takes the owner to the item that fixes it`() {
@@ -333,11 +337,25 @@ class ShellInteractionTest : ShellHarness() {
                 node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expected } }
         }
         assertTrue("o aviso precisa anunciar com liveRegion Polite", politeWarning != null)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        // O delay do LaunchedEffect roda no DefaultExecutor (tempo REAL): o relógio do Robolectric não o
+        // move, então a espera é real e passa dos 4 s em que um SUCESSO já teria sumido.
+        Thread.sleep(4_500)
         settle()
         activity.shows(expected)
         activity.click(expected)
         activity.doesNotShow(expected)
+    }
+
+    @Test fun `success feedback disappears by itself after about four seconds`() {
+        // Controle do teste acima: o mesmo mecanismo de espera fecha a mensagem de sucesso sozinho.
+        runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.click("Maria")
+        activity.click("Salvar cliente")
+        activity.shows("Cliente salvo.")
+        Thread.sleep(4_500)
+        settle()
+        activity.doesNotShow("Cliente salvo.")
     }
 
     @Test fun `editing a deactivated service keeps it deactivated`() {
@@ -409,6 +427,75 @@ class ShellInteractionTest : ShellHarness() {
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.shows("Novo cliente", "Buscar por nome ou telefone")
+    }
+
+    @Test fun `reschedule sheet survives rotation on step two`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        }
+        val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
+        ShellTestActivity.initial = AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA))
+        started.setup(); settle()
+        val first = started.get()
+        first.shows("Maria")
+        first.click("Maria")
+        first.shows("Remarcar horário")
+        first.click("Remarcar horário")
+        first.shows("Confirmar novo horário")
+
+        ShellTestActivity.initial = null
+        started.recreate(); settle()
+        val second = started.get()
+        second.shows("Confirmar novo horário")
+    }
+
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    @Test fun `agenda with single active barber shows free gap and hides empty day message`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val now = java.time.ZonedDateTime.now(zone)
+        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
+        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", now.toLocalDate().dayOfWeek.value, 0, 1440))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+        activity.shows("Livre até")
+        activity.doesNotShow("Nenhum agendamento neste dia.")
+    }
+
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    @Test fun `agenda under Todos hides free gaps with two active barbers and shows empty day message when no free gap exists`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val now = java.time.ZonedDateTime.now(zone)
+        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
+        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
+        val dow = now.toLocalDate().dayOfWeek.value
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
+            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = true))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", dow, 0, 1440))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", dow, 0, 1440))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+        activity.shows("Todos", "Rafael", "Bruno", "Nenhum agendamento neste dia.")
+        Thread.sleep(300); settle()
+        assertTrue(
+            "em Todos com 2 barbeiros ativos não deve mostrar blocos de livre; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("Livre até") },
+        )
+
+        activity.click("Rafael")
+        activity.shows("Livre até")
+        activity.doesNotShow("Nenhum agendamento neste dia.")
     }
 
     // --- orientação inicial (Foco 5) ---

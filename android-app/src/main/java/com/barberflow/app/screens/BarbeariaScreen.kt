@@ -749,7 +749,7 @@ private fun SectionHeader(
         TextButton(
             onClick = onAction,
             modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 0.dp, bottom = 8.dp),
         ) {
             Text(
                 text = actionLabel,
