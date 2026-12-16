@@ -69,6 +69,8 @@ class ConversationBindings(private val db: AppDatabase) {
         val current = get(id) ?: return@withTransaction false
         if (current.blocked) return@withTransaction false
         if (current.clientId != null && db.dao().client(current.clientId) == null) return@withTransaction false
+        // Never hand a shared customer record back to the robot: the other conversation would see this one's bookings.
+        if (current.clientId != null && clientLinkedElsewhere(id, current.clientId)) return@withTransaction false
         db.dao().cancelPendingOutbox(id)
         // A deliberate operator restart cannot resurrect a previous customer's selections.
         db.dao().deleteConversation(id)

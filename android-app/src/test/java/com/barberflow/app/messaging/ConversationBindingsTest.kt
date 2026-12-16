@@ -211,4 +211,33 @@ class ConversationBindingsTest {
         assertTrue(bindings.relink(id, "c1", 30))
         assertEquals(before, bindings.get(id))
     }
+    @Test fun `shared client cannot be resumed and blocking the stranger frees the real customer`() = runBlocking {
+        // Dado antigo: duas conversas no mesmo cadastro (gravadas direto, como no celular do dono).
+        bindings.observe(id, "Estranho", 10)
+        bindings.observe(other, "Carlos", 10)
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(clientId = "c1", paused = true))
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(clientId = "c1", paused = true))
+        assertFalse("Devolver ao robô não pode liberar cadastro compartilhado", bindings.resume(other, 20))
+        assertTrue(bindings.get(other)!!.paused)
+
+        // Bloquear o estranho tira ele da disputa: o cliente verdadeiro volta a poder ser atendido.
+        assertTrue(bindings.block(id))
+        assertFalse(bindings.clientLinkedElsewhere(other, "c1"))
+        assertTrue(bindings.resume(other, 30))
+        assertFalse(bindings.get(other)!!.paused)
+
+        // Desbloquear o estranho recria a disputa, e a checagem volta a enxergá-la.
+        assertTrue(bindings.unblock(id, 40))
+        assertTrue(bindings.clientLinkedElsewhere(other, "c1"))
+    }
+    @Test fun `paused unlinked conversations do not fill the 100 new-contact cap`() = runBlocking {
+        repeat(100) { n ->
+            val conversation = "wa:" + n.toString(16).padStart(64, '0')
+            bindings.observe(conversation, "Contato $n", 10)
+            assertTrue(bindings.pause(conversation))
+        }
+        val fresh = "wa:" + "f".repeat(64)
+        bindings.observe(fresh, "Novo", 20)
+        assertNotNull("Contato novo ainda é registrado depois de 100 conversas pausadas", bindings.get(fresh))
+    }
 }

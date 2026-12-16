@@ -264,8 +264,13 @@ fun OperationalConversationsPanel(
                     requestBlock(conversation.conversationId, displayName)
                 } else {
                     execute {
-                        if (bindings.resume(conversation.conversationId)) "Conversa devolvida ao robô."
-                        else "Não foi possível devolver ao robô."
+                        val clientId = conversation.clientId
+                        when {
+                            clientId != null && bindings.clientLinkedElsewhere(conversation.conversationId, clientId) ->
+                                CLIENT_LINKED_ELSEWHERE_MESSAGE
+                            bindings.resume(conversation.conversationId) -> "Conversa devolvida ao robô."
+                            else -> "Não foi possível devolver ao robô."
+                        }
                     }
                 }
             },
