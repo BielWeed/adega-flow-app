@@ -59,6 +59,20 @@ if (updateManifestUrl.isNotEmpty()) {
     } catch (_: Exception) { throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.") }
 }
 
+val releaseDir: java.io.File? = providers.environmentVariable("BARBER_FLOW_RELEASE_DIR").orNull
+    ?.takeIf { it.isNotBlank() }?.let { file(it) }
+val releaseProps: java.io.File? = releaseDir?.resolve("keystore.properties")?.takeIf { it.isFile }
+val hasReleaseSigning = releaseProps != null && releaseDir!!.resolve(
+    java.util.Properties().apply { releaseProps.inputStream().use { load(it) } }.getProperty("storeFile", "release.keystore")
+).isFile
+val wantsReleaseBuild = gradle.startParameter.taskNames.any { task ->
+    val name = task.substringAfterLast(':').lowercase()
+    (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) && name.contains("release")
+}
+if (wantsReleaseBuild && !hasReleaseSigning) {
+    throw GradleException("Para gerar o APK de venda, defina BARBER_FLOW_RELEASE_DIR com a pasta que tem release.keystore e keystore.properties.")
+}
+
 android {
     namespace = "com.barberflow.app"
     compileSdk = 35
@@ -66,8 +80,8 @@ android {
         applicationId = "com.barberflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SUPABASE_URL", javaLiteral(publicBuildValue("BARBER_FLOW_SUPABASE_URL")))
         buildConfigField("String", "SUPABASE_PUBLIC_KEY", javaLiteral(publicSupabaseKey))
@@ -76,8 +90,23 @@ android {
         buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(updatePublicKey))
     }
     buildFeatures { compose = true; buildConfig = true }
+    if (hasReleaseSigning) {
+        val props = java.util.Properties().apply { releaseProps!!.inputStream().use { load(it) } }
+        signingConfigs {
+            create("release") {
+                storeFile = releaseDir!!.resolve(props.getProperty("storeFile", "release.keystore"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
+        release {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
+        }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
