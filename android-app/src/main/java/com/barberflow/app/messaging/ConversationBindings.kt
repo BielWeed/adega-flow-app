@@ -128,4 +128,22 @@ class ConversationBindings(private val db: AppDatabase) {
         db.menus().delete(id)
         true
     }
+    /** Unlinks this conversation and leaves it active so the next message creates a fresh customer record. */
+    suspend fun separate(id: String, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+        require(now >= 0)
+        val current = get(id) ?: return@withTransaction false
+        if (current.blocked) return@withTransaction false
+        db.dao().cancelPendingOutbox(id)
+        db.dao().deleteConversation(id)
+        db.menus().delete(id)
+        db.dao().saveMessagingBinding(
+            current.copy(
+                clientId = null,
+                paused = false,
+                invalidStreak = 0,
+                automationSince = maxOf(now, current.automationSince + 1),
+            ),
+        )
+        true
+    }
 }

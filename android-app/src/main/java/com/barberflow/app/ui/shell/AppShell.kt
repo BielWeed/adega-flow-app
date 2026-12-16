@@ -33,7 +33,6 @@ enum class InstallItem(val label: String) {
     ATIVACAO("Ativação"),
     CONVERSAS("Conversas"),
     MENSAGENS("Mensagens do robô"),
-    SIMULADOR("Testar o robô (sem WhatsApp)"),
     FUNCIONAMENTO("Funcionamento"),
     ATUALIZACOES("Atualizações"),
     COPIA("Cópia de segurança"),

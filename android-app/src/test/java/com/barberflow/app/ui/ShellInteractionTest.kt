@@ -736,6 +736,11 @@ class ShellInteractionTest : ShellHarness() {
         finishOnboarding(false)
         val activity = launch(null)
         activity.shows("Comece pelo seu negócio", *barLabels.toTypedArray())
+        activity.doesNotShow("Abrir o teste do robô")
+        assertTrue(
+            "a orientação inicial não deve citar Testar o robô; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("Testar o robô", ignoreCase = true) },
+        )
         activity.click("Abrir ativação")
         activity.shows("Ativação")
         activity.doesNotShow("Comece pelo seu negócio")
@@ -753,7 +758,7 @@ class ShellInteractionTest : ShellHarness() {
             "Abrir clientes" to "Buscar por nome ou telefone",
             "Abrir agenda" to "Semana",
             "Ver dados de demonstração" to "Adicionar dados de demonstração",
-            "Abrir o teste do robô" to "Simulador local",
+            "Ver exemplo de conversa" to "Jeito de falar",
             "Configurar conversas" to "Robô respondendo",
         )) {
             finishOnboarding(false)

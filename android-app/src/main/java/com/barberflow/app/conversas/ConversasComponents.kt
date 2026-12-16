@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Check
@@ -438,7 +439,8 @@ internal fun ConversasFeedbackBanner(
     modifier: Modifier = Modifier,
 ) {
     val isWarning = message.contains("não ", ignoreCase = true) ||
-        message.contains("Termine o passo a passo", ignoreCase = true)
+        message.contains("Termine o passo a passo", ignoreCase = true) ||
+        message.contains("já está ligado", ignoreCase = true)
     val background = if (isWarning) MaterialTheme.colorScheme.primaryContainer else GuiaAllDoneBannerBackground
     val border = if (isWarning) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else GuiaAllDoneBannerBorder
     val contentColor = if (isWarning) MaterialTheme.colorScheme.onPrimaryContainer else BarberColors.OkText
@@ -529,7 +531,7 @@ internal fun EmptyConversationsCard(modifier: Modifier = Modifier) {
 /**
  * Cartão de uma conversa: avatar circular com inicial e cor estável, nome em negrito, linha cinza
  * de última mensagem (se existir), selo colorido de estado, UM botão principal grande e menu ⋮
- * para ações secundárias ("Trocar cliente", "Bloquear").
+ * para ações secundárias ("Trocar cliente", "Separar do cliente", "Bloquear").
  */
 @Composable
 internal fun ConversationCard(
@@ -541,6 +543,8 @@ internal fun ConversationCard(
     onPrimaryAction: () -> Unit,
     onOpenMenu: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    contactSubtitle: String? = null,
+    noticeMessage: String? = null,
 ) {
     val isBlocked = state == ConversationDisplayState.BLOCKED
     val containerColor = if (isBlocked) GuiaCardFutureBackground else MaterialTheme.colorScheme.surface
@@ -586,6 +590,15 @@ internal fun ConversationCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!contactSubtitle.isNullOrBlank()) {
+                        Text(
+                            text = contactSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (!lastMessageLabel.isNullOrBlank()) {
                         Text(
                             text = lastMessageLabel,
@@ -611,6 +624,14 @@ internal fun ConversationCard(
             }
 
             ConversationStateBadge(state = state)
+
+            if (!noticeMessage.isNullOrBlank()) {
+                Text(
+                    text = noticeMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NeedsYouBadgeText,
+                )
+            }
 
             if (filledPrimary) {
                 Button(
@@ -801,9 +822,11 @@ internal fun BlockedConversationsSection(
 internal fun ConversationActionsSheet(
     name: String,
     canChangeClient: Boolean,
+    canSeparateClient: Boolean,
     canBlock: Boolean,
     busy: Boolean,
     onChangeClient: () -> Unit,
+    onSeparateClient: () -> Unit,
     onBlock: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -845,6 +868,15 @@ internal fun ConversationActionsSheet(
                     tint = MaterialTheme.colorScheme.onSurface,
                     enabled = !busy,
                     onClick = onChangeClient,
+                )
+            }
+            if (canSeparateClient) {
+                SheetActionRow(
+                    icon = Icons.Outlined.LinkOff,
+                    label = "Separar do cliente",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    enabled = !busy,
+                    onClick = onSeparateClient,
                 )
             }
             if (canBlock) {
@@ -913,6 +945,40 @@ internal fun BlockConfirmationDialog(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text("Bloquear")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text("Cancelar")
+            }
+        },
+    )
+}
+
+/** Confirmação antes de separar uma conversa do cadastro de cliente atual. */
+@Composable
+internal fun SeparateConfirmationDialog(
+    contactName: String,
+    clientName: String,
+    busy: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(separateConfirmationTitle(contactName, clientName)) },
+        text = { Text(separateConfirmationMessage(clientName)) },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = onConfirm,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text("Separar")
             }
         },
         dismissButton = {

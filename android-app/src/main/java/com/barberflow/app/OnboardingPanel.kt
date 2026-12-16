@@ -87,7 +87,7 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Destination) -> Unit, onOpenBa
         if (catalogError) Text("Não foi possível consultar os cadastros. Tente atualizar; seus dados não foram alterados.")
 
         OnboardingStep("1. Serviços", readiness(progress?.servicesReady, "Há serviço ativo cadastrado", "Cadastre um serviço ativo")) {
-            Text("Informe nome, duração e preço. Esses dados serão usados na agenda e no teste do robô.")
+            Text("Informe nome, duração e preço. Esses dados serão usados na agenda e no atendimento pelo WhatsApp.")
             OutlinedButton(onClick = { onOpenBarbearia(BarbeariaSection.SERVICOS) }) { Text("Configurar serviços") }
         }
         OnboardingStep("2. Equipe e expediente", when {
@@ -105,11 +105,11 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Destination) -> Unit, onOpenBa
             OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.CLIENTES)) }) { Text("Abrir clientes") }
             OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.AGENDA)) }) { Text("Abrir agenda") }
         }
-        OnboardingStep("4. Experimente sem WhatsApp", "Opcional: simulação local") {
+        OnboardingStep("4. Experimente sem WhatsApp", "Opcional: dados de exemplo e prévia") {
             Text("Em Instalação › Cópia de segurança, escolha “Adicionar dados de demonstração” se quiser registros fictícios identificados como demonstração. A inclusão depende desse toque explícito e grava dados locais.")
-            Text("Use Instalação › Testar o robô com o cliente fictício. Ele pode criar agendamentos locais de teste e não envia mensagens ao WhatsApp.")
+            Text("Veja um exemplo de conversa em Instalação › Mensagens do robô › Ver exemplo, sem enviar mensagens reais.")
             OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.COPIA)) }) { Text("Ver dados de demonstração") }
-            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.SIMULADOR)) }) { Text("Abrir o teste do robô") }
+            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)) }) { Text("Ver exemplo de conversa") }
         }
         OnboardingStep("5. Ativação", activationSummary(status?.activation, runtimeError)) {
             Text("A automação do WhatsApp exige a ativação deste aparelho com o código que você recebe na compra. Não precisa de conta nem de internet.")

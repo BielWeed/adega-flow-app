@@ -90,10 +90,10 @@ class AppNavigationStateTest {
     }
 
     @Test fun `going back all the way ends at Hoje and then leaves the app`() {
-        var current: AppNavigationState? = state().navigate(tab(MainTab.BARBEARIA)).navigate(Destination.Instalacao).navigate(Destination.InstalacaoItem(InstallItem.SIMULADOR))
+        var current: AppNavigationState? = state().navigate(tab(MainTab.BARBEARIA)).navigate(Destination.Instalacao).navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS))
         val seen = mutableListOf<Destination>()
         while (current != null) { seen += current.destination; current = current.onBack() }
-        assertEquals(listOf(Destination.InstalacaoItem(InstallItem.SIMULADOR), Destination.Instalacao, tab(MainTab.BARBEARIA), tab(MainTab.HOJE)), seen)
+        assertEquals(listOf(Destination.InstalacaoItem(InstallItem.MENSAGENS), Destination.Instalacao, tab(MainTab.BARBEARIA), tab(MainTab.HOJE)), seen)
     }
 
     @Test fun `navigating closes the orientation, as changing tab always did`() {
@@ -140,6 +140,7 @@ class AppNavigationStateTest {
         val bad = listOf<List<Any?>?>(
             null, emptyList(), listOf("x"), good.dropLast(1), good + "extra",
             good.toMutableList<Any?>().also { it[0] = "tab:NADA" }, good.toMutableList<Any?>().also { it[0] = "item:ANTIGA" },
+            good.toMutableList<Any?>().also { it[0] = "item:SIMULADOR" },
             good.toMutableList<Any?>().also { it[0] = 3 }, good.toMutableList<Any?>().also { it[4] = "NADA" },
             good.toMutableList<Any?>().also { it[5] = "NADA" }, good.toMutableList<Any?>().also { it[6] = "sim" },
             good.toMutableList<Any?>().also { it[1] = null },

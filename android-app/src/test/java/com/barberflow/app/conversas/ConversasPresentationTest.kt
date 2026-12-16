@@ -159,4 +159,38 @@ class ConversasPresentationTest {
         assertEquals("1 pessoa bloqueada", blockedCountSubtitle(1))
         assertEquals("3 pessoas bloqueadas", blockedCountSubtitle(3))
     }
+
+    @Test
+    fun `summarizeConversationStates includes shared client conversations in needsYou and ignores blocked duplicates`() {
+        val bindings = listOf(
+            MessagingBindingEntity("wa:1", "Carlos", "c1", paused = false, lastSeenAt = 500),
+            MessagingBindingEntity("wa:2", "João", "c1", paused = true, lastSeenAt = 400),
+            MessagingBindingEntity("wa:3", "Lucas", "c2", paused = false, lastSeenAt = 300),
+            MessagingBindingEntity("wa:4", "Spam", "c2", paused = true, lastSeenAt = 200, blocked = true),
+        )
+        val counts = summarizeConversationStates(bindings, emptyMap())
+        assertEquals(ConversasSummaryCounts(robotActive = 1, ownerTookOver = 0, needsYou = 2), counts)
+    }
+
+    @Test
+    fun `safeContactName safeClientName and separate confirmation copy never leak technical ids`() {
+        val client = ClientEntity("c1", "Carlos", "", nameConfirmed = true)
+        val binding = MessagingBindingEntity("wa:abc", "João Zap", "c1", paused = false, lastSeenAt = 100)
+        assertEquals("João Zap", safeContactName(binding, client))
+        assertEquals("Carlos", safeClientName(client))
+        assertEquals("Separar João Zap do cadastro Carlos?", separateConfirmationTitle("João Zap", "Carlos"))
+        assertEquals(
+            "Os horários continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
+            separateConfirmationMessage("Carlos"),
+        )
+        assertEquals(
+            "Duas conversas estão no mesmo cliente. Toque em ⋮ e escolha \"Separar\" numa delas.",
+            SHARED_CLIENT_CARD_MESSAGE,
+        )
+
+        val technicalBinding = MessagingBindingEntity("wa:abc", "wa:999999", "c1", paused = false, lastSeenAt = 100)
+        assertEquals("Carlos", safeContactName(technicalBinding, client))
+        assertEquals("Contato", safeContactName(technicalBinding, null))
+        assertEquals("atual", safeClientName(null))
+    }
 }

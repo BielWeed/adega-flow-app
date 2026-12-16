@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
+import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -239,5 +240,62 @@ class ConversationBindingsTest {
         val fresh = "wa:" + "f".repeat(64)
         bindings.observe(fresh, "Novo", 20)
         assertNotNull("Contato novo ainda é registrado depois de 100 conversas pausadas", bindings.get(fresh))
+    }
+    @Test fun `separate unlinks leaves active clears session menu and pending outbox keeps client and bookings and refuses blocked`() = runBlocking {
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
+        val start = java.time.Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
+        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk1", "c1", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")))
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        val before = bindings.get(id)!!
+        db.dao().saveMessagingBinding(before.copy(paused = true, invalidStreak = 3))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", null, null, null, null, false, 20, "bk"))
+        db.menus().save(ConversationMenuEntity(id, "SERVICE", "{\"items\":[]}", 20))
+        for (state in listOf("PENDING", "UNCERTAIN", "SENT")) db.dao().enqueue(OutboxEntity(state, id, "Resposta", state, state))
+
+        assertTrue(bindings.separate(id, 15))
+        val after = requireNotNull(bindings.get(id))
+        assertNull(after.clientId)
+        assertFalse(after.paused)
+        assertFalse(after.blocked)
+        assertEquals(0, after.invalidStreak)
+        assertEquals(21L, after.automationSince)
+        assertNull(db.dao().conversation(id))
+        assertNull(db.menus().get(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("PENDING")!!.state)
+        assertEquals("UNCERTAIN", db.dao().outboxMessage("UNCERTAIN")!!.state)
+        assertEquals("SENT", db.dao().outboxMessage("SENT")!!.state)
+        assertNotNull(db.dao().client("c1"))
+        assertNotNull(db.dao().appointment("bk1"))
+        assertTrue(bindings.deliverIfCurrent(before, { true }) { SendResult.Sent } is SendResult.Unavailable)
+
+        // Bloqueada recusa sem alterar estado nem outbox; inexistente recusa.
+        bindings.observe(other, "Bloqueada", 10)
+        assertTrue(bindings.link(other, "c2"))
+        assertTrue(bindings.block(other))
+        val blockedBefore = requireNotNull(bindings.get(other))
+        assertFalse(bindings.separate(other, 100))
+        assertEquals(blockedBefore, bindings.get(other))
+        assertFalse(bindings.separate("wa:" + "9".repeat(64), 100))
+    }
+    @Test fun `separating one of two conversations on the same client clears clientLinkedElsewhere for the other`() = runBlocking {
+        bindings.observe(id, "Estranho", 10)
+        bindings.observe(other, "Carlos", 10)
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(clientId = "c1", paused = false))
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(clientId = "c1", paused = true))
+        assertTrue(bindings.clientLinkedElsewhere(id, "c1"))
+        assertTrue(bindings.clientLinkedElsewhere(other, "c1"))
+
+        assertTrue(bindings.separate(id, 30))
+        val separated = requireNotNull(bindings.get(id))
+        assertNull(separated.clientId)
+        assertFalse(separated.paused)
+        assertEquals(30L, separated.automationSince)
+        assertFalse(bindings.clientLinkedElsewhere(other, "c1"))
+        assertTrue(bindings.resume(other, 40))
+        assertFalse(bindings.get(other)!!.paused)
     }
 }

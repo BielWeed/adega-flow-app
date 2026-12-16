@@ -80,4 +80,32 @@ class RobotStatusTest {
         assertFalse(ok.copy(blockedConversations = 5).needsAttention)
         assertTrue(ok.copy(pausedConversations = 1).needsAttention)
     }
+
+    @Test fun `shared client puts both non-blocked conversations in needs-you while a blocked duplicate does not`() {
+        val first = MessagingBindingEntity("wa:" + "1".repeat(64), "Carlos", "c1", paused = false, lastSeenAt = 200)
+        val second = MessagingBindingEntity("wa:" + "2".repeat(64), "João", "c1", paused = true, lastSeenAt = 100)
+        val bothNonBlocked = listOf(first, second)
+        val shared = sharedClientIds(bothNonBlocked)
+
+        assertEquals(setOf("c1"), shared)
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(first, null, shared))
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(second, null, shared))
+        assertEquals(ConversationStatusCounts(needsYou = 2, blocked = 0), conversationStatusCounts(bothNonBlocked, emptyList()))
+        assertEquals(0 to 2, conversationAttention(bothNonBlocked, emptyList()))
+
+        val blockedDuplicate = second.copy(blocked = true, paused = true)
+        val oneBlockedOneActive = listOf(first, blockedDuplicate)
+        val sharedWithBlocked = sharedClientIds(oneBlockedOneActive)
+
+        assertTrue(sharedWithBlocked.isEmpty())
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(first, null, sharedWithBlocked))
+        assertEquals(ConversationDisplayState.BLOCKED, conversationDisplayState(blockedDuplicate, null, sharedWithBlocked))
+        assertEquals(ConversationStatusCounts(needsYou = 0, blocked = 1), conversationStatusCounts(oneBlockedOneActive, emptyList()))
+        assertEquals(0 to 0, conversationAttention(oneBlockedOneActive, emptyList()))
+
+        val unlinkedA = first.copy(clientId = null)
+        val unlinkedB = second.copy(clientId = null, paused = false)
+        assertTrue(sharedClientIds(listOf(unlinkedA, unlinkedB)).isEmpty())
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(unlinkedA, null, sharedClientIds(listOf(unlinkedA, unlinkedB))))
+    }
 }

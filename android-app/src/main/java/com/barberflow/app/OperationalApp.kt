@@ -151,7 +151,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onDemo = {
             execute {
-                if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use Instalação › Testar o robô para agendar."
+                if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Veja um exemplo em Instalação › Mensagens do robô › Ver exemplo."
                 else throw FeedbackNotice("Catálogo de demonstração já existe; seus dados foram mantidos.")
             }
         },

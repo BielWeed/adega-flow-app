@@ -11,7 +11,9 @@ import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -158,5 +160,69 @@ class OperationalConversationsPanelTest : ShellHarness() {
             "Precisa de você",
             "Quando alguém escrever no WhatsApp Business, aparece aqui.",
         )
+    }
+
+    @Test
+    fun `two conversations on the same client show needs-you guidance and menu separates after confirmation`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
+        val idFirst = "wa:" + "5".repeat(56) + "11111111"
+        val idSecond = "wa:" + "6".repeat(56) + "22222222"
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Carlos", "", source = "whatsapp", nameConfirmed = true))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(idFirst, "João Zap", "c1", paused = false, lastSeenAt = 500))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(idSecond, "Carlos Zap", "c1", paused = false, lastSeenAt = 400))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        val sharedNotice = "Duas conversas estão no mesmo cliente. Toque em ⋮ e escolha \"Separar\" numa delas."
+        activity.shows(
+            "Carlos",
+            "WhatsApp: João Zap",
+            "Precisa de você",
+            sharedNotice,
+            "Devolver ao robô",
+        )
+
+        // Tentar devolver ao robô antes de separar orienta a usar "Separar do cliente".
+        activity.click("Devolver ao robô")
+        activity.shows("Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo.")
+
+        // Menu ⋮ mostra "Separar do cliente", que abre confirmação antes de mexer no banco.
+        activity.clickByContentDescription("Mais opções de Carlos")
+        activity.shows("Trocar cliente", "Separar do cliente", "Bloquear")
+        activity.click("Separar do cliente")
+        activity.shows(
+            "Separar João Zap do cadastro Carlos?",
+            "Os horários continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
+            "Cancelar",
+            "Separar",
+        )
+        assertEquals(
+            "Abrir confirmação não pode separar antes de confirmar",
+            "c1",
+            runBlocking { db.dao().messagingBinding(idFirst)?.clientId },
+        )
+
+        // Cancelar preserva o vínculo.
+        activity.click("Cancelar")
+        activity.doesNotShow("Separar João Zap do cadastro Carlos?")
+        assertEquals("c1", runBlocking { db.dao().messagingBinding(idFirst)?.clientId })
+
+        // Confirmar separa apenas esta conversa, deixa ativa e resolve o conflito da outra.
+        activity.clickByContentDescription("Mais opções de Carlos")
+        activity.click("Separar do cliente")
+        activity.shows("Separar João Zap do cadastro Carlos?")
+        activity.click("Separar")
+
+        val updatedFirst = awaitDb({ db.dao().messagingBinding(idFirst) }, { it?.clientId == null })
+        assertNull(updatedFirst?.clientId)
+        assertFalse(updatedFirst?.paused == true)
+        assertFalse(updatedFirst?.blocked == true)
+        assertEquals("c1", runBlocking { db.dao().messagingBinding(idSecond)?.clientId })
+        assertTrue(runBlocking { db.dao().client("c1") != null })
+
+        activity.shows("Conversa separada do cliente.", "Bloquear")
+        activity.doesNotShow(sharedNotice, "WhatsApp: João Zap", "Devolver ao robô")
     }
 }

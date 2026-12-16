@@ -39,7 +39,7 @@ data class RobotStatus(
     val paused: Boolean,
     /** Mantido por compatibilidade; aguardando vínculo deixou de existir como alerta. */
     val awaitingLink: Int = 0,
-    /** Conversas não bloqueadas que precisam do barbeiro (pausadas, atendimento humano ou corta-loop). */
+    /** Conversas não bloqueadas que precisam do barbeiro (cadastro compartilhado, pausadas, atendimento humano ou corta-loop). */
     val pausedConversations: Int = 0,
     /** Conversas bloqueadas pelo barbeiro (não geram alerta). */
     val blockedConversations: Int = 0,
@@ -51,11 +51,31 @@ data class RobotStatus(
 /** Estado exibido na tela Conversas para cada conversa observada. */
 enum class ConversationDisplayState { ROBOT_ACTIVE, OWNER_TOOK_OVER, NEEDS_YOU, BLOCKED }
 
+/** Clientes ligados a mais de uma conversa não bloqueada. */
+fun sharedClientIds(bindings: List<MessagingBindingEntity>): Set<String> {
+    val firstOwner = HashMap<String, String>()
+    val duplicated = HashSet<String>()
+    for (binding in bindings) {
+        if (binding.blocked) continue
+        val clientId = binding.clientId ?: continue
+        val previous = firstOwner[clientId]
+        if (previous == null) {
+            firstOwner[clientId] = binding.conversationId
+        } else if (previous != binding.conversationId) {
+            duplicated.add(clientId)
+        }
+    }
+    return duplicated
+}
+
 fun conversationDisplayState(
     binding: MessagingBindingEntity,
     session: ConversationSessionEntity?,
+    sharedClients: Set<String> = emptySet(),
 ): ConversationDisplayState = when {
     binding.blocked -> ConversationDisplayState.BLOCKED
+    binding.clientId != null && binding.clientId in sharedClients ->
+        ConversationDisplayState.NEEDS_YOU
     binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || session?.step == "HUMAN" ->
         ConversationDisplayState.NEEDS_YOU
     binding.paused -> ConversationDisplayState.OWNER_TOOK_OVER
@@ -72,10 +92,16 @@ fun conversationStatusCounts(
     bindings: List<MessagingBindingEntity>,
     sessions: List<ConversationSessionEntity>,
 ): ConversationStatusCounts {
+    val sharedClients = sharedClientIds(bindings)
     val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
     val blocked = bindings.count { it.blocked }
     val needsYou = bindings.count { binding ->
-        !binding.blocked && (binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)
+        !binding.blocked && (
+            (binding.clientId != null && binding.clientId in sharedClients) ||
+                binding.paused ||
+                binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT ||
+                binding.conversationId in human
+            )
     }
     return ConversationStatusCounts(needsYou = needsYou, blocked = blocked)
 }
@@ -84,10 +110,11 @@ fun conversationStatusCounts(
 fun conversationAttention(bindings: List<MessagingBindingEntity>, sessions: List<ConversationSessionEntity>): Pair<Int, Int> {
     val awaiting = bindings.count { !it.blocked && it.clientId == null }
     // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela Hoje aberta o dia inteiro.
+    val sharedClients = sharedClientIds(bindings)
     val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
     val stopped = bindings.count { binding ->
         !binding.blocked && binding.clientId != null &&
-            (binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)
+            (binding.clientId in sharedClients || binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)
     }
     return awaiting to stopped
 }

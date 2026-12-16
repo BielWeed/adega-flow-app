@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +42,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
-import com.barberflow.app.ConversationPanel
 import com.barberflow.app.OnboardingPanel
 import com.barberflow.app.OperationalConversationsPanel
 import com.barberflow.app.OperationsHistoryPanel
@@ -337,13 +335,6 @@ internal fun InstalacaoScreen(
                 )
                 InstalacaoDivider()
                 InstalacaoActionRow(
-                    icon = Icons.Outlined.PlayCircleOutline,
-                    title = InstallItem.SIMULADOR.label,
-                    subtitle = "Simule um atendimento sem enviar mensagens reais",
-                    onClick = { onOpen(InstallItem.SIMULADOR) },
-                )
-                InstalacaoDivider()
-                InstalacaoActionRow(
                     icon = Icons.Outlined.History,
                     title = InstallItem.HISTORICO.label,
                     subtitle = "Lembretes locais e registro da agenda",
@@ -356,7 +347,7 @@ internal fun InstalacaoScreen(
                 InstalacaoActionRow(
                     icon = Icons.Outlined.HealthAndSafety,
                     title = InstallItem.FUNCIONAMENTO.label,
-                    subtitle = "Diagnóstico, fuso horário e teste técnico",
+                    subtitle = "Diagnóstico e fuso horário",
                     trailingLabel = funcionamentoStatusLabel(summary),
                     trailingColor = funcionamentoStatusColor,
                     onClick = { onOpen(InstallItem.FUNCIONAMENTO) },
@@ -408,7 +399,6 @@ internal fun InstalacaoItemScreen(
                 )
                 InstallItem.CONVERSAS -> OperationalConversationsPanel(db)
                 InstallItem.MENSAGENS -> SettingsPanel(db)
-                InstallItem.SIMULADOR -> ConversationPanel(db)
                 InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(db, data.zone, host.busy, host.execute)
                 InstallItem.ATUALIZACOES -> UpdatePanel()
                 InstallItem.COPIA -> CopiaPanel(host.busy, copia)

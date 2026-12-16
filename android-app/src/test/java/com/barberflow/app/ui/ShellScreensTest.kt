@@ -54,7 +54,6 @@ class ShellScreensTest : ShellHarness() {
             InstallItem.ATIVACAO to "Ativação",
             InstallItem.CONVERSAS to "Robô respondendo",
             InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes. Você pode mudar qualquer mensagem.",
-            InstallItem.SIMULADOR to "Simulador local",
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",
             InstallItem.COPIA to "Fazer cópia agora",
@@ -78,6 +77,16 @@ class ShellScreensTest : ShellHarness() {
     @Test fun `Instalacao lists every item and Ajuda`() {
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
         activity.shows(*InstallItem.entries.filter { it != InstallItem.ATIVACAO }.map { it.label }.toTypedArray())
+        activity.shows("Diagnóstico e fuso horário")
+        activity.doesNotShow(
+            "Testar o robô (sem WhatsApp)",
+            "Simule um atendimento sem enviar mensagens reais",
+            "Diagnóstico, fuso horário e teste técnico",
+        )
+        assertTrue(
+            "Testar o robô não deve aparecer na Instalação; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("Testar o robô", ignoreCase = true) },
+        )
         // a ativação aparece como linha do checklist, que muda de título com o estado (conferindo, a ação, o fato): uma delas tem de estar lá
         val ativacao = listOf("Ativação do aparelho", "Ativar o aparelho", InstallItem.ATIVACAO.label)
         assertTrue("a linha da ativação sumiu da Instalação; tem: ${texts(activity)}", texts(activity).any { it in ativacao })

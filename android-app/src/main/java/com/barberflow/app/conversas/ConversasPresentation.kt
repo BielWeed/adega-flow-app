@@ -6,6 +6,7 @@ import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ConversationDisplayState
 import com.barberflow.app.messaging.conversationDisplayState
+import com.barberflow.app.messaging.sharedClientIds
 import java.util.Locale
 
 private val CONVERSAS_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
@@ -19,6 +20,9 @@ private const val MAX_CLOCK_SKEW_MS = 5L * MINUTE_MS
 
 internal const val BLOCK_CONFIRMATION_MESSAGE =
     "O robô não vai mais responder essa pessoa. Você pode desbloquear depois."
+
+internal const val SHARED_CLIENT_CARD_MESSAGE =
+    "Duas conversas estão no mesmo cliente. Toque em ⋮ e escolha \"Separar\" numa delas."
 
 /** Par de cores (fundo suave + inicial forte, contraste alto) para o avatar de cada contato. */
 internal data class AvatarColorPair(
@@ -115,11 +119,12 @@ internal fun summarizeConversationStates(
     bindings: List<MessagingBindingEntity>,
     sessionsByConversation: Map<String, ConversationSessionEntity>,
 ): ConversasSummaryCounts {
+    val sharedClients = sharedClientIds(bindings)
     var robotActive = 0
     var ownerTookOver = 0
     var needsYou = 0
     for (binding in bindings) {
-        when (conversationDisplayState(binding, sessionsByConversation[binding.conversationId])) {
+        when (conversationDisplayState(binding, sessionsByConversation[binding.conversationId], sharedClients)) {
             ConversationDisplayState.ROBOT_ACTIVE -> robotActive++
             ConversationDisplayState.OWNER_TOOK_OVER -> ownerTookOver++
             ConversationDisplayState.NEEDS_YOU -> needsYou++
@@ -189,8 +194,32 @@ private fun isTechnicalConversationId(value: String): Boolean {
     return trimmed.isEmpty() || trimmed.startsWith("wa:", ignoreCase = true)
 }
 
+/** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio ou técnico). */
+internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
+    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
+        conversation.displayLabel.trim()
+    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) ->
+        client.name.trim()
+    else -> "Contato"
+}
+
+/** Nome legível do cadastro de cliente para mensagens de confirmação. */
+internal fun safeClientName(client: ClientEntity?): String = when {
+    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) ->
+        client.name.trim()
+    else -> "atual"
+}
+
 /** Título da confirmação antes de bloquear uma conversa. */
 internal fun blockConfirmationTitle(name: String): String = "Bloquear $name?"
+
+/** Título da confirmação antes de separar uma conversa do cadastro de cliente atual. */
+internal fun separateConfirmationTitle(contactName: String, clientName: String): String =
+    "Separar $contactName do cadastro $clientName?"
+
+/** Explicação exibida na confirmação antes de separar uma conversa do cadastro de cliente atual. */
+internal fun separateConfirmationMessage(clientName: String): String =
+    "Os horários continuam no cadastro $clientName. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela."
 
 /** Subtítulo da seção recolhida "Bloqueados". */
 internal fun blockedCountSubtitle(count: Int): String =

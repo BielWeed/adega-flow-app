@@ -49,8 +49,12 @@ import com.barberflow.app.conversas.EmptyConversationsCard
 import com.barberflow.app.conversas.EveryoneInfoBanner
 import com.barberflow.app.conversas.NotificationHelpCard
 import com.barberflow.app.conversas.RobotMasterCard
+import com.barberflow.app.conversas.SHARED_CLIENT_CARD_MESSAGE
+import com.barberflow.app.conversas.SeparateConfirmationDialog
 import com.barberflow.app.conversas.formatLastMessageRelative
 import com.barberflow.app.conversas.robotHeaderStatus
+import com.barberflow.app.conversas.safeClientName
+import com.barberflow.app.conversas.safeContactName
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.conversas.summarizeConversationStates
 import com.barberflow.app.data.AppDatabase
@@ -64,6 +68,7 @@ import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.ConversationDisplayState
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.conversationDisplayState
+import com.barberflow.app.messaging.sharedClientIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,7 +78,7 @@ private const val CONVERSAS_UI_PREFS = "conversas_ui"
 private const val KEY_EVERYONE_BANNER_DISMISSED = "everyone_banner_dismissed"
 private const val SETUP_REQUIRED_MESSAGE = "Termine o passo a passo “Ligar o robô” na Instalação."
 private const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
-    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver o horário de outra pessoa. Escolha outro cliente ou crie um novo."
+    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver o horário de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo."
 private const val RELATIVE_CLOCK_REFRESH_MS = 30_000L
 
 @Composable
@@ -105,6 +110,9 @@ fun OperationalConversationsPanel(
     var menuConversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingBlockId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingBlockName by rememberSaveable { mutableStateOf("") }
+    var pendingSeparateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSeparateContactName by rememberSaveable { mutableStateOf("") }
+    var pendingSeparateClientName by rememberSaveable { mutableStateOf("") }
     var showRobotGuide by rememberSaveable { mutableStateOf(false) }
 
     val execute: (suspend () -> String) -> Unit = { block ->
@@ -166,6 +174,7 @@ fun OperationalConversationsPanel(
     val clientsById = remember(clients) { clients.associateBy { it.id } }
     val activeConversations = remember(conversations) { conversations.filterNot { it.blocked } }
     val blockedConversations = remember(conversations) { conversations.filter { it.blocked } }
+    val sharedClients = remember(conversations) { sharedClientIds(conversations) }
     val summaryCounts = remember(conversations, sessionsByConversation) {
         summarizeConversationStates(conversations, sessionsByConversation)
     }
@@ -247,11 +256,21 @@ fun OperationalConversationsPanel(
 
     activeConversations.forEach { conversation ->
         val client = conversation.clientId?.let { clientsById[it] }
-        val state = conversationDisplayState(conversation, sessionsByConversation[conversation.conversationId])
+        val state = conversationDisplayState(
+            conversation,
+            sessionsByConversation[conversation.conversationId],
+            sharedClients,
+        )
+        val hasSharedClient = conversation.clientId != null && conversation.clientId in sharedClients
         val displayName = conversationDisplayName(conversation, client)
+        val contactName = safeContactName(conversation, client)
+        val contactSubtitle = if (hasSharedClient && !contactName.equals(displayName, ignoreCase = true)) {
+            "WhatsApp: $contactName"
+        } else null
         val lastMessageLabel = formatLastMessageRelative(conversation.lastSeenAt, nowEpochMs)
+        val canSeparateClient = conversation.clientId != null
         val canBlockInMenu = state != ConversationDisplayState.ROBOT_ACTIVE
-        val hasMenu = clients.isNotEmpty() || canBlockInMenu
+        val hasMenu = clients.isNotEmpty() || canSeparateClient || canBlockInMenu
 
         ConversationCard(
             name = displayName,
@@ -277,6 +296,8 @@ fun OperationalConversationsPanel(
             onOpenMenu = if (hasMenu) {
                 { menuConversationId = conversation.conversationId }
             } else null,
+            contactSubtitle = contactSubtitle,
+            noticeMessage = if (hasSharedClient) SHARED_CLIENT_CARD_MESSAGE else null,
         )
     }
 
@@ -322,10 +343,15 @@ fun OperationalConversationsPanel(
     if (menuConversation != null) {
         val menuClient = menuConversation.clientId?.let { clientsById[it] }
         val menuName = conversationDisplayName(menuConversation, menuClient)
-        val menuState = conversationDisplayState(menuConversation, sessionsByConversation[menuConversation.conversationId])
+        val menuState = conversationDisplayState(
+            menuConversation,
+            sessionsByConversation[menuConversation.conversationId],
+            sharedClients,
+        )
         ConversationActionsSheet(
             name = menuName,
             canChangeClient = clients.isNotEmpty(),
+            canSeparateClient = menuConversation.clientId != null,
             canBlock = menuState != ConversationDisplayState.ROBOT_ACTIVE,
             busy = busy,
             onChangeClient = {
@@ -333,11 +359,34 @@ fun OperationalConversationsPanel(
                 selected = menuConversation.conversationId
                 chosenClient = menuConversation.clientId
             },
+            onSeparateClient = {
+                menuConversationId = null
+                pendingSeparateId = menuConversation.conversationId
+                pendingSeparateContactName = safeContactName(menuConversation, menuClient)
+                pendingSeparateClientName = safeClientName(menuClient)
+            },
             onBlock = {
                 menuConversationId = null
                 requestBlock(menuConversation.conversationId, menuName)
             },
             onDismiss = { menuConversationId = null },
+        )
+    }
+
+    if (pendingSeparateId != null) {
+        SeparateConfirmationDialog(
+            contactName = pendingSeparateContactName,
+            clientName = pendingSeparateClientName,
+            busy = busy,
+            onConfirm = {
+                val id = pendingSeparateId!!
+                pendingSeparateId = null
+                execute {
+                    if (bindings.separate(id)) "Conversa separada do cliente."
+                    else "Não foi possível separar do cliente."
+                }
+            },
+            onDismiss = { pendingSeparateId = null },
         )
     }
 
