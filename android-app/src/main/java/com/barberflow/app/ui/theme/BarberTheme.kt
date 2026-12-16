@@ -50,8 +50,9 @@ internal val BarberColorScheme = lightColorScheme(
     surfaceVariant = Color(0xFFEFEAE2),
     onSurfaceVariant = Color(0xFF6B6760),
     surfaceTint = Color(0xFFB4532A),
-    outline = Color(0xFFE9E4DC),
-    outlineVariant = Color(0xFFEFEAE2),
+    // outline = contorno de campo/botão (precisa de contraste ≥3:1); outlineVariant = borda de cartão do desenho.
+    outline = Color(0xFF8E877D),
+    outlineVariant = Color(0xFFE9E4DC),
     error = Color(0xFFB3261E),
     onError = Color.White,
     errorContainer = Color(0xFFF9DEDC),

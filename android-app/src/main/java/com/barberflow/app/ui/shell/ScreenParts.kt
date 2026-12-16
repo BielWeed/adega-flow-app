@@ -42,7 +42,7 @@ fun InstalacaoPill(onClick: () -> Unit, modifier: Modifier = Modifier, label: St
         modifier = modifier.heightIn(min = 48.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon) {

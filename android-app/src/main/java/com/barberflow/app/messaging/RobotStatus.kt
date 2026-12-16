@@ -49,9 +49,9 @@ data class RobotStatus(
 /** Mesma conta que a tela de Conversas faz hoje: sem cliente = aguardando vínculo; pausada ou HUMAN = parada. */
 fun conversationAttention(bindings: List<MessagingBindingEntity>, sessions: List<ConversationSessionEntity>): Pair<Int, Int> {
     val awaiting = bindings.count { it.clientId == null }
-    val stopped = bindings.count { binding ->
-        binding.clientId != null && (binding.paused || sessions.any { it.conversationId == binding.conversationId && it.step == "HUMAN" })
-    }
+    // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela Hoje aberta o dia inteiro.
+    val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
+    val stopped = bindings.count { binding -> binding.clientId != null && (binding.paused || binding.conversationId in human) }
     return awaiting to stopped
 }
 
