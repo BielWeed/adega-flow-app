@@ -28,6 +28,15 @@ jobs:
           # O pacote padrão 'tools' não existe mais no sdkmanager (falha com exit 1).
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+      # As imagens Android do Robolectric (~100 MB por SDK) são baixadas do Maven Central em ~/.m2 durante os
+      # testes, fora do cache do Gradle. Em 16/12/2026 o download falhou duas vezes no runner (334 testes
+      # vermelhos por "Failed to fetch maven artifact android-all-instrumented"). Guardar entre execuções.
+      - name: Cache Robolectric android-all
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('android-app/build.gradle.kts') }}
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Make scripts executable
         run: |
           chmod +x scripts/*.sh
