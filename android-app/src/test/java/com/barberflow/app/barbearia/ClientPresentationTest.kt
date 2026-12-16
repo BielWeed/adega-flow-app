@@ -208,4 +208,180 @@ class ClientPresentationTest {
             allMonths,
         )
     }
+
+    @Test
+    fun `buildClientStatus formats earliest upcoming appointment today`() {
+        val today = LocalDate.of(2025, 12, 16) // terça-feira
+        val now = epochMs(today, LocalTime.of(9, 10))
+        val entries = listOf(
+            appointment("past-today", date = today, time = LocalTime.of(8, 30)),
+            appointment("later-today", date = today, time = LocalTime.of(15, 0)),
+            appointment("next-today", date = today, time = LocalTime.of(12, 0)),
+            appointment("tomorrow", date = today.plusDays(1), time = LocalTime.of(9, 30)),
+        )
+
+        val status = buildClientStatus("cli-1", entries, now, zone)
+        assertEquals("Hoje, 12:00", status.text)
+        assertTrue(status.isToday)
+
+        val exactNow = buildClientStatus(
+            "cli-1",
+            listOf(appointment("exact", date = today, time = LocalTime.of(9, 10))),
+            now,
+            zone,
+        )
+        assertEquals("Hoje, 09:10", exactNow.text)
+        assertTrue(exactNow.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus falls back to latest appointment today when all of today already passed`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(16, 0))
+        val entries = listOf(
+            appointment("first-past", date = today, time = LocalTime.of(8, 30)),
+            appointment("last-past", date = today, time = LocalTime.of(11, 15)),
+            appointment("tomorrow", date = today.plusDays(1), time = LocalTime.of(9, 30)),
+        )
+
+        val status = buildClientStatus("cli-1", entries, now, zone)
+        assertEquals("Hoje, 11:15", status.text)
+        assertTrue(status.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus formats tomorrow with time`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(9, 10))
+        val entries = listOf(
+            appointment("later-tomorrow", date = today.plusDays(1), time = LocalTime.of(14, 0)),
+            appointment("first-tomorrow", date = today.plusDays(1), time = LocalTime.of(9, 30)),
+        )
+
+        val status = buildClientStatus("cli-1", entries, now, zone)
+        assertEquals("Amanhã, 09:30", status.text)
+        assertFalse(status.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus formats weekday and short date for next 2 to 6 days`() {
+        val today = LocalDate.of(2025, 12, 16) // terça-feira
+        val now = epochMs(today, LocalTime.of(9, 10))
+
+        val in2Days = buildClientStatus("cli-1", listOf(appointment("d2", date = today.plusDays(2))), now, zone)
+        assertEquals("Qui, 18 dez", in2Days.text)
+        assertFalse(in2Days.isToday)
+
+        val in3Days = buildClientStatus("cli-1", listOf(appointment("d3", date = today.plusDays(3))), now, zone)
+        assertEquals("Sex, 19 dez", in3Days.text)
+        assertFalse(in3Days.isToday)
+
+        val in4Days = buildClientStatus("cli-1", listOf(appointment("d4", date = today.plusDays(4))), now, zone)
+        assertEquals("Sáb, 20 dez", in4Days.text)
+        assertFalse(in4Days.isToday)
+
+        val in5Days = buildClientStatus("cli-1", listOf(appointment("d5", date = today.plusDays(5))), now, zone)
+        assertEquals("Dom, 21 dez", in5Days.text)
+        assertFalse(in5Days.isToday)
+
+        val in6Days = buildClientStatus("cli-1", listOf(appointment("d6", date = today.plusDays(6))), now, zone)
+        assertEquals("Seg, 22 dez", in6Days.text)
+        assertFalse(in6Days.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus formats Volta for dates beyond 6 days`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(9, 10))
+
+        val in7Days = buildClientStatus("cli-1", listOf(appointment("d7", date = today.plusDays(7))), now, zone)
+        assertEquals("Volta 23 dez", in7Days.text)
+        assertFalse(in7Days.isToday)
+
+        val in10Days = buildClientStatus("cli-1", listOf(appointment("d10", date = today.plusDays(10))), now, zone)
+        assertEquals("Volta 26 dez", in10Days.text)
+        assertFalse(in10Days.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus returns empty when client has no today or future confirmed appointment`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(9, 10))
+
+        val none = buildClientStatus("cli-1", emptyList(), now, zone)
+        assertEquals("", none.text)
+        assertFalse(none.isToday)
+
+        val onlyPastDays = buildClientStatus(
+            "cli-1",
+            listOf(
+                appointment("old-1", date = today.minusDays(1), time = LocalTime.of(18, 0)),
+                appointment("old-2", date = today.minusDays(18), time = LocalTime.of(10, 0)),
+            ),
+            now,
+            zone,
+        )
+        assertEquals("", onlyPastDays.text)
+        assertFalse(onlyPastDays.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus ignores cancelled appointments and other clients`() {
+        val today = LocalDate.of(2025, 12, 16)
+        val now = epochMs(today, LocalTime.of(9, 10))
+        val onlyCancelled = listOf(
+            appointment("c-today", date = today, time = LocalTime.of(12, 0), status = "CANCELLED"),
+            appointment("c-tomorrow", date = today.plusDays(1), time = LocalTime.of(9, 30), status = "CANCELLED"),
+            appointment("other-client", clientId = "cli-2", date = today, time = LocalTime.of(10, 0)),
+        )
+
+        val empty = buildClientStatus("cli-1", onlyCancelled, now, zone)
+        assertEquals("", empty.text)
+        assertFalse(empty.isToday)
+
+        val cancelledTodayConfirmedTomorrow = listOf(
+            appointment("c-today", date = today, time = LocalTime.of(12, 0), status = "CANCELLED"),
+            appointment("ok-tomorrow", date = today.plusDays(1), time = LocalTime.of(9, 30)),
+        )
+        val next = buildClientStatus("cli-1", cancelledTodayConfirmedTomorrow, now, zone)
+        assertEquals("Amanhã, 09:30", next.text)
+        assertFalse(next.isToday)
+    }
+
+    @Test
+    fun `buildClientStatus and buildClientStatuses respect timezone across midnight`() {
+        // 2025-12-17T01:30:00Z = 16/12 22:30 em America/Sao_Paulo (Hoje), mas 17/12 01:30 em UTC (Amanhã).
+        val startMs = Instant.parse("2025-12-17T01:30:00Z").toEpochMilli()
+        val entry = AppointmentEntity(
+            id = "tz-1",
+            clientId = "cli-1",
+            professionalId = "pro-1",
+            serviceId = "svc-1",
+            startsAtEpochMs = startMs,
+            endsAtEpochMs = startMs + 1_800_000L,
+            status = "CONFIRMED",
+        )
+        val now = Instant.parse("2025-12-16T15:00:00Z").toEpochMilli()
+
+        val inSaoPaulo = buildClientStatus("cli-1", listOf(entry), now, zone)
+        assertEquals("Hoje, 22:30", inSaoPaulo.text)
+        assertTrue(inSaoPaulo.isToday)
+
+        val inUtc = buildClientStatus("cli-1", listOf(entry), now, ZoneId.of("UTC"))
+        assertEquals("Amanhã, 01:30", inUtc.text)
+        assertFalse(inUtc.isToday)
+
+        val batch = buildClientStatuses(
+            listOf(
+                entry,
+                appointment("c2", clientId = "cli-2", date = LocalDate.of(2025, 12, 26), time = LocalTime.of(10, 0)),
+                appointment("c3", clientId = "cli-3", date = LocalDate.of(2025, 12, 16), time = LocalTime.of(12, 0), status = "CANCELLED"),
+            ),
+            now,
+            zone,
+        )
+        assertEquals("Hoje, 22:30", batch["cli-1"]?.text)
+        assertEquals("Volta 26 dez", batch["cli-2"]?.text)
+        assertFalse(batch.containsKey("cli-3"))
+    }
 }

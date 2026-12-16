@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
@@ -255,6 +256,30 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Informe o nome do cliente.")
         Thread.sleep(200); settle()
         assertTrue("nenhum cliente pode ser gravado sem nome", runBlocking { db.dao().clients().first() }.isEmpty())
+    }
+
+    @Test fun `clients list shows masked phone and today time, and feedback banner announces politely and dismisses on tap`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
+            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows("Maria", "(34) 99123-4567", "Hoje, 12:00")
+        activity.click("Maria")
+        activity.shows("Editar cliente", "Salvar cliente")
+        activity.click("Salvar cliente")
+        activity.shows("Cliente salvo.")
+        val politeBanner = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Cliente salvo." } }
+        }
+        assertTrue("a faixa de confirmação precisa usar liveRegion Polite", politeBanner != null)
+        activity.click("Cliente salvo.")
+        activity.doesNotShow("Cliente salvo.")
     }
 
     @Test fun `editing a deactivated service keeps it deactivated`() {

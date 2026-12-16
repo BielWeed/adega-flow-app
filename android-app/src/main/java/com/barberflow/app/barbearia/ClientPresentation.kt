@@ -6,6 +6,8 @@ import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 private val CLIENT_LOCALE_PT_BR: Locale = Locale.forLanguageTag("pt-BR")
@@ -15,7 +17,20 @@ private val SHORT_MONTHS_PT_BR = listOf(
     "jan", "fev", "mar", "abr", "mai", "jun",
     "jul", "ago", "set", "out", "nov", "dez",
 )
+private val CLIENT_SHORT_WEEKDAYS_PT_BR = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+private val CLIENT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private const val STATUS_CONFIRMED = "CONFIRMED"
+private const val SHORT_STATUS_WEEKDAY_MAX_DAYS = 6L
+
+internal data class ClientStatusLabel(
+    val text: String,
+    val isToday: Boolean,
+)
+
+internal val EMPTY_CLIENT_STATUS = ClientStatusLabel(
+    text = "",
+    isToday = false,
+)
 
 internal data class ClientVisitSummary(
     val text: String,
@@ -152,5 +167,95 @@ private fun summarizeConfirmedAppointments(
         text = text,
         hasUpcoming = nextDate != null,
         isTodayUpcoming = nextDate != null && nextDate == today,
+    )
+}
+
+/**
+ * Deriva o estado curto exibido à direita da linha do cliente na lista:
+ * - "Hoje, HH:mm" quando há horário confirmado hoje (primeiro de hoje ainda não passado; se todos de hoje já passaram, o último de hoje);
+ * - "Amanhã, HH:mm" para o dia seguinte;
+ * - "Qui, 18 dez" para os próximos 6 dias (2 a 6 dias à frente);
+ * - "Volta 16 dez" para datas além disso;
+ * - vazio quando não há horário confirmado hoje nem no futuro.
+ * Agendamentos cancelados são ignorados.
+ */
+internal fun buildClientStatus(
+    clientId: String,
+    appointments: List<AppointmentEntity>,
+    nowEpochMs: Long,
+    zone: ZoneId,
+): ClientStatusLabel {
+    val confirmed = appointments.filter { it.clientId == clientId && it.status == STATUS_CONFIRMED }
+    return summarizeClientStatus(confirmed, nowEpochMs, zone)
+}
+
+/** Calcula em uma passada o estado curto de todos os clientes que possuem agendamentos confirmados. */
+internal fun buildClientStatuses(
+    appointments: List<AppointmentEntity>,
+    nowEpochMs: Long,
+    zone: ZoneId,
+): Map<String, ClientStatusLabel> {
+    if (appointments.isEmpty()) return emptyMap()
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+    return appointments
+        .filter { it.status == STATUS_CONFIRMED }
+        .groupBy { it.clientId }
+        .mapValues { (_, list) -> summarizeClientStatus(list, nowEpochMs, zone, today) }
+}
+
+private fun summarizeClientStatus(
+    confirmed: List<AppointmentEntity>,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    today: LocalDate = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate(),
+): ClientStatusLabel {
+    if (confirmed.isEmpty()) return EMPTY_CLIENT_STATUS
+
+    var firstTodayUpcomingMs: Long? = null
+    var lastTodayPastMs: Long? = null
+    var nextFutureMs: Long? = null
+
+    for (appointment in confirmed) {
+        val start = appointment.startsAtEpochMs
+        val date = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        if (date == today) {
+            if (start >= nowEpochMs) {
+                if (firstTodayUpcomingMs == null || start < firstTodayUpcomingMs) {
+                    firstTodayUpcomingMs = start
+                }
+            } else {
+                if (lastTodayPastMs == null || start > lastTodayPastMs) {
+                    lastTodayPastMs = start
+                }
+            }
+        } else if (date.isAfter(today)) {
+            if (nextFutureMs == null || start < nextFutureMs) {
+                nextFutureMs = start
+            }
+        }
+    }
+
+    val todayMs = firstTodayUpcomingMs ?: lastTodayPastMs
+    if (todayMs != null) {
+        val time = Instant.ofEpochMilli(todayMs).atZone(zone).toLocalTime()
+        return ClientStatusLabel(
+            text = "Hoje, ${time.format(CLIENT_TIME_FORMATTER)}",
+            isToday = true,
+        )
+    }
+
+    val futureMs = nextFutureMs ?: return EMPTY_CLIENT_STATUS
+    val futureZoned = Instant.ofEpochMilli(futureMs).atZone(zone)
+    val futureDate = futureZoned.toLocalDate()
+    val daysAhead = ChronoUnit.DAYS.between(today, futureDate)
+    val text = when {
+        daysAhead == 1L -> "Amanhã, ${futureZoned.toLocalTime().format(CLIENT_TIME_FORMATTER)}"
+        daysAhead in 2L..SHORT_STATUS_WEEKDAY_MAX_DAYS ->
+            "${CLIENT_SHORT_WEEKDAYS_PT_BR[futureDate.dayOfWeek.value - 1]}, ${formatShortDayMonth(futureDate)}"
+        else -> "Volta ${formatShortDayMonth(futureDate)}"
+    }
+    return ClientStatusLabel(
+        text = text,
+        isToday = false,
     )
 }

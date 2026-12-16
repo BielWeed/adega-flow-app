@@ -1,6 +1,10 @@
 package com.barberflow.app.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,26 +19,26 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +54,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,9 +65,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.barberflow.app.barbearia.ClientVisitSummary
-import com.barberflow.app.barbearia.NEW_CLIENT_SUMMARY
-import com.barberflow.app.barbearia.buildClientVisitSummaries
+import androidx.compose.ui.unit.sp
+import com.barberflow.app.barbearia.ClientStatusLabel
+import com.barberflow.app.barbearia.EMPTY_CLIENT_STATUS
+import com.barberflow.app.barbearia.buildClientStatuses
+import com.barberflow.app.barbearia.buildClientVisitSummary
 import com.barberflow.app.barbearia.filterClients
 import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.barbearia.nameInitials
@@ -71,7 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Clientes (tela 05): busca normalizada, cartões com histórico "Veio/volta" e cadastro/edição em folha. Assinatura congelada. */
+/** Clientes (tela 05): busca em pílula, cartão único com divisórias e estado curto à direita, e cadastro/edição em folha. Assinatura congelada. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
@@ -93,8 +103,8 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
-    val summaries = remember(data.appointments, data.zone, nowEpochMs) {
-        buildClientVisitSummaries(data.appointments, nowEpochMs, data.zone)
+    val statuses = remember(data.appointments, data.zone, nowEpochMs) {
+        buildClientStatuses(data.appointments, nowEpochMs, data.zone)
     }
     val filteredClients = remember(clients, query) { filterClients(clients, query) }
 
@@ -120,40 +130,9 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 )
             }
             item(key = "search") {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    placeholder = {
-                        Text(
-                            "Buscar por nome ou telefone",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Limpar busca")
-                            }
-                        }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    ),
+                ClientSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
                 )
             }
 
@@ -174,21 +153,41 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     )
                 }
             } else {
-                items(filteredClients, key = { it.id }) { client ->
-                    val visitSummary = summaries[client.id] ?: NEW_CLIENT_SUMMARY
-                    val formattedPhone = remember(client.phone) { formatPhone(client.phone) }
-                    ClientCard(
-                        client = client,
-                        formattedPhone = formattedPhone,
-                        visitSummary = visitSummary,
-                        onClick = {
-                            editingClientId = client.id
-                            formName = client.name
-                            formPhone = client.phone
-                            nameError = false
-                            sheetOpen = true
-                        },
-                    )
+                item(key = "clients-card") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            filteredClients.forEachIndexed { index, client ->
+                                key(client.id) {
+                                    if (index > 0) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 16.dp),
+                                            thickness = 1.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
+                                    }
+                                    val status = statuses[client.id] ?: EMPTY_CLIENT_STATUS
+                                    val formattedPhone = remember(client.phone) { formatPhone(client.phone) }
+                                    ClientRow(
+                                        client = client,
+                                        formattedPhone = formattedPhone,
+                                        status = status,
+                                        onClick = {
+                                            editingClientId = client.id
+                                            formName = client.name
+                                            formPhone = client.phone
+                                            nameError = false
+                                            sheetOpen = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -209,7 +208,9 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     if (sheetOpen) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val editingSummary = editingClientId?.let { summaries[it] ?: NEW_CLIENT_SUMMARY }
+        val editingSummary = remember(editingClientId, data.appointments, data.zone, nowEpochMs) {
+            editingClientId?.let { buildClientVisitSummary(it, data.appointments, nowEpochMs, data.zone) }
+        }
         ModalBottomSheet(
             onDismissRequest = { if (!host.busy) sheetOpen = false },
             sheetState = sheetState,
@@ -319,72 +320,149 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 }
 
 @Composable
-private fun ClientCard(
+private fun ClientSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        interactionSource = interactionSource,
+        decorationBox = { innerTextField ->
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(start = 16.dp, end = if (query.isNotEmpty()) 4.dp else 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Buscar por nome ou telefone",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Limpar busca",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ClientRow(
     client: ClientEntity,
     formattedPhone: String,
-    visitSummary: ClientVisitSummary,
+    status: ClientStatusLabel,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth().heightIn(min = 72.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = if (visitSummary.hasUpcoming) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = nameInitials(client.name),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (visitSummary.hasUpcoming) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+            Text(
+                text = nameInitials(client.name),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = client.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = formattedPhone.ifEmpty { "Sem telefone" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = visitSummary.text,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (visitSummary.hasUpcoming) FontWeight.Medium else FontWeight.Normal,
-                    ),
-                    color = if (visitSummary.hasUpcoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = client.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formattedPhone.ifEmpty { "Sem telefone" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (status.text.isNotEmpty()) {
+            Text(
+                text = status.text,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (status.isToday) FontWeight.Medium else FontWeight.Normal,
+                ),
+                color = if (status.isToday) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

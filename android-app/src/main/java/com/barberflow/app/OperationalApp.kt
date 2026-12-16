@@ -3,12 +3,18 @@ package com.barberflow.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.barberflow.app.data.*
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.RemarcarSheet
@@ -29,9 +35,13 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.shell.ScreenColumn
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.*
+
+private const val FEEDBACK_SUCCESS_DURATION_MS = 4_000L
+private const val FEEDBACK_ERROR_DURATION_MS = 8_000L
 
 /**
  * Dono do banco e das ações que gravam (exportar, restaurar, apagar, `execute`, aviso de resultado).
@@ -57,7 +67,24 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
         mutableStateOf(initialState ?: AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false)))
     }
-    var feedback by remember { mutableStateOf("") }
+    var feedback by rememberSaveable { mutableStateOf("") }
+    var feedbackIsError by rememberSaveable { mutableStateOf(false) }
+    var feedbackSeq by rememberSaveable { mutableStateOf(0) }
+    val showFeedback: (String, Boolean) -> Unit = { message, isError ->
+        feedback = message
+        feedbackIsError = isError && message.isNotEmpty()
+        if (message.isNotEmpty()) feedbackSeq += 1
+    }
+    val clearFeedback = {
+        feedback = ""
+        feedbackIsError = false
+    }
+    LaunchedEffect(feedback, feedbackSeq) {
+        if (feedback.isNotEmpty()) {
+            delay(if (feedbackIsError) FEEDBACK_ERROR_DURATION_MS else FEEDBACK_SUCCESS_DURATION_MS)
+            clearFeedback()
+        }
+    }
     var busy by remember { mutableStateOf(false) }
     // Em texto (e não Uri) para sobreviver à rotação enquanto o diálogo de restaurar está aberto.
     var restoreUriText by rememberSaveable { mutableStateOf<String?>(null) }
@@ -73,30 +100,33 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                     stream.bufferedWriter(Charsets.UTF_8).use { it.write(report.json) }
                     report.supportsRestore
                 }
-                feedback = if (supportsRestore) "Dados exportados no arquivo escolhido."
-                    else "Todos os dados foram exportados. Este arquivo excede 5 MB ou 10 mil registros e não pode ser restaurado nesta versão. Guarde-o para consulta ou migração assistida."
+                showFeedback(
+                    if (supportsRestore) "Dados exportados no arquivo escolhido."
+                    else "Todos os dados foram exportados. Este arquivo excede 5 MB ou 10 mil registros e não pode ser restaurado nesta versão. Guarde-o para consulta ou migração assistida.",
+                    false,
+                )
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { feedback = "Exportação não concluída. Seus dados locais permanecem disponíveis." }
+            catch (_: Exception) { showFeedback("Exportação não concluída. Seus dados locais permanecem disponíveis.", true) }
             finally { busy = false }
         }
     }
     val execute: (suspend () -> String) -> Unit = { block ->
         scope.launch {
             busy = true
-            try { feedback = withContext(Dispatchers.IO) { block() } }
+            try { showFeedback(withContext(Dispatchers.IO) { block() }, false) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: ScheduleInputException) { feedback = failure.message ?: "Confira os horários selecionados." }
-            catch (_: IllegalArgumentException) { feedback = "Confira os campos: valores ou intervalo inválidos." }
-            catch (_: Exception) { feedback = "Não foi possível salvar. Seus dados anteriores foram preservados." }
+            catch (failure: ScheduleInputException) { showFeedback(failure.message ?: "Confira os horários selecionados.", true) }
+            catch (_: IllegalArgumentException) { showFeedback("Confira os campos: valores ou intervalo inválidos.", true) }
+            catch (_: Exception) { showFeedback("Não foi possível salvar. Seus dados anteriores foram preservados.", true) }
             finally { busy = false }
         }
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
-    val go: (AppNavigationState) -> Unit = { nav = it; feedback = "" }
+    val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
     val finishOnboarding = {
         if (onboardingPreferences.edit().putBoolean("completed", true).commit()) nav = nav.navigate(Destination.Tab(MainTab.HOJE))
-        else feedback = "Não foi possível salvar a conclusão. Você pode continuar usando as abas."
+        else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", true)
     }
     val data = AppData(services, professionals, clients, appointments, workingHours, timeBlocks, messagingBindings, botSettings, zone)
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
@@ -134,8 +164,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
     AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (feedback.isNotEmpty()) Text(feedback, Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (nav.showOnboarding) ScreenColumn {
                 OnboardingPanel(db, onNavigate = navigate, onOpenBarbearia = { go(nav.openBarbearia(it)) }, onFinish = finishOnboarding)
             } else when (destination) {
@@ -153,9 +182,42 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                     onboardingNavigate = navigate, onOpenBarbearia = { go(nav.openBarbearia(it)) }, onboardingFinish = finishOnboarding,
                 )
             }
+            if (feedback.isNotEmpty()) {
+                FeedbackBanner(
+                    message = feedback,
+                    onDismiss = clearFeedback,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+                )
+            }
         }
     }
     appointmentActionsId?.let { id -> RemarcarSheet(db, data, host, id, onDismiss = { appointmentActionsId = null }) }
+}
+
+@Composable
+private fun FeedbackBanner(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onDismiss,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
 }
 
 private fun readBackup(context: android.content.Context, uri: android.net.Uri): String {
