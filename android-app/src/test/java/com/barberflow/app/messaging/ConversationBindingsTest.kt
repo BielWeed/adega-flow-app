@@ -298,4 +298,34 @@ class ConversationBindingsTest {
         assertTrue(bindings.resume(other, 40))
         assertFalse(bindings.get(other)!!.paused)
     }
+    @Test(timeout = 30_000) fun `pause with needsAttention marks conversation as needs-you until operator resumes`() = runBlocking {
+        bindings.observe(id, "Bot Ausência", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        db.dao().enqueue(OutboxEntity("pending-attn", id, "Resposta", "pending-attn"))
+
+        assertTrue(bindings.pause(id, needsAttention = true))
+        val paused = requireNotNull(bindings.get(id))
+        assertTrue(paused.paused)
+        assertEquals(OperationalMessageProcessor.LOOP_BREAKER_LIMIT, paused.invalidStreak)
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(paused, null))
+        assertEquals("CANCELLED", db.dao().outboxMessage("pending-attn")!!.state)
+
+        // Default pause without needsAttention keeps owner-took-over state.
+        bindings.observe(other, "Cliente Manual", 10)
+        assertTrue(bindings.link(other, "c2"))
+        assertTrue(bindings.resume(other, 20))
+        assertTrue(bindings.pause(other))
+        val manualPaused = requireNotNull(bindings.get(other))
+        assertTrue(manualPaused.paused)
+        assertEquals(0, manualPaused.invalidStreak)
+        assertEquals(ConversationDisplayState.OWNER_TOOK_OVER, conversationDisplayState(manualPaused, null))
+
+        // Operator resume resets paused and invalidStreak cleanly.
+        assertTrue(bindings.resume(id, 30))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertEquals(0, resumed.invalidStreak)
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(resumed, null))
+    }
 }

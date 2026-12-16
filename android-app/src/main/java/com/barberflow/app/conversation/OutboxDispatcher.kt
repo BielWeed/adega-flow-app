@@ -2,6 +2,7 @@ package com.barberflow.app.conversation
 
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.MessagingAdapter
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.SendResult
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,7 @@ class OutboxDispatcher(
     private val pauseGate: suspend (String) -> Boolean = { db.dao().settingsValue()?.paused != false },
     private val retryUnavailable: Boolean = false,
     private val now: () -> Long = System::currentTimeMillis,
+    private val cancelOnUnavailable: Boolean = false,
 ) {
     suspend fun dispatch(id: String): SendResult? {
         val message = db.withTransaction {
@@ -32,11 +34,19 @@ class OutboxDispatcher(
         val result = try { adapter.send(message.conversationId, message.body) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.") }
-        if (retryUnavailable && result is SendResult.Unavailable && message.attempts < 2) {
+        val quotaBlocked = MessagingSettings.isQuotaUnavailable(result)
+        if (retryUnavailable && !quotaBlocked && result is SendResult.Unavailable && message.attempts < 2) {
             val delay = if (message.attempts == 0) 1_000L else 5_000L
             val next = Math.addExact(now(), delay)
             db.dao().retryOutbox(id, next)
-        } else db.dao().finishOutbox(id, if (result is SendResult.Sent) "SENT" else "FAILED")
+        } else {
+            val terminalState = when {
+                result is SendResult.Sent -> "SENT"
+                result is SendResult.Unavailable && (quotaBlocked || cancelOnUnavailable) -> "CANCELLED"
+                else -> "FAILED"
+            }
+            db.dao().finishOutbox(id, terminalState)
+        }
         return result
     }
 }

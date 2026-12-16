@@ -58,9 +58,18 @@ class ConversationBindings(private val db: AppDatabase) {
         )
         true
     }
-    suspend fun pause(id: String): Boolean = db.withTransaction {
+    /**
+     * Pauses automation for a single conversation. When [needsAttention] is true (e.g., per-conversation rate limit),
+     * raises invalidStreak to LOOP_BREAKER_LIMIT so the existing UI surfaces it under "Precisa de você".
+     */
+    suspend fun pause(id: String, needsAttention: Boolean = false): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
-        db.dao().saveMessagingBinding(current.copy(paused = true))
+        val nextStreak = if (needsAttention) {
+            maxOf(current.invalidStreak, OperationalMessageProcessor.LOOP_BREAKER_LIMIT)
+        } else {
+            current.invalidStreak
+        }
+        db.dao().saveMessagingBinding(current.copy(paused = true, invalidStreak = nextStreak))
         db.dao().cancelPendingOutbox(id)
         true
     }

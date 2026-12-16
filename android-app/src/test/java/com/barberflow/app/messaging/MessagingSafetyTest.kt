@@ -45,18 +45,19 @@ class MessagingSafetyTest {
         assertFalse(settings.claimOperationalReply("chat", 999))
         assertTrue(settings.claimOperationalReply("chat", 61000))
     }
-    @Test fun `global hourly cap pauses automation with safety diagnostic and resets after one hour`() {
+    @Test(timeout = 30_000) fun `global hourly cap pauses automation with safety diagnostic and resets after one hour`() {
         val settings = MessagingSettings(context).apply {
             operationalEnabled = true
             paused = false
         }
         val base = 10_000L
-        repeat(60) { index ->
+        assertEquals(300, MessagingSettings.MAX_HOURLY_REPLIES)
+        repeat(MessagingSettings.MAX_HOURLY_REPLIES) { index ->
             val chat = "chat-${index / 10}"
             assertTrue("claim $index should succeed", settings.claimOperationalReply(chat, base + index))
         }
         assertFalse(settings.paused)
-        assertFalse(settings.claimOperationalReply("chat-extra", base + 60))
+        assertFalse(settings.claimOperationalReply("chat-extra", base + MessagingSettings.MAX_HOURLY_REPLIES))
         assertTrue("Global hourly cap must pause automation", settings.paused)
         assertEquals("Muitas respostas em pouco tempo; robô pausado por segurança.", settings.lastDiagnostic)
         settings.recordOperationalResult(SendResult.Unavailable("Vínculo ou autorização alterados"))
@@ -64,9 +65,14 @@ class MessagingSafetyTest {
         settings.paused = false
         assertTrue(settings.claimOperationalReply("chat-extra", base + 3_600_000L))
     }
-    @Test fun `hourly window resets to now when clock moves backwards`() {
+    @Test(timeout = 30_000) fun `hourly window resets to now when clock moves backwards`() {
         val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
-        assertTrue(prefs.edit().putLong("op_hour_window", 500_000L).putInt("op_hour_count", 60).commit())
+        assertTrue(
+            prefs.edit()
+                .putLong("op_hour_window", 500_000L)
+                .putInt("op_hour_count", MessagingSettings.MAX_HOURLY_REPLIES)
+                .commit(),
+        )
         val settings = MessagingSettings(context).apply {
             operationalEnabled = true
             paused = false
@@ -78,14 +84,89 @@ class MessagingSafetyTest {
         assertEquals(now, prefs.getLong("op_hour_window", -1L))
         assertEquals(1, prefs.getInt("op_hour_count", -1))
 
-        repeat(59) { index ->
+        repeat(MessagingSettings.MAX_HOURLY_REPLIES - 1) { index ->
             assertTrue("claim ${index + 1} na janela nova deve passar", settings.claimOperationalReply("chat-n-${index / 10}", now + 1 + index))
         }
-        assertFalse(settings.claimOperationalReply("chat-over", now + 60))
+        assertFalse(settings.claimOperationalReply("chat-over", now + MessagingSettings.MAX_HOURLY_REPLIES))
         assertTrue(settings.paused)
         settings.paused = false
         assertTrue(settings.claimOperationalReply("chat-after-hour", now + 3_600_000L))
         assertEquals(now + 3_600_000L, prefs.getLong("op_hour_window", -1L))
+    }
+    @Test(timeout = 30_000) fun `per conversation hourly cap blocks only that conversation without global pause and resets on resume or after one hour`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val base = 10_000L
+        // 30 replies in 3 minutes (10 per minute: below 12/min, hits 30/h per conversation).
+        for (minute in 0 until 3) {
+            for (i in 0 until 10) {
+                val at = base + minute * 60_000L + i
+                assertEquals(
+                    OperationalQuotaResult.ALLOWED,
+                    settings.claimOperationalReplyOutcome("busy", at, generation = 1L),
+                )
+            }
+        }
+        val afterLimit = base + 180_000L
+        assertEquals(
+            OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT,
+            settings.checkOperationalQuota("busy", afterLimit, generation = 1L),
+        )
+        assertEquals(
+            OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT,
+            settings.claimOperationalReplyOutcome("busy", afterLimit, generation = 1L),
+        )
+        assertFalse("Per-conversation cap must never pause the robot globally", settings.paused)
+        assertEquals(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON, settings.conversationPauseReason("busy"))
+        assertEquals(
+            OperationalQuotaResult.ALLOWED,
+            settings.claimOperationalReplyOutcome("other", afterLimit, generation = 1L),
+        )
+
+        // Operator resume advances automationSince (generation) and clears only that conversation's quota.
+        assertEquals(
+            OperationalQuotaResult.ALLOWED,
+            settings.checkOperationalQuota("busy", afterLimit + 1_000L, generation = 2L),
+        )
+        assertEquals(
+            OperationalQuotaResult.ALLOWED,
+            settings.claimOperationalReplyOutcome("busy", afterLimit + 1_000L, generation = 2L),
+        )
+        assertNull(settings.conversationPauseReason("busy"))
+
+        // Without generation bump, per-conversation hourly cap naturally resets after 1 hour.
+        for (minute in 0 until 3) {
+            for (i in 0 until 10) {
+                val at = base + minute * 60_000L + i
+                assertEquals(OperationalQuotaResult.ALLOWED, settings.claimOperationalReplyOutcome("slow", at))
+            }
+        }
+        assertEquals(OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT, settings.checkOperationalQuota("slow", afterLimit))
+        assertEquals(
+            OperationalQuotaResult.ALLOWED,
+            settings.claimOperationalReplyOutcome("slow", base + MessagingSettings.HOUR_WINDOW_MS),
+        )
+    }
+    @Test(timeout = 30_000) fun `quota unavailable results never increment operational failures or pause robot`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val reasons = listOf(
+            MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON,
+            MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON,
+            MessagingSettings.RATE_LIMIT_UNAVAILABLE_REASON,
+        )
+        repeat(5) {
+            for (reason in reasons) {
+                settings.recordOperationalResult(SendResult.Unavailable(reason))
+            }
+        }
+        assertFalse("Rate-limit unavailability must never trigger global pause", settings.paused)
+        assertEquals(0, prefs.getInt("op_failures", 0))
     }
     @Test fun `operational repeated failures pause and successful send resets failures`() {
         val settings = enabled()

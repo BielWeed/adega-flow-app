@@ -6,15 +6,19 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.conversation.MessageTemplates
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.BookingStore
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.data.WorkingHoursEntity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -22,6 +26,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -34,6 +39,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -56,6 +62,7 @@ class ConcurrentClientsTest {
     private val wednesday = LocalDate.of(2026, 9, 16) // Quarta-feira (ISO dayOfWeek = 3)
     private val thursday = wednesday.plusDays(1)      // Quinta-feira (ISO dayOfWeek = 4)
     private val friday = wednesday.plusDays(2)        // Sexta-feira  (ISO dayOfWeek = 5)
+    private val saturday = wednesday.plusDays(3)      // Sábado       (ISO dayOfWeek = 6)
     private val baseClock = wednesday.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
     private val clockCounter = AtomicLong(baseClock)
 
@@ -68,6 +75,9 @@ class ConcurrentClientsTest {
         override suspend fun send(conversationId: String, body: String): SendResult {
             records.add(conversationId to body)
             return SendResult.Sent
+        }
+        fun record(conversationId: String, body: String) {
+            records.add(conversationId to body)
         }
         fun snapshot(): List<Pair<String, String>> = records.toList()
         fun repliesFor(conversationId: String): List<String> =
@@ -128,9 +138,10 @@ class ConcurrentClientsTest {
         chat: String,
         clientId: String,
         name: String,
+        observeAt: Long = baseClock,
     ) {
         db.dao().saveClient(ClientEntity(id = clientId, name = name, phone = "", source = null, nameConfirmed = true))
-        bindings.observe(chat, name, baseClock)
+        bindings.observe(chat, name, observeAt)
         assertTrue(bindings.link(chat, clientId))
         assertTrue(bindings.resume(chat, 0))
     }
@@ -144,13 +155,60 @@ class ConcurrentClientsTest {
         targetAdapter: MessagingAdapter = adapter,
         enabled: suspend () -> Boolean = { true },
         onDispatch: (ConversationBinding) -> Unit = {},
+        settings: MessagingSettings? = null,
     ): SendResult? = OperationalMessageProcessor(
         db = db,
         adapter = targetAdapter,
         enabled = enabled,
         now = { timestamp },
         onDispatch = onDispatch,
+        settings = settings,
     ).process(singleBatch(chat, label, eventKey, body, timestamp))
+
+    private suspend fun sendThroughOperationalPipeline(
+        settings: MessagingSettings,
+        chat: String,
+        label: String,
+        eventKey: String,
+        body: String,
+        timestamp: Long = nextTimestamp(),
+        passSettingsToProcessor: Boolean = true,
+        onSent: (String) -> Unit = {},
+    ): SendResult? {
+        var expectedBinding: ConversationBinding? = null
+        val allowed: suspend () -> Boolean = {
+            settings.operationalEnabled && !settings.paused && settings.listenerConnected
+        }
+        val gatedAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, replyBody: String): SendResult =
+                deliverOperationalReply(
+                    bindings = bindings,
+                    settings = settings,
+                    expected = expectedBinding,
+                    conversationId = conversationId,
+                    now = { timestamp },
+                    extraPermitted = { true },
+                    effect = {
+                        onSent(replyBody)
+                        adapter.record(conversationId, replyBody)
+                        SendResult.Sent
+                    },
+                )
+        }
+        val result = sendSingle(
+            chat = chat,
+            label = label,
+            eventKey = eventKey,
+            body = body,
+            timestamp = timestamp,
+            targetAdapter = gatedAdapter,
+            enabled = allowed,
+            onDispatch = { expectedBinding = it },
+            settings = if (passSettingsToProcessor) settings else null,
+        )
+        if (result != null) settings.recordOperationalResult(result)
+        return result
+    }
 
     @Before
     fun setUp() = runBlocking {
@@ -473,8 +531,12 @@ class ConcurrentClientsTest {
                 assertEquals("COMPLETE", db.dao().conversation(chatA)?.step)
                 val bookingsA = db.dao().appointments().first().filter { it.clientId == "c4-client-a" }
                 assertEquals("Mesmo com '1' e '2' juntos, só pode haver 1 agendamento", 1, bookingsA.size)
-                // Comportamento atual: a segunda mensagem do mesmo batch cancela a outbox anterior ("1") e envia apenas a última ("2").
-                assertEquals("CANCELLED", db.dao().outboxMessage("reply:c4-a-rapid-1")?.state)
+                // Confirmation reply is protected and must never be cancelled by a follow-up message in the same batch.
+                assertEquals("SENT", db.dao().outboxMessage("reply:c4-a-rapid-1")?.state)
+                assertTrue(
+                    "Cliente A deve receber a confirmação do agendamento: ${adapter.repliesFor(chatA)}",
+                    adapter.repliesFor(chatA).any { it.contains("Horário confirmado") },
+                )
                 assertEquals("SENT", db.dao().outboxMessage("reply:c4-a-rapid-2")?.state)
 
                 // Parte B: "1" e "2" chegam em dois batches concorrentes quase juntos na etapa TIME (1=09:30, 2=10:30).
@@ -642,164 +704,771 @@ class ConcurrentClientsTest {
         }
 
     @Test(timeout = 60_000)
-    fun `busy barbershop hourly cap of sixty replies measures exact cost per booking and pause threshold`() =
+    fun `thirty interleaved clients complete bookings in one hour while out of office bots pause only themselves`() =
         runBlocking {
             withTimeout(30_000) {
-                // 3 dias com 9 + 10 + 10 = 29 horários livres (sem paginação) para medir sem interferência de falta de vaga.
+                // 4 days with <= 10 slots per day (9 + 10 + 10 + 10 = 39 slots, single page per day).
                 db.dao().deleteWorkingHours("wed")
                 db.dao().saveWorkingHours(WorkingHoursEntity("wed-cap", "barber", 3, 9 * 60, 14 * 60))
                 db.dao().saveWorkingHours(WorkingHoursEntity("thu-cap", "barber", 4, 9 * 60, 14 * 60))
                 db.dao().saveWorkingHours(WorkingHoursEntity("fri-cap", "barber", 5, 9 * 60, 14 * 60))
+                db.dao().saveWorkingHours(WorkingHoursEntity("sat-cap", "barber", 6, 9 * 60, 14 * 60))
 
-                val settings = MessagingSettings(context)
-                fun armOperationalSettings() {
-                    settings.clearLocalData()
-                    settings.operationalEnabled = true
-                    settings.paused = false
-                    settings.setListenerConnected(true)
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
                 }
+                val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
 
-                // Replica o caminho real de WhatsAppNotificationService (linhas 51-68):
-                // OperationalMessageProcessor -> onDispatch -> ConversationBindings.deliverIfCurrent -> MessagingSettings.claimOperationalReply / recordOperationalResult.
-                suspend fun sendThroughHourlyCap(
-                    chat: String,
-                    label: String,
-                    eventKey: String,
-                    body: String,
-                    onSent: () -> Unit,
-                ): SendResult? {
-                    var expectedBinding: ConversationBinding? = null
-                    val timestamp = nextTimestamp()
-                    val allowed: suspend () -> Boolean = {
-                        settings.operationalEnabled && !settings.paused && settings.listenerConnected
-                    }
-                    val gatedAdapter = object : MessagingAdapter {
-                        override suspend fun send(conversationId: String, replyBody: String): SendResult {
-                            val expected = expectedBinding ?: return SendResult.Unavailable("Conversa não vinculada")
-                            return bindings.deliverIfCurrent(
-                                expected = expected,
-                                permitted = {
-                                    settings.operationalEnabled &&
-                                        !settings.paused &&
-                                        settings.listenerConnected &&
-                                        settings.claimOperationalReply(conversationId, timestamp) &&
-                                        settings.operationalEnabled &&
-                                        !settings.paused &&
-                                        settings.listenerConnected
-                                },
-                                effect = {
-                                    onSent()
-                                    SendResult.Sent
-                                },
-                            )
-                        }
-                    }
-                    val result = sendSingle(
-                        chat = chat,
-                        label = label,
-                        eventKey = eventKey,
-                        body = body,
-                        timestamp = timestamp,
-                        targetAdapter = gatedAdapter,
-                        enabled = allowed,
-                        onDispatch = { expectedBinding = it },
+                data class BusyClientPlan(
+                    val index: Int,
+                    val chat: String,
+                    val name: String,
+                    val dayOption: String,
+                    val date: LocalDate,
+                    val targetTime: String,
+                    val expectedStartMs: Long,
+                    var step: Int = 0,
+                    var chosenTimeOption: String? = null,
+                )
+
+                val names = listOf(
+                    "Ana Paula", "Bruno Costa", "Carlos Eduardo", "Daniela Souza", "Eduardo Lima",
+                    "Fernanda Alves", "Gabriel Rocha", "Helena Martins", "Igor Ferreira", "Juliana Dias",
+                    "Kleber Nunes", "Larissa Melo", "Marcelo Gomes", "Natalia Ribeiro", "Otavio Campos",
+                    "Patricia Ramos", "Rafael Teixeira", "Sabrina Correia", "Thiago Moura", "Vanessa Duarte",
+                    "Wagner Freitas", "Yasmin Cardoso", "Andre Monteiro", "Beatriz Castro", "Caio Rezende",
+                    "Debora Lopes", "Felipe Barros", "Giovana Pires", "Henrique Braga", "Isabela Cunha",
+                )
+                val targets = listOf(
+                    Triple("1", wednesday, "09:30"), Triple("1", wednesday, "10:00"),
+                    Triple("1", wednesday, "10:30"), Triple("1", wednesday, "11:00"),
+                    Triple("1", wednesday, "11:30"), Triple("1", wednesday, "12:00"),
+                    Triple("1", wednesday, "12:30"), Triple("1", wednesday, "13:00"),
+                    Triple("2", thursday, "09:00"), Triple("2", thursday, "09:30"),
+                    Triple("2", thursday, "10:00"), Triple("2", thursday, "10:30"),
+                    Triple("2", thursday, "11:00"), Triple("2", thursday, "11:30"),
+                    Triple("2", thursday, "12:00"), Triple("2", thursday, "12:30"),
+                    Triple("3", friday, "09:00"), Triple("3", friday, "09:30"),
+                    Triple("3", friday, "10:00"), Triple("3", friday, "10:30"),
+                    Triple("3", friday, "11:00"), Triple("3", friday, "11:30"),
+                    Triple("3", friday, "12:00"),
+                    Triple("4", saturday, "09:00"), Triple("4", saturday, "09:30"),
+                    Triple("4", saturday, "10:00"), Triple("4", saturday, "10:30"),
+                    Triple("4", saturday, "11:00"), Triple("4", saturday, "11:30"),
+                    Triple("4", saturday, "12:00"),
+                )
+                assertEquals(30, names.size)
+                assertEquals(30, targets.size)
+
+                val plans = targets.mapIndexed { i, (dayOption, date, time) ->
+                    BusyClientPlan(
+                        index = i,
+                        chat = chatId(6, i),
+                        name = names[i],
+                        dayOption = dayOption,
+                        date = date,
+                        targetTime = time,
+                        expectedStartMs = epochMs(date, time),
                     )
-                    if (result != null) settings.recordOperationalResult(result)
-                    return result
                 }
 
-                // --- Medição A: clientes NOVOS no WhatsApp (precisam informar o nome) ---
-                armOperationalSettings()
-                val newClientNames = listOf(
-                    "Ana Paula", "Bruno Costa", "Carlos Eduardo", "Daniela Souza",
-                    "Eduardo Lima", "Fernanda Alves", "Gabriel Rocha", "Helena Martins",
-                    "Igor Ferreira", "Juliana Dias", "Kleber Nunes", "Larissa Melo",
-                )
-                var sentNew = 0
-                var repliesPerNewClient = 0
-                var completedNewClients = 0
-                var pausedOnNewClient = -1
+                // Two external auto-reply bots: one floods within 1 minute (12/min), the other replies steadily (30/h).
+                val fastBotChat = chatId(6, 100)
+                val slowBotChat = chatId(6, 101)
+                registerLinkedClient(fastBotChat, "c6-fast-bot", "Robô Ausência Rápido")
+                registerLinkedClient(slowBotChat, "c6-slow-bot", "Robô Ausência Lento")
+                val botScript = listOf("menu", "1", "0")
 
-                for (i in newClientNames.indices) {
-                    val chat = chatId(6, i)
-                    val name = newClientNames[i]
-                    val sentBeforeClient = sentNew
-                    val script = listOf("Oi", name, "1", "1", "1", "1", "1", "1")
-                    for ((msgIdx, body) in script.withIndex()) {
-                        sendThroughHourlyCap(chat, "Novo $i", "c6-new-$i-$msgIdx", body) { sentNew += 1 }
-                        if (settings.paused) {
-                            pausedOnNewClient = i + 1
-                            break
+                var wave = 0
+                while (plans.any { it.step < 8 }) {
+                    val activeInWave = plans.filter { it.step < 8 && wave >= (it.index % 5) }
+                    val gate = CompletableDeferred<Unit>()
+                    coroutineScope {
+                        val jobs = activeInWave.map { plan ->
+                            async(Dispatchers.IO) {
+                                gate.await()
+                                val body = when (plan.step) {
+                                    0 -> "Oi"
+                                    1 -> plan.name
+                                    2 -> "1"
+                                    3 -> "1"
+                                    4 -> "1"
+                                    5 -> plan.dayOption
+                                    6 -> requireNotNull(plan.chosenTimeOption)
+                                    7 -> "1"
+                                    else -> error("Passo inesperado: ${plan.step}")
+                                }
+                                val result = sendThroughOperationalPipeline(
+                                    settings = settings,
+                                    chat = plan.chat,
+                                    label = "Novo ${plan.index}",
+                                    eventKey = "c6-client-${plan.index}-s${plan.step}",
+                                    body = body,
+                                )
+                                assertEquals("Cliente ${plan.index} passo ${plan.step}", SendResult.Sent, result)
+                                if (plan.step == 5) {
+                                    val timeReply = adapter.repliesFor(plan.chat).last()
+                                    plan.chosenTimeOption = optionNumberForLabel(timeReply, plan.targetTime)
+                                }
+                                plan.step += 1
+                            }
                         }
+                        gate.complete(Unit)
+                        jobs.awaitAll()
                     }
-                    if (db.dao().conversation(chat)?.step == "COMPLETE") {
-                        completedNewClients += 1
-                        if (repliesPerNewClient == 0) repliesPerNewClient = sentNew - sentBeforeClient
-                    }
-                    if (settings.paused) break
-                }
-                val diagnosticNew = settings.lastDiagnostic
-                assertTrue("Robô deveria pausar ao estourar 60 respostas/hora (clientes novos)", settings.paused)
 
-                // --- Medição B: clientes JÁ CADASTRADOS (pulam pedido de nome) ---
-                armOperationalSettings()
-                val returningChats = (0 until 12).map { i -> chatId(7, i) }
-                for (i in returningChats.indices) {
-                    registerLinkedClient(returningChats[i], "c6-ret-$i", "Recorrente $i")
-                }
-                var sentReturning = 0
-                var repliesPerReturningClient = 0
-                var completedReturningClients = 0
-                var pausedOnReturningClient = -1
-
-                for (i in returningChats.indices) {
-                    val chat = returningChats[i]
-                    val sentBeforeClient = sentReturning
-                    // Dia "2" = quinta-feira (10 horários livres exclusivos desta medição).
-                    val script = listOf("oi", "1", "1", "1", "2", "1", "1")
-                    for ((msgIdx, body) in script.withIndex()) {
-                        sendThroughHourlyCap(chat, "Recorrente $i", "c6-ret-$i-$msgIdx", body) { sentReturning += 1 }
-                        if (settings.paused) {
-                            pausedOnReturningClient = i + 1
-                            break
+                    // Mid-rush: fast out-of-office bot floods > 12 messages in 1 minute and pauses ONLY itself.
+                    if (wave == 2) {
+                        repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) { idx ->
+                            val res = sendThroughOperationalPipeline(
+                                settings = settings,
+                                chat = fastBotChat,
+                                label = "Robô Ausência Rápido",
+                                eventKey = "c6-fast-bot-$idx",
+                                body = botScript[idx % botScript.size],
+                            )
+                            assertEquals("Fast bot reply $idx should succeed before limit", SendResult.Sent, res)
                         }
+                        repeat(4) { extra ->
+                            val blocked = sendThroughOperationalPipeline(
+                                settings = settings,
+                                chat = fastBotChat,
+                                label = "Robô Ausência Rápido",
+                                eventKey = "c6-fast-bot-over-$extra",
+                                body = "menu",
+                            )
+                            assertNull("Fast bot over 12/min must be paused without dispatching", blocked)
+                        }
+                        val fastBinding = requireNotNull(bindings.get(fastBotChat))
+                        assertTrue("Fast auto-reply bot conversation must be paused", fastBinding.paused)
+                        assertEquals(
+                            ConversationDisplayState.NEEDS_YOU,
+                            conversationDisplayState(fastBinding, db.dao().conversation(fastBotChat)),
+                        )
+                        assertEquals(
+                            MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON,
+                            settings.conversationPauseReason(fastBotChat),
+                        )
+                        assertFalse("Fast bot must never pause the robot globally", settings.paused)
+                        assertEquals(0, prefs.getInt("op_failures", 0))
                     }
-                    if (db.dao().conversation(chat)?.step == "COMPLETE") {
-                        completedReturningClients += 1
-                        if (repliesPerReturningClient == 0) repliesPerReturningClient = sentReturning - sentBeforeClient
+
+                    // Later in the rush: slower out-of-office bot sends 10/min across 3 minutes (30/h) and pauses ONLY itself.
+                    if (wave == 5) {
+                        for (minute in 0 until 3) {
+                            if (minute > 0) clockCounter.addAndGet(60_000L)
+                            for (i in 0 until 10) {
+                                val seq = minute * 10 + i
+                                val res = sendThroughOperationalPipeline(
+                                    settings = settings,
+                                    chat = slowBotChat,
+                                    label = "Robô Ausência Lento",
+                                    eventKey = "c6-slow-bot-$seq",
+                                    body = botScript[seq % botScript.size],
+                                )
+                                assertEquals("Slow bot reply $seq should succeed before 30/h limit", SendResult.Sent, res)
+                            }
+                        }
+                        val overHourly = sendThroughOperationalPipeline(
+                            settings = settings,
+                            chat = slowBotChat,
+                            label = "Robô Ausência Lento",
+                            eventKey = "c6-slow-bot-over",
+                            body = "menu",
+                        )
+                        assertNull("Slow bot over 30/h must be paused without dispatching", overHourly)
+                        val slowBinding = requireNotNull(bindings.get(slowBotChat))
+                        assertTrue("Slow auto-reply bot conversation must be paused", slowBinding.paused)
+                        assertEquals(
+                            ConversationDisplayState.NEEDS_YOU,
+                            conversationDisplayState(slowBinding, db.dao().conversation(slowBotChat)),
+                        )
+                        assertEquals(
+                            MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON,
+                            settings.conversationPauseReason(slowBotChat),
+                        )
+                        assertFalse("Slow bot must never pause the robot globally", settings.paused)
+                        assertEquals(0, prefs.getInt("op_failures", 0))
                     }
-                    if (settings.paused) break
+
+                    wave += 1
                 }
-                val diagnosticReturning = settings.lastDiagnostic
-                assertTrue("Robô deveria pausar ao estourar 60 respostas/hora (clientes cadastrados)", settings.paused)
 
-                println(
-                    "[T42][MEDICAO TETO 60/h] Cliente NOVO: $repliesPerNewClient respostas/agendamento -> " +
-                        "$completedNewClients completos em 1h, robô pausado no ${pausedOnNewClient}º cliente " +
-                        "(após $sentNew respostas; diagnóstico='$diagnosticNew').",
+                assertFalse("Robot must stay active for the entire busy hour", settings.paused)
+                assertEquals(0, prefs.getInt("op_failures", 0))
+
+                val appointments = db.dao().appointments().first()
+                assertEquals("Todos os 30 clientes devem concluir o agendamento", 30, appointments.size)
+                assertTrue(appointments.all { it.status == "CONFIRMED" })
+                assertEquals(30, appointments.map { it.clientId }.toSet().size)
+                assertEquals(30, appointments.map { it.startsAtEpochMs }.toSet().size)
+                assertNoOverlappingAppointments(appointments)
+
+                for (plan in plans) {
+                    val binding = requireNotNull(bindings.get(plan.chat))
+                    assertFalse("Cliente legítimo ${plan.index} não pode ser pausado", binding.paused)
+                    val session = requireNotNull(db.dao().conversation(plan.chat))
+                    assertEquals("COMPLETE", session.step)
+                    val replies = adapter.repliesFor(plan.chat)
+                    assertEquals("Cliente novo deve receber 8 respostas", 8, replies.size)
+                    val confirmReply = replies.last()
+                    assertTrue("Confirmação ausente para ${plan.name}: $confirmReply", confirmReply.contains("Horário confirmado"))
+                    assertTrue(confirmReply.contains("*Dia:* ${displayDate(plan.date)}"))
+                    assertTrue(confirmReply.contains("*Hora:* ${plan.targetTime}"))
+                }
+                assertEquals(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES, adapter.repliesFor(fastBotChat).size)
+                assertEquals(MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES, adapter.repliesFor(slowBotChat).size)
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `quota is checked before processing so hitting global or per conversation cap never books silently`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
+                }
+
+                // Part A: global 300/h cap reached right before client sends "1" to confirm at REVIEW.
+                val globalVictimChat = chatId(8, 0)
+                registerLinkedClient(globalVictimChat, "t44-item2-global", "Cliente Global")
+                listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
+                    assertEquals(
+                        SendResult.Sent,
+                        sendThroughOperationalPipeline(settings, globalVictimChat, "Cliente Global", "t44-i2-g-$idx", body),
+                    )
+                }
+                assertEquals("REVIEW", db.dao().conversation(globalVictimChat)?.step)
+                assertTrue(db.dao().appointments().first().isEmpty())
+
+                val fillerRemaining = MessagingSettings.MAX_HOURLY_REPLIES - 6
+                repeat(fillerRemaining) { idx ->
+                    val fillerChat = chatId(8, 10 + (idx / 10))
+                    assertTrue(
+                        "Filler claim $idx should succeed",
+                        settings.claimOperationalReply(fillerChat, nextTimestamp()),
+                    )
+                }
+                assertFalse("Robot should still be unpaused before the 301st attempt", settings.paused)
+
+                val blockedGlobal = sendThroughOperationalPipeline(
+                    settings = settings,
+                    chat = globalVictimChat,
+                    label = "Cliente Global",
+                    eventKey = "t44-item2-global-confirm",
+                    body = "1",
                 )
-                println(
-                    "[T42][MEDICAO TETO 60/h] Cliente CADASTRADO: $repliesPerReturningClient respostas/agendamento -> " +
-                        "$completedReturningClients completos em 1h, robô pausado no ${pausedOnReturningClient}º cliente " +
-                        "(após $sentReturning respostas; diagnóstico='$diagnosticReturning').",
+                assertNull("301st reply must be rejected before coordinator commits", blockedGlobal)
+                assertTrue("Global cap must pause automation", settings.paused)
+                assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
+                assertTrue("No silent CONFIRMED appointment may be created", db.dao().appointments().first().isEmpty())
+                assertEquals("REVIEW", db.dao().conversation(globalVictimChat)?.step)
+                assertNull(db.dao().outboxMessage("reply:t44-item2-global-confirm"))
+
+                // Part B: per-conversation 30/h cap reached right before client sends "1" to confirm at REVIEW.
+                settings.clearLocalData()
+                settings.operationalEnabled = true
+                settings.paused = false
+                settings.setListenerConnected(true)
+
+                val convVictimChat = chatId(8, 1)
+                registerLinkedClient(convVictimChat, "t44-item2-conv", "Cliente Conversa")
+                listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
+                    assertEquals(
+                        SendResult.Sent,
+                        sendThroughOperationalPipeline(settings, convVictimChat, "Cliente Conversa", "t44-i2-c-$idx", body),
+                    )
+                }
+                assertEquals("REVIEW", db.dao().conversation(convVictimChat)?.step)
+                val gen = requireNotNull(bindings.get(convVictimChat)).automationSince
+                // Add 24 more claims across minutes (6 + 10 + 10 + 4 = 30/h, under 12/min).
+                for (countInMin in listOf(10, 10, 4)) {
+                    clockCounter.addAndGet(60_000L)
+                    repeat(countInMin) {
+                        assertEquals(
+                            OperationalQuotaResult.ALLOWED,
+                            settings.claimOperationalReplyOutcome(convVictimChat, nextTimestamp(), gen),
+                        )
+                    }
+                }
+                assertFalse(settings.paused)
+                assertFalse(bindings.get(convVictimChat)!!.paused)
+
+                val blockedConv = sendThroughOperationalPipeline(
+                    settings = settings,
+                    chat = convVictimChat,
+                    label = "Cliente Conversa",
+                    eventKey = "t44-item2-conv-confirm",
+                    body = "1",
+                )
+                assertNull("31st reply in same conversation must be blocked before processing", blockedConv)
+                assertTrue("No silent booking may be created when per-conversation cap hits", db.dao().appointments().first().isEmpty())
+                assertEquals("REVIEW", db.dao().conversation(convVictimChat)?.step)
+                assertNull(db.dao().outboxMessage("reply:t44-item2-conv-confirm"))
+                val pausedBinding = requireNotNull(bindings.get(convVictimChat))
+                assertTrue(pausedBinding.paused)
+                assertEquals(
+                    ConversationDisplayState.NEEDS_YOU,
+                    conversationDisplayState(pausedBinding, db.dao().conversation(convVictimChat)),
+                )
+                assertEquals(
+                    MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON,
+                    settings.conversationPauseReason(convVictimChat),
+                )
+                assertFalse("Per-conversation cap must never pause the whole robot", settings.paused)
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `slow retrying conversation never blocks other clients in operational event dispatcher`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
+                }
+                val slowChat = chatId(9, 0)
+                val fastChats = (1..38).map { chatId(9, it) }
+                registerLinkedClient(slowChat, "t44-slow", "Cliente Lento", observeAt = 1L)
+                fastChats.forEachIndexed { idx, chat ->
+                    registerLinkedClient(chat, "t44-fast-$idx", "Cliente Rápido $idx", observeAt = 1L)
+                }
+
+                val slowSendAttempts = AtomicInteger(0)
+                val fastCompleted = AtomicInteger(0)
+                val fastCompletedWhenSlowRetried = AtomicInteger(-1)
+                val allFastDone = CompletableDeferred<Unit>()
+                val slowDone = CompletableDeferred<SendResult?>()
+                val dispatcherScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val dispatcher = OperationalEventDispatcher(
+                    scope = dispatcherScope,
+                    now = System::currentTimeMillis,
+                    processAttempt = { work ->
+                        val batch = work.batch
+                        if (batch.identityHash == slowChat && work.attempt >= 1) {
+                            fastCompletedWhenSlowRetried.compareAndSet(-1, fastCompleted.get())
+                        }
+                        var expectedBinding = bindings.get(batch.identityHash)
+                        val allowed: suspend () -> Boolean = {
+                            settings.operationalEnabled && !settings.paused && settings.listenerConnected
+                        }
+                        val workAdapter = object : MessagingAdapter {
+                            override suspend fun send(conversationId: String, body: String): SendResult {
+                                if (conversationId == slowChat && slowSendAttempts.incrementAndGet() == 1) {
+                                    return SendResult.Unavailable("Notificação indisponível")
+                                }
+                                return deliverOperationalReply(
+                                    bindings = bindings,
+                                    settings = settings,
+                                    expected = expectedBinding,
+                                    conversationId = conversationId,
+                                    now = System::currentTimeMillis,
+                                    extraPermitted = { true },
+                                    effect = {
+                                        adapter.record(conversationId, body)
+                                        SendResult.Sent
+                                    },
+                                )
+                            }
+                        }
+                        val processor = OperationalMessageProcessor(
+                            db = db,
+                            adapter = workAdapter,
+                            enabled = allowed,
+                            now = System::currentTimeMillis,
+                            onDispatch = { expectedBinding = it },
+                            settings = settings,
+                        )
+                        val result = processor.process(batch)
+                        if (result != null) settings.recordOperationalResult(result)
+                        if (batch.identityHash == slowChat && result == SendResult.Sent) {
+                            slowDone.complete(result)
+                        } else if (batch.identityHash != slowChat && result == SendResult.Sent) {
+                            if (fastCompleted.incrementAndGet() == fastChats.size) {
+                                allFastDone.complete(Unit)
+                            }
+                        }
+                        if (result is SendResult.Unavailable &&
+                            !MessagingSettings.isQuotaUnavailable(result) &&
+                            work.attempt < OperationalEventDispatcher.MAX_RETRIES
+                        ) {
+                            val ids = batch.events.asSequence().filter { !it.own }.map { "reply:${it.eventKey}" }.toSet()
+                            val pending = db.dao().pendingOutboxForConversation(batch.identityHash)
+                                .firstOrNull { it.id in ids && it.attempts < 3 }
+                            pending?.let { RetryDirective(it.nextAttemptAt) }
+                        } else {
+                            null
+                        }
+                    },
+                )
+                try {
+                    val eventTime = System.currentTimeMillis() - 50L
+                    assertTrue(
+                        dispatcher.enqueue(
+                            singleBatch(slowChat, "Cliente Lento", "t44-i3-slow", "oi", eventTime),
+                            "key-slow",
+                        ),
+                    )
+                    // Enqueue 38 fast chats (> old 32-slot queue limit) immediately behind the slow chat.
+                    fastChats.forEachIndexed { idx, chat ->
+                        assertTrue(
+                            "Queue must accept chat $idx beyond old 32-slot limit",
+                            dispatcher.enqueue(
+                                singleBatch(chat, "Cliente Rápido $idx", "t44-i3-fast-$idx", "oi", eventTime),
+                                "key-fast-$idx",
+                            ),
+                        )
+                    }
+
+                    withTimeout(15_000) { allFastDone.await() }
+                    val slowResult = withTimeout(15_000) { slowDone.await() }
+
+                    assertEquals(SendResult.Sent, slowResult)
+                    assertEquals(2, slowSendAttempts.get())
+                    assertTrue(
+                        "Other clients must be served while slow chat waits on 1s retry backoff (completed before retry=${fastCompletedWhenSlowRetried.get()})",
+                        fastCompletedWhenSlowRetried.get() >= 5,
+                    )
+                    assertEquals(fastChats.size, fastCompleted.get())
+                    assertFalse("Retry backoff and burst > 32 must never pause robot globally", settings.paused)
+                    assertEquals(1, adapter.repliesFor(slowChat).size)
+                    fastChats.forEach { chat ->
+                        assertEquals(1, adapter.repliesFor(chat).size)
+                    }
+                } finally {
+                    dispatcher.stopAndJoin()
+                    dispatcherScope.cancel()
+                }
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `per conversation minute limit pauses only that conversation never increments device failures or pauses robot`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
+                }
+                val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+
+                // Part A: pre-check path pauses only the flooding conversation; other clients keep working.
+                val spamChat = chatId(10, 0)
+                val normalChat = chatId(10, 1)
+                registerLinkedClient(spamChat, "t44-spam", "Contato Spam")
+                registerLinkedClient(normalChat, "t44-normal", "Cliente Normal")
+                val validCycle = listOf("menu", "1", "0")
+
+                repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) { idx ->
+                    assertEquals(
+                        SendResult.Sent,
+                        sendThroughOperationalPipeline(
+                            settings,
+                            spamChat,
+                            "Contato Spam",
+                            "t44-i4-spam-$idx",
+                            validCycle[idx % validCycle.size],
+                        ),
+                    )
+                }
+                repeat(4) { extra ->
+                    assertNull(
+                        sendThroughOperationalPipeline(
+                            settings,
+                            spamChat,
+                            "Contato Spam",
+                            "t44-i4-spam-over-$extra",
+                            "menu",
+                        ),
+                    )
+                }
+                val spamBinding = requireNotNull(bindings.get(spamChat))
+                assertTrue(spamBinding.paused)
+                assertEquals(
+                    ConversationDisplayState.NEEDS_YOU,
+                    conversationDisplayState(spamBinding, db.dao().conversation(spamChat)),
+                )
+                assertEquals(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON, settings.conversationPauseReason(spamChat))
+                assertFalse("Per-minute limit on one chat must never pause robot globally", settings.paused)
+                assertEquals(0, prefs.getInt("op_failures", 0))
+
+                // Other client continues normally.
+                assertEquals(
+                    SendResult.Sent,
+                    sendThroughOperationalPipeline(settings, normalChat, "Cliente Normal", "t44-i4-normal-hi", "oi"),
                 )
 
-                // MEDIDO: cliente novo gasta 8 respostas por agendamento completo (nome, menu, serviço, profissional, dia, hora, revisão, confirmação).
-                assertEquals(8, repliesPerNewClient)
-                // MEDIDO: no teto de 60 respostas/hora cabem 7 clientes novos completos (56 respostas); o robô pausa no 8º cliente (61ª tentativa).
-                assertEquals(MessagingSettings.MAX_HOURLY_REPLIES, sentNew)
-                assertEquals(7, completedNewClients)
-                assertEquals(8, pausedOnNewClient)
-                assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, diagnosticNew)
+                // Operator resumes spamChat -> generation advances and chat can be served again.
+                val resumeAt = nextTimestamp()
+                assertTrue(bindings.resume(spamChat, resumeAt))
+                assertEquals(
+                    SendResult.Sent,
+                    sendThroughOperationalPipeline(settings, spamChat, "Contato Spam", "t44-i4-spam-resumed", "oi"),
+                )
+                assertNull(settings.conversationPauseReason(spamChat))
 
-                // MEDIDO: cliente já cadastrado gasta 7 respostas por agendamento completo (pula o pedido de nome).
-                assertEquals(7, repliesPerReturningClient)
-                // MEDIDO: no teto de 60 respostas/hora cabem 8 clientes cadastrados completos (56 respostas); o robô pausa no 9º cliente (61ª tentativa).
-                assertEquals(MessagingSettings.MAX_HOURLY_REPLIES, sentReturning)
-                assertEquals(8, completedReturningClients)
-                assertEquals(9, pausedOnReturningClient)
-                assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, diagnosticReturning)
-                assertEquals(7 + 8, db.dao().appointments().first().size)
+                // Part B: defense-in-depth delivery-time rate limit (without pre-check) still never counts op_failures or retries.
+                val directChat = chatId(10, 2)
+                registerLinkedClient(directChat, "t44-direct", "Contato Direto")
+                val directGen = requireNotNull(bindings.get(directChat)).automationSince
+                repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) {
+                    assertEquals(
+                        OperationalQuotaResult.ALLOWED,
+                        settings.claimOperationalReplyOutcome(directChat, nextTimestamp(), directGen),
+                    )
+                }
+                val directResult = sendThroughOperationalPipeline(
+                    settings = settings,
+                    chat = directChat,
+                    label = "Contato Direto",
+                    eventKey = "t44-i4-direct-13",
+                    body = "oi",
+                    passSettingsToProcessor = false,
+                )
+                assertEquals(SendResult.Unavailable(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON), directResult)
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t44-i4-direct-13")?.state)
+                assertTrue(requireNotNull(bindings.get(directChat)).paused)
+                assertFalse(settings.paused)
+                assertEquals(0, prefs.getInt("op_failures", 0))
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `two messages with identical timestamp are both processed without losing the second or replaying duplicates`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val chat = chatId(11, 0)
+                registerLinkedClient(chat, "t44-same-ts", "Cliente Mesmo Segundo")
+
+                val sameTs = nextTimestamp()
+                val ev1 = OperationalEvent("t44-ts-1", "oi", sameTs, own = false)
+                val ev2 = OperationalEvent("t44-ts-2", "1", sameTs, own = false)
+                val ev3 = OperationalEvent("t44-ts-3", "1", sameTs, own = false)
+
+                fun proc() = OperationalMessageProcessor(db, adapter, { true }, now = { sameTs })
+                fun batchOf(vararg events: OperationalEvent) = OperationalBatch(
+                    identityHash = chat,
+                    identitySource = OperationalIdentitySource.SHORTCUT,
+                    displayLabel = "Cliente Mesmo Segundo",
+                    events = events.toList(),
+                )
+
+                // Batch 1: "oi" at T sets lastProcessedAt = T.
+                assertEquals(SendResult.Sent, proc().process(batchOf(ev1)))
+                assertEquals(sameTs, bindings.get(chat)!!.lastProcessedAt)
+                assertEquals(1, adapter.repliesFor(chat).size)
+
+                // Batch 2: "1" arrives with exact same timestamp T (WhatsApp truncated to seconds) alongside "oi".
+                assertEquals(SendResult.Sent, proc().process(batchOf(ev1, ev2)))
+                assertEquals("Second message at same timestamp must be processed without replaying first", 2, adapter.repliesFor(chat).size)
+                assertTrue("Expected services menu: ${adapter.repliesFor(chat).last()}", adapter.repliesFor(chat).last().contains("Corte"))
+
+                // Batch 3: third message "1" at the exact same timestamp T advances to PROFESSIONAL.
+                assertEquals(SendResult.Sent, proc().process(batchOf(ev1, ev2, ev3)))
+                assertEquals(3, adapter.repliesFor(chat).size)
+                assertEquals("PROFESSIONAL", db.dao().conversation(chat)?.step)
+
+                // Exact replay of Batch 3 must NOT reprocess any already-seen eventKey.
+                assertNull(proc().process(batchOf(ev1, ev2, ev3)))
+                assertEquals(3, adapter.repliesFor(chat).size)
+
+                // Strictly older event (T - 1 < lastProcessedAt) remains excluded.
+                assertNull(proc().process(batchOf(OperationalEvent("t44-ts-older", "menu", sameTs - 1L, own = false))))
+                assertEquals(3, adapter.repliesFor(chat).size)
+
+                // Event at exact automationSince boundary after resume remains excluded.
+                val resumeTs = sameTs + 100L
+                assertTrue(bindings.resume(chat, resumeTs))
+                assertNull(
+                    OperationalMessageProcessor(db, adapter, { true }, now = { resumeTs + 10L })
+                        .process(batchOf(OperationalEvent("t44-ts-boundary", "oi", resumeTs, own = false))),
+                )
+                assertEquals(3, adapter.repliesFor(chat).size)
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `booking cancellation and reschedule confirmations are never cancelled by follow up messages`() =
+        runBlocking {
+            withTimeout(30_000) {
+                // Part A: Booking confirmation + "obrigado" in the same batch.
+                val chatBook = chatId(12, 0)
+                registerLinkedClient(chatBook, "t44-c6-book", "Cliente Confirmacao")
+                listOf("oi", "1", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatBook, "Cliente Confirmacao", "t44-c6-b-$idx", body))
+                }
+                assertEquals("REVIEW", db.dao().conversation(chatBook)?.step)
+                val tb1 = nextTimestamp()
+                val tb2 = tb1 + 1L
+                val bookBatch = OperationalBatch(
+                    chatBook,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Confirmacao",
+                    listOf(
+                        OperationalEvent("t44-c6-book-confirm", "1", tb1, own = false),
+                        OperationalEvent("t44-c6-book-thanks", "obrigado", tb2, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tb2 }).process(bookBatch))
+                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-book-confirm")?.state)
+                assertTrue(adapter.repliesFor(chatBook).any { it.contains("Horário confirmado") })
+                assertEquals(1, db.dao().appointments().first().count { it.clientId == "t44-c6-book" && it.status == "CONFIRMED" })
+
+                // Part B: Booking confirmation temporarily Unavailable in Batch 1, then "ok" arrives in Batch 2 before retry.
+                val chatRetry = chatId(12, 1)
+                registerLinkedClient(chatRetry, "t44-c6-retry", "Cliente Retry")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatRetry, "Cliente Retry", "t44-c6-r-$idx", body))
+                }
+                val slot1000 = optionNumberForLabel(adapter.repliesFor(chatRetry).last(), "10:00")
+                assertEquals(SendResult.Sent, sendSingle(chatRetry, "Cliente Retry", "t44-c6-r-slot", slot1000))
+                assertEquals("REVIEW", db.dao().conversation(chatRetry)?.step)
+                val tr1 = nextTimestamp()
+                val unavailableAdapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
+                }
+                val firstConfirmAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tr1 }).process(
+                    singleBatch(chatRetry, "Cliente Retry", "t44-c6-retry-confirm", "1", tr1),
+                )
+                assertTrue(firstConfirmAttempt is SendResult.Unavailable)
+                assertEquals("PENDING", db.dao().outboxMessage("reply:t44-c6-retry-confirm")?.state)
+
+                val tr2 = tr1 + 200L
+                val followUpBatch = OperationalBatch(
+                    chatRetry,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Retry",
+                    listOf(
+                        OperationalEvent("t44-c6-retry-confirm", "1", tr1, own = false),
+                        OperationalEvent("t44-c6-retry-ok", "ok", tr2, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tr2 }).process(followUpBatch))
+                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-retry-confirm")?.state)
+                assertTrue(adapter.repliesFor(chatRetry).any { it.contains("Horário confirmado") })
+
+                // Part C: Cancellation confirmation + "ok" in the same batch.
+                val chatCancel = chatId(12, 2)
+                registerLinkedClient(chatCancel, "t44-c6-cancel", "Cliente Cancelar")
+                val cancelStart = epochMs(wednesday, "11:00")
+                assertTrue(
+                    BookingStore(db).reserve(
+                        AppointmentEntity("t44-c6-cancel-bk", "t44-c6-cancel", "barber", "cut", cancelStart, cancelStart + 30 * 60_000L, "CONFIRMED"),
+                    ),
+                )
+                listOf("oi", "2", "1", "2").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatCancel, "Cliente Cancelar", "t44-c6-c-$idx", body))
+                }
+                assertEquals("REVIEW", db.dao().conversation(chatCancel)?.step)
+                val tc1 = nextTimestamp()
+                val tc2 = tc1 + 1L
+                val cancelBatch = OperationalBatch(
+                    chatCancel,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Cancelar",
+                    listOf(
+                        OperationalEvent("t44-c6-cancel-confirm", "1", tc1, own = false),
+                        OperationalEvent("t44-c6-cancel-ok", "ok", tc2, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tc2 }).process(cancelBatch))
+                assertEquals("CANCELLED", db.dao().appointment("t44-c6-cancel-bk")?.status)
+                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-cancel-confirm")?.state)
+                assertTrue(adapter.repliesFor(chatCancel).any { it.contains("cancelado", ignoreCase = true) })
+
+                // Part D: Reschedule confirmation + "valeu" in the same batch.
+                val chatResched = chatId(12, 3)
+                registerLinkedClient(chatResched, "t44-c6-resched", "Cliente Remarcar")
+                val oldStart = epochMs(wednesday, "11:30")
+                assertTrue(
+                    BookingStore(db).reserve(
+                        AppointmentEntity("t44-c6-resched-bk", "t44-c6-resched", "barber", "cut", oldStart, oldStart + 30 * 60_000L, "CONFIRMED"),
+                    ),
+                )
+                listOf("oi", "2", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatResched, "Cliente Remarcar", "t44-c6-rs-$idx", body))
+                }
+                val slot1200 = optionNumberForLabel(adapter.repliesFor(chatResched).last(), "12:00")
+                assertEquals(SendResult.Sent, sendSingle(chatResched, "Cliente Remarcar", "t44-c6-rs-slot", slot1200))
+                assertEquals("REVIEW", db.dao().conversation(chatResched)?.step)
+                val trs1 = nextTimestamp()
+                val trs2 = trs1 + 1L
+                val reschedBatch = OperationalBatch(
+                    chatResched,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Remarcar",
+                    listOf(
+                        OperationalEvent("t44-c6-resched-confirm", "1", trs1, own = false),
+                        OperationalEvent("t44-c6-resched-valeu", "valeu", trs2, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { trs2 }).process(reschedBatch))
+                assertEquals(epochMs(wednesday, "12:00"), db.dao().appointment("t44-c6-resched-bk")?.startsAtEpochMs)
+                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-resched-confirm")?.state)
+                assertTrue(adapter.repliesFor(chatResched).any { it.contains("reagendado", ignoreCase = true) })
+
+                // Part E: On a real phone where WhatsApp dismisses/updates the notification right after confirmation is sent,
+                // the secondary follow-up message gets cancelled cleanly without retries or device failure count.
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
+                }
+                val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+                val chatClose = chatId(12, 4)
+                registerLinkedClient(chatClose, "t44-c6-close", "Cliente Notificacao")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatClose, "Cliente Notificacao", "t44-c6-cl-$idx", body))
+                }
+                val slot1300 = optionNumberForLabel(adapter.repliesFor(chatClose).last(), "13:00")
+                assertEquals(SendResult.Sent, sendSingle(chatClose, "Cliente Notificacao", "t44-c6-cl-slot", slot1300))
+                assertEquals("REVIEW", db.dao().conversation(chatClose)?.step)
+                val calls = AtomicInteger(0)
+                val singleShotAdapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String): SendResult =
+                        if (calls.incrementAndGet() == 1) {
+                            adapter.record(conversationId, body)
+                            SendResult.Sent
+                        } else {
+                            SendResult.Unavailable("Notificação atualizada")
+                        }
+                }
+                val tcl1 = nextTimestamp()
+                val tcl2 = tcl1 + 1L
+                val closeBatch = OperationalBatch(
+                    chatClose,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Notificacao",
+                    listOf(
+                        OperationalEvent("t44-c6-close-confirm", "1", tcl1, own = false),
+                        OperationalEvent("t44-c6-close-extra", "2", tcl2, own = false),
+                    ),
+                )
+                val closeResult = OperationalMessageProcessor(
+                    db = db,
+                    adapter = singleShotAdapter,
+                    enabled = { !settings.paused },
+                    now = { tcl2 },
+                    settings = settings,
+                ).process(closeBatch)
+                if (closeResult != null) settings.recordOperationalResult(closeResult)
+                assertEquals(SendResult.Sent, closeResult)
+                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-close-confirm")?.state)
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t44-c6-close-extra")?.state)
+                assertTrue(adapter.repliesFor(chatClose).any { it.contains("Horário confirmado") })
+                assertEquals(0, prefs.getInt("op_failures", 0))
+                assertFalse(settings.paused)
             }
         }
 }

@@ -3,7 +3,17 @@ package com.barberflow.app.messaging
 import android.content.Context
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONException
 import java.util.Locale
+
+internal enum class OperationalQuotaResult {
+    ALLOWED,
+    CONVERSATION_MINUTE_LIMIT,
+    CONVERSATION_HOURLY_LIMIT,
+    GLOBAL_HOURLY_LIMIT,
+    REJECTED,
+}
 
 class MessagingSettings(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
@@ -70,35 +80,119 @@ class MessagingSettings(context: Context) {
 
     fun clearLocalData() { check(preferences.edit().clear().commit()) }
 
-    internal fun claimOperationalReply(conversationId: String, now: Long): Boolean = synchronized(operationalLock) {
-        if (now < 0) return@synchronized false
-        val hourStart = preferences.getLong(KEY_HOUR_WINDOW, -1L)
-        val inHourWindow = hourStart >= 0 && now >= hourStart && now - hourStart < HOUR_WINDOW_MS
-        val hourCount = if (inHourWindow) preferences.getInt(KEY_HOUR_COUNT, 0) else 0
-        if (hourCount >= MAX_HOURLY_REPLIES) {
-            check(preferences.edit().putBoolean("paused", true).putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC).commit())
-            return@synchronized false
+    fun conversationPauseReason(conversationId: String): String? = synchronized(operationalLock) {
+        preferences.getString("$KEY_CHAT_PAUSE_REASON_PREFIX${NotificationParser.digest(conversationId)}", null)
+    }
+
+    /** Pure quota check used before mutating conversation or booking state. */
+    internal fun checkOperationalQuota(
+        conversationId: String,
+        now: Long,
+        generation: Long? = null,
+    ): OperationalQuotaResult = synchronized(operationalLock) {
+        evaluateOperationalQuota(conversationId, now, generation).result
+    }
+
+    internal fun claimOperationalReply(
+        conversationId: String,
+        now: Long,
+        generation: Long? = null,
+    ): Boolean = claimOperationalReplyOutcome(conversationId, now, generation) == OperationalQuotaResult.ALLOWED
+
+    internal fun claimOperationalReplyOutcome(
+        conversationId: String,
+        now: Long,
+        generation: Long? = null,
+    ): OperationalQuotaResult = synchronized(operationalLock) {
+        val evaluated = evaluateOperationalQuota(conversationId, now, generation)
+        when (evaluated.result) {
+            OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
+                check(preferences.edit().putBoolean("paused", true).putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC).commit())
+                return@synchronized OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
+            }
+            OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
+            OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
+                writeConversationPauseReason(conversationId, evaluated.result, generation)
+                return@synchronized evaluated.result
+            }
+            OperationalQuotaResult.REJECTED -> return@synchronized OperationalQuotaResult.REJECTED
+            OperationalQuotaResult.ALLOWED -> Unit
         }
-        val key = "op_window_${NotificationParser.digest(conversationId)}"
-        val countKey = "op_count_${NotificationParser.digest(conversationId)}"
-        val start = preferences.getLong(key, -1)
-        if (start >= 0 && now < start) return@synchronized false
-        val inWindow = start >= 0 && now - start < 60_000
-        val count = if (inWindow) preferences.getInt(countKey, 0) else 0
-        if (count >= 12) return@synchronized false
         val editor = preferences.edit()
-        val windows = preferences.all.filterKeys { it.startsWith("op_window_") }
-        val expired = windows.filterValues { it is Long && now >= it && now - it >= 600_000 }.keys
-        expired.forEach { editor.remove(it).remove(it.replace("op_window_", "op_count_")) }
-        if (!preferences.contains(key) && windows.size - expired.size >= 2048) return@synchronized false
-        check(
-            editor.putLong(key, if (inWindow) start else now)
-                .putInt(countKey, count + 1)
-                .putLong(KEY_HOUR_WINDOW, if (inHourWindow) hourStart else now)
-                .putInt(KEY_HOUR_COUNT, hourCount + 1)
-                .commit(),
-        )
-        true
+        val all = preferences.all
+        val minuteWindows = all.filterKeys { it.startsWith(KEY_CHAT_MIN_WINDOW_PREFIX) }
+        val expiredMinute = minuteWindows.filterValues { it is Long && now >= it && now - it >= 600_000L }.keys
+        expiredMinute.forEach {
+            editor.remove(it).remove(it.replace(KEY_CHAT_MIN_WINDOW_PREFIX, KEY_CHAT_MIN_COUNT_PREFIX))
+        }
+        if (!preferences.contains(evaluated.minKey) && minuteWindows.size - expiredMinute.size >= 2048) {
+            return@synchronized OperationalQuotaResult.REJECTED
+        }
+        val chatHourWindows = all.filterKeys { it.startsWith(KEY_CHAT_HOUR_WINDOW_PREFIX) }
+        val expiredChatHour = chatHourWindows.filterValues { it is Long && now >= it && now - it >= HOUR_WINDOW_MS }.keys
+        expiredChatHour.forEach { key ->
+            val digest = key.removePrefix(KEY_CHAT_HOUR_WINDOW_PREFIX)
+            editor.remove(key).remove("$KEY_CHAT_HOUR_COUNT_PREFIX$digest").remove("$KEY_CHAT_GEN_PREFIX$digest")
+        }
+        if (!preferences.contains(evaluated.chatHourKey) && chatHourWindows.size - expiredChatHour.size >= 2048) {
+            return@synchronized OperationalQuotaResult.REJECTED
+        }
+        editor.putLong(evaluated.minKey, if (evaluated.inMinWindow) evaluated.minStart else now)
+            .putInt(evaluated.minCountKey, evaluated.minCount + 1)
+            .putLong(evaluated.chatHourKey, if (evaluated.inChatHourWindow) evaluated.chatHourStart else now)
+            .putInt(evaluated.chatHourCountKey, evaluated.chatHourCount + 1)
+            .putLong(KEY_HOUR_WINDOW, if (evaluated.inGlobalHourWindow) evaluated.globalHourStart else now)
+            .putInt(KEY_HOUR_COUNT, evaluated.globalHourCount + 1)
+            .remove(evaluated.pauseReasonKey)
+        if (generation != null) editor.putLong(evaluated.genKey, generation)
+        check(editor.commit())
+        OperationalQuotaResult.ALLOWED
+    }
+
+    internal fun pauseForGlobalHourlyLimit() = synchronized(operationalLock) {
+        check(preferences.edit().putBoolean("paused", true).putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC).commit())
+    }
+
+    internal fun recordConversationQuotaPause(
+        conversationId: String,
+        reason: OperationalQuotaResult,
+        generation: Long? = null,
+    ) = synchronized(operationalLock) {
+        writeConversationPauseReason(conversationId, reason, generation)
+    }
+
+    internal fun protectedOutboxIds(conversationId: String): List<String> = synchronized(operationalLock) {
+        readProtectedOutboxIds("$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}")
+    }
+
+    internal fun addProtectedOutboxIds(conversationId: String, outboxIds: Collection<String>) = synchronized(operationalLock) {
+        if (outboxIds.isEmpty()) return@synchronized
+        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
+        val merged = (readProtectedOutboxIds(key) + outboxIds).distinct().takeLast(MAX_PROTECTED_OUTBOX_PER_CHAT)
+        val array = JSONArray()
+        merged.forEach { array.put(it) }
+        check(preferences.edit().putString(key, array.toString()).commit())
+    }
+
+    internal fun removeProtectedOutboxId(conversationId: String, outboxId: String) = synchronized(operationalLock) {
+        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
+        val current = readProtectedOutboxIds(key)
+        if (outboxId !in current) return@synchronized
+        val remaining = current.filterNot { it == outboxId }
+        val editor = preferences.edit()
+        if (remaining.isEmpty()) {
+            editor.remove(key)
+        } else {
+            val array = JSONArray()
+            remaining.forEach { array.put(it) }
+            editor.putString(key, array.toString())
+        }
+        check(editor.commit())
+    }
+
+    internal fun clearProtectedOutboxIds(conversationId: String) = synchronized(operationalLock) {
+        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
+        if (preferences.contains(key)) check(preferences.edit().remove(key).commit())
     }
 
     internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
@@ -106,6 +200,10 @@ class MessagingSettings(context: Context) {
             preferences.getBoolean("paused", false) &&
             preferences.getString("diagnostic", null) == HOURLY_LIMIT_DIAGNOSTIC
         ) {
+            return@synchronized
+        }
+        // Per-conversation or global rate-limit refusals are safety throttles, never device failures.
+        if (isQuotaUnavailable(result)) {
             return@synchronized
         }
         val failures = if (result == SendResult.Sent) 0 else (preferences.getInt("op_failures", 0) + 1).coerceAtMost(3)
@@ -118,14 +216,150 @@ class MessagingSettings(context: Context) {
         }).commit())
     }
 
+    private data class QuotaEvaluation(
+        val result: OperationalQuotaResult,
+        val minKey: String = "",
+        val minCountKey: String = "",
+        val minStart: Long = -1L,
+        val inMinWindow: Boolean = false,
+        val minCount: Int = 0,
+        val chatHourKey: String = "",
+        val chatHourCountKey: String = "",
+        val chatHourStart: Long = -1L,
+        val inChatHourWindow: Boolean = false,
+        val chatHourCount: Int = 0,
+        val globalHourStart: Long = -1L,
+        val inGlobalHourWindow: Boolean = false,
+        val globalHourCount: Int = 0,
+        val genKey: String = "",
+        val pauseReasonKey: String = "",
+    )
+
+    private fun evaluateOperationalQuota(
+        conversationId: String,
+        now: Long,
+        generation: Long?,
+    ): QuotaEvaluation {
+        if (now < 0) return QuotaEvaluation(OperationalQuotaResult.REJECTED)
+        val digest = NotificationParser.digest(conversationId)
+        val minKey = "$KEY_CHAT_MIN_WINDOW_PREFIX$digest"
+        val minCountKey = "$KEY_CHAT_MIN_COUNT_PREFIX$digest"
+        val chatHourKey = "$KEY_CHAT_HOUR_WINDOW_PREFIX$digest"
+        val chatHourCountKey = "$KEY_CHAT_HOUR_COUNT_PREFIX$digest"
+        val genKey = "$KEY_CHAT_GEN_PREFIX$digest"
+        val pauseReasonKey = "$KEY_CHAT_PAUSE_REASON_PREFIX$digest"
+
+        val storedGen = preferences.getLong(genKey, -1L)
+        // Explicit operator resume/relink/unblock advances automationSince and clears per-conversation quota.
+        val resetForGeneration = generation != null && storedGen >= 0L && generation > storedGen
+
+        val minStart = if (resetForGeneration) -1L else preferences.getLong(minKey, -1L)
+        if (!resetForGeneration && minStart >= 0 && now < minStart) {
+            return QuotaEvaluation(OperationalQuotaResult.REJECTED)
+        }
+        val inMinWindow = !resetForGeneration && minStart >= 0 && now - minStart < MINUTE_WINDOW_MS
+        val minCount = if (inMinWindow) preferences.getInt(minCountKey, 0) else 0
+        if (minCount >= MAX_CONVERSATION_MINUTE_REPLIES) {
+            return QuotaEvaluation(OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT)
+        }
+
+        val chatHourStart = if (resetForGeneration) -1L else preferences.getLong(chatHourKey, -1L)
+        val inChatHourWindow = !resetForGeneration && chatHourStart >= 0 && now >= chatHourStart && now - chatHourStart < HOUR_WINDOW_MS
+        val chatHourCount = if (inChatHourWindow) preferences.getInt(chatHourCountKey, 0) else 0
+        if (chatHourCount >= MAX_CONVERSATION_HOURLY_REPLIES) {
+            return QuotaEvaluation(OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT)
+        }
+
+        val globalHourStart = preferences.getLong(KEY_HOUR_WINDOW, -1L)
+        val inGlobalHourWindow = globalHourStart >= 0 && now >= globalHourStart && now - globalHourStart < HOUR_WINDOW_MS
+        val globalHourCount = if (inGlobalHourWindow) preferences.getInt(KEY_HOUR_COUNT, 0) else 0
+        if (globalHourCount >= MAX_HOURLY_REPLIES) {
+            return QuotaEvaluation(OperationalQuotaResult.GLOBAL_HOURLY_LIMIT)
+        }
+
+        return QuotaEvaluation(
+            result = OperationalQuotaResult.ALLOWED,
+            minKey = minKey,
+            minCountKey = minCountKey,
+            minStart = minStart,
+            inMinWindow = inMinWindow,
+            minCount = minCount,
+            chatHourKey = chatHourKey,
+            chatHourCountKey = chatHourCountKey,
+            chatHourStart = chatHourStart,
+            inChatHourWindow = inChatHourWindow,
+            chatHourCount = chatHourCount,
+            globalHourStart = globalHourStart,
+            inGlobalHourWindow = inGlobalHourWindow,
+            globalHourCount = globalHourCount,
+            genKey = genKey,
+            pauseReasonKey = pauseReasonKey,
+        )
+    }
+
+    private fun writeConversationPauseReason(
+        conversationId: String,
+        reason: OperationalQuotaResult,
+        generation: Long?,
+    ) {
+        val text = when (reason) {
+            OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT -> CONVERSATION_MINUTE_PAUSE_REASON
+            OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> CONVERSATION_HOURLY_PAUSE_REASON
+            else -> return
+        }
+        val digest = NotificationParser.digest(conversationId)
+        val editor = preferences.edit().putString("$KEY_CHAT_PAUSE_REASON_PREFIX$digest", text)
+        if (generation != null) editor.putLong("$KEY_CHAT_GEN_PREFIX$digest", generation)
+        if (!preferences.getBoolean("paused", false) || preferences.getString("diagnostic", null) != HOURLY_LIMIT_DIAGNOSTIC) {
+            editor.putString("diagnostic", text)
+        }
+        check(editor.commit())
+    }
+
+    private fun readProtectedOutboxIds(key: String): List<String> {
+        val raw = preferences.getString(key, null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { idx -> array.optString(idx, "").takeIf { it.isNotBlank() } }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
     companion object {
         @Volatile private var connected = false
         private val operationalLock = Any()
         private const val KEY_HOUR_WINDOW = "op_hour_window"
         private const val KEY_HOUR_COUNT = "op_hour_count"
-        internal const val MAX_HOURLY_REPLIES = 60
+        private const val KEY_CHAT_MIN_WINDOW_PREFIX = "op_window_"
+        private const val KEY_CHAT_MIN_COUNT_PREFIX = "op_count_"
+        private const val KEY_CHAT_HOUR_WINDOW_PREFIX = "op_chat_hour_window_"
+        private const val KEY_CHAT_HOUR_COUNT_PREFIX = "op_chat_hour_count_"
+        private const val KEY_CHAT_GEN_PREFIX = "op_chat_gen_"
+        private const val KEY_CHAT_PAUSE_REASON_PREFIX = "op_chat_pause_reason_"
+        private const val KEY_PROTECTED_OUTBOX_PREFIX = "op_protected_outbox_"
+        private const val MAX_PROTECTED_OUTBOX_PER_CHAT = 16
+        internal const val MAX_HOURLY_REPLIES = 300
+        internal const val MAX_CONVERSATION_MINUTE_REPLIES = 12
+        internal const val MAX_CONVERSATION_HOURLY_REPLIES = 30
+        internal const val MINUTE_WINDOW_MS = 60_000L
         internal const val HOUR_WINDOW_MS = 3_600_000L
         internal const val HOURLY_LIMIT_DIAGNOSTIC = "Muitas respostas em pouco tempo; robô pausado por segurança."
+        internal const val CONVERSATION_MINUTE_PAUSE_REASON =
+            "Conversa pausada por excesso de mensagens em 1 minuto; demais clientes seguem normalmente."
+        internal const val CONVERSATION_HOURLY_PAUSE_REASON =
+            "Conversa pausada por excesso de respostas na última hora; demais clientes seguem normalmente."
+        internal const val RATE_LIMIT_UNAVAILABLE_REASON = "Limite de envio atingido nesta conversa."
+
+        internal fun isQuotaUnavailable(result: SendResult): Boolean =
+            result is SendResult.Unavailable && result.reason in QUOTA_UNAVAILABLE_REASONS
+
+        private val QUOTA_UNAVAILABLE_REASONS = setOf(
+            HOURLY_LIMIT_DIAGNOSTIC,
+            CONVERSATION_MINUTE_PAUSE_REASON,
+            CONVERSATION_HOURLY_PAUSE_REASON,
+            RATE_LIMIT_UNAVAILABLE_REASON,
+        )
     }
 }
 
