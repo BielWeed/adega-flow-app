@@ -38,13 +38,14 @@ class OperationalMessageProcessor(
             }
             val initialClientId = initialBinding?.clientId
             val missingLinkedClient = initialClientId != null && dao.client(initialClientId) == null
-            if (initialBinding == null || initialBinding.paused || missingLinkedClient || !enabled()) {
+            val duplicateLinkedClient = initialClientId != null && bindings.clientLinkedElsewhere(batch.identityHash, initialClientId)
+            if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || !enabled()) {
                 dao.cancelPendingOutbox(batch.identityHash)
                 var ownSeen = false
                 for (event in events) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L && event.own) ownSeen = true
                 }
-                if (ownSeen && initialBinding != null) bindings.pause(batch.identityHash)
+                if ((ownSeen || duplicateLinkedClient) && initialBinding != null) bindings.pause(batch.identityHash)
                 return@withTransaction null
             }
             val eligible = events.filter { it.timestamp > maxOf(initialBinding.automationSince, initialBinding.lastProcessedAt) }
@@ -123,7 +124,8 @@ class OperationalMessageProcessor(
             // Roll back the entire batch, including provisional client, booking and inbound claims, instead of committing a partial transition.
             if (!enabled()) throw StaleBatchException()
             val currentBinding = bindings.get(batch.identityHash) ?: throw StaleBatchException()
-            if (currentBinding.blocked || currentBinding.clientId != clientId || currentBinding.automationSince != generation || currentBinding.paused)
+            if (currentBinding.blocked || currentBinding.clientId != clientId || currentBinding.automationSince != generation ||
+                currentBinding.paused || bindings.clientLinkedElsewhere(batch.identityHash, clientId))
                 throw StaleBatchException()
             val savedBinding = currentBinding.copy(
                 lastProcessedAt = eligible.maxOf { it.timestamp },
@@ -157,7 +159,8 @@ class OperationalMessageProcessor(
         if (!enabled()) return true
         val dao = db.dao()
         val current = dao.messagingBinding(conversationId) ?: return true
-        if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation || dao.client(expectedClient) == null) return true
+        if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
+            dao.client(expectedClient) == null || dao.bindingsForClient(expectedClient).any { it.conversationId != conversationId }) return true
         val session = dao.conversation(conversationId)
         return session != null && session.clientId != expectedClient
     }

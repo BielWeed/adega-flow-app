@@ -52,7 +52,7 @@ class ShellScreensTest : ShellHarness() {
     @Test fun `each install item opens its existing panel under a header that goes back`() {
         val marker = mapOf(
             InstallItem.ATIVACAO to "Ativação",
-            InstallItem.CONVERSAS to "Conversas do WhatsApp Business",
+            InstallItem.CONVERSAS to "Robô respondendo",
             InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes. Você pode mudar qualquer mensagem.",
             InstallItem.SIMULADOR to "Simulador local",
             InstallItem.FUNCIONAMENTO to "Como está o robô",

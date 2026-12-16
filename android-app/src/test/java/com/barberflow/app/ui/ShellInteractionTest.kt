@@ -252,7 +252,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Robô desligado no WhatsApp", "Ligar")
         activity.doesNotShow("Robô respondendo no WhatsApp")
         activity.click("Ligar")
-        activity.shows("Conversas do WhatsApp Business")
+        activity.shows("Robô respondendo")
         activity.doesNotShow(*barLabels.toTypedArray())
     }
 
@@ -754,7 +754,7 @@ class ShellInteractionTest : ShellHarness() {
             "Abrir agenda" to "Semana",
             "Ver dados de demonstração" to "Adicionar dados de demonstração",
             "Abrir o teste do robô" to "Simulador local",
-            "Configurar conversas" to "Conversas do WhatsApp Business",
+            "Configurar conversas" to "Robô respondendo",
         )) {
             finishOnboarding(false)
             controller?.let { runCatching { it.pause().stop().destroy() } }

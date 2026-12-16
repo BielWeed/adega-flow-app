@@ -1,0 +1,162 @@
+package com.barberflow.app.conversas
+
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.MessagingBindingEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ConversasPresentationTest {
+
+    @Test
+    fun `avatarInitial extracts first uppercase letter ignoring leading spaces and symbols`() {
+        assertEquals("L", avatarInitial("Lucas"))
+        assertEquals("A", avatarInitial("  ana maria"))
+        assertEquals("É", avatarInitial("élder"))
+        assertEquals("J", avatarInitial("✂️ João"))
+        assertEquals("5", avatarInitial("+55 11 99999-0000"))
+        assertEquals("?", avatarInitial(""))
+        assertEquals("?", avatarInitial("   "))
+        assertEquals("?", avatarInitial("✂️🔥"))
+    }
+
+    @Test
+    fun `avatarColorIndex and avatarColorsFor are stable case-insensitive and always in bounds`() {
+        val lucas1 = avatarColorIndex("Lucas")
+        val lucas2 = avatarColorIndex("  lucas  ")
+        val lucas3 = avatarColorIndex("LUCAS")
+        assertEquals(lucas1, lucas2)
+        assertEquals(lucas1, lucas3)
+        assertEquals(avatarColorsFor("Lucas"), avatarColorsFor("lucas"))
+
+        val samples = listOf(
+            "",
+            "   ",
+            "Lucas",
+            "Rafael",
+            "João Pedro",
+            "Maria Clara",
+            "Carlos Eduardo",
+            "Ana",
+            "Bruno",
+            "Thiago",
+            "polygenelubricants", // gera hashCode Int.MIN_VALUE em JVM
+            "Contato muito longo com acentuação çãõéíóú",
+        )
+        val seenIndices = mutableSetOf<Int>()
+        for (name in samples) {
+            val idx = avatarColorIndex(name)
+            assertTrue("Índice fora do intervalo para '$name': $idx", idx in CONVERSAS_AVATAR_PALETTE.indices)
+            assertNotNull(avatarColorsFor(name))
+            seenIndices += idx
+        }
+        assertTrue("Paleta deve distribuir cores diferentes entre nomes variados", seenIndices.size >= 3)
+    }
+
+    @Test
+    fun `formatLastMessageRelative formats human relative times and hides missing or invalid timestamps`() {
+        val now = 1_765_900_000_000L // 2025-12-16
+        assertNull(formatLastMessageRelative(0L, now))
+        assertNull(formatLastMessageRelative(-100L, now))
+        assertNull(formatLastMessageRelative(400L, now)) // timestamp sintético antigo (1970)
+        assertNull(formatLastMessageRelative(now + 10 * 60_000L, now)) // futuro absurdo
+
+        assertEquals("Última mensagem agora", formatLastMessageRelative(now + 60_000L, now)) // leve folga de relógio
+        assertEquals("Última mensagem agora", formatLastMessageRelative(now - 30_000L, now))
+        assertEquals("Última mensagem há 1 min", formatLastMessageRelative(now - 60_000L, now))
+        assertEquals("Última mensagem há 5 min", formatLastMessageRelative(now - 5 * 60_000L, now))
+        assertEquals("Última mensagem há 59 min", formatLastMessageRelative(now - 59 * 60_000L, now))
+        assertEquals("Última mensagem há 1 h", formatLastMessageRelative(now - 60 * 60_000L, now))
+        assertEquals("Última mensagem há 4 h", formatLastMessageRelative(now - 4 * 3_600_000L, now))
+        assertEquals("Última mensagem ontem", formatLastMessageRelative(now - 24 * 3_600_000L, now))
+        assertEquals("Última mensagem ontem", formatLastMessageRelative(now - 36 * 3_600_000L, now))
+        assertEquals("Última mensagem há 3 dias", formatLastMessageRelative(now - 3 * 86_400_000L, now))
+        assertEquals("Última mensagem há 1 mês", formatLastMessageRelative(now - 35L * 86_400_000L, now))
+        assertEquals("Última mensagem há 2 meses", formatLastMessageRelative(now - 70L * 86_400_000L, now))
+        assertNull(formatLastMessageRelative(now - 400L * 86_400_000L, now))
+    }
+
+    @Test
+    fun `summarizeConversationStates counts robot owner and needsYou while excluding blocked`() {
+        val bindings = listOf(
+            MessagingBindingEntity("wa:1", "Lucas", "c1", paused = false, lastSeenAt = 1000),
+            MessagingBindingEntity("wa:2", "Pedro", "c2", paused = false, lastSeenAt = 900),
+            MessagingBindingEntity("wa:3", "Rafael", "c3", paused = true, lastSeenAt = 800),
+            MessagingBindingEntity("wa:4", "Bot", "c4", paused = true, lastSeenAt = 700, invalidStreak = 3),
+            MessagingBindingEntity("wa:5", "Carlos", "c5", paused = false, lastSeenAt = 600),
+            MessagingBindingEntity("wa:6", "Spam", null, paused = true, lastSeenAt = 500, blocked = true),
+        )
+        val sessions = mapOf(
+            "wa:5" to ConversationSessionEntity(
+                conversationId = "wa:5",
+                clientId = "c5",
+                step = "HUMAN",
+                service = null,
+                professional = null,
+                date = null,
+                time = null,
+                paused = true,
+                updatedAt = 600,
+                bookingKey = "bk5",
+            ),
+        )
+
+        val counts = summarizeConversationStates(bindings, sessions)
+        assertEquals(ConversasSummaryCounts(robotActive = 2, ownerTookOver = 1, needsYou = 2), counts)
+        assertEquals(ConversasSummaryCounts(0, 0, 0), summarizeConversationStates(emptyList(), emptyMap()))
+    }
+
+    @Test
+    fun `robotHeaderStatus covers on paused disconnected and missing prerequisites`() {
+        val on = robotHeaderStatus(consent = true, permission = true, licensed = true, paused = false, serviceBound = true)
+        assertEquals("Respondendo quem escrever", on.statusText)
+        assertEquals(RobotHeaderTone.ON, on.tone)
+        assertFalse(on.showSetupButton)
+
+        val paused = robotHeaderStatus(consent = true, permission = true, licensed = true, paused = true, serviceBound = true)
+        assertEquals("Pausado — ninguém recebe resposta", paused.statusText)
+        assertEquals(RobotHeaderTone.PAUSED, paused.tone)
+        assertFalse(paused.showSetupButton)
+
+        val disconnected = robotHeaderStatus(consent = true, permission = true, licensed = true, paused = false, serviceBound = false)
+        assertEquals(RobotHeaderTone.ATTENTION, disconnected.tone)
+        assertTrue(disconnected.showSetupButton)
+
+        val missingSetup = robotHeaderStatus(consent = false, permission = false, licensed = false, paused = true, serviceBound = false)
+        assertEquals(RobotHeaderTone.ATTENTION, missingSetup.tone)
+        assertTrue(missingSetup.showSetupButton)
+        assertTrue(missingSetup.statusText.contains("Ligar o robô"))
+
+        val missingLicense = robotHeaderStatus(consent = true, permission = true, licensed = false, paused = true, serviceBound = true)
+        assertEquals(RobotHeaderTone.ATTENTION, missingLicense.tone)
+        assertTrue(missingLicense.showSetupButton)
+        assertTrue(missingLicense.statusText.contains("ativar", ignoreCase = true))
+    }
+
+    @Test
+    fun `safeConversationName never leaks technical ids and formats confirmation copy`() {
+        val confirmedClient = ClientEntity("c1", "Lucas", "", nameConfirmed = true)
+        val unconfirmedClient = ClientEntity("c2", "Contato Auto", "", nameConfirmed = false)
+
+        val withConfirmed = MessagingBindingEntity("wa:abc", "Lucas Zap", "c1", paused = false, lastSeenAt = 100)
+        assertEquals("Lucas", safeConversationName(withConfirmed, confirmedClient))
+
+        val withLabel = MessagingBindingEntity("wa:abc", "Bot Externo", "c2", paused = true, lastSeenAt = 100)
+        assertEquals("Bot Externo", safeConversationName(withLabel, unconfirmedClient))
+
+        val withTechnicalLabel = MessagingBindingEntity("wa:abc", "wa:123456", null, paused = false, lastSeenAt = 100)
+        assertEquals("Contato", safeConversationName(withTechnicalLabel, null))
+
+        assertEquals("Bloquear Rafael?", blockConfirmationTitle("Rafael"))
+        assertEquals(
+            "O robô não vai mais responder essa pessoa. Você pode desbloquear depois.",
+            BLOCK_CONFIRMATION_MESSAGE,
+        )
+        assertEquals("1 pessoa bloqueada", blockedCountSubtitle(1))
+        assertEquals("3 pessoas bloqueadas", blockedCountSubtitle(3))
+    }
+}

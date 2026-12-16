@@ -1,0 +1,197 @@
+package com.barberflow.app.conversas
+
+import androidx.compose.ui.graphics.Color
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.ConversationDisplayState
+import com.barberflow.app.messaging.conversationDisplayState
+import java.util.Locale
+
+private val CONVERSAS_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+
+private const val MIN_PLAUSIBLE_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
+private const val MINUTE_MS = 60_000L
+private const val HOUR_MS = 3_600_000L
+private const val DAY_MS = 86_400_000L
+private const val MONTH_MS = 30L * DAY_MS
+private const val MAX_CLOCK_SKEW_MS = 5L * MINUTE_MS
+
+internal const val BLOCK_CONFIRMATION_MESSAGE =
+    "O robô não vai mais responder essa pessoa. Você pode desbloquear depois."
+
+/** Par de cores (fundo suave + inicial forte, contraste alto) para o avatar de cada contato. */
+internal data class AvatarColorPair(
+    val container: Color,
+    val content: Color,
+)
+
+/** Paleta harmônica com o BarberTheme para diferenciar visualmente os contatos por nome. */
+internal val CONVERSAS_AVATAR_PALETTE: List<AvatarColorPair> = listOf(
+    AvatarColorPair(container = Color(0xFFF7E7DE), content = Color(0xFF7A3416)), // cobre suave
+    AvatarColorPair(container = Color(0xFFDFF0E6), content = Color(0xFF1E6B47)), // verde sálvia
+    AvatarColorPair(container = Color(0xFFE1ECF7), content = Color(0xFF1E4E79)), // azul ardósia
+    AvatarColorPair(container = Color(0xFFFAECD8), content = Color(0xFF8A4B08)), // âmbar mel
+    AvatarColorPair(container = Color(0xFFF0E4F5), content = Color(0xFF5D2D75)), // ameixa suave
+    AvatarColorPair(container = Color(0xFFDCF0EE), content = Color(0xFF145B56)), // petróleo
+    AvatarColorPair(container = Color(0xFFF9E2E2), content = Color(0xFF8B2626)), // terracota rosa
+    AvatarColorPair(container = Color(0xFFEAEFD8), content = Color(0xFF475B16)), // oliva
+)
+
+/** Contagem exibida no resumo de 3 números lado a lado no topo das Conversas (ignora bloqueados). */
+internal data class ConversasSummaryCounts(
+    val robotActive: Int = 0,
+    val ownerTookOver: Int = 0,
+    val needsYou: Int = 0,
+)
+
+/** Tom visual do cartão do interruptor principal "Robô respondendo". */
+internal enum class RobotHeaderTone { ON, PAUSED, ATTENTION }
+
+/** Texto de estado e visibilidade do botão do passo a passo no cartão principal. */
+internal data class RobotHeaderStatus(
+    val statusText: String,
+    val tone: RobotHeaderTone,
+    val showSetupButton: Boolean,
+)
+
+/** Extrai a inicial maiúscula (pt-BR) para o avatar circular; retorna "?" se não houver letra ou dígito. */
+internal fun avatarInitial(name: String): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return "?"
+    val chosen = trimmed.firstOrNull { it.isLetterOrDigit() } ?: return "?"
+    return chosen.toString().uppercase(CONVERSAS_LOCALE)
+}
+
+/**
+ * Índice determinístico na paleta de cores a partir do nome (insensível a maiúsculas e espaços extras).
+ * Sempre devolve um índice válido em `0 until paletteSize`.
+ */
+internal fun avatarColorIndex(
+    name: String,
+    paletteSize: Int = CONVERSAS_AVATAR_PALETTE.size,
+): Int {
+    require(paletteSize > 0) { "paletteSize deve ser positivo" }
+    val normalized = name.trim().lowercase(CONVERSAS_LOCALE)
+    var hash = 0
+    for (ch in normalized) {
+        hash = hash * 31 + ch.code
+    }
+    return (hash and 0x7fffffff) % paletteSize
+}
+
+/** Cor estável do avatar para um nome. */
+internal fun avatarColorsFor(name: String): AvatarColorPair =
+    CONVERSAS_AVATAR_PALETTE[avatarColorIndex(name, CONVERSAS_AVATAR_PALETTE.size)]
+
+/**
+ * Formata quanto tempo faz desde a última mensagem observada ("Última mensagem há 5 min").
+ * Retorna `null` quando não há timestamp válido (zero, negativo, futuro absurdo ou valor sintético antigo).
+ */
+internal fun formatLastMessageRelative(lastSeenAtMs: Long, nowMs: Long): String? {
+    if (lastSeenAtMs <= 0L || nowMs <= 0L) return null
+    if (nowMs >= MIN_PLAUSIBLE_EPOCH_MS && lastSeenAtMs < MIN_PLAUSIBLE_EPOCH_MS) return null
+    val diffMs = nowMs - lastSeenAtMs
+    if (diffMs < -MAX_CLOCK_SKEW_MS) return null
+    return when {
+        diffMs < MINUTE_MS -> "Última mensagem agora"
+        diffMs < HOUR_MS -> "Última mensagem há ${diffMs / MINUTE_MS} min"
+        diffMs < DAY_MS -> "Última mensagem há ${diffMs / HOUR_MS} h"
+        diffMs < 2L * DAY_MS -> "Última mensagem ontem"
+        diffMs < MONTH_MS -> "Última mensagem há ${diffMs / DAY_MS} dias"
+        else -> {
+            val months = diffMs / MONTH_MS
+            when {
+                months <= 1L -> "Última mensagem há 1 mês"
+                months < 12L -> "Última mensagem há $months meses"
+                else -> null
+            }
+        }
+    }
+}
+
+/** Conta as conversas ativas nos 3 estados exibidos no resumo; bloqueadas ficam de fora. */
+internal fun summarizeConversationStates(
+    bindings: List<MessagingBindingEntity>,
+    sessionsByConversation: Map<String, ConversationSessionEntity>,
+): ConversasSummaryCounts {
+    var robotActive = 0
+    var ownerTookOver = 0
+    var needsYou = 0
+    for (binding in bindings) {
+        when (conversationDisplayState(binding, sessionsByConversation[binding.conversationId])) {
+            ConversationDisplayState.ROBOT_ACTIVE -> robotActive++
+            ConversationDisplayState.OWNER_TOOK_OVER -> ownerTookOver++
+            ConversationDisplayState.NEEDS_YOU -> needsYou++
+            ConversationDisplayState.BLOCKED -> Unit
+        }
+    }
+    return ConversasSummaryCounts(
+        robotActive = robotActive,
+        ownerTookOver = ownerTookOver,
+        needsYou = needsYou,
+    )
+}
+
+/** Deriva a frase de estado e se deve mostrar o botão do passo a passo "Ligar o robô" no cartão do topo. */
+internal fun robotHeaderStatus(
+    consent: Boolean,
+    permission: Boolean,
+    licensed: Boolean,
+    paused: Boolean,
+    serviceBound: Boolean,
+): RobotHeaderStatus {
+    val prerequisitesMet = consent && permission && licensed
+    if (!prerequisitesMet) {
+        val reason = when {
+            !consent && !permission -> "Termine o passo a passo “Ligar o robô”."
+            !permission -> "Falta liberar as notificações no passo a passo."
+            !consent -> "Falta aceitar o termo no passo a passo “Ligar o robô”."
+            else -> "Falta ativar este aparelho na Instalação."
+        }
+        return RobotHeaderStatus(
+            statusText = reason,
+            tone = RobotHeaderTone.ATTENTION,
+            showSetupButton = true,
+        )
+    }
+    val robotOn = !paused
+    return when {
+        robotOn && serviceBound -> RobotHeaderStatus(
+            statusText = "Respondendo quem escrever",
+            tone = RobotHeaderTone.ON,
+            showSetupButton = false,
+        )
+        robotOn -> RobotHeaderStatus(
+            statusText = "Serviço de notificações desconectado.",
+            tone = RobotHeaderTone.ATTENTION,
+            showSetupButton = true,
+        )
+        else -> RobotHeaderStatus(
+            statusText = "Pausado — ninguém recebe resposta",
+            tone = RobotHeaderTone.PAUSED,
+            showSetupButton = !serviceBound,
+        )
+    }
+}
+
+/** Nome legível exibido no cartão, garantindo que nenhum código técnico (`wa:...`) vaze para a tela. */
+internal fun safeConversationName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
+    client != null && client.nameConfirmed && !isTechnicalConversationId(client.name) -> client.name.trim()
+    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
+        conversation.displayLabel.trim()
+    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) -> client.name.trim()
+    else -> "Contato"
+}
+
+private fun isTechnicalConversationId(value: String): Boolean {
+    val trimmed = value.trim()
+    return trimmed.isEmpty() || trimmed.startsWith("wa:", ignoreCase = true)
+}
+
+/** Título da confirmação antes de bloquear uma conversa. */
+internal fun blockConfirmationTitle(name: String): String = "Bloquear $name?"
+
+/** Subtítulo da seção recolhida "Bloqueados". */
+internal fun blockedCountSubtitle(count: Int): String =
+    if (count == 1) "1 pessoa bloqueada" else "$count pessoas bloqueadas"

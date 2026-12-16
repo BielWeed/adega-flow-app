@@ -29,9 +29,12 @@ class ConversationBindings(private val db: AppDatabase) {
         dao.saveMessagingBinding(updated)
     }
     suspend fun get(id: String): ConversationBinding? = db.dao().messagingBinding(id)
+    suspend fun clientLinkedElsewhere(id: String, clientId: String): Boolean =
+        db.dao().bindingsForClient(clientId).any { it.conversationId != id }
     suspend fun link(id: String, clientId: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         if (db.dao().client(clientId) == null || current.clientId != null && current.clientId != clientId) return@withTransaction false
+        if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(clientId = clientId, paused = true, invalidStreak = 0))
         db.dao().cancelPendingOutbox(id)
         true
@@ -41,6 +44,7 @@ class ConversationBindings(private val db: AppDatabase) {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         if (db.dao().client(clientId) == null) return@withTransaction false
+        if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
         if (current.clientId == clientId) return@withTransaction true
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
@@ -109,7 +113,8 @@ class ConversationBindings(private val db: AppDatabase) {
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
-            current.automationSince != expected.automationSince || session?.paused == true || session?.step == "HUMAN" || !permitted()) {
+            current.automationSince != expected.automationSince || session?.paused == true || session?.step == "HUMAN" ||
+            clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()
     }

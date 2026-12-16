@@ -6,28 +6,60 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.barbearia.formatPhone
+import com.barberflow.app.conversas.BlockConfirmationDialog
+import com.barberflow.app.conversas.BlockedConversationsSection
+import com.barberflow.app.conversas.ConversasFeedbackBanner
+import com.barberflow.app.conversas.ConversasSummaryRow
+import com.barberflow.app.conversas.ConversationActionsSheet
+import com.barberflow.app.conversas.ConversationCard
+import com.barberflow.app.conversas.EmptyConversationsCard
+import com.barberflow.app.conversas.EveryoneInfoBanner
+import com.barberflow.app.conversas.NotificationHelpCard
+import com.barberflow.app.conversas.RobotMasterCard
+import com.barberflow.app.conversas.formatLastMessageRelative
+import com.barberflow.app.conversas.robotHeaderStatus
+import com.barberflow.app.conversas.safeConversationName
+import com.barberflow.app.conversas.summarizeConversationStates
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.instalacao.NotificationAccessProblem
+import com.barberflow.app.instalacao.RoboGuiaScreen
 import com.barberflow.app.instalacao.notificationAccessProblem
-import com.barberflow.app.instalacao.notificationAccessSteps
-import com.barberflow.app.instalacao.notificationAccessTitle
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.ConversationDisplayState
 import com.barberflow.app.messaging.MessagingSettings
@@ -40,9 +72,15 @@ import kotlinx.coroutines.withContext
 private const val CONVERSAS_UI_PREFS = "conversas_ui"
 private const val KEY_EVERYONE_BANNER_DISMISSED = "everyone_banner_dismissed"
 private const val SETUP_REQUIRED_MESSAGE = "Termine o passo a passo “Ligar o robô” na Instalação."
+private const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
+    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver o horário de outra pessoa. Escolha outro cliente ou crie um novo."
+private const val RELATIVE_CLOCK_REFRESH_MS = 30_000L
 
 @Composable
-fun OperationalConversationsPanel(db: AppDatabase) {
+fun OperationalConversationsPanel(
+    db: AppDatabase,
+    onOpenRobotGuide: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val settings = remember { MessagingSettings(context) }
     val uiPrefs = remember { context.applicationContext.getSharedPreferences(CONVERSAS_UI_PREFS, Context.MODE_PRIVATE) }
@@ -62,6 +100,13 @@ fun OperationalConversationsPanel(db: AppDatabase) {
     var feedback by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
     var chosenClient by remember { mutableStateOf<String?>(null) }
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var blockedExpanded by rememberSaveable { mutableStateOf(false) }
+    var menuConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingBlockId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingBlockName by rememberSaveable { mutableStateOf("") }
+    var showRobotGuide by rememberSaveable { mutableStateOf(false) }
+
     val execute: (suspend () -> String) -> Unit = { block ->
         scope.launch {
             busy = true
@@ -92,6 +137,13 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             delay(1500)
         }
     }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(RELATIVE_CLOCK_REFRESH_MS)
+            nowEpochMs = System.currentTimeMillis()
+        }
+    }
+
     val problem = notificationAccessProblem(permission, serviceBound)
     val openSettings: (Intent) -> Unit = { intent ->
         try { context.startActivity(intent) }
@@ -103,179 +155,201 @@ fun OperationalConversationsPanel(db: AppDatabase) {
 
     val prerequisitesMet = consent && permission && licensed
     val robotOn = !paused && prerequisitesMet
+    val headerStatus = robotHeaderStatus(
+        consent = consent,
+        permission = permission,
+        licensed = licensed,
+        paused = paused,
+        serviceBound = serviceBound,
+    )
     val sessionsByConversation = remember(sessions) { sessions.associateBy { it.conversationId } }
     val clientsById = remember(clients) { clients.associateBy { it.id } }
     val activeConversations = remember(conversations) { conversations.filterNot { it.blocked } }
     val blockedConversations = remember(conversations) { conversations.filter { it.blocked } }
-
-    Text("Conversas do WhatsApp Business", style = MaterialTheme.typography.titleLarge)
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Robô respondendo todo mundo", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = when {
-                        !prerequisitesMet -> SETUP_REQUIRED_MESSAGE
-                        robotOn && serviceBound -> "Respondendo qualquer contato que não estiver bloqueado."
-                        robotOn -> "Serviço de notificações desconectado."
-                        else -> "Pausado. Ligue a chave para voltar a responder."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = robotOn,
-                enabled = !busy && (!paused || prerequisitesMet),
-                onCheckedChange = { turnOn ->
-                    execute {
-                        if (!turnOn || !settings.paused) {
-                            settings.paused = true
-                            "Robô pausado."
-                        } else {
-                            val activation = ActivationRuntime.get(context).also { it.initialize() }
-                            val hasPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-                            if (!settings.operationalEnabled || !hasPermission || !activation.view().automationAllowed) {
-                                SETUP_REQUIRED_MESSAGE
-                            } else {
-                                settings.paused = false
-                                "Robô ligado para todo mundo."
-                            }
-                        }
-                    }
-                },
-            )
-        }
+    val summaryCounts = remember(conversations, sessionsByConversation) {
+        summarizeConversationStates(conversations, sessionsByConversation)
     }
 
-    if (problem != NotificationAccessProblem.NONE) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(notificationAccessTitle(problem), style = MaterialTheme.typography.titleMedium)
-                notificationAccessSteps(problem, Build.VERSION.SDK_INT).forEachIndexed { i, passo ->
-                    Text("${i + 1}. $passo")
-                }
-                Button(onClick = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
-                    Text("Abrir acesso a notificações")
-                }
-                if (problem == NotificationAccessProblem.PERMISSION_MISSING && Build.VERSION.SDK_INT >= 33) {
-                    OutlinedButton(onClick = {
-                        openSettings(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null),
-                            ),
-                        )
-                    }) { Text("Abrir informações do app") }
+    val requestBlock: (String, String) -> Unit = { id, name ->
+        pendingBlockId = id
+        pendingBlockName = name
+    }
+
+    RobotMasterCard(
+        robotOn = robotOn,
+        switchEnabled = !busy && (!paused || prerequisitesMet),
+        headerStatus = headerStatus,
+        busy = busy,
+        onToggle = { turnOn ->
+            execute {
+                if (!turnOn || !settings.paused) {
+                    settings.paused = true
+                    "Robô pausado."
+                } else {
+                    val activation = ActivationRuntime.get(context).also { it.initialize() }
+                    val hasPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+                    if (!settings.operationalEnabled || !hasPermission || !activation.view().automationAllowed) {
+                        SETUP_REQUIRED_MESSAGE
+                    } else {
+                        settings.paused = false
+                        "Robô ligado para todo mundo."
+                    }
                 }
             }
-        }
+        },
+        onOpenSetup = {
+            if (onOpenRobotGuide != null) onOpenRobotGuide() else showRobotGuide = true
+        },
+    )
+
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (feedback.isNotBlank()) ConversasFeedbackBanner(message = feedback)
+
+    if (problem != NotificationAccessProblem.NONE) {
+        NotificationHelpCard(
+            problem = problem,
+            sdkInt = Build.VERSION.SDK_INT,
+            onOpenNotificationSettings = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            onOpenAppDetails = {
+                openSettings(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null),
+                    ),
+                )
+            },
+        )
     }
 
     if (!bannerDismissed) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Agora o robô responde todo mundo. Bloqueie aqui quem não é cliente.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = {
-                    uiPrefs.edit().putBoolean(KEY_EVERYONE_BANNER_DISMISSED, true).apply()
-                    bannerDismissed = true
-                }) { Text("Entendi") }
-            }
-        }
+        EveryoneInfoBanner(
+            onDismiss = {
+                uiPrefs.edit().putBoolean(KEY_EVERYONE_BANNER_DISMISSED, true).apply()
+                bannerDismissed = true
+            },
+        )
     }
 
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (feedback.isNotBlank()) Text(feedback, style = MaterialTheme.typography.bodySmall)
+    ConversasSummaryRow(counts = summaryCounts)
 
     if (conversations.isEmpty()) {
-        Text(
-            text = "Nenhuma conversa ainda. Assim que alguém mandar mensagem no WhatsApp Business, ela aparece aqui.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        EmptyConversationsCard()
+    } else if (activeConversations.isEmpty()) {
+        InstalacaoCard {
+            Text(
+                text = "Nenhuma conversa ativa no momento.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+            )
+        }
     }
 
     activeConversations.forEach { conversation ->
         val client = conversation.clientId?.let { clientsById[it] }
         val state = conversationDisplayState(conversation, sessionsByConversation[conversation.conversationId])
-        ConversationRowCard(
-            name = conversationDisplayName(conversation, client),
+        val displayName = conversationDisplayName(conversation, client)
+        val lastMessageLabel = formatLastMessageRelative(conversation.lastSeenAt, nowEpochMs)
+        val canBlockInMenu = state != ConversationDisplayState.ROBOT_ACTIVE
+        val hasMenu = clients.isNotEmpty() || canBlockInMenu
+
+        ConversationCard(
+            name = displayName,
+            lastMessageLabel = lastMessageLabel,
             state = state,
             busy = busy,
-            canChangeClient = clients.isNotEmpty(),
+            hasMenu = hasMenu,
             onPrimaryAction = {
-                execute {
-                    if (state == ConversationDisplayState.ROBOT_ACTIVE) {
-                        if (bindings.block(conversation.conversationId)) "Conversa bloqueada."
-                        else "Conversa não encontrada."
-                    } else {
+                if (state == ConversationDisplayState.ROBOT_ACTIVE) {
+                    requestBlock(conversation.conversationId, displayName)
+                } else {
+                    execute {
                         if (bindings.resume(conversation.conversationId)) "Conversa devolvida ao robô."
                         else "Não foi possível devolver ao robô."
                     }
                 }
             },
-            onSecondaryBlock = if (state != ConversationDisplayState.ROBOT_ACTIVE) {
-                {
-                    execute {
-                        if (bindings.block(conversation.conversationId)) "Conversa bloqueada."
-                        else "Conversa não encontrada."
-                    }
-                }
+            onOpenMenu = if (hasMenu) {
+                { menuConversationId = conversation.conversationId }
             } else null,
-            onChangeClient = {
-                selected = conversation.conversationId
-                chosenClient = conversation.clientId
-            },
         )
     }
 
     if (blockedConversations.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        Text("Bloqueados", style = MaterialTheme.typography.titleMedium)
-        blockedConversations.forEach { conversation ->
-            val client = conversation.clientId?.let { clientsById[it] }
-            ConversationRowCard(
-                name = conversationDisplayName(conversation, client),
-                state = ConversationDisplayState.BLOCKED,
-                busy = busy,
-                canChangeClient = false,
-                onPrimaryAction = {
-                    execute {
-                        if (bindings.unblock(conversation.conversationId)) "Conversa desbloqueada."
-                        else "Conversa não encontrada."
-                    }
-                },
-                onSecondaryBlock = null,
-                onChangeClient = null,
-            )
+        Spacer(Modifier.height(4.dp))
+        BlockedConversationsSection(
+            count = blockedConversations.size,
+            expanded = blockedExpanded,
+            onToggle = { blockedExpanded = !blockedExpanded },
+        ) {
+            blockedConversations.forEach { conversation ->
+                val client = conversation.clientId?.let { clientsById[it] }
+                val displayName = conversationDisplayName(conversation, client)
+                val lastMessageLabel = formatLastMessageRelative(conversation.lastSeenAt, nowEpochMs)
+                ConversationCard(
+                    name = displayName,
+                    lastMessageLabel = lastMessageLabel,
+                    state = ConversationDisplayState.BLOCKED,
+                    busy = busy,
+                    hasMenu = false,
+                    onPrimaryAction = {
+                        execute {
+                            if (bindings.unblock(conversation.conversationId)) "Conversa desbloqueada."
+                            else "Conversa não encontrada."
+                        }
+                    },
+                    onOpenMenu = null,
+                )
+            }
         }
+    }
+
+    Spacer(Modifier.height(16.dp))
+
+    val menuConversation = menuConversationId?.let { id ->
+        activeConversations.find { it.conversationId == id }
+    }
+    LaunchedEffect(menuConversationId, menuConversation) {
+        if (menuConversationId != null && menuConversation == null) {
+            menuConversationId = null
+        }
+    }
+    if (menuConversation != null) {
+        val menuClient = menuConversation.clientId?.let { clientsById[it] }
+        val menuName = conversationDisplayName(menuConversation, menuClient)
+        val menuState = conversationDisplayState(menuConversation, sessionsByConversation[menuConversation.conversationId])
+        ConversationActionsSheet(
+            name = menuName,
+            canChangeClient = clients.isNotEmpty(),
+            canBlock = menuState != ConversationDisplayState.ROBOT_ACTIVE,
+            busy = busy,
+            onChangeClient = {
+                menuConversationId = null
+                selected = menuConversation.conversationId
+                chosenClient = menuConversation.clientId
+            },
+            onBlock = {
+                menuConversationId = null
+                requestBlock(menuConversation.conversationId, menuName)
+            },
+            onDismiss = { menuConversationId = null },
+        )
+    }
+
+    if (pendingBlockId != null) {
+        BlockConfirmationDialog(
+            name = pendingBlockName,
+            busy = busy,
+            onConfirm = {
+                val id = pendingBlockId!!
+                pendingBlockId = null
+                execute {
+                    if (bindings.block(id)) "Conversa bloqueada."
+                    else "Conversa não encontrada."
+                }
+            },
+            onDismiss = { pendingBlockId = null },
+        )
     }
 
     if (selected != null) AlertDialog(
@@ -292,7 +366,10 @@ fun OperationalConversationsPanel(db: AppDatabase) {
                         append(client.name)
                         if (formattedPhone.isNotEmpty()) append(" · ").append(formattedPhone)
                     }
-                    TextButton(onClick = { chosenClient = client.id }) { Text(label) }
+                    TextButton(
+                        onClick = { chosenClient = client.id },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(label, modifier = Modifier.fillMaxWidth()) }
                 }
             }
         },
@@ -304,104 +381,32 @@ fun OperationalConversationsPanel(db: AppDatabase) {
                     val clientId = chosenClient!!
                     selected = null
                     execute {
-                        if (bindings.relink(id, clientId)) "Cliente da conversa atualizado."
-                        else "Não foi possível trocar o cliente."
+                        when {
+                            bindings.relink(id, clientId) -> "Cliente da conversa atualizado."
+                            bindings.clientLinkedElsewhere(id, clientId) -> CLIENT_LINKED_ELSEWHERE_MESSAGE
+                            else -> "Não foi possível trocar o cliente."
+                        }
                     }
                 },
             ) { Text("Confirmar") }
         },
         dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancelar") } },
     )
-}
 
-internal fun conversationDisplayName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    client != null && client.nameConfirmed -> client.name
-    conversation.displayLabel.isNotBlank() -> conversation.displayLabel
-    client != null -> client.name
-    else -> "Contato"
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ConversationRowCard(
-    name: String,
-    state: ConversationDisplayState,
-    busy: Boolean,
-    canChangeClient: Boolean,
-    onPrimaryAction: () -> Unit,
-    onSecondaryBlock: (() -> Unit)?,
-    onChangeClient: (() -> Unit)?,
-) {
-    val badgeText = when (state) {
-        ConversationDisplayState.ROBOT_ACTIVE -> "Robô atendendo"
-        ConversationDisplayState.OWNER_TOOK_OVER -> "Você assumiu"
-        ConversationDisplayState.NEEDS_YOU -> "Precisa de você"
-        ConversationDisplayState.BLOCKED -> "Bloqueado"
-    }
-    val badgeContainer = when (state) {
-        ConversationDisplayState.ROBOT_ACTIVE -> MaterialTheme.colorScheme.tertiaryContainer
-        ConversationDisplayState.OWNER_TOOK_OVER -> MaterialTheme.colorScheme.surfaceVariant
-        ConversationDisplayState.NEEDS_YOU -> MaterialTheme.colorScheme.primaryContainer
-        ConversationDisplayState.BLOCKED -> MaterialTheme.colorScheme.errorContainer
-    }
-    val badgeContent = when (state) {
-        ConversationDisplayState.ROBOT_ACTIVE -> MaterialTheme.colorScheme.onTertiaryContainer
-        ConversationDisplayState.OWNER_TOOK_OVER -> MaterialTheme.colorScheme.onSurfaceVariant
-        ConversationDisplayState.NEEDS_YOU -> MaterialTheme.colorScheme.onPrimaryContainer
-        ConversationDisplayState.BLOCKED -> MaterialTheme.colorScheme.onErrorContainer
-    }
-    val primaryLabel = when (state) {
-        ConversationDisplayState.ROBOT_ACTIVE -> "Bloquear"
-        ConversationDisplayState.OWNER_TOOK_OVER, ConversationDisplayState.NEEDS_YOU -> "Devolver ao robô"
-        ConversationDisplayState.BLOCKED -> "Desbloquear"
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    if (showRobotGuide) {
+        Dialog(
+            onDismissRequest = { showRobotGuide = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
             ) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Surface(shape = CircleShape, color = badgeContainer) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = badgeContent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(enabled = !busy, onClick = onPrimaryAction) {
-                    Text(primaryLabel)
-                }
-                if (onChangeClient != null && canChangeClient) {
-                    TextButton(enabled = !busy, onClick = onChangeClient) {
-                        Text("Trocar cliente")
-                    }
-                }
-                if (onSecondaryBlock != null) {
-                    TextButton(enabled = !busy, onClick = onSecondaryBlock) {
-                        Text("Bloquear")
-                    }
-                }
+                RoboGuiaScreen(onBack = { showRobotGuide = false })
             }
         }
     }
 }
+
+internal fun conversationDisplayName(conversation: MessagingBindingEntity, client: ClientEntity?): String =
+    safeConversationName(conversation, client)

@@ -171,4 +171,44 @@ class ConversationBindingsTest {
         assertNull(preserved.clientId)
         assertFalse(preserved.blocked)
     }
+    @Test fun `link and relink refuse a client already linked to another conversation without modifying either`() = runBlocking {
+        bindings.observe(id, "Primeira", 10)
+        bindings.observe(other, "Segunda", 20)
+        assertTrue(bindings.link(id, "c1"))
+        val firstBefore = bindings.get(id)!!
+        val secondUnlinkedBefore = bindings.get(other)!!
+
+        assertTrue(bindings.clientLinkedElsewhere(other, "c1"))
+        assertFalse(bindings.clientLinkedElsewhere(id, "c1"))
+
+        assertFalse(bindings.link(other, "c1"))
+        assertEquals(secondUnlinkedBefore, bindings.get(other))
+        assertEquals(firstBefore, bindings.get(id))
+
+        assertFalse(bindings.relink(other, "c1", 30))
+        assertEquals(secondUnlinkedBefore, bindings.get(other))
+        assertEquals(firstBefore, bindings.get(id))
+
+        assertTrue(bindings.link(other, "c2"))
+        assertTrue(bindings.resume(other, 40))
+        val secondLinkedBefore = bindings.get(other)!!
+        val sessionOther = ConversationSessionEntity(other, "c2", "SERVICE", null, null, null, null, false, 40, "bk-other")
+        db.dao().saveConversation(sessionOther)
+        db.dao().enqueue(OutboxEntity("pending-other", other, "oi", "pending-other"))
+
+        assertFalse(bindings.relink(other, "c1", 50))
+        assertEquals(secondLinkedBefore, bindings.get(other))
+        assertEquals(firstBefore, bindings.get(id))
+        assertEquals(sessionOther, db.dao().conversation(other))
+        assertEquals("PENDING", db.dao().outboxMessage("pending-other")!!.state)
+    }
+    @Test fun `relink of the same conversation to its own client still returns true`() = runBlocking {
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        val before = bindings.get(id)!!
+        assertFalse(bindings.clientLinkedElsewhere(id, "c1"))
+        assertTrue(bindings.relink(id, "c1", 30))
+        assertEquals(before, bindings.get(id))
+    }
 }

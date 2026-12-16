@@ -143,6 +143,7 @@ data class ConversationSessionEntity(
     @Upsert suspend fun saveConversationMetrics(value: ConversationMetricsEntity)
     @Query("DELETE FROM conversation_metrics") suspend fun clearConversationMetrics()
     @Query("SELECT * FROM messaging_bindings WHERE conversationId=:id") suspend fun messagingBinding(id: String): MessagingBindingEntity?
+    @Query("SELECT * FROM messaging_bindings WHERE clientId=:clientId") suspend fun bindingsForClient(clientId: String): List<MessagingBindingEntity>
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
     @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
     @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)

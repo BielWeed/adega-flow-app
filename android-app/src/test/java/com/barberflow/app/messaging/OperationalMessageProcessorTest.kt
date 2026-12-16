@@ -453,4 +453,56 @@ class OperationalMessageProcessorTest {
         assertEquals(2, db.dao().upcoming("client", t).size)
         assertFalse(bindings.get(chat)!!.paused)
     }
+
+    @Test fun `duplicate client bindings pause conversation consume events cancel pending outbox and never leak appointments`() = runBlocking {
+        val dupChatA = "wa:" + "7".repeat(64)
+        val dupChatB = "wa:" + "8".repeat(64)
+        db.dao().saveClient(ClientEntity("shared", "Carlos", ""))
+        val start = Instant.parse("2026-09-16T14:00:00Z").toEpochMilli()
+        val booking = AppointmentEntity("bk-shared", "shared", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")
+        assertTrue(BookingStore(db).reserve(booking))
+        // Simula dado antigo já gravado no aparelho com duas conversas ligadas ao mesmo cliente.
+        db.dao().saveMessagingBinding(MessagingBindingEntity(dupChatA, "Carlos 1", "shared", paused = false, lastSeenAt = clock - 10))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(dupChatB, "Carlos 2", "shared", paused = false, lastSeenAt = clock - 10))
+        db.dao().enqueue(OutboxEntity("pending-dup", dupChatA, "aguarde", "pending-dup"))
+
+        val incoming = OperationalBatch(
+            dupChatA,
+            OperationalIdentitySource.SHORTCUT,
+            "Carlos 1",
+            listOf(event("dup-hi", "oi", time = clock - 1), event("dup-2", "2", time = clock)),
+        )
+        assertNull(processor().process(incoming))
+
+        assertTrue("Nenhuma resposta pode ser enviada quando o cliente está duplicado", fake.sent.isEmpty())
+        assertTrue("A conversa precisa ficar pausada para o barbeiro resolver", bindings.get(dupChatA)!!.paused)
+        assertEquals("shared", bindings.get(dupChatA)!!.clientId)
+        assertEquals("shared", bindings.get(dupChatB)!!.clientId)
+        assertEquals("CANCELLED", db.dao().outboxMessage("pending-dup")?.state)
+        assertNull(db.dao().outboxMessage("reply:dup-2"))
+        assertEquals(-1L, db.dao().insertEvent(InboundEventEntity("dup-hi", clock)))
+        assertEquals(-1L, db.dao().insertEvent(InboundEventEntity("dup-2", clock)))
+        assertNotNull(db.dao().client("shared"))
+        assertEquals(booking, db.dao().appointment("bk-shared"))
+
+        // Mesmo depois da primeira pausada, a outra conversa ligada ao mesmo cliente também não pode responder.
+        val secondIncoming = OperationalBatch(dupChatB, OperationalIdentitySource.SHORTCUT, "Carlos 2", listOf(event("dup-b-2", "2", time = clock)))
+        assertNull(processor().process(secondIncoming))
+        assertTrue(fake.sent.isEmpty())
+        assertTrue(bindings.get(dupChatB)!!.paused)
+        assertEquals(-1L, db.dao().insertEvent(InboundEventEntity("dup-b-2", clock)))
+    }
+
+    @Test fun `single conversation linked to client keeps responding normally to consult bookings`() = runBlocking {
+        val start = Instant.parse("2026-09-16T14:00:00Z").toEpochMilli()
+        val booking = AppointmentEntity("bk-single", "client", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")
+        assertTrue(BookingStore(db).reserve(booking))
+
+        assertEquals(SendResult.Sent, processor().process(batch(event("single-hi", "oi", time = clock - 1))))
+        assertEquals(SendResult.Sent, processor().process(batch(event("single-2", "2", time = clock))))
+
+        assertFalse(bindings.get(chat)!!.paused)
+        assertEquals(2, fake.sent.size)
+        assertTrue("Conversa única deve consultar seus horários normalmente: ${fake.sent.last().second}", fake.sent.last().second.contains("11:00"))
+    }
 }

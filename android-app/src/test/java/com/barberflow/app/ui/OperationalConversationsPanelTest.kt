@@ -1,6 +1,9 @@
 package com.barberflow.app.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -17,18 +20,42 @@ import org.robolectric.annotation.Config
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34])
 class OperationalConversationsPanelTest : ShellHarness() {
-    @Test fun `conversas screen is simple shows status badges hides technical copy and dismisses banner`() {
+
+    private fun <T> awaitDb(read: suspend () -> T, ok: (T) -> Boolean): T {
+        var value = runBlocking { read() }
+        var tries = 0
+        while (!ok(value) && tries++ < 40) {
+            Thread.sleep(25)
+            settle()
+            value = runBlocking { read() }
+        }
+        return value
+    }
+
+    private fun ShellTestActivity.clickByContentDescription(description: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.walk().any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(description) }
+        } ?: error("nenhum botão com descrição '$description' na tela; textos: ${texts(this)}")
+        val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
+        check(ret) { "o botão '$description' recusou o toque" }
+        settle()
+    }
+
+    @Test
+    fun `conversas screen is simple shows summary badges collapsed blocked section hides technical copy and dismisses banner`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
         val idActive = "wa:" + "1".repeat(56) + "0314adc9"
         val idOwner = "wa:" + "2".repeat(56) + "deadbeef"
         val idLoop = "wa:" + "3".repeat(56) + "cafebabe"
         val idBlocked = "wa:" + "4".repeat(56) + "feedface"
+        val fiveMinutesAgo = System.currentTimeMillis() - 5 * 60_000L
         runBlocking {
             db.dao().saveClient(ClientEntity("c1", "Lucas", "", source = "whatsapp", nameConfirmed = true))
             db.dao().saveClient(ClientEntity("c2", "Rafael", "", source = "whatsapp", nameConfirmed = true))
             db.dao().saveClient(ClientEntity("c3", "Contato Bot", "", source = "whatsapp", nameConfirmed = false))
-            db.dao().saveMessagingBinding(MessagingBindingEntity(idActive, "Lucas Zap", "c1", paused = false, lastSeenAt = 400))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(idActive, "Lucas Zap", "c1", paused = false, lastSeenAt = fiveMinutesAgo))
             db.dao().saveMessagingBinding(MessagingBindingEntity(idOwner, "Rafael Zap", "c2", paused = true, lastSeenAt = 300))
             db.dao().saveMessagingBinding(MessagingBindingEntity(idLoop, "Bot Externo", "c3", paused = true, lastSeenAt = 200, invalidStreak = 3))
             db.dao().saveMessagingBinding(MessagingBindingEntity(idBlocked, "Spam Comercial", null, paused = true, lastSeenAt = 100, blocked = true))
@@ -36,24 +63,25 @@ class OperationalConversationsPanelTest : ShellHarness() {
 
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
         activity.shows(
-            "Conversas do WhatsApp Business",
-            "Robô respondendo todo mundo",
-            "Termine o passo a passo “Ligar o robô” na Instalação.",
+            "Conversas",
+            "Robô respondendo",
+            "Ligar o robô",
             "Agora o robô responde todo mundo. Bloqueie aqui quem não é cliente.",
             "Entendi",
             "Lucas",
+            "Última mensagem há 5 min",
             "Robô atendendo",
             "Rafael",
             "Você assumiu",
             "Bot Externo",
             "Precisa de você",
-            "Bloqueados",
-            "Spam Comercial",
-            "Bloqueado",
-            "Desbloquear",
             "Devolver ao robô",
-            "Trocar cliente",
+            "Bloqueados",
+            "1 pessoa bloqueada",
         )
+
+        // Seção Bloqueados nasce recolhida.
+        activity.doesNotShow("Spam Comercial", "Bloqueado", "Desbloquear")
 
         val allTexts = texts(activity).joinToString("\n")
         assertFalse("Não deve exibir texto técnico de validação física", allTexts.contains("Validação física", ignoreCase = true))
@@ -62,8 +90,73 @@ class OperationalConversationsPanelTest : ShellHarness() {
         assertFalse("Não deve exibir código interno da conversa", allTexts.contains("0314adc9"))
         assertFalse("Não deve exibir código interno de conversa pausada", allTexts.contains("deadbeef"))
 
+        // Expandir Bloqueados mostra o contato bloqueado e o botão Desbloquear.
+        activity.click("Bloqueados")
+        activity.shows("Spam Comercial", "Bloqueado", "Desbloquear")
+
         activity.click("Entendi")
         activity.doesNotShow("Agora o robô responde todo mundo. Bloqueie aqui quem não é cliente.")
         assertTrue(context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).getBoolean("everyone_banner_dismissed", false))
+    }
+
+    @Test
+    fun `tapping Bloquear in card menu opens confirmation and only blocks after confirming`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
+        val idOwner = "wa:" + "2".repeat(56) + "deadbeef"
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c2", "Rafael", "", source = "whatsapp", nameConfirmed = true))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(idOwner, "Rafael Zap", "c2", paused = true, lastSeenAt = 300))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        activity.shows("Rafael", "Você assumiu", "Devolver ao robô")
+
+        // Abre o menu de três pontinhos do cartão e escolhe Bloquear.
+        activity.clickByContentDescription("Mais opções de Rafael")
+        activity.shows("Trocar cliente", "Bloquear")
+        activity.click("Bloquear")
+
+        // Mostra a confirmação e ainda NÃO bloqueia no banco.
+        activity.shows(
+            "Bloquear Rafael?",
+            "O robô não vai mais responder essa pessoa. Você pode desbloquear depois.",
+            "Cancelar",
+            "Bloquear",
+        )
+        assertFalse(
+            "Tocar em Bloquear no menu não pode bloquear antes da confirmação",
+            runBlocking { db.dao().messagingBinding(idOwner)?.blocked } == true,
+        )
+
+        // Cancelar mantém desbloqueado.
+        activity.click("Cancelar")
+        activity.doesNotShow("Bloquear Rafael?")
+        assertFalse(
+            "Cancelar a confirmação deve manter a conversa desbloqueada",
+            runBlocking { db.dao().messagingBinding(idOwner)?.blocked } == true,
+        )
+
+        // Abre novamente o menu, escolhe Bloquear e confirma.
+        activity.clickByContentDescription("Mais opções de Rafael")
+        activity.click("Bloquear")
+        activity.shows("Bloquear Rafael?")
+        activity.click("Bloquear")
+
+        val updated = awaitDb({ db.dao().messagingBinding(idOwner) }, { it?.blocked == true })
+        assertTrue("Confirmar no diálogo deve bloquear a conversa no banco", updated?.blocked == true)
+        activity.shows("Conversa bloqueada.", "Bloqueados")
+    }
+
+    @Test
+    fun `empty conversas screen shows friendly empty state`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        activity.shows(
+            "Robô respondendo",
+            "Robô atendendo",
+            "Você assumiu",
+            "Precisa de você",
+            "Quando alguém escrever no WhatsApp Business, aparece aqui.",
+        )
     }
 }
