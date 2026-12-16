@@ -1,7 +1,9 @@
 package com.barberflow.app.conversation
 
 import androidx.room.withTransaction
+import com.barberflow.app.agenda.freeSlots
 import com.barberflow.app.data.*
+import kotlinx.coroutines.flow.first
 import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
@@ -383,17 +385,18 @@ class PersistentConversationCoordinator(
     private suspend fun availableSlots(professionalId: String, date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<String> {
         val dao = db.dao()
         val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id } else listOf(professionalId)
-        val dayStart = date.atStartOfDay(zone).toInstant().toEpochMilli()
-        val starts = sortedSetOf<Long>()
-        for (pid in professionals) for (hours in dao.workingHoursFor(pid, date.dayOfWeek.value)) {
-            var start = dayStart + hours.startMinute * 60_000L
-            val until = dayStart + hours.endMinute * 60_000L
-            while (start + durationMs <= until) {
-                if (start > now && dao.blocked(pid, start, start + durationMs) == 0 && dao.overlapCount(pid, start, start + durationMs) == 0) starts.add(start)
-                start += durationMs
+        if (professionals.isEmpty()) return emptyList()
+        val workingHours = professionals.flatMap { dao.workingHoursFor(it, date.dayOfWeek.value) }
+        if (workingHours.isEmpty()) return emptyList()
+        val blocks = dao.timeBlocks().first()
+        val appointments = dao.appointments().first()
+        val formatter = DateTimeFormatter.ofPattern("HH:mm")
+        return professionals
+            .flatMapTo(sortedSetOf<LocalTime>()) { pid ->
+                freeSlots(date, durationMs, now, zone, workingHours, blocks, appointments, pid)
             }
-        }
-        return starts.toList().take(10).map { Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm")) }
+            .take(10)
+            .map { it.format(formatter) }
     }
     private suspend fun slotFreeFor(current: Session, start: Long): Boolean {
         val dao = db.dao()

@@ -25,6 +25,26 @@ Instalação, com o visual aprovado, sem mudar o banco e sem perder nenhuma fun�
 4. Botão voltar do Android: da Instalação volta para a aba; da aba inicial sai do app; folha fecha antes.
 5. Onboarding (primeira abertura) continua aparecendo e levando ao lugar certo.
 
+## Emendas do crítico (16/12, conferidas no código — valem POR CIMA das tasks)
+- Task 1 congela o contrato das telas: `Destination.NovoAgendamento(date?, time?, professionalId?)`,
+  callback `onOpenAppointment(id)`, host coleta e passa services/professionals/clients/appointments/
+  workingHours/timeBlocks/messagingBindings/botSettings/zone; sem `verticalScroll` global.
+- `messaging/RobotStatus.kt` (Task 1): `isActive = !paused && operationalEnabled && permissão &&
+  listenerConnected && licença` — a regra que `WhatsAppNotificationService` obedece; `bot_settings.paused`
+  só vale para o simulador. Switch "Robô ligado" só LIGA se consentimento+permissão+licença; desligar sempre.
+  Nunca muda `operationalEnabled` fora do consentimento explícito.
+- Sem `ui-test-junit4` no build: navegação testada por máquina de estados pura `AppNavigationState`.
+- Estado em `rememberSaveable` com Saver (destino, origem, seção, onboarding, restoreUri, formulários).
+  Launchers SAF, `scope`, `busy`, restaurar/apagar ficam no host; Voltar bloqueado durante `busy`.
+- Hoje ganha aviso "Conversas esperando você" (vínculo pendente/pausadas) que leva a Instalação › Conversas:
+  o robô pausa sozinho quando o barbeiro responde à mão, e Conversas não pode ficar escondida.
+- Teste de mensagens (desliga o atendimento real) vai numa seção recolhida "Teste técnico".
+- FreeSlots: duração em ms, `excludeAppointmentId` (remarcar), profissional/serviço inativo, mesma
+  conta de janela de `BookingStore.eligible()`; Agenda só mostra "+ Agendar" com 1 barbeiro (único/filtrado).
+- "Tudo certo" só sem alerta real (uncertain/unknown no outbox, listener morto, bateria restrita com
+  robô ativo); falhas do simulador não contam. "N vinculadas" distingue ativas e pausadas.
+- Hoje: relógio que atualiza (ticker), horário no fuso da agenda, nomes vazios viram "Cliente"/"Profissional".
+
 ---
 
 ### Task 1 — Base: tema, casca de navegação e conteúdo atual no lugar novo (Claude, denso)
