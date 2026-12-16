@@ -14,9 +14,17 @@ object MenuCopy {
     const val LAST_PAGE_MAX_TIME_SLOTS = 9
     const val MORE_TIMES_LABEL = "Ver mais horários"
     const val PREVIOUS_TIMES_LABEL = "Horários anteriores"
+    const val MORE_OPTIONS_LABEL = "Ver mais"
+    const val PREVIOUS_OPTIONS_LABEL = "Anteriores"
     const val MORNING_HEADER = "*🌅 Manhã*"
     const val AFTERNOON_HEADER = "*☀️ Tarde*"
     const val EVENING_HEADER = "*🌙 Noite*"
+    const val MORNING_HEADER_PLAIN = "*Manhã*"
+    const val AFTERNOON_HEADER_PLAIN = "*Tarde*"
+    const val EVENING_HEADER_PLAIN = "*Noite*"
+    fun morningHeader(withEmojis: Boolean): String = if (withEmojis) MORNING_HEADER else MORNING_HEADER_PLAIN
+    fun afternoonHeader(withEmojis: Boolean): String = if (withEmojis) AFTERNOON_HEADER else AFTERNOON_HEADER_PLAIN
+    fun eveningHeader(withEmojis: Boolean): String = if (withEmojis) EVENING_HEADER else EVENING_HEADER_PLAIN
     fun menusFooter(menusOnly: Boolean) = if (menusOnly) "\n0️⃣ Menu principal" else ""
     fun numberPrefix(index: Int): String = when (index) {
         0 -> "0️⃣"
@@ -41,25 +49,30 @@ internal fun joinBands(vararg bands: String): String = bands.filter { it.isNotBl
 internal fun joinBlocks(vararg blocks: String): String = blocks.filter { it.isNotBlank() }.joinToString("\n\n")
 
 /**
- * Pagina uma lista ordenada de horários livres garantindo no máximo 10 opções numeradas (1️⃣…🔟) por página:
- * - Página 1: todos se `allSlots.size <= 10`; senão 9 horários (+ 🔟 Ver mais horários).
- * - Páginas seguintes: todos se restarem `<= 9` (+ Horários anteriores); senão 8 horários (+ 9️⃣ Ver mais + 🔟 Anteriores).
+ * Paginates any ordered list of menu items so each page keeps at most 10 numbered options (1️⃣…🔟):
+ * - Page 1: all items if `size <= 10`; otherwise 9 items (+ 🔟 Ver mais).
+ * - Next pages: all remaining if `<= 9` (+ Anteriores); otherwise 8 items (+ 9️⃣ Ver mais + 🔟 Anteriores).
  */
-internal fun paginateTimeSlots(allSlots: List<String>): List<List<String>> {
-    if (allSlots.isEmpty()) return emptyList()
-    if (allSlots.size <= MenuCopy.MAX_TIME_OPTIONS) return listOf(allSlots.toList())
-    val pages = mutableListOf<List<String>>()
-    pages += allSlots.subList(0, MenuCopy.FIRST_PAGE_TIME_SLOTS).toList()
+internal fun <T> paginateMenuItems(items: List<T>): List<List<T>> {
+    if (items.isEmpty()) return emptyList()
+    if (items.size <= MenuCopy.MAX_TIME_OPTIONS) return listOf(items.toList())
+    val pages = mutableListOf<List<T>>()
+    pages += items.subList(0, MenuCopy.FIRST_PAGE_TIME_SLOTS).toList()
     var cursor = MenuCopy.FIRST_PAGE_TIME_SLOTS
-    while (cursor < allSlots.size) {
-        val remaining = allSlots.size - cursor
+    while (cursor < items.size) {
+        val remaining = items.size - cursor
         val take = if (remaining <= MenuCopy.LAST_PAGE_MAX_TIME_SLOTS) {
             remaining
         } else {
             MenuCopy.MIDDLE_PAGE_TIME_SLOTS
         }
-        pages += allSlots.subList(cursor, cursor + take).toList()
+        pages += items.subList(cursor, cursor + take).toList()
         cursor += take
     }
     return pages
 }
+
+/**
+ * Paginates an ordered list of free time slots keeping at most 10 numbered options (1️⃣…🔟) per page.
+ */
+internal fun paginateTimeSlots(allSlots: List<String>): List<List<String>> = paginateMenuItems(allSlots)

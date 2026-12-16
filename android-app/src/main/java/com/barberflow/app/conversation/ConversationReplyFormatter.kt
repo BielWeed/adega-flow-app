@@ -6,6 +6,30 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val PHONE_DIGIT_RUN = Regex("\\d{4,}")
+private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+
+/**
+ * Extracts and capitalizes the customer's first name for natural WhatsApp greetings.
+ * Returns null for blank text, phone-like strings, technical IDs or non-name tokens.
+ */
+internal fun extractFirstName(raw: String): String? {
+    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
+    val cleaned = raw.trim().replace(Regex("\\s+"), " ")
+    if (cleaned.isEmpty()) return null
+    if (cleaned.startsWith("wa:", ignoreCase = true)) return null
+    if (PHONE_DIGIT_RUN.containsMatchIn(cleaned)) return null
+    val first = cleaned.substringBefore(" ")
+    if (first.length !in 2..40) return null
+    if (first.none { it.isLetter() } || first.any { it.isDigit() }) return null
+    if (!first.all { it.isLetter() || it == '-' || it == '\'' }) return null
+    val lower = first.lowercase(PT_BR_LOCALE)
+    return lower.replaceFirstChar { ch ->
+        if (ch.isLowerCase()) ch.titlecase(PT_BR_LOCALE) else ch.toString()
+    }
+}
 
 /** Formats inside the same transaction as the reservation and its immutable outbox entry. */
 class ConversationReplyFormatter(private val db: AppDatabase) {
@@ -21,8 +45,11 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             try { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }
             catch (_: java.time.DateTimeException) { null }
         } ?: targetTime?.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+        val confirmedClient = db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name
+        val firstName = confirmedClient?.let(::extractFirstName)
         val values = buildMap {
-            db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name?.let { put("client", it) }
+            confirmedClient?.let { put("client", it) }
+            firstName?.let { put("name", it) }
             db.dao().service(session.service ?: target?.serviceId.orEmpty())?.name?.let { put("service", it) }
             if (session.professional == "qualquer") put("professional", "qualquer profissional disponível")
             else db.dao().professional(session.professional ?: target?.professionalId.orEmpty())?.name?.let { put("professional", it) }
@@ -30,18 +57,28 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             (session.time ?: targetTime?.format(DateTimeFormatter.ofPattern("HH:mm")))?.let { put("time", it) }
         }
         val defaults = ConversationPreferencesEntity()
-        val styleBody = ConversationStyles.body(key, preferences.stylePresetId, preferences.styleEmojis,
-            preferences.styleFormal, preferences.styleConcise)
+        val styleBody = ConversationStyles.body(
+            key = key,
+            presetId = preferences.stylePresetId,
+            emojis = preferences.styleEmojis,
+            formal = preferences.styleFormal,
+            concise = preferences.styleConcise,
+            withClientName = firstName != null,
+        )
         val intro = MessageTemplates.render(key, overrideBody = null, values = values, fallback = null, styleBody = styleBody)
         val instructions = when (key) {
             "greeting", "expired" -> transition.reply.removePrefix(defaults.greeting).trimStart()
             "invalid" -> transition.reply.removePrefix(defaults.invalidInput).trimStart()
             else -> transition.reply
         }
-        // Cancellation and rescheduling keep a factual summary even if the owner edits out all tags.
-        val summary = if (key in setOf("cancelled", "rescheduled") && values.keys.containsAll(setOf("service", "professional", "date", "time"))) {
+        // Cancellation places the factual summary before the next-step CTA; rescheduling already renders all fields once in rescheduled_details.
+        val summary = if (key == "cancelled" && values.keys.containsAll(setOf("service", "professional", "date", "time"))) {
             "*${values.getValue("service")}* com *${values.getValue("professional")}*, ${values.getValue("date")} às ${values.getValue("time")}."
         } else ""
-        return joinBlocks(intro, instructions, summary)
+        return if (key == "cancelled") {
+            joinBlocks(intro, summary, instructions)
+        } else {
+            joinBlocks(intro, instructions, summary)
+        }
     }
 }

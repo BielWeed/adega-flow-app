@@ -63,6 +63,7 @@ fun exemploConversa(
     fun rendered(
         key: String,
         values: Map<String, String> = emptyMap(),
+        withClientName: Boolean = false,
     ): String {
         val styleBody = ConversationStyles.body(
             key = key,
@@ -70,6 +71,7 @@ fun exemploConversa(
             emojis = selection.styleEmojis,
             formal = selection.styleFormal,
             concise = selection.styleConcise,
+            withClientName = withClientName,
         )
         return MessageTemplates.render(
             key = key,
@@ -86,7 +88,11 @@ fun exemploConversa(
     val dateIso = amanha.toString()
     val dateDisplay = amanha.format(EXEMPLO_FULL_DATE_FORMATTER)
 
-    val clientValues = mapOf("client" to SAMPLE_CLIENT_NAME)
+    val withEmojis = ConversationStyles.usesDecorativeEmojis(selection.stylePresetId)
+    val clientValues = mapOf(
+        "client" to SAMPLE_CLIENT_NAME,
+        "name" to SAMPLE_CLIENT_NAME,
+    )
     val professionalValues = clientValues + mapOf(
         "service" to SAMPLE_SERVICE_NAME,
         "professional" to SAMPLE_PROFESSIONAL_NAME,
@@ -113,11 +119,11 @@ fun exemploConversa(
     )
 
     val askNameReply = joinBlocks(
-        rendered("greeting", clientValues),
+        rendered("greeting"),
         "Antes de começarmos, qual é o seu *nome*?",
     )
     val welcomeMenuReply = joinBlocks(
-        "Prazer, *$SAMPLE_CLIENT_NAME*! ✂️",
+        rendered("name_registered", clientValues),
         rendered("menu_question"),
         MenuCopy.MAIN_LINES,
         MenuCopy.MAIN_FOOTER,
@@ -126,7 +132,7 @@ fun exemploConversa(
         rendered("choose_service", clientValues),
         rendered("service_question"),
         servicesMenu.lines(),
-        "Responda com o *número* ou digite *menu* para voltar.${MenuCopy.menusFooter(true)}",
+        "Responda com o *número* do serviço.${MenuCopy.menusFooter(true)}",
     )
     val dateReply = joinBlocks(
         rendered("choose_date", professionalValues),
@@ -135,7 +141,7 @@ fun exemploConversa(
     )
     val timeReply = joinBlocks(
         rendered("choose_time", dateValues),
-        timeMenu.timeLines(),
+        timeMenu.timeLines(withEmojis = withEmojis),
         rendered("time_instruction_menus") + MenuCopy.menusFooter(true),
     )
     val reviewSummary = listOf(
@@ -150,7 +156,7 @@ fun exemploConversa(
         rendered("review_cta_menus"),
     )
     val confirmedReply = joinBlocks(
-        rendered("confirmed", fullValues),
+        rendered("confirmed", fullValues, withClientName = true),
         rendered("confirmed_details", fullValues),
     )
 

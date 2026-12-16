@@ -37,15 +37,22 @@ internal data class MenuSnapshot(
     val hasMore: Boolean = false,
     val hasPrevious: Boolean = false,
 ) {
-    fun lines(): String = items.mapIndexed { index, item -> "${MenuCopy.numberPrefix(index + 1)} ${item.label}" }.joinToString("\n")
-    /** Próxima opção numérica livre para "Ver mais horários" (0 já é reservado para Menu principal). */
+    fun lines(): String {
+        val optionLines = items.mapIndexed { index, item -> "${MenuCopy.numberPrefix(index + 1)} ${item.label}" }.joinToString("\n")
+        val navigation = buildList {
+            moreOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.MORE_OPTIONS_LABEL}") }
+            previousOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.PREVIOUS_OPTIONS_LABEL}") }
+        }.joinToString("\n")
+        return joinBlocks(optionLines, navigation)
+    }
+    /** Next free option number for "Ver mais" (0 is reserved for the main menu). */
     fun moreOptionNumber(): Int? = if (hasMore) items.size + 1 else null
     fun isMoreChoice(text: String): Boolean = moreOptionNumber()?.let { text.trim().toIntOrNull() == it } == true
-    /** Próxima opção numérica livre para "Horários anteriores" (logo depois de "Ver mais horários", se houver). */
+    /** Next free option number for "Anteriores" (immediately after "Ver mais", if present). */
     fun previousOptionNumber(): Int? = if (hasPrevious) items.size + (if (hasMore) 2 else 1) else null
     fun isPreviousChoice(text: String): Boolean = previousOptionNumber()?.let { text.trim().toIntOrNull() == it } == true
-    /** Formata horários agrupados em Manhã (< 12:00), Tarde (12:00–17:59) e Noite (18:00+), omitindo grupos vazios. */
-    fun timeLines(): String {
+    /** Formats time slots grouped into Manhã (< 12:00), Tarde (12:00–17:59) and Noite (18:00+), omitting empty groups. */
+    fun timeLines(withEmojis: Boolean = true): String {
         val morning = mutableListOf<String>()
         val afternoon = mutableListOf<String>()
         val evening = mutableListOf<String>()
@@ -63,9 +70,9 @@ internal data class MenuSnapshot(
             previousOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.PREVIOUS_TIMES_LABEL}") }
         }
         val sections = buildList {
-            if (morning.isNotEmpty()) add("${MenuCopy.MORNING_HEADER}\n${morning.joinToString("\n")}")
-            if (afternoon.isNotEmpty()) add("${MenuCopy.AFTERNOON_HEADER}\n${afternoon.joinToString("\n")}")
-            if (evening.isNotEmpty()) add("${MenuCopy.EVENING_HEADER}\n${evening.joinToString("\n")}")
+            if (morning.isNotEmpty()) add("${MenuCopy.morningHeader(withEmojis)}\n${morning.joinToString("\n")}")
+            if (afternoon.isNotEmpty()) add("${MenuCopy.afternoonHeader(withEmojis)}\n${afternoon.joinToString("\n")}")
+            if (evening.isNotEmpty()) add("${MenuCopy.eveningHeader(withEmojis)}\n${evening.joinToString("\n")}")
             if (navigation.isNotEmpty()) add(navigation.joinToString("\n"))
         }
         return sections.joinToString("\n\n")

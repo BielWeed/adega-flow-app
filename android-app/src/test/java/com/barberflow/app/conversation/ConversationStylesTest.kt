@@ -49,10 +49,15 @@ class ConversationStylesTest {
     @Test fun `every authored body keeps its template valid`() {
         keys.forEach { key ->
             ConversationStyles.presetIds.forEach { preset ->
-                val body = ConversationStyles.body(key, preset, false, true, true)
-                assertTrue(MessageTemplates.validate(key, body))
+                for (withName in listOf(false, true)) {
+                    val body = ConversationStyles.body(key, preset, false, true, true, withClientName = withName)
+                    assertTrue("preset=$preset key=$key withName=$withName", MessageTemplates.validate(key, body))
+                }
             }
         }
+    }
+    @Test fun `enxuto label matches the settings screen copy`() {
+        assertEquals("Curto e direto", ConversationStyles.label(ConversationStyles.ENXUTO))
     }
     @Test fun `entity validation accepts every catalog id`() {
         com.barberflow.app.data.ConversationPreferencesEntity(stylePresetId = ConversationStyles.PERSONALIZADO)

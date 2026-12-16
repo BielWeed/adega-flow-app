@@ -78,15 +78,19 @@ class ExemploConversaTest {
 
         val formal = byStyle.getValue(ConversationStyles.FORMAL)
         assertTrue(formal[1].texto.contains("Seja bem-vindo à nossa barbearia."))
-        assertTrue(formal.last().texto.contains("Horário confirmado."))
+        assertTrue(formal.last().texto.contains("Horário confirmado, Carlos."))
+        assertFalse("Formal não deve exibir emojis decorativos nos cabeçalhos: ${formal[9].texto}", formal[9].texto.contains("🌅"))
+        assertFalse("Formal não deve exibir emojis decorativos na confirmação: ${formal.last().texto}", formal.last().texto.contains("📅"))
 
         val descontraido = byStyle.getValue(ConversationStyles.DESCONTRAIDO)
         assertTrue(descontraido[1].texto.contains("E aí, tudo joia?"))
-        assertTrue(descontraido.last().texto.contains("Fechou! Horário reservado, te esperamos!"))
+        assertTrue(descontraido.last().texto.contains("Fechou, Carlos!* Horário reservado, te esperamos!"))
 
         val enxuto = byStyle.getValue(ConversationStyles.ENXUTO)
         assertTrue(enxuto[7].texto.contains("Qual dia?"))
-        assertTrue(enxuto.last().texto.contains("Confirmado!"))
+        assertTrue(enxuto.last().texto.contains("*Carlos*, confirmado! Até lá."))
+        assertFalse("Curto e direto não deve exibir emojis decorativos nos cabeçalhos: ${enxuto[9].texto}", enxuto[9].texto.contains("🌅"))
+        assertFalse("Curto e direto não deve exibir emojis decorativos na confirmação: ${enxuto.last().texto}", enxuto.last().texto.contains("📅"))
 
         val personalizado = exemploConversa(ConversationStyles.PERSONALIZADO)
         assertEquals(byStyle.getValue(ConversationStyles.PADRAO), personalizado)

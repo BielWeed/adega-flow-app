@@ -6,13 +6,22 @@ data class MessageDraft(val body: String, val baseline: String) {
 }
 
 object MessageTemplates {
-    val tagLabels = linkedMapOf("client" to "Nome do cliente", "service" to "Serviço", "professional" to "Profissional", "date" to "Data", "time" to "Horário")
-    private val client = setOf("client")
+    val tagLabels = linkedMapOf(
+        "client" to "Nome do cliente",
+        "name" to "Primeiro nome",
+        "service" to "Serviço",
+        "professional" to "Profissional",
+        "date" to "Data",
+        "time" to "Horário",
+    )
+    private val client = setOf("client", "name")
     private val service = client + "service"
     private val professional = service + "professional"
     private val all = tagLabels.keys.toSet()
     val definitions = listOf(
         MessageTemplateDefinition("greeting", "Boas-vindas", "*Olá!* Que bom ter você por aqui. ✂️", client),
+        MessageTemplateDefinition("name_registered", "Boas-vindas após informar o nome", "Prazer, *{{client}}*! ✂️", client),
+        MessageTemplateDefinition("name_invalid", "Nome não identificado", "*Não consegui identificar seu nome.*\n\nPor favor, me diga apenas o seu *nome* para eu fazer seu cadastro.", emptySet()),
         MessageTemplateDefinition("invalid", "Resposta não reconhecida", "*Não consegui entender sua escolha.* Vamos tentar de novo?", client),
         MessageTemplateDefinition("choose_service", "Escolha do serviço", "✂️ *Vamos agendar seu horário*", client),
         MessageTemplateDefinition("choose_professional", "Escolha do profissional", "*Boa escolha!* Agora vamos escolher o profissional.", service),
@@ -23,7 +32,7 @@ object MessageTemplates {
         MessageTemplateDefinition("cancelled", "Cancelamento concluído", "*Agendamento cancelado.* Quando quiser, podemos marcar outro horário.", all),
         MessageTemplateDefinition("rescheduled", "Reagendamento concluído", "✅ *Agendamento reagendado*", all),
         MessageTemplateDefinition("appointments", "Consulta de agendamentos", "📅 *Seus próximos horários*", client),
-        MessageTemplateDefinition("expired", "Conversa expirada", "*Faz um tempinho desde nossa última mensagem.* Vamos começar novamente?", client),
+        MessageTemplateDefinition("expired", "Conversa expirada", "*Faz um tempinho desde nossa última mensagem.* Vamos começar novamente por aqui.", client),
         MessageTemplateDefinition("unavailable", "Horário indisponível", "*Esse horário não está mais disponível.* Vamos escolher outro?", client),
         MessageTemplateDefinition("complete", "Ação já concluída", "*Essa ação já foi concluída.* Posso ajudar com mais alguma coisa?", client),
         MessageTemplateDefinition("menu_question", "Pergunta — Menu principal", "Como podemos ajudar?", emptySet()),
@@ -35,7 +44,7 @@ object MessageTemplates {
         MessageTemplateDefinition("time_instruction_hybrid", "Instrução — Horários (modo híbrido)", "Responda com o *número* ou digite o horário (*HH:mm*).", emptySet()),
         MessageTemplateDefinition("confirmed_details", "Resumo — Confirmação", "📅 *Dia:* {{date}}\n⏰ *Hora:* {{time}}\n✂️ *Serviço:* {{service}}\n💈 *Profissional:* {{professional}}\n\nSe precisar mudar, responda *menu* e escolha *2* para remarcar ou cancelar.", all),
         MessageTemplateDefinition("cancelled_details", "Resumo — Cancelamento", "Para marcar outro horário, responda *menu*.", client),
-        MessageTemplateDefinition("rescheduled_details", "Resumo — Reagendamento", "📅 *Novo dia:* {{date}}\n⏰ *Novo horário:* {{time}}\n\nEsperamos você!", all),
+        MessageTemplateDefinition("rescheduled_details", "Resumo — Reagendamento", "📅 *Novo dia:* {{date}}\n⏰ *Novo horário:* {{time}}\n✂️ *Serviço:* {{service}}\n💈 *Profissional:* {{professional}}\n\nEsperamos você!", all),
         MessageTemplateDefinition("review_cta_menus", "Opções — Confirmar (somente menus)", "1️⃣ *Confirmar*\n2️⃣ *Corrigir*\n0️⃣ Menu principal", emptySet()),
         MessageTemplateDefinition("review_cta_hybrid", "Opções — Confirmar (modo híbrido)", "Digite *confirmar* para concluir ou *voltar* para corrigir.", emptySet()),
         MessageTemplateDefinition("cancel_review_cta_menus", "Opções — Cancelamento (somente menus)", "1️⃣ *Confirmar cancelamento*\n2️⃣ *Voltar ao menu*", emptySet()),

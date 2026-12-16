@@ -789,7 +789,12 @@ class StyleJourneyTranscriptTest {
 
         // Ao tentar enviar "1" depois do timeout, a conversa expira, limpa escolhas e reabre o menu principal.
         val restarted = requireNotNull(driver.send("1"))
-        val expectedExpiredIntro = ConversationStyles.body("expired", spec.id, spec.emojis, spec.formal, spec.concise)
+        val expectedExpiredIntro = MessageTemplates.render(
+            key = "expired",
+            overrideBody = null,
+            values = mapOf("name" to "Rafael", "client" to "Rafael Souza"),
+            styleBody = ConversationStyles.body("expired", spec.id, spec.emojis, spec.formal, spec.concise, withClientName = true),
+        )
         assertTrue(
             "[${spec.id} J9] Deve usar texto de conversa expirada do estilo:\n$restarted",
             restarted.contains(expectedExpiredIntro),
@@ -824,6 +829,14 @@ class StyleJourneyTranscriptTest {
 
         for ((templateKey, regex) in TEMPLATE_KEY_REGEXES) {
             assertFalse("$tag Resposta vazou chave de template crua '$templateKey':\n$reply", regex.containsMatchIn(reply))
+        }
+
+        if (!ConversationStyles.usesDecorativeEmojis(styleId)) {
+            val withoutKeycaps = KEYCAP_OPTIONS.fold(reply) { acc, (_, prefix) -> acc.replace(prefix, "") }
+            assertFalse(
+                "$tag Estilo $styleId não pode vazar emoji decorativo:\n$reply",
+                DECORATIVE_EMOJI_REGEX.containsMatchIn(withoutKeycaps),
+            )
         }
 
         // Nunca cai para numeração "*11.*" ou qualquer "*N.*" nem usa numeração ASCII / >= 11 em opções.
@@ -965,6 +978,7 @@ class StyleJourneyTranscriptTest {
         private val MULTI_KEYCAP_LINE_REGEX = Regex("^(?:[0-9]\uFE0F?\u20E3|🔟){2,}")
         private val ASCII_ELEVEN_PLUS_OPTION_REGEX = Regex("^\\*?(?:1[1-9]|[2-9]\\d)(?:\\.|\\)|\\s*[-—])\\s+\\S")
         private val ASCII_ZERO_TO_TEN_OPTION_REGEX = Regex("^\\*?(?:[0-9]|10)(?:\\.|\\)|\\s*[-—])\\s+\\S")
+        private val DECORATIVE_EMOJI_REGEX = Regex("[\\x{1F000}-\\x{1FAFF}\\x{1F1E6}-\\x{1F1FF}\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{2300}-\\x{23FF}\\x{2139}\\x{FE00}-\\x{FE0F}\\x{200D}]")
 
         private fun extractNumberedOptions(reply: String): List<RenderedOption> {
             val options = mutableListOf<RenderedOption>()

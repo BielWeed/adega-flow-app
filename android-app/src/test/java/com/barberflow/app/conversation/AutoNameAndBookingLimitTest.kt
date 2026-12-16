@@ -136,7 +136,7 @@ class AutoNameAndBookingLimitTest {
 
         val confirmedReply = send("manual-chat", "manual-client", "oi").reply!!
         assertFalse("Texto editado em message_templates deve ser ignorado: $confirmedReply", confirmedReply.contains("Fala, Maria!"))
-        assertTrue(confirmedReply.contains(MessageTemplates.defaultBody("greeting")))
+        assertTrue(confirmedReply.contains("*Olá, Maria!* Que bom ter você por aqui. ✂️"))
         assertFalse(confirmedReply.contains("{{"))
     }
 

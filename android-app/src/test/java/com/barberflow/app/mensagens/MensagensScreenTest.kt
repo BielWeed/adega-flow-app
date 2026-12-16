@@ -166,7 +166,7 @@ class MensagensScreenTest : ShellHarness() {
         activity.shows("Carlos", "Agendar horário", "Corte", "Manhã", "Tarde", "Horário confirmado", "João", "0️⃣ Menu principal")
 
         activity.click("Descontraído")
-        activity.shows("Fechou! Horário reservado, te esperamos!")
+        activity.shows("Fechou, Carlos! Horário reservado, te esperamos!")
 
         activity.click("Formal")
         activity.shows("Agradecemos a preferência e aguardamos sua visita.")
@@ -192,7 +192,7 @@ class MensagensScreenTest : ShellHarness() {
         }
         activity.shows("Agradecemos a preferência e aguardamos sua visita.")
         activity.click("Descontraído")
-        activity.shows("Fechou! Horário reservado, te esperamos!")
+        activity.shows("Fechou, Carlos! Horário reservado, te esperamos!")
         activity.click("Fechar")
         activity.doesNotShow("Exemplo de conversa", "Usar este estilo")
 
