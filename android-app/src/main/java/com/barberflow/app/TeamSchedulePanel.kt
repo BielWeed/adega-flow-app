@@ -54,8 +54,10 @@ fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, 
         }
     }
     Text("Horários de atendimento", style = MaterialTheme.typography.titleLarge)
-    Text("Escolha o profissional para organizar a jornada e as folgas.")
-    Box {
+    // Dentro do detalhe de um profissional o painel fica preso a ele: um seletor ali deixaria
+    // editar os horários de outra pessoa com o nome errado no topo da tela.
+    if (initialProfessionalId == null) Text("Escolha o profissional para organizar a jornada e as folgas.")
+    if (initialProfessionalId == null) Box {
         OutlinedButton(enabled = !busy && professionals.isNotEmpty(), onClick = { chooser = true }, modifier = Modifier.fillMaxWidth()) {
             Text(professionals.find { it.id == selected }?.name ?: "Cadastre um profissional acima")
         }
