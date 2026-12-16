@@ -12,12 +12,12 @@ class UpdatePresentationTest {
     private val sampleUpdate = VerifiedUpdate(
         versionCode = 6,
         versionName = "0.5.0",
-        downloadUrl = "https://updates.example.test/barberflow-0.5.0.apk",
+        downloadUrl = "https://github.com/barberflow/app/releases/download/v0.5.0/barberflow.apk",
         sha256 = "a".repeat(64),
         expiresAt = 2_000L,
     )
 
-    @Test
+    @Test(timeout = 30_000)
     fun `not configured shows friendly gray message and hides check button`() {
         val view = presentUpdateState(UpdateCheckState.NotConfigured, installedVersionName = "0.4.0")
         assertEquals("0.4.0", view.versionLabel)
@@ -27,14 +27,14 @@ class UpdatePresentationTest {
         )
         assertEquals(UpdateStatusTone.GRAY, view.statusTone)
         assertFalse(view.isChecking)
+        assertNull(view.progressFraction)
         assertNull(view.installAction)
         assertFalse(view.showCheckButton)
         assertFalse(view.checkButtonEnabled)
         assertFalse(view.showPrivacyNote)
-        assertNull(view.inlineError)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `idle state allows manual check without claiming up to date`() {
         val view = presentUpdateState(UpdateCheckState.Idle, installedVersionName = "0.4.0")
         assertEquals("0.4.0", view.versionLabel)
@@ -47,19 +47,20 @@ class UpdatePresentationTest {
         assertTrue(view.showPrivacyNote)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `checking shows searching text progress and disables repeat click`() {
         val view = presentUpdateState(UpdateCheckState.Checking, installedVersionName = "0.4.0")
         assertEquals("Procurando versão nova…", view.statusMessage)
         assertEquals(UpdateStatusTone.GRAY, view.statusTone)
         assertTrue(view.isChecking)
+        assertNull(view.progressFraction)
         assertNull(view.installAction)
         assertTrue(view.showCheckButton)
         assertEquals("Procurar atualização", view.checkButtonLabel)
         assertFalse(view.checkButtonEnabled)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `up to date shows green confirmation and keeps check button`() {
         val view = presentUpdateState(UpdateCheckState.UpToDate, installedVersionName = "0.4.0")
         assertEquals("Você está na versão mais nova.", view.statusMessage)
@@ -71,19 +72,19 @@ class UpdatePresentationTest {
         assertTrue(view.checkButtonEnabled)
     }
 
-    @Test
-    fun `available update shows orange status simple install hint and primary install button`() {
+    @Test(timeout = 30_000)
+    fun `available update shows Atualizar agora button without browser flow`() {
         val view = presentUpdateState(UpdateCheckState.Available(sampleUpdate), installedVersionName = "0.4.0")
         assertEquals("Versão nova disponível: 0.5.0", view.statusMessage)
         assertEquals(UpdateStatusTone.ORANGE, view.statusTone)
         assertFalse(view.isChecking)
-        assertNull(view.inlineError)
 
         val action = view.installAction
         assertNotNull(action)
         assertEquals("Atualizar para 0.5.0", action!!.title)
-        assertEquals("Baixar e instalar", action.buttonLabel)
-        assertTrue("a explicação deve mencionar o passo de permitir no Android", action.hint.contains("Permitir"))
+        assertEquals("Atualizar agora", action.buttonLabel)
+        assertEquals(UpdateActionKind.START_UPDATE, action.kind)
+        assertFalse("não deve mencionar navegador", action.hint.lowercase().contains("navegador"))
         assertFalse("a explicação deve ser uma frase simples sem quebra de linha", action.hint.contains("\n"))
 
         assertTrue(view.showCheckButton)
@@ -91,18 +92,103 @@ class UpdatePresentationTest {
         assertTrue(view.checkButtonEnabled)
     }
 
-    @Test
-    fun `available update with missing browser keeps install card and surfaces friendly error`() {
-        val view = presentUpdateState(
-            UpdateCheckState.Available(sampleUpdate, browserMissing = true),
+    @Test(timeout = 30_000)
+    fun `downloading state shows exact percentage when total is known and indeterminate when unknown`() {
+        val known = presentUpdateState(
+            UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 420L, totalBytes = 1_000L),
             installedVersionName = "0.4.0",
         )
-        assertEquals("Versão nova disponível: 0.5.0", view.statusMessage)
-        assertNotNull(view.installAction)
-        assertEquals(UPDATE_NO_BROWSER_MESSAGE, view.inlineError)
+        assertEquals("Baixando… 42%", known.statusMessage)
+        assertEquals(UpdateStatusTone.GRAY, known.statusTone)
+        assertTrue(known.isChecking)
+        assertEquals(0.42f, known.progressFraction!!, 0.0001f)
+        assertNull(known.installAction)
+        assertFalse(known.showCheckButton)
+
+        val unknown = presentUpdateState(
+            UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 512L, totalBytes = null),
+            installedVersionName = "0.4.0",
+        )
+        assertEquals("Baixando…", unknown.statusMessage)
+        assertTrue(unknown.isChecking)
+        assertNull(unknown.progressFraction)
+        assertNull(unknown.installAction)
+        assertFalse(unknown.showCheckButton)
     }
 
-    @Test
+    @Test(timeout = 30_000)
+    fun `verifying state shows checking file message with progress and hides buttons`() {
+        val view = presentUpdateState(UpdateCheckState.Verifying(sampleUpdate), installedVersionName = "0.4.0")
+        assertEquals("Conferindo o arquivo…", view.statusMessage)
+        assertEquals(UpdateStatusTone.GRAY, view.statusTone)
+        assertTrue(view.isChecking)
+        assertNull(view.progressFraction)
+        assertNull(view.installAction)
+        assertFalse(view.showCheckButton)
+    }
+
+    @Test(timeout = 30_000)
+    fun `needs permission state guides user to allow Barber Flow to install updates`() {
+        val view = presentUpdateState(UpdateCheckState.NeedsPermission(sampleUpdate), installedVersionName = "0.4.0")
+        assertEquals("Falta uma permissão", view.statusMessage)
+        assertEquals(UpdateStatusTone.ORANGE, view.statusTone)
+        assertFalse(view.isChecking)
+
+        val action = view.installAction
+        assertNotNull(action)
+        assertEquals("Falta uma permissão", action!!.title)
+        assertTrue(action.hint.contains("Permita que o Barber Flow instale atualizações"))
+        assertEquals("Permitir atualizações", action.buttonLabel)
+        assertEquals(UpdateActionKind.OPEN_PERMISSION, action.kind)
+        assertFalse(view.showCheckButton)
+    }
+
+    @Test(timeout = 30_000)
+    fun `awaiting confirmation prompts user to tap Atualizar on Android screen`() {
+        val view = presentUpdateState(
+            UpdateCheckState.AwaitingConfirmation(sampleUpdate),
+            installedVersionName = "0.4.0",
+        )
+        assertEquals("Toque em Atualizar na tela do Android", view.statusMessage)
+        assertEquals(UpdateStatusTone.ORANGE, view.statusTone)
+        assertFalse(view.isChecking)
+        assertNull(view.installAction)
+        assertTrue(view.showCheckButton)
+        assertEquals("Tentar de novo", view.checkButtonLabel)
+        assertTrue(view.checkButtonEnabled)
+    }
+
+    @Test(timeout = 30_000)
+    fun `installed state shows green completion message`() {
+        val view = presentUpdateState(UpdateCheckState.Installed(sampleUpdate), installedVersionName = "0.4.0")
+        assertEquals("Atualização concluída.", view.statusMessage)
+        assertEquals(UpdateStatusTone.GREEN, view.statusTone)
+        assertFalse(view.isChecking)
+        assertNull(view.installAction)
+        assertTrue(view.showCheckButton)
+    }
+
+    @Test(timeout = 30_000)
+    fun `install failed states show Nao deu certo prefix and Tentar de novo button`() {
+        for (reason in UpdateFailureReason.entries) {
+            val view = presentUpdateState(
+                UpdateCheckState.InstallFailed(reason, sampleUpdate),
+                installedVersionName = "0.4.0",
+            )
+            assertTrue(
+                "esperava prefixo 'Não deu certo: ' para $reason; veio '${view.statusMessage}'",
+                view.statusMessage.startsWith("Não deu certo: "),
+            )
+            assertEquals(UpdateStatusTone.RED, view.statusTone)
+            assertFalse(view.isChecking)
+            assertNull(view.installAction)
+            assertTrue(view.showCheckButton)
+            assertEquals("Tentar de novo", view.checkButtonLabel)
+            assertTrue(view.checkButtonEnabled)
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun `network failure shows friendly retry message and Tentar de novo button`() {
         val view = presentUpdateState(UpdateCheckState.Failed(UpdateErrorKind.NETWORK), installedVersionName = "0.4.0")
         assertEquals("Não deu para procurar agora. Confira a internet e tente de novo.", view.statusMessage)
@@ -114,7 +200,7 @@ class UpdatePresentationTest {
         assertTrue(view.checkButtonEnabled)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `security rejection shows exact refusal message without technical jargon`() {
         val view = presentUpdateState(
             UpdateCheckState.Failed(UpdateErrorKind.SECURITY_REJECTED),
@@ -130,7 +216,7 @@ class UpdatePresentationTest {
         assertEquals("Tentar de novo", view.checkButtonLabel)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `expired check asks user to retry`() {
         val view = presentUpdateState(UpdateCheckState.Failed(UpdateErrorKind.EXPIRED), installedVersionName = "0.4.0")
         assertEquals(UPDATE_EXPIRED_MESSAGE, view.statusMessage)
@@ -140,7 +226,7 @@ class UpdatePresentationTest {
         assertEquals("Tentar de novo", view.checkButtonLabel)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `classifyUpdateError distinguishes verifier security rejections from network errors`() {
         assertEquals(
             UpdateErrorKind.SECURITY_REJECTED,
@@ -168,7 +254,39 @@ class UpdatePresentationTest {
         )
     }
 
-    @Test
+    @Test(timeout = 30_000)
+    fun `classifyDownloadFailure and classifyApkValidationFailure map each technical cause cleanly`() {
+        assertEquals(
+            UpdateFailureReason.INTEGRITY_FAILED,
+            classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.HASH_MISMATCH, "hash")),
+        )
+        assertEquals(
+            UpdateFailureReason.DOWNLOAD_TOO_LARGE,
+            classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.TOO_LARGE, "big")),
+        )
+        assertEquals(
+            UpdateFailureReason.DOWNLOAD_TIMEOUT,
+            classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.TIMEOUT, "slow")),
+        )
+        assertEquals(
+            UpdateFailureReason.DOWNLOAD_SECURITY,
+            classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.TOO_MANY_REDIRECTS, "loops")),
+        )
+        assertEquals(
+            UpdateFailureReason.INVALID_PACKAGE,
+            classifyApkValidationFailure(ApkValidationError.PACKAGE_MISMATCH),
+        )
+        assertEquals(
+            UpdateFailureReason.INVALID_PACKAGE,
+            classifyApkValidationFailure(ApkValidationError.SIGNING_CERTIFICATE_MISMATCH),
+        )
+        assertEquals(
+            UpdateFailureReason.INTEGRITY_FAILED,
+            classifyApkValidationFailure(ApkValidationError.VERSION_NOT_NEWER),
+        )
+    }
+
+    @Test(timeout = 30_000)
     fun `formatInstalledVersion trims blanks and falls back safely`() {
         assertEquals("0.4.0", formatInstalledVersion("0.4.0"))
         assertEquals("0.4.0", formatInstalledVersion("  0.4.0  "))
@@ -176,27 +294,35 @@ class UpdatePresentationTest {
         assertEquals("—", formatInstalledVersion("   "))
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `isUpdateExpired treats exact expiration timestamp and later as expired`() {
         assertFalse(isUpdateExpired(sampleUpdate, nowEpochMs = 1_999L))
         assertTrue(isUpdateExpired(sampleUpdate, nowEpochMs = 2_000L))
         assertTrue(isUpdateExpired(sampleUpdate, nowEpochMs = 2_001L))
     }
 
-    @Test
-    fun `no state exposes technical jargon to the user`() {
-        val forbidden = listOf("url", "chave", "assinatura", "sha", "manifesto", "apk", "bytes", "http")
-        val states = listOf(
-            UpdateCheckState.NotConfigured,
-            UpdateCheckState.Idle,
-            UpdateCheckState.Checking,
-            UpdateCheckState.UpToDate,
-            UpdateCheckState.Available(sampleUpdate, browserMissing = false),
-            UpdateCheckState.Available(sampleUpdate, browserMissing = true),
-            UpdateCheckState.Failed(UpdateErrorKind.NETWORK),
-            UpdateCheckState.Failed(UpdateErrorKind.SECURITY_REJECTED),
-            UpdateCheckState.Failed(UpdateErrorKind.EXPIRED),
-        )
+    @Test(timeout = 30_000)
+    fun `no state exposes technical jargon or browser references to the user`() {
+        val forbidden = listOf("url", "chave", "assinatura", "sha", "manifesto", "apk", "bytes", "http", "navegador", "browser")
+        val states = buildList<UpdateCheckState> {
+            add(UpdateCheckState.NotConfigured)
+            add(UpdateCheckState.Idle)
+            add(UpdateCheckState.Checking)
+            add(UpdateCheckState.UpToDate)
+            add(UpdateCheckState.Available(sampleUpdate))
+            add(UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 42, totalBytes = 100))
+            add(UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 42, totalBytes = null))
+            add(UpdateCheckState.Verifying(sampleUpdate))
+            add(UpdateCheckState.NeedsPermission(sampleUpdate))
+            add(UpdateCheckState.AwaitingConfirmation(sampleUpdate))
+            add(UpdateCheckState.Installed(sampleUpdate))
+            add(UpdateCheckState.Failed(UpdateErrorKind.NETWORK))
+            add(UpdateCheckState.Failed(UpdateErrorKind.SECURITY_REJECTED))
+            add(UpdateCheckState.Failed(UpdateErrorKind.EXPIRED))
+            for (reason in UpdateFailureReason.entries) {
+                add(UpdateCheckState.InstallFailed(reason, sampleUpdate))
+            }
+        }
         for (state in states) {
             val view = presentUpdateState(state, installedVersionName = "0.4.0")
             val texts = listOfNotNull(
@@ -206,13 +332,12 @@ class UpdatePresentationTest {
                 view.installAction?.title,
                 view.installAction?.hint,
                 view.installAction?.buttonLabel,
-                view.inlineError,
                 if (view.showPrivacyNote) UPDATE_PRIVACY_NOTE else null,
             )
             for (text in texts) {
                 val lowered = text.lowercase()
                 for (term in forbidden) {
-                    assertFalse("termo técnico '$term' apareceu em '$text' ($state)", lowered.contains(term))
+                    assertFalse("termo proibido '$term' apareceu em '$text' ($state)", lowered.contains(term))
                 }
             }
         }

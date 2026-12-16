@@ -54,8 +54,7 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
         val expires = data.strictLong("expiresAt")
         require(issued >= 0 && issued <= now && expires > now && expires > issued && expires - issued <= 31L * 86400000)
         val url = data.strictString("downloadUrl")
-        val uri = UpdateConfiguration.secureUri(url)
-        require(uri.host.equals(config.origin.host, ignoreCase = true))
+        UpdateConfiguration.secureUri(url)
         val sha = data.strictString("sha256").also { require(Regex("[a-f0-9]{64}").matches(it)) }
         if (version > currentVersion) VerifiedUpdate(version, name, url, sha, expires) else null
     } catch (_: Exception) { throw IllegalArgumentException("Update manifest rejected") }

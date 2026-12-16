@@ -27,35 +27,41 @@ class UpdateVerifierTest {
     }
     private fun verify(value: JSONObject, version: Int = 1) = UpdateVerifier(config).verify(signed(value), "com.barberflow.app", version, 1500)
     private fun rejects(block: () -> Unit) { try { block(); fail("Expected rejection") } catch (_: IllegalArgumentException) { } }
-    @Test fun signedNewVersionAcceptedAndCurrentVersionIsNotAnUpdate() {
+    @Test(timeout = 30_000) fun signedNewVersionAcceptedAndCurrentVersionIsNotAnUpdate() {
         assertEquals(2, verify(payload())?.versionCode)
         assertNull(verify(payload(), 2))
         assertNull(verify(payload(), 3))
     }
-    @Test fun signatureAndPackageMustMatch() {
+    @Test(timeout = 30_000) fun signatureAndPackageMustMatch() {
         val envelope = JSONObject(signed(payload())).put("signature", Base64.getEncoder().encodeToString(ByteArray(70)))
         rejects { UpdateVerifier(config).verify(envelope.toString(), "com.barberflow.app", 1, 1500) }
         rejects { verify(payload().put("packageName", "another.app")) }
     }
-    @Test fun expiredFutureAndExcessiveValidityRejected() {
+    @Test(timeout = 30_000) fun expiredFutureAndExcessiveValidityRejected() {
         rejects { verify(payload().put("expiresAt", 1500)) }
         rejects { verify(payload().put("issuedAt", 1501)) }
         rejects { verify(payload().put("expiresAt", 1000L + 32L * 86400000)) }
     }
-    @Test fun downloadCannotEscapeConfiguredHttpsOrigin() {
-        listOf("http://updates.example.test/app", "https://evil.example/app", "https://updates.example.test:444/app",
+    @Test(timeout = 30_000) fun downloadUrlOnAnotherHttpsHostIsAccepted() {
+        val githubUrl = "https://github.com/barberflow/releases/releases/download/v0.2.0/barberflow.apk"
+        val cdnUrl = "https://objects.githubusercontent.com/github-production-release-asset/barberflow.apk"
+        assertEquals(githubUrl, verify(payload().put("downloadUrl", githubUrl))?.downloadUrl)
+        assertEquals(cdnUrl, verify(payload().put("downloadUrl", cdnUrl))?.downloadUrl)
+    }
+    @Test(timeout = 30_000) fun downloadUrlStillRequiresStandardHttps() {
+        listOf("http://updates.example.test/app", "http://github.com/org/repo/app.apk", "https://updates.example.test:444/app",
             "https://user@updates.example.test/app", "https://updates.example.test/app#frag", "javascript:alert(1)").forEach {
             rejects { verify(payload().put("downloadUrl", it)) }
         }
     }
-    @Test fun strictTypesLengthsAndFieldsRejected() {
+    @Test(timeout = 30_000) fun strictTypesLengthsAndFieldsRejected() {
         rejects { verify(payload().put("versionCode", "2")) }
         rejects { verify(payload().put("sha256", "oops")) }
         rejects { verify(payload().put("versionName", "bad\nversion")) }
         rejects { verify(payload().put("unexpected", true)) }
         rejects { UpdateVerifier(config).verify("x".repeat(16385), "com.barberflow.app", 1, 1500) }
     }
-    @Test fun configurationRequiresHttpsAndPinnedP256PublicKey() {
+    @Test(timeout = 30_000) fun configurationRequiresHttpsAndPinnedP256PublicKey() {
         rejects { UpdateConfiguration("http://updates.example.test/a", config.publicKey) }
         rejects { UpdateConfiguration("https://user@updates.example.test/a", config.publicKey) }
         rejects { UpdateConfiguration(config.manifestUrl, "not a key") }

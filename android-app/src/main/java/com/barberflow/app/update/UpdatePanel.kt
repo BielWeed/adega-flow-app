@@ -1,8 +1,5 @@
 package com.barberflow.app.update
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,11 +22,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,69 +38,42 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.BuildConfig
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.instalacao.GuiaCardShape
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.ui.theme.BarberColors
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 fun UpdatePanel() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val configuration = remember {
-        runCatching {
-            UpdateConfiguration(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_PUBLIC_KEY)
-        }.getOrNull()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val state by UpdateRuntime.state.collectAsState()
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            UpdateRuntime.ensureStartupCleanup(context)
+        }
     }
-    var state by remember(configuration) {
-        mutableStateOf<UpdateCheckState>(
-            if (configuration == null) UpdateCheckState.NotConfigured else UpdateCheckState.Idle,
-        )
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                UpdateRuntime.onResumeInUpdatePanel(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val presentation = remember(state) {
         presentUpdateState(state = state, installedVersionName = BuildConfig.VERSION_NAME)
-    }
-
-    val checkForUpdates: () -> Unit = {
-        val activeConfig = configuration
-        if (activeConfig != null && state !is UpdateCheckState.Checking) {
-            scope.launch {
-                state = UpdateCheckState.Checking
-                try {
-                    val candidate = withContext(Dispatchers.IO) {
-                        UpdateClient(activeConfig).check(BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE)
-                    }
-                    state = if (candidate == null) {
-                        UpdateCheckState.UpToDate
-                    } else {
-                        UpdateCheckState.Available(candidate)
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    state = UpdateCheckState.Failed(classifyUpdateError(error))
-                }
-            }
-        }
-    }
-
-    val openDownload: (VerifiedUpdate) -> Unit = { candidate ->
-        if (isUpdateExpired(candidate, System.currentTimeMillis())) {
-            state = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
-        } else {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(candidate.downloadUrl)))
-            } catch (_: ActivityNotFoundException) {
-                state = UpdateCheckState.Available(candidate, browserMissing = true)
-            }
-        }
     }
 
     Column(
@@ -112,19 +82,27 @@ fun UpdatePanel() {
     ) {
         UpdateVersionCard(presentation = presentation)
 
-        val availableState = state as? UpdateCheckState.Available
         val installAction = presentation.installAction
-        if (availableState != null && installAction != null) {
+        if (installAction != null) {
             UpdateInstallCard(
                 action = installAction,
-                errorMessage = presentation.inlineError,
-                onDownloadClick = { openDownload(availableState.update) },
+                onActionClick = {
+                    when (installAction.kind) {
+                        UpdateActionKind.START_UPDATE -> {
+                            val available = state as? UpdateCheckState.Available ?: return@UpdateInstallCard
+                            UpdateRuntime.startUpdate(context, available.update)
+                        }
+                        UpdateActionKind.OPEN_PERMISSION -> {
+                            UpdateRuntime.openPermissionSettings(context)
+                        }
+                    }
+                },
             )
         }
 
         if (presentation.showCheckButton) {
             OutlinedButton(
-                onClick = checkForUpdates,
+                onClick = { UpdateRuntime.onSecondaryAction(context) },
                 enabled = presentation.checkButtonEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -218,13 +196,24 @@ private fun UpdateVersionCard(presentation: UpdatePresentation) {
             }
 
             if (presentation.isChecking) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
+                val fraction = presentation.progressFraction
+                val indicatorModifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                if (fraction != null) {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = indicatorModifier,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = indicatorModifier,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -233,8 +222,7 @@ private fun UpdateVersionCard(presentation: UpdatePresentation) {
 @Composable
 private fun UpdateInstallCard(
     action: UpdateInstallAction,
-    errorMessage: String?,
-    onDownloadClick: () -> Unit,
+    onActionClick: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -265,17 +253,9 @@ private fun UpdateInstallCard(
                 )
             }
 
-            if (!errorMessage.isNullOrBlank()) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
             GuiaPrimaryStepButton(
                 label = action.buttonLabel,
-                onClick = onDownloadClick,
+                onClick = onActionClick,
             )
         }
     }

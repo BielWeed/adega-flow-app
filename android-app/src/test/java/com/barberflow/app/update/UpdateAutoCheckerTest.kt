@@ -1,0 +1,159 @@
+package com.barberflow.app.update
+
+import java.io.IOException
+import java.security.KeyPairGenerator
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdateAutoCheckerTest {
+    private val publicKeyBase64: String = Base64.getEncoder().encodeToString(
+        KeyPairGenerator.getInstance("EC")
+            .apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+            .public
+            .encoded,
+    )
+    private val manifestUrl = "https://updates.example.test/manifest.json"
+
+    private class MemoryTimestampStore(var lastMs: Long = 0L) : UpdateCheckTimestampStore {
+        var reads = 0
+        var writes = 0
+
+        override fun readLastCheckMs(): Long {
+            reads += 1
+            return lastMs
+        }
+
+        override fun writeLastCheckMs(timestampMs: Long) {
+            writes += 1
+            lastMs = timestampMs
+        }
+    }
+
+    private fun sampleUpdate(expiresAt: Long) = VerifiedUpdate(
+        versionCode = 6,
+        versionName = "0.5.0",
+        downloadUrl = "https://github.com/barberflow/app/releases/download/v0.5.0/app.apk",
+        sha256 = "a".repeat(64),
+        expiresAt = expiresAt,
+    )
+
+    @Test(timeout = 30_000)
+    fun `unconfigured update channel never runs or touches store`() {
+        val store = MemoryTimestampStore()
+        var fetchCalls = 0
+
+        val emptyUrlChecker = UpdateAutoChecker(
+            manifestUrl = "",
+            publicKey = "",
+            store = store,
+            now = { 10_000L },
+            fetcher = {
+                fetchCalls += 1
+                sampleUpdate(expiresAt = 99_999L)
+            },
+        )
+
+        assertFalse(emptyUrlChecker.isConfigured())
+        assertFalse(emptyUrlChecker.shouldRun())
+        assertNull(emptyUrlChecker.checkIfDue())
+        assertEquals(0, fetchCalls)
+        assertEquals(0, store.reads)
+        assertEquals(0, store.writes)
+    }
+
+    @Test(timeout = 30_000)
+    fun `auto check respects twelve hour throttle and runs again once twelve hours pass`() {
+        val store = MemoryTimestampStore()
+        var currentNow = 1_000_000_000L
+        var fetchCalls = 0
+        val expected = sampleUpdate(expiresAt = currentNow + 86_400_000L)
+
+        val checker = UpdateAutoChecker(
+            manifestUrl = manifestUrl,
+            publicKey = publicKeyBase64,
+            store = store,
+            now = { currentNow },
+            fetcher = {
+                fetchCalls += 1
+                expected
+            },
+        )
+
+        assertTrue(checker.isConfigured())
+        assertTrue(checker.shouldRun())
+
+        // 1ª abertura: roda.
+        assertEquals(expected, checker.checkIfDue())
+        assertEquals(1, fetchCalls)
+        assertEquals(currentNow, store.lastMs)
+
+        // 11h 59m 59s depois: ainda bloqueado.
+        currentNow += UpdateAutoChecker.INTERVAL_MS - 1L
+        assertFalse(checker.shouldRun())
+        assertNull(checker.checkIfDue())
+        assertEquals(1, fetchCalls)
+
+        // Exatamente 12h depois da 1ª checagem: roda de novo.
+        currentNow += 1L
+        assertTrue(checker.shouldRun())
+        assertEquals(expected, checker.checkIfDue())
+        assertEquals(2, fetchCalls)
+        assertEquals(currentNow, store.lastMs)
+    }
+
+    @Test(timeout = 30_000)
+    fun `network failure during auto check is swallowed silently and still throttled for twelve hours`() {
+        val store = MemoryTimestampStore()
+        var currentNow = 2_000_000_000L
+        var fetchCalls = 0
+
+        val checker = UpdateAutoChecker(
+            manifestUrl = manifestUrl,
+            publicKey = publicKeyBase64,
+            store = store,
+            now = { currentNow },
+            fetcher = {
+                fetchCalls += 1
+                throw IOException("offline")
+            },
+        )
+
+        assertNull(checker.checkIfDue())
+        assertEquals(1, fetchCalls)
+
+        // Reabrir o app 1 hora depois offline não tenta de novo.
+        currentNow += 3_600_000L
+        assertNull(checker.checkIfDue())
+        assertEquals(1, fetchCalls)
+    }
+
+    @Test(timeout = 30_000)
+    fun `clock moving backwards does not permanently block auto check`() {
+        val store = MemoryTimestampStore(lastMs = 5_000_000_000L)
+        val currentNow = 1_000_000_000L
+        var fetchCalls = 0
+        val expected = sampleUpdate(expiresAt = currentNow + 86_400_000L)
+
+        val checker = UpdateAutoChecker(
+            manifestUrl = manifestUrl,
+            publicKey = publicKeyBase64,
+            store = store,
+            now = { currentNow },
+            fetcher = {
+                fetchCalls += 1
+                expected
+            },
+        )
+
+        assertTrue(checker.shouldRun())
+        assertEquals(expected, checker.checkIfDue())
+        assertEquals(1, fetchCalls)
+        assertEquals(currentNow, store.lastMs)
+    }
+}

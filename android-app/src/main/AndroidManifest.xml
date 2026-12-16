@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:ignore="BatteryLife"/>
     <!-- Only granted via adb (pm grant) where the OEM ignores requestRebind after reboot; inert elsewhere.
@@ -16,5 +17,6 @@
         <service android:name=".messaging.WhatsAppNotificationService" android:label="Barber Flow — mensagens" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
         </service>
+        <receiver android:name=".update.UpdateInstallReceiver" android:exported="false"/>
     </application>
 </manifest>

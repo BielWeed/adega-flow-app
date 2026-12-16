@@ -62,6 +62,8 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import com.barberflow.app.update.UPDATE_BANNER_TITLE
+import com.barberflow.app.update.rememberAvailableUpdate
 import kotlinx.coroutines.delay
 
 /** Trilha da barra de progresso e divisória interna sobre o cartão escuro (#1B1D20). */
@@ -75,6 +77,7 @@ private const val CLOCK_REFRESH_MS = 30_000L
 @Composable
 internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val robot by rememberRobotStatus(db)
+    val availableUpdate by rememberAvailableUpdate()
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -106,6 +109,7 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     val openConversas = { host.navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)) }
+    val openAtualizacoes = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) }
     val attentionSummary = robot?.let { formatConversationAttention(0, it.pausedConversations) }
     val attentionCount = robot?.pausedConversations?.coerceAtLeast(0) ?: 0
     val listState = rememberLazyListState()
@@ -127,6 +131,12 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
             item(key = "robot-status") {
                 RobotStatusBanner(status = robot, onOpenConversas = openConversas)
+            }
+
+            if (availableUpdate != null) {
+                item(key = "update-available") {
+                    UpdateAvailableBanner(onClick = openAtualizacoes)
+                }
             }
 
             if (attentionSummary != null && attentionCount > 0) {
@@ -269,6 +279,46 @@ private fun RobotStatusBanner(status: RobotStatus?, onOpenConversas: () -> Unit)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UpdateAvailableBanner(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = UPDATE_BANNER_TITLE,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         }
     }
 }
