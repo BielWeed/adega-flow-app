@@ -58,7 +58,7 @@ class ShellScreensTest : ShellHarness() {
             InstallItem.FUNCIONAMENTO to "Teste técnico (pausa o atendimento real)",
             InstallItem.ATUALIZACOES to "Versão instalada",
             InstallItem.COPIA to "Exportar dados locais",
-            InstallItem.HISTORICO to "Acompanhamento local",
+            InstallItem.HISTORICO to "Lembretes e histórico",
             InstallItem.AJUDA to "Comece pelo seu negócio",
         )
         assertEquals("todo item precisa de um teste", InstallItem.entries.toSet(), marker.keys)

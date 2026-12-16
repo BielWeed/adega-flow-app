@@ -67,6 +67,15 @@ class AppNavigationStateTest {
         assertEquals(open, AppNavigationState.decode(open.encode()))
     }
 
+    @Test fun `back from the robot guide goes to Instalacao and then to the tab it came from`() {
+        val open = state().navigate(tab(MainTab.AGENDA)).navigate(Destination.Instalacao).navigate(Destination.RoboGuia)
+        assertEquals(Destination.RoboGuia, open.destination)
+        val inInstalacao = open.onBack()!!
+        assertEquals(Destination.Instalacao, inInstalacao.destination)
+        assertEquals(tab(MainTab.AGENDA), inInstalacao.onBack()!!.destination)
+        assertEquals(open, AppNavigationState.decode(open.encode()))
+    }
+
     @Test fun `new appointment goes back to the screen it was opened from`() {
         for (origin in listOf(MainTab.HOJE, MainTab.AGENDA)) {
             val current = state().navigate(tab(origin)).navigate(Destination.NovoAgendamento())
@@ -109,6 +118,7 @@ class AppNavigationStateTest {
             all += base
             all += base.navigate(Destination.Instalacao)
             all += base.navigate(Destination.Instalacao).navigate(Destination.Bateria)
+            all += base.navigate(Destination.Instalacao).navigate(Destination.RoboGuia)
             all += base.navigate(Destination.NovoAgendamento())
             all += base.navigate(Destination.NovoAgendamento("2026-12-16", "09:30", "p-1"))
             InstallItem.entries.forEach { all += base.navigate(Destination.InstalacaoItem(it)) }

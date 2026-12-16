@@ -1,11 +1,9 @@
 package com.barberflow.app.instalacao
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -28,20 +26,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,41 +52,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.barberflow.app.ui.theme.BarberColors
 
-private val ProgressFutureColor = Color(0xFFE2DDD4)
-private val CardDoneBackground = Color(0xFFFBFAF8)
-private val CardFutureBackground = Color(0xFFF4F1EC)
-private val FutureCircleBorder = Color(0xFFC9C3B9)
-private val FutureTitleColor = Color(0xFF8A857D)
-private val FutureBodyColor = Color(0xFF9C978F)
 private val IllustrationStripBackground = Color(0xFFECE8E2)
 private val IllustrationSideBackground = Color(0xFFE6E1D9)
 private val IllustrationSideBorder = Color(0xFFD5CFC5)
 private val IllustrationLineMuted = Color(0xFFD0C9BE)
-private val AllDoneBannerBackground = Color(0xFFE8F3EC)
-private val AllDoneBannerBorder = Color(0xFFCFE6D8)
-private val AllDoneBannerBody = Color(0xFF2D4A3A)
-
-private val CardShape = RoundedCornerShape(16.dp)
-private val ButtonShape = RoundedCornerShape(16.dp)
-
-private enum class StepVisualState { DONE, CURRENT, FUTURE }
 
 /**
  * Tela "Deixar o robô sempre ligado" (desenhos 08 e 08b aprovados):
  * passo a passo de 3 etapas para evitar que o Android pare o robô com a tela apagada.
  */
 @Composable
-fun BateriaScreen(onBack: () -> Unit) {
+fun BateriaScreen(
+    onBack: () -> Unit,
+    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    onProximo: ((EtapaInstalacao) -> Unit)? = null,
+) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
@@ -156,21 +134,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // Mesmo offset do SubHeader (ui/shell/ScreenParts.kt): start = 12.dp + 12.dp internos do IconButton (48.dp) = 24.dp.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 24.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Voltar",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+            GuiaBackRow(onBack = onBack)
 
             Column(
                 modifier = Modifier
@@ -191,7 +155,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                 )
 
                 Spacer(Modifier.height(16.dp))
-                ProgressHeader(
+                GuiaProgressHeader(
                     states = listOf(estadoPasso1, estadoPasso2, estadoPasso3),
                     currentStep = atual,
                 )
@@ -199,17 +163,20 @@ fun BateriaScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (tudoFeito) {
-                        AllDoneBannerCard()
+                        GuiaAllDoneBannerCard(
+                            title = "Tudo certo.",
+                            body = "O robô fica ligado mesmo\ncom a tela apagada.",
+                        )
                     }
 
-                    StepCard(
+                    GuiaStepCard(
                         number = 1,
                         title = "Liberar a bateria",
                         explanation = "Toque e responda Permitir.",
                         state = estadoPasso1,
                         errorMessage = if (atual == 1) erroAbrirAjuste else null,
                         actionContent = {
-                            PrimaryStepButton(
+                            GuiaPrimaryStepButton(
                                 label = "Liberar",
                                 onClick = {
                                     val abriu = abrirLiberacaoBateria(context)
@@ -223,7 +190,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                         },
                     )
 
-                    StepCard(
+                    GuiaStepCard(
                         number = 2,
                         title = tituloPasso2,
                         explanation = explicacaoPasso2,
@@ -232,7 +199,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                         actionContent = {
                             if (voltouDoAjustePasso2) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    PrimaryStepButton(
+                                    GuiaPrimaryStepButton(
                                         label = "Já fiz",
                                         onClick = {
                                             prefs.edit().putBoolean(KEY_PASSO2_FEITO, true).apply()
@@ -261,7 +228,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                                     }
                                 }
                             } else {
-                                PrimaryStepButton(
+                                GuiaPrimaryStepButton(
                                     label = "Abrir ajuste",
                                     onClick = {
                                         val abriu = abrirAjustePasso2(context, marca)
@@ -277,7 +244,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                         },
                     )
 
-                    StepCard(
+                    GuiaStepCard(
                         number = 3,
                         title = "Travar na tela de recentes",
                         explanation = "Abra os apps recentes, segure o Barber Flow e toque no cadeado.",
@@ -287,7 +254,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                             RecentesLockIllustration(highlighted = highlighted)
                         },
                         actionContent = {
-                            PrimaryStepButton(
+                            GuiaPrimaryStepButton(
                                 label = "Já fiz",
                                 onClick = {
                                     prefs.edit().putBoolean(KEY_PASSO3_FEITO, true).apply()
@@ -311,316 +278,36 @@ fun BateriaScreen(onBack: () -> Unit) {
         }
 
         if (tudoFeito) {
+            val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.BATERIA) else null
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
             ) {
-                PrimaryStepButton(label = "Voltar", onClick = onBack)
-            }
-        }
-    }
-}
-
-private fun visualStateOf(step: Int, done: Boolean, current: Int?): StepVisualState = when {
-    done -> StepVisualState.DONE
-    current == step -> StepVisualState.CURRENT
-    else -> StepVisualState.FUTURE
-}
-
-@Composable
-private fun ProgressHeader(
-    states: List<StepVisualState>,
-    currentStep: Int?,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            states.forEach { state ->
-                val dashColor = when (state) {
-                    StepVisualState.DONE -> BarberColors.Ok
-                    StepVisualState.CURRENT -> MaterialTheme.colorScheme.primary
-                    StepVisualState.FUTURE -> ProgressFutureColor
-                }
-                Box(
-                    modifier = Modifier
-                        .size(width = 28.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(dashColor),
+                GuiaPrimaryStepButton(
+                    label = rotuloBotaoFinal(proxima),
+                    onClick = {
+                        if (proxima != null && onProximo != null) {
+                            onProximo(proxima)
+                        } else {
+                            onBack()
+                        }
+                    },
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = if (currentStep == null) "3 de 3 feitos" else "Passo $currentStep de 3",
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = if (currentStep == null) BarberColors.OkText else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun AllDoneBannerCard() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = CardShape,
-        color = AllDoneBannerBackground,
-        border = BorderStroke(1.dp, AllDoneBannerBorder),
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            DoneCheckBadge()
-            Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "Tudo certo.",
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BarberColors.OkText,
-                )
-                Text(
-                    text = "O robô fica ligado mesmo\ncom a tela apagada.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AllDoneBannerBody,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepCard(
-    number: Int,
-    title: String,
-    explanation: String,
-    state: StepVisualState,
-    errorMessage: String?,
-    illustration: (@Composable (highlighted: Boolean) -> Unit)? = null,
-    actionContent: @Composable () -> Unit,
-) {
-    when (state) {
-        StepVisualState.DONE -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { stateDescription = "Feito" },
-                shape = CardShape,
-                color = CardDoneBackground,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-                shadowElevation = 0.dp,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 72.dp)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DoneCheckBadge()
-                    Spacer(Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "Feito",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = BarberColors.OkText,
-                        )
-                    }
-                }
-            }
-        }
-
-        StepVisualState.CURRENT -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { stateDescription = "Passo atual" },
-                shape = CardShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                shadowElevation = 0.dp,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = number.toString(),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 3.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                fontSize = 17.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = explanation,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (illustration != null) {
-                        illustration(true)
-                    }
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    actionContent()
-                }
-            }
-        }
-
-        StepVisualState.FUTURE -> {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { stateDescription = "Próximo passo" },
-                shape = CardShape,
-                color = CardFutureBackground,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 0.dp,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .border(1.5.dp, FutureCircleBorder, CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = number.toString(),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = FutureTitleColor,
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 3.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = title,
-                                fontSize = 16.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = FutureTitleColor,
-                            )
-                            Text(
-                                text = explanation,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = FutureBodyColor,
-                            )
-                        }
-                    }
-                    if (illustration != null) {
-                        illustration(false)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DoneCheckBadge() {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(BarberColors.Ok),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Check,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.onTertiary,
-        )
-    }
-}
-
-@Composable
-private fun PrimaryStepButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp),
-        shape = ButtonShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    ) {
-        Text(text = label, style = MaterialTheme.typography.titleMedium)
     }
 }
 
 /** Mini-ilustração da tela de apps recentes com o selo de cadeado no canto superior direito do cartão central. */
 @Composable
 private fun RecentesLockIllustration(highlighted: Boolean) {
-    val centerBorderColor = if (highlighted) MaterialTheme.colorScheme.primary else FutureCircleBorder
+    val centerBorderColor = if (highlighted) MaterialTheme.colorScheme.primary else GuiaFutureCircleBorder
     val centerBorderWidth = if (highlighted) 1.5.dp else 1.dp
-    val centerBackground = if (highlighted) MaterialTheme.colorScheme.surface else CardFutureBackground
-    val circleBorderColor = if (highlighted) MaterialTheme.colorScheme.primary else FutureCircleBorder
-    val sealIconTint = if (highlighted) MaterialTheme.colorScheme.primary else FutureTitleColor
+    val centerBackground = if (highlighted) MaterialTheme.colorScheme.surface else GuiaCardFutureBackground
+    val circleBorderColor = if (highlighted) MaterialTheme.colorScheme.primary else GuiaFutureCircleBorder
+    val sealIconTint = if (highlighted) MaterialTheme.colorScheme.primary else GuiaFutureTitleColor
 
     Box(
         modifier = Modifier
@@ -802,13 +489,4 @@ private fun tryStartAny(context: Context, intents: List<Intent>): Boolean {
         }
     }
     return false
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
 }

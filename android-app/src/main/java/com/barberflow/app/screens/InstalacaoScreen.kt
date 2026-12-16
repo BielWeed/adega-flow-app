@@ -67,7 +67,12 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.instalacao.CHECKLIST_BATTERY_ID
+import com.barberflow.app.instalacao.CHECKLIST_CONSENT_ID
+import com.barberflow.app.instalacao.CHECKLIST_LISTENER_ID
+import com.barberflow.app.instalacao.CHECKLIST_NOTIFICATIONS_ID
 import com.barberflow.app.instalacao.ChecklistItemRow
+import com.barberflow.app.instalacao.EtapaInstalacao
+import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.instalacao.InstallStatus
 import com.barberflow.app.instalacao.InstalacaoActionRow
 import com.barberflow.app.instalacao.InstalacaoCard
@@ -77,10 +82,12 @@ import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
 import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
+import com.barberflow.app.instalacao.etapasPendentes
 import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.instalacao.formatConversationCounts
 import com.barberflow.app.instalacao.funcionamentoStatusLabel
 import com.barberflow.app.instalacao.readInstallationHealth
+import com.barberflow.app.instalacao.rotuloBotao
 import com.barberflow.app.instalacao.shouldShowSummaryCard
 import com.barberflow.app.instalacao.summarizeConversations
 import com.barberflow.app.instalacao.summarizeInstallation
@@ -173,6 +180,17 @@ internal fun InstalacaoScreen(
             diagnosticFailed = health.failed,
         )
     }
+    val pendentes = remember(robot, health) {
+        if (robot == null || (health.outbox == null && !health.failed)) {
+            emptyList()
+        } else {
+            etapasPendentes(
+                licensed = robot.licensed,
+                roboPronto = robot.operationalConsent && robot.notificationPermission && robot.listenerConnected,
+                bateriaLivre = health.batteryRestricted?.not(),
+            )
+        }
+    }
     val switchState = remember(robot) { evaluateRobotSwitch(robot) }
     val conversationCounts = remember(data.messagingBindings, sessions) {
         summarizeConversations(data.messagingBindings, sessions)
@@ -187,7 +205,7 @@ internal fun InstalacaoScreen(
     }
 
     // Mesma escrita que OperationalConversationsPanel usa em Dispatchers.IO (via host.execute).
-    // Nunca altera operationalEnabled (consentimento exclusivo da tela Conversas) nem bot_settings.paused.
+    // Nunca altera operationalEnabled (aceite no passo a passo ou Conversas) nem bot_settings.paused.
     val toggleRobot: (Boolean) -> Unit = { turnOn ->
         host.execute {
             val settings = MessagingSettings(context)
@@ -199,11 +217,11 @@ internal fun InstalacaoScreen(
                 val activation = ActivationRuntime.get(context).also { it.initialize() }
                 val permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
                 if (!settings.operationalEnabled || !permission || !activation.view().automationAllowed) {
-                    notice = "Confira ativação, notificações e autorização em Conversas."
+                    notice = "Termine o passo a passo “Ligar o robô” aqui na Instalação."
                     ""
                 } else {
                     settings.paused = false
-                    "Automação ativada apenas para conversas vinculadas e retomadas."
+                    "Robô ligado."
                 }
             }
             val refreshed = try {
@@ -250,6 +268,29 @@ internal fun InstalacaoScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (pendentes.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GuiaPrimaryStepButton(
+                        label = rotuloBotao(pendentes),
+                        onClick = {
+                            when (pendentes.first()) {
+                                EtapaInstalacao.ATIVACAO -> onOpen(InstallItem.ATIVACAO)
+                                EtapaInstalacao.ROBO -> host.navigate(Destination.RoboGuia)
+                                EtapaInstalacao.BATERIA -> host.navigate(Destination.Bateria)
+                            }
+                        },
+                    )
+                    Text(
+                        text = "3 passos simples: ativar, ligar o robô e liberar a bateria.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
             if (shouldShowSummaryCard(summary)) {
                 InstalacaoSummaryCard(
                     summary = summary,
@@ -270,8 +311,15 @@ internal fun InstalacaoScreen(
                     if (index > 0) InstalacaoDivider()
                     ChecklistItemRow(
                         item = item,
-                        // A linha da bateria abre o passo a passo; o botão antigo do Funcionamento continua lá.
-                        onClick = { if (item.id == CHECKLIST_BATTERY_ID) host.navigate(Destination.Bateria) else onOpen(item.target) },
+                        // Bateria abre o passo a passo da bateria; notificações, serviço e termo abrem o passo a passo do robô.
+                        onClick = {
+                            when (item.id) {
+                                CHECKLIST_BATTERY_ID -> host.navigate(Destination.Bateria)
+                                CHECKLIST_NOTIFICATIONS_ID, CHECKLIST_LISTENER_ID, CHECKLIST_CONSENT_ID ->
+                                    host.navigate(Destination.RoboGuia)
+                                else -> onOpen(item.target)
+                            }
+                        },
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -359,12 +407,18 @@ internal fun InstalacaoItemScreen(
     onboardingNavigate: (Destination) -> Unit,
     onOpenBarbearia: (BarbeariaSection) -> Unit,
     onboardingFinish: () -> Unit,
+    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         SubHeader(item.label, onBack)
         ScreenColumn {
             when (item) {
-                InstallItem.ATIVACAO -> ActivationPanel()
+                InstallItem.ATIVACAO -> ActivationPanel(
+                    etapasPendentes = etapasPendentes,
+                    onProximo = onProximoEtapa,
+                    onVoltar = onBack,
+                )
                 InstallItem.CONVERSAS -> OperationalConversationsPanel(db)
                 InstallItem.MENSAGENS -> SettingsPanel(db)
                 InstallItem.SIMULADOR -> ConversationPanel(db)

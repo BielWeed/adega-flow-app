@@ -33,11 +33,17 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
@@ -56,7 +65,9 @@ import com.barberflow.app.diagnostics.DiagnosticSafetySnapshot
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -96,6 +107,57 @@ internal suspend fun readInstallationHealth(context: Context, db: AppDatabase): 
             failed = false,
         )
     }
+
+/**
+ * Lê as etapas ainda pendentes da configuração (ativação, robô e bateria) fora da thread principal,
+ * usando exatamente as mesmas fontes da Instalação para as telas nunca discordarem.
+ */
+internal suspend fun readEtapasPendentes(context: Context): List<EtapaInstalacao> =
+    withContext(Dispatchers.IO) {
+        val settings = MessagingSettings(context)
+        val activation = ActivationRuntime.get(context).also { it.initialize() }
+        val licensed = activation.view().automationAllowed
+        val notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName)
+        val roboPronto = settings.operationalEnabled && notificationPermission && settings.listenerConnected
+        val bateriaLivre = try {
+            context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (_: Exception) {
+            null
+        }
+        etapasPendentes(
+            licensed = licensed,
+            roboPronto = roboPronto,
+            bateriaLivre = bateriaLivre,
+        )
+    }
+
+/**
+ * Acompanha as etapas pendentes enquanto uma das 3 telas da configuração está aberta,
+ * relendo ao voltar das Configurações do Android e a cada 1,5 s.
+ */
+@Composable
+internal fun rememberEtapasPendentes(): List<EtapaInstalacao> {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var pendentes by remember { mutableStateOf<List<EtapaInstalacao>>(emptyList()) }
+    LaunchedEffect(context, owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                pendentes = try {
+                    readEtapasPendentes(context)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                delay(1_500L)
+            }
+        }
+    }
+    return pendentes
+}
 
 @Composable
 internal fun InstalacaoSectionHeader(title: String, modifier: Modifier = Modifier) {

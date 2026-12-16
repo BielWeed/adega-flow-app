@@ -15,6 +15,9 @@ import com.barberflow.app.data.*
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.RemarcarSheet
 import com.barberflow.app.instalacao.BateriaScreen
+import com.barberflow.app.instalacao.EtapaInstalacao
+import com.barberflow.app.instalacao.RoboGuiaScreen
+import com.barberflow.app.instalacao.rememberEtapasPendentes
 import com.barberflow.app.screens.AgendaScreen
 import com.barberflow.app.screens.BarbeariaScreen
 import com.barberflow.app.screens.ClientesScreen
@@ -129,6 +132,15 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
+    val openEtapaInstalacao: (EtapaInstalacao) -> Unit = { etapa ->
+        navigate(
+            when (etapa) {
+                EtapaInstalacao.ATIVACAO -> Destination.InstalacaoItem(InstallItem.ATIVACAO)
+                EtapaInstalacao.ROBO -> Destination.RoboGuia
+                EtapaInstalacao.BATERIA -> Destination.Bateria
+            },
+        )
+    }
     val finishOnboarding = {
         if (onboardingPreferences.edit().putBoolean("completed", true).commit()) nav = nav.navigate(Destination.Tab(MainTab.HOJE))
         else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
@@ -187,12 +199,31 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection)
                 } }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
-                Destination.Bateria -> BateriaScreen(onBack = { nav.onBack()?.let(go) })
+                Destination.Bateria -> {
+                    val etapasPendentes = rememberEtapasPendentes()
+                    BateriaScreen(
+                        onBack = { nav.onBack()?.let(go) },
+                        etapasPendentes = etapasPendentes,
+                        onProximo = openEtapaInstalacao,
+                    )
+                }
+                Destination.RoboGuia -> {
+                    val etapasPendentes = rememberEtapasPendentes()
+                    RoboGuiaScreen(
+                        onBack = { nav.onBack()?.let(go) },
+                        etapasPendentes = etapasPendentes,
+                        onProximo = openEtapaInstalacao,
+                    )
+                }
                 Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
-                is Destination.InstalacaoItem -> InstalacaoItemScreen(
-                    item = destination.item, db = db, data = data, host = host, copia = copia, onBack = { nav.onBack()?.let(go) },
-                    onboardingNavigate = navigate, onOpenBarbearia = { go(nav.openBarbearia(it)) }, onboardingFinish = finishOnboarding,
-                )
+                is Destination.InstalacaoItem -> {
+                    val etapasPendentes = if (destination.item == InstallItem.ATIVACAO) rememberEtapasPendentes() else emptyList()
+                    InstalacaoItemScreen(
+                        item = destination.item, db = db, data = data, host = host, copia = copia, onBack = { nav.onBack()?.let(go) },
+                        onboardingNavigate = navigate, onOpenBarbearia = { go(nav.openBarbearia(it)) }, onboardingFinish = finishOnboarding,
+                        etapasPendentes = etapasPendentes, onProximoEtapa = openEtapaInstalacao,
+                    )
+                }
             }
             if (feedback.isNotEmpty()) {
                 FeedbackBanner(

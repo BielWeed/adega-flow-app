@@ -288,6 +288,7 @@ class InstalacaoLogicTest {
             ),
             allOk.map { it.title },
         )
+        assertEquals("Aceito no passo a passo", allOk[3].subtitle)
         assertEquals(
             listOf(
                 InstallItem.ATIVACAO,
@@ -320,7 +321,9 @@ class InstalacaoLogicTest {
             ),
             allPending.map { it.title },
         )
+        assertEquals("Toque para ver o passo a passo", allPending[1].subtitle)
         assertTrue(allPending[2].subtitle.contains("permissão"))
+        assertEquals("Toque para ver o passo a passo", allPending[3].subtitle)
 
         val disconnectedWithPermission = buildChecklistItems(
             robot = activeRobot.copy(listenerConnected = false),

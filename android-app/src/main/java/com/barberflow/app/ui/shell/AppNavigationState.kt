@@ -7,8 +7,8 @@ import androidx.compose.runtime.saveable.Saver
  * Máquina de estados pura e imutável: não conhece Compose, Android nem banco. É o que sobrevive à rotação e à
  * morte do processo ([Saver], só tipos simples) e o que o teste exercita sem precisar de tela.
  *
- * Regra do voltar ([onBack], a única fonte dela): novo agendamento -> tela de origem; item da Instalação ou Bateria ->
- * Instalação; Instalação -> aba de origem; aba que não é a Hoje -> Hoje; Hoje -> `null` (o Android fecha o app).
+ * Regra do voltar ([onBack], a única fonte dela): novo agendamento -> tela de origem; item da Instalação, Bateria ou
+ * RoboGuia -> Instalação; Instalação -> aba de origem; aba que não é a Hoje -> Hoje; Hoje -> `null` (o Android fecha o app).
  * Diálogo ou folha aberta fecha antes, por conta do próprio componente.
  */
 data class AppNavigationState(
@@ -36,6 +36,7 @@ data class AppNavigationState(
         is Destination.NovoAgendamento -> AppNavigationState(Destination.Tab(origin), origin)
         is Destination.InstalacaoItem -> AppNavigationState(Destination.Instalacao, origin)
         Destination.Bateria -> AppNavigationState(Destination.Instalacao, origin)
+        Destination.RoboGuia -> AppNavigationState(Destination.Instalacao, origin)
         Destination.Instalacao -> AppNavigationState(Destination.Tab(origin), origin)
         is Destination.Tab -> if (current.tab == MainTab.HOJE) null else AppNavigationState()
     }
@@ -48,6 +49,7 @@ data class AppNavigationState(
                 is Destination.Tab -> "tab:${current.tab.name}"
                 Destination.Instalacao -> "inst"
                 Destination.Bateria -> "bateria"
+                Destination.RoboGuia -> "robo-guia"
                 is Destination.InstalacaoItem -> "item:${current.item.name}"
                 is Destination.NovoAgendamento -> "novo"
             },
@@ -72,6 +74,7 @@ data class AppNavigationState(
             val destination = when {
                 code == "inst" -> Destination.Instalacao
                 code == "bateria" -> Destination.Bateria
+                code == "robo-guia" -> Destination.RoboGuia
                 code == "novo" -> Destination.NovoAgendamento(date.ifEmpty { null }, time.ifEmpty { null }, professional.ifEmpty { null })
                 code.startsWith("tab:") -> MainTab.entries.firstOrNull { it.name == code.removePrefix("tab:") }?.let { Destination.Tab(it) }
                 code.startsWith("item:") -> InstallItem.entries.firstOrNull { it.name == code.removePrefix("item:") }?.let { Destination.InstalacaoItem(it) }

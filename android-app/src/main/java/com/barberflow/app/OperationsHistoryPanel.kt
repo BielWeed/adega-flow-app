@@ -1,123 +1,1025 @@
 package com.barberflow.app
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.barberflow.app.data.*
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.AuditEventEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ReminderEntity
+import com.barberflow.app.data.ReminderStore
+import com.barberflow.app.history.AUTO_REFRESH_INTERVAL_MS
+import com.barberflow.app.history.BookingChoiceModel
+import com.barberflow.app.history.DEFAULT_REMINDER_LEAD_MINUTES
+import com.barberflow.app.history.HistoryEventModel
+import com.barberflow.app.history.ReminderCardModel
+import com.barberflow.app.history.ReminderLeadOption
+import com.barberflow.app.history.ReminderStatusKind
+import com.barberflow.app.history.buildHistoryScreenModel
+import com.barberflow.app.history.computeReminderDueEpochMs
+import com.barberflow.app.history.isValidReminderLeadMinutes
+import com.barberflow.app.history.reminderRequestKey
+import com.barberflow.app.instalacao.GuiaAllDoneBannerBackground
+import com.barberflow.app.instalacao.GuiaAllDoneBannerBorder
+import com.barberflow.app.instalacao.GuiaCardDoneBackground
+import com.barberflow.app.instalacao.GuiaCardFutureBackground
+import com.barberflow.app.instalacao.GuiaCardShape
+import com.barberflow.app.instalacao.GuiaPrimaryStepButton
+import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.security.MessageDigest
 
-/** Explicit operator checklist; no alarms, background worker or external messaging. */
+private val ChipShape = RoundedCornerShape(12.dp)
+private val ActionButtonShape = RoundedCornerShape(12.dp)
+private val BadgeShape = RoundedCornerShape(10.dp)
+
+/** Lista de lembretes e histórico na própria tela; sem alarme em segundo plano nem envio no WhatsApp. */
 @Composable
 fun OperationsHistoryPanel(db: AppDatabase) {
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val store = remember(db) { ReminderStore(db) }
+
     var appointments by remember { mutableStateOf(emptyList<AppointmentEntity>()) }
     var reminders by remember { mutableStateOf(emptyList<ReminderEntity>()) }
     var audit by remember { mutableStateOf(emptyList<AuditEventEntity>()) }
     var clients by remember { mutableStateOf(emptyList<ClientEntity>()) }
     var zone by remember { mutableStateOf(ZoneId.of("America/Sao_Paulo")) }
+
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
+    var retryTrigger by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
     var feedback by remember { mutableStateOf("") }
-    var selected by rememberSaveable { mutableStateOf("") }
-    var minutes by rememberSaveable { mutableStateOf("60") }
-    var choose by remember { mutableStateOf(false) }
+    var feedbackIsError by remember { mutableStateOf(false) }
+    var selectedBookingId by rememberSaveable { mutableStateOf("") }
+    var leadMinutes by rememberSaveable { mutableIntStateOf(DEFAULT_REMINDER_LEAD_MINUTES) }
+    var chooseBooking by remember { mutableStateOf(false) }
     var cancelId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(db, refresh) {
-        loading = true; failed = false; now = System.currentTimeMillis()
+    var historyExpanded by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(db, retryTrigger) {
+        loading = true
+        failed = false
+        now = System.currentTimeMillis()
         try {
-            combine(db.dao().appointments(), db.dao().displayReminders(), db.dao().auditEvents(), db.dao().clients(), db.dao().settings()) { bookings, pending, history, people, settings ->
-                appointments = bookings; reminders = pending; audit = history; clients = people
-                zone = runCatching { ZoneId.of(settings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo"))
-            }.collect { loading = false; now = System.currentTimeMillis() }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { failed = true; loading = false }
+            combine(
+                db.dao().appointments(),
+                db.dao().displayReminders(),
+                db.dao().auditEvents(),
+                db.dao().clients(),
+                db.dao().settings(),
+            ) { bookings, pending, history, people, settings ->
+                appointments = bookings
+                reminders = pending
+                audit = history
+                clients = people
+                zone = runCatching { ZoneId.of(settings?.timezone ?: "America/Sao_Paulo") }
+                    .getOrDefault(ZoneId.of("America/Sao_Paulo"))
+            }.collect {
+                loading = false
+                now = System.currentTimeMillis()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            loading = false
+        }
     }
-    fun format(time: Long) = Instant.ofEpochMilli(time).atZone(zone).format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
-    fun label(booking: AppointmentEntity) = "${format(booking.startsAtEpochMs)} • ${clients.find { it.id == booking.clientId }?.name ?: "Cliente"}"
-    fun execute(action: suspend () -> String) {
+
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(AUTO_REFRESH_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun execute(action: suspend () -> Pair<String, Boolean>) {
         scope.launch {
             busy = true
-            try { feedback = action(); now = System.currentTimeMillis() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { feedback = "Não foi possível concluir. Atualize a lista antes de tentar novamente." }
-            finally { busy = false }
+            try {
+                val (message, isError) = action()
+                feedback = message
+                feedbackIsError = isError
+                now = System.currentTimeMillis()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback = "Não deu para concluir agora. Tente de novo em instantes."
+                feedbackIsError = true
+            } finally {
+                busy = false
+            }
         }
     }
+
+    val model = remember(appointments, reminders, audit, clients, now, zone) {
+        buildHistoryScreenModel(
+            appointments = appointments,
+            reminders = reminders,
+            audit = audit,
+            clients = clients,
+            nowEpochMs = now,
+            zone = zone,
+        )
+    }
     val editable = !loading && !busy && !failed
-    val future = appointments.filter { it.status == "CONFIRMED" && it.startsAtEpochMs > now }.sortedBy { it.startsAtEpochMs }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Acompanhamento local", style = MaterialTheme.typography.titleLarge)
-        Text("Lembretes para conferir nesta tela. Não disparam alarme em segundo plano nem enviam WhatsApp. Atualize para conferir vencimentos.")
-        if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (failed) Text("Não foi possível ler o acompanhamento. Seus dados não foram alterados.")
-        if (feedback.isNotBlank()) Text(feedback)
-        OutlinedButton(enabled = !busy, onClick = { refresh++ }) { Text("Atualizar acompanhamento") }
-        Text("Novo lembrete", style = MaterialTheme.typography.titleMedium)
-        if (!loading && future.isEmpty()) Text("Cadastre um agendamento futuro confirmado para criar um lembrete.")
-        Box {
-            OutlinedButton(enabled = editable && future.isNotEmpty(), onClick = { choose = true }) {
-                Text(future.find { it.id == selected }?.let(::label) ?: "Selecionar agendamento")
-            }
-            DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
-                future.take(100).forEach { booking -> DropdownMenuItem(text = { Text(label(booking)) }, onClick = { selected = booking.id; choose = false }) }
-            }
+    val selectedBooking = remember(model.futureBookings, selectedBookingId) {
+        model.futureBookings.find { it.appointmentId == selectedBookingId }
+    }
+    val canCreateReminder = editable && selectedBooking != null && isValidReminderLeadMinutes(leadMinutes)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Lembretes e histórico",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = "Anote aqui o que você quer lembrar antes de um horário. O lembrete aparece nesta tela.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        if (future.size > 100) Text("Seleção mostra os primeiros 100 agendamentos futuros.")
-        OutlinedTextField(value = minutes, onValueChange = { minutes = it }, singleLine = true, enabled = editable,
-            label = { Text("Antecedência em minutos (1 a 10080)") }, modifier = Modifier.fillMaxWidth())
-        Button(enabled = editable && future.any { it.id == selected } && minutes.toIntOrNull() in 1..10080, onClick = {
-            val booking = future.first { it.id == selected }
-            val due = booking.startsAtEpochMs - requireNotNull(minutes.toLongOrNull()) * 60000L
-            val key = MessageDigest.getInstance("SHA-256").digest("${booking.id.length}:${booking.id}:$due".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-            execute {
-                when (store.create(booking.id, due, key, System.currentTimeMillis())?.status) {
-                    "PENDING" -> "Lembrete salvo. Confira nesta tela no horário escolhido."
-                    "DONE", "CANCELLED" -> "Já existe um lembrete encerrado para esse vencimento. Escolha outra antecedência para criar um novo."
-                    else -> "Lembrete não criado. O vencimento deve ser futuro e o agendamento continuar confirmado."
+
+        if (loading || busy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        if (loading) {
+            Text(
+                text = "Carregando…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (failed) {
+            HistoryErrorCard(
+                message = "Não deu para ler os lembretes agora. Nada foi alterado.",
+                onRetry = { retryTrigger++ },
+                enabled = !busy,
+            )
+        }
+
+        if (feedback.isNotBlank()) {
+            HistoryFeedbackCard(
+                message = feedback,
+                isError = feedbackIsError,
+                onDismiss = { feedback = "" },
+            )
+        }
+
+        // 1. Cartão "Lembretes de hoje e próximos"
+        HistorySectionCard {
+            Text(
+                text = "Lembretes de hoje e próximos",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            if (!loading && !failed && model.reminders.isEmpty()) {
+                Text(
+                    text = "Nenhum lembrete agora.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    model.reminders.forEach { reminder ->
+                        ReminderItemCard(
+                            reminder = reminder,
+                            enabled = editable,
+                            onMarkDone = {
+                                execute {
+                                    if (store.markDone(reminder.id)) {
+                                        "Lembrete marcado como feito." to false
+                                    } else {
+                                        "Esse lembrete já mudou de estado." to true
+                                    }
+                                }
+                            },
+                            onRequestCancel = { cancelId = reminder.id },
+                        )
+                    }
+                }
+                if (model.hasMoreReminders) {
+                    Text(
+                        text = "Mostrando os 100 primeiros lembretes. Para ver todos, exporte em Instalação › Cópia de segurança.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-        }) { Text("Criar lembrete local") }
-        Text("Lembretes", style = MaterialTheme.typography.titleMedium)
-        if (!loading && reminders.isEmpty()) Text("Nenhum lembrete registrado.")
-        reminders.take(100).forEach { reminder ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Conferir em ${format(reminder.dueAtEpochMs)}")
-                    Text(appointments.find { it.id == reminder.appointmentId }?.let(::label) ?: "Agendamento indisponível")
-                    Text(when (reminder.status) { "PENDING" -> if (reminder.dueAtEpochMs <= now) "Vencido — aguardando conferência" else "Pendente"; "DONE" -> "Conferido"; else -> "Cancelado" })
-                    if (reminder.status == "PENDING") {
-                        TextButton(enabled = editable, onClick = { execute { if (store.markDone(reminder.id)) "Lembrete marcado como conferido." else "Estado alterado. Atualize a lista." } }) { Text("Marcar como conferido") }
-                        TextButton(enabled = editable, onClick = { cancelId = reminder.id }) { Text("Cancelar lembrete") }
+        }
+
+        // 2. Cartão "Novo lembrete"
+        HistorySectionCard {
+            Text(
+                text = "Novo lembrete",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            if (!loading && !failed && model.visibleBookings.isEmpty()) {
+                Text(
+                    text = "Marque um horário futuro para criar um lembrete.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            BookingPickerButton(
+                selected = selectedBooking,
+                enabled = editable && model.visibleBookings.isNotEmpty(),
+                onClick = { chooseBooking = true },
+            )
+
+            if (model.hasMoreBookings) {
+                Text(
+                    text = "Mostrando os primeiros 100 horários futuros.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Quando lembrar",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LeadTimeChipGrid(
+                    selectedMinutes = leadMinutes,
+                    enabled = editable,
+                    onSelect = { leadMinutes = it },
+                )
+            }
+
+            GuiaPrimaryStepButton(
+                label = "Criar lembrete",
+                enabled = canCreateReminder,
+                onClick = {
+                    val booking = appointments.firstOrNull {
+                        it.id == selectedBookingId && it.status == "CONFIRMED"
+                    }
+                    if (booking == null) {
+                        feedback = "Esse horário não está mais disponível. Escolha outro horário."
+                        feedbackIsError = true
+                    } else {
+                        val due = computeReminderDueEpochMs(booking.startsAtEpochMs, leadMinutes)
+                        if (due == null) {
+                            feedback = "Não deu para criar o lembrete. Escolha outro tempo antes."
+                            feedbackIsError = true
+                        } else {
+                            val key = reminderRequestKey(booking.id, due)
+                            execute {
+                                when (store.create(booking.id, due, key, System.currentTimeMillis())?.status) {
+                                    "PENDING" -> "Lembrete criado. Ele aparece nesta tela." to false
+                                    "DONE", "CANCELLED" -> "Já existe um lembrete encerrado para esse horário. Escolha outro tempo antes." to true
+                                    else -> "Não deu para criar o lembrete. O horário do lembrete precisa estar no futuro." to true
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        }
+
+        // 3. Cartão "Histórico" (recolhido por padrão)
+        CollapsibleHistoryCard(
+            expanded = historyExpanded,
+            loading = loading,
+            events = model.events,
+            hasMoreEvents = model.hasMoreEvents,
+            onToggle = { historyExpanded = !historyExpanded },
+        )
+
+        Spacer(Modifier.height(8.dp))
+    }
+
+    if (chooseBooking) {
+        BookingPickerDialog(
+            bookings = model.visibleBookings,
+            selectedId = selectedBookingId,
+            hasMore = model.hasMoreBookings,
+            onSelect = { id ->
+                selectedBookingId = id
+                chooseBooking = false
+            },
+            onDismiss = { chooseBooking = false },
+        )
+    }
+
+    cancelId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { cancelId = null },
+            title = { Text("Cancelar este lembrete?") },
+            text = { Text("O horário do cliente continua marcado. Só o lembrete será cancelado.") },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        cancelId = null
+                        execute {
+                            if (store.cancel(id)) {
+                                "Lembrete cancelado." to false
+                            } else {
+                                "Esse lembrete já mudou de estado." to true
+                            }
+                        }
+                    },
+                ) { Text("Cancelar lembrete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelId = null }) { Text("Manter") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HistorySectionCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun HistoryErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+    enabled: Boolean,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Assertive },
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            OutlinedButton(
+                onClick = onRetry,
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = ActionButtonShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text("Tentar de novo", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryFeedbackCard(
+    message: String,
+    isError: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val background = if (isError) MaterialTheme.colorScheme.errorContainer else GuiaAllDoneBannerBackground
+    val border = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else GuiaAllDoneBannerBorder
+    val textColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else BarberColors.OkText
+
+    Surface(
+        onClick = onDismiss,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = GuiaCardShape,
+        color = background,
+        border = BorderStroke(1.dp, border),
+        shadowElevation = 0.dp,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReminderItemCard(
+    reminder: ReminderCardModel,
+    enabled: Boolean,
+    onMarkDone: () -> Unit,
+    onRequestCancel: () -> Unit,
+) {
+    val containerColor = when (reminder.statusKind) {
+        ReminderStatusKind.OVERDUE, ReminderStatusKind.PENDING -> MaterialTheme.colorScheme.surface
+        ReminderStatusKind.DONE -> GuiaCardDoneBackground
+        ReminderStatusKind.CANCELLED -> GuiaCardFutureBackground
+    }
+    val border = when (reminder.statusKind) {
+        ReminderStatusKind.OVERDUE -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+        ReminderStatusKind.PENDING -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ReminderStatusKind.DONE -> BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant)
+        ReminderStatusKind.CANCELLED -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+    val timeColor = when (reminder.statusKind) {
+        ReminderStatusKind.OVERDUE -> MaterialTheme.colorScheme.error
+        ReminderStatusKind.PENDING -> MaterialTheme.colorScheme.primary
+        ReminderStatusKind.DONE, ReminderStatusKind.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val badgeBg = when (reminder.statusKind) {
+        ReminderStatusKind.OVERDUE -> MaterialTheme.colorScheme.errorContainer
+        ReminderStatusKind.PENDING -> MaterialTheme.colorScheme.primaryContainer
+        ReminderStatusKind.DONE -> MaterialTheme.colorScheme.tertiaryContainer
+        ReminderStatusKind.CANCELLED -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val badgeTextColor = when (reminder.statusKind) {
+        ReminderStatusKind.OVERDUE -> MaterialTheme.colorScheme.error
+        ReminderStatusKind.PENDING -> MaterialTheme.colorScheme.onPrimaryContainer
+        ReminderStatusKind.DONE -> BarberColors.OkText
+        ReminderStatusKind.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = GuiaCardShape,
+        color = containerColor,
+        border = border,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.width(64.dp),
+                    horizontalAlignment = Alignment.Start,
+                ) {
+                    Text(
+                        text = reminder.timeLabel,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = timeColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = reminder.dayLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = reminder.clientName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (reminder.canAct) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    reminder.appointmentLabel?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Surface(
+                        shape = BadgeShape,
+                        color = badgeBg,
+                    ) {
+                        Text(
+                            text = reminder.statusLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = if (reminder.statusKind == ReminderStatusKind.OVERDUE) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = badgeTextColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            if (reminder.canAct) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onMarkDone,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                        shape = ActionButtonShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BarberColors.Ok,
+                            contentColor = MaterialTheme.colorScheme.onTertiary,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Feito", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(
+                        onClick = onRequestCancel,
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                        shape = ActionButtonShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text("Cancelar", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
-        if (reminders.size > 100) Text("Mostrando 100 lembretes, com pendentes primeiro. Exportação completa disponível em Instalação › Cópia de segurança.")
-        Text("Histórico de agendamentos", style = MaterialTheme.typography.titleMedium)
-        Text("Operações registradas nesta versão: reserva, cancelamento e reagendamento. Não é prova de envio ou entrega de mensagem. Registros antigos não recebem histórico retroativo.")
-        if (!loading && audit.isEmpty()) Text("Nenhuma operação registrada ainda.")
-        audit.sortedByDescending { it.occurredAt }.take(100).forEach { event ->
-            val action = when (event.kind) { "BOOKED" -> "Reserva criada"; "CANCELLED" -> "Reserva cancelada"; "RESCHEDULED" -> "Reserva reagendada"; else -> "Operação local" }
-            Text("${format(event.occurredAt)} • $action • ${event.appointmentId ?: "sem referência"}")
-        }
-        if (audit.size >= 100) Text("Histórico mostra até 100 operações mais recentes. Exporte em Instalação › Cópia de segurança para consultar todos os registros.")
     }
-    cancelId?.let { id -> AlertDialog(onDismissRequest = { cancelId = null }, title = { Text("Cancelar este lembrete?") },
-        text = { Text("O agendamento será preservado. O lembrete não voltará a ficar pendente.") },
-        confirmButton = { TextButton(enabled = !busy, onClick = { cancelId = null; execute { if (store.cancel(id)) "Lembrete cancelado." else "Estado alterado. Atualize a lista." } }) { Text("Cancelar lembrete") } },
-        dismissButton = { TextButton(onClick = { cancelId = null }) { Text("Manter") } }) }
+}
+
+@Composable
+private fun BookingPickerButton(
+    selected: BookingChoiceModel?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp),
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(
+            width = if (selected != null) 1.5.dp else 1.dp,
+            color = if (selected != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = if (selected != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (selected == null) {
+                    Text(
+                        text = "Escolher horário",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        text = "Horário escolhido",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = selected.summaryLabel,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeadTimeChipGrid(
+    selectedMinutes: Int,
+    enabled: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ReminderLeadOption.entries.chunked(2).forEach { rowOptions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowOptions.forEach { option ->
+                    val isSelected = option.minutes == selectedMinutes
+                    Surface(
+                        onClick = { onSelect(option.minutes) },
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics { selected = isSelected },
+                        shape = ChipShape,
+                        color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleHistoryCard(
+    expanded: Boolean,
+    loading: Boolean,
+    events: List<HistoryEventModel>,
+    hasMoreEvents: Boolean,
+    onToggle: () -> Unit,
+) {
+    val subtitle = when {
+        expanded -> "Toque para recolher"
+        loading -> "Carregando…"
+        events.isEmpty() -> "Nenhum registro ainda"
+        events.size == 1 -> "1 registro · toque para ver"
+        else -> "${events.size} registros · toque para ver"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(role = Role.Button, onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Histórico",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Recolher histórico" else "Abrir histórico",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Registra marcações, remarcações e cancelamentos feitos neste aparelho. Não comprova envio de mensagem.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!loading && events.isEmpty()) {
+                        Text(
+                            text = "Nenhum registro ainda.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        events.forEachIndexed { index, event ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = event.title,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    event.clientName?.let { name ->
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = event.dateTimeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        if (hasMoreEvents) {
+                            Text(
+                                text = "Mostrando os 100 registros mais recentes. Para ver tudo, exporte em Instalação › Cópia de segurança.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookingPickerDialog(
+    bookings: List<BookingChoiceModel>,
+    selectedId: String,
+    hasMore: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Escolher horário") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                bookings.forEach { choice ->
+                    val isSelected = choice.appointmentId == selectedId
+                    Surface(
+                        onClick = { onSelect(choice.appointmentId) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics { selected = isSelected },
+                        shape = ChipShape,
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = choice.clientName,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${choice.dayLabel} às ${choice.timeLabel}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (hasMore) {
+                    Box(modifier = Modifier.padding(top = 4.dp)) {
+                        Text(
+                            text = "Mostrando os primeiros 100 horários futuros.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Fechar") }
+        },
+    )
 }

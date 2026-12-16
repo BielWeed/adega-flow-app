@@ -16,7 +16,17 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import android.content.Context
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import com.barberflow.app.DemoData
+import com.barberflow.app.activation.ActivationResult
+import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.TestKeys
+import com.barberflow.app.instalacao.KEY_PASSO2_FEITO
+import com.barberflow.app.instalacao.KEY_PASSO3_FEITO
+import com.barberflow.app.instalacao.PREFS_BATERIA
+import com.barberflow.licensing.DeviceCode
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -292,6 +302,132 @@ class ShellInteractionTest : ShellHarness() {
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.shows("Robô do WhatsApp".uppercase(), "Liberar a bateria")
         assertFalse(activity.isFinishing)
+    }
+
+    @Test fun `notifications listener and consent rows open the robot guide, accepting the term persists it, and back returns to Instalacao`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Permitir ler notificações", "Conectar o serviço", "Aceitar o termo do robô")
+
+        // As três linhas do checklist (notificações, serviço e termo) abrem o mesmo passo a passo.
+        for (rowTitle in listOf("Permitir ler notificações", "Conectar o serviço", "Aceitar o termo do robô")) {
+            activity.click(rowTitle)
+            activity.shows("Ligar o robô do WhatsApp", "Passo 1 de 3", "Aceitar o termo do robô", "Aceito")
+            activity.doesNotShow(*barLabels.toTypedArray())
+            activity.doesNotShow("Abrir acesso a notificações", "Conferindo a conexão…", "Feito")
+            activity.onBackPressedDispatcher.onBackPressed(); settle()
+            activity.shows("Para o robô funcionar", "Aceitar o termo do robô")
+            assertFalse(activity.isFinishing)
+        }
+
+        // Aceitar o termo grava operationalEnabled = true (mantendo paused = true) e avança para o passo 2.
+        activity.click("Aceitar o termo do robô")
+        activity.click("Aceito")
+        activity.shows(
+            "Passo 2 de 3",
+            "Feito",
+            "Abrir acesso a notificações",
+            "Apareceu “Acesso negado ao app”?",
+            "Abrir informações do app",
+        )
+        val settings = com.barberflow.app.messaging.MessagingSettings(context)
+        assertTrue("aceitar o termo deve gravar operationalEnabled = true", settings.operationalEnabled)
+        assertTrue("aceitar o termo deve manter paused = true", settings.paused)
+        activity.onBackPressedDispatcher.onBackPressed(); settle()
+        activity.shows("Para o robô funcionar", "Termo aceito", "Aceito no passo a passo")
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test fun `Configurar tudo opens the first pending step, shows remaining count, links next steps, and hides when ready`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var keysDir: File? = null
+        try {
+            // 1) Aparelho novo (ativação, robô e bateria pendentes): "Configurar tudo" abre a Ativação.
+            val fresh = launch(AppNavigationState().navigate(Destination.Instalacao))
+            fresh.shows("Configurar tudo", "3 passos simples: ativar, ligar o robô e liberar a bateria.")
+            fresh.click("Configurar tudo")
+            fresh.shows("Ativação", "Código deste aparelho")
+            fresh.doesNotShow(*barLabels.toTypedArray())
+
+            // 2) Ativação e robô prontos, só bateria pendente: "Continuar configuração · faltam 1" abre a Bateria.
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+            keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
+            val keys = TestKeys(keysDir)
+            val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+            val activationController = ActivationRuntime.newController(context, keys.verifier)
+            runBlocking {
+                activationController.initialize()
+                assertEquals(ActivationResult.ACTIVATED, activationController.activate(keys.issuer().issue(deviceId)))
+            }
+            ActivationRuntime.setForTest(activationController)
+
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            val messagingSettings = com.barberflow.app.messaging.MessagingSettings(context)
+            messagingSettings.operationalEnabled = true
+            messagingSettings.setListenerConnected(true)
+
+            val onlyBattery = relaunch(AppNavigationState().navigate(Destination.Instalacao))
+            onlyBattery.shows(
+                "Aparelho ativado",
+                "Notificações liberadas",
+                "Serviço conectado",
+                "Termo aceito",
+                "Liberar a bateria",
+                "Continuar configuração · faltam 1",
+            )
+            onlyBattery.doesNotShow("Configurar tudo")
+            onlyBattery.click("Continuar configuração · faltam 1")
+            onlyBattery.shows("Deixar o robô", "Passo 1 de 3", "Liberar a bateria")
+            onlyBattery.doesNotShow(*barLabels.toTypedArray())
+
+            // Fim da Ativação e do RoboGuia oferecem "Próximo passo: liberar a bateria" quando só a bateria falta.
+            val fromActivation = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+            fromActivation.shows("Ativado neste aparelho ✓", "Próximo passo: liberar a bateria")
+            fromActivation.click("Próximo passo: liberar a bateria")
+            fromActivation.shows("Deixar o robô", "Passo 1 de 3")
+
+            val fromRobot = relaunch(AppNavigationState().navigate(Destination.RoboGuia))
+            fromRobot.shows("Pronto! O robô já pode responder seus clientes.", "Próximo passo: liberar a bateria")
+            fromRobot.click("Próximo passo: liberar a bateria")
+            fromRobot.shows("Deixar o robô", "Passo 1 de 3")
+
+            // 3) Tudo pronto (bateria livre também): o botão desaparece e o fim da Bateria volta para a Instalação.
+            val powerManager = context.getSystemService(PowerManager::class.java)
+            shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
+
+            val allReady = relaunch(AppNavigationState().navigate(Destination.Instalacao))
+            allReady.shows(
+                "Aparelho ativado",
+                "Notificações liberadas",
+                "Serviço conectado",
+                "Termo aceito",
+                "Bateria sem restrição",
+            )
+            allReady.doesNotShow(
+                "Configurar tudo",
+                "Continuar configuração · faltam 1",
+                "Continuar configuração · faltam 2",
+                "3 passos simples: ativar, ligar o robô e liberar a bateria.",
+            )
+
+            context.getSharedPreferences(PREFS_BATERIA, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PASSO2_FEITO, true)
+                .putBoolean(KEY_PASSO3_FEITO, true)
+                .commit()
+            val doneBattery = relaunch(AppNavigationState().navigate(Destination.Bateria))
+            doneBattery.shows("Tudo certo.", "Voltar para a Instalação")
+            doneBattery.click("Voltar para a Instalação")
+            doneBattery.shows("Para o robô funcionar")
+        } finally {
+            ActivationRuntime.resetForTest()
+            com.barberflow.app.messaging.MessagingSettings(context).setListenerConnected(false)
+            keysDir?.deleteRecursively()
+        }
     }
 
     // --- Clientes e Barbearia ---

@@ -20,6 +20,10 @@ data class InstallSummary(
 
 /** Id da linha "Bateria sem restrição" do checklist: ela abre o passo a passo da bateria. */
 const val CHECKLIST_BATTERY_ID = "battery"
+/** Ids das linhas do checklist que abrem o passo a passo "Ligar o robô do WhatsApp". */
+const val CHECKLIST_NOTIFICATIONS_ID = "notifications"
+const val CHECKLIST_LISTENER_ID = "listener"
+const val CHECKLIST_CONSENT_ID = "consent"
 
 /** Estado visual de cada requisito no checklist "Para o robô funcionar". */
 enum class CheckState { OK, PENDING, CHECKING }
@@ -212,7 +216,7 @@ internal fun shouldShowSummaryCard(summary: InstallSummary): Boolean =
 /**
  * Monta os 5 itens reais do checklist "Para o robô funcionar".
  * Cada título mostra a ação quando pendente, o fato quando ok e um rótulo neutro enquanto confere.
- * O texto do consentimento permanece exclusivo da tela Conversas; aqui aparece apenas o estado.
+ * As linhas de notificações, serviço e termo abrem o passo a passo "Ligar o robô"; aqui aparece apenas o estado.
  */
 fun buildChecklistItems(
     robot: RobotStatus?,
@@ -239,7 +243,7 @@ fun buildChecklistItems(
         target = InstallItem.ATIVACAO,
     ),
     ChecklistItem(
-        id = "notifications",
+        id = CHECKLIST_NOTIFICATIONS_ID,
         title = when {
             robot == null -> "Permissão de notificações"
             robot.notificationPermission -> "Notificações liberadas"
@@ -248,7 +252,7 @@ fun buildChecklistItems(
         subtitle = when {
             robot == null -> "Conferindo permissão do Android…"
             robot.notificationPermission -> "O robô consegue ver o WhatsApp"
-            else -> "Libere o acesso às notificações"
+            else -> "Toque para ver o passo a passo"
         },
         state = when {
             robot == null -> CheckState.CHECKING
@@ -258,7 +262,7 @@ fun buildChecklistItems(
         target = InstallItem.CONVERSAS,
     ),
     ChecklistItem(
-        id = "listener",
+        id = CHECKLIST_LISTENER_ID,
         title = when {
             robot == null -> "Conexão do serviço"
             robot.listenerConnected -> "Serviço conectado"
@@ -278,7 +282,7 @@ fun buildChecklistItems(
         target = InstallItem.CONVERSAS,
     ),
     ChecklistItem(
-        id = "consent",
+        id = CHECKLIST_CONSENT_ID,
         title = when {
             robot == null -> "Termo do robô"
             robot.operationalConsent -> "Termo aceito"
@@ -286,8 +290,8 @@ fun buildChecklistItems(
         },
         subtitle = when {
             robot == null -> "Conferindo autorização…"
-            robot.operationalConsent -> "Consentimento em Conversas"
-            else -> "Autorize o robô na tela Conversas"
+            robot.operationalConsent -> "Aceito no passo a passo"
+            else -> "Toque para ver o passo a passo"
         },
         state = when {
             robot == null -> CheckState.CHECKING

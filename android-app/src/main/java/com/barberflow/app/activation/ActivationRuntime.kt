@@ -47,6 +47,10 @@ object ActivationRuntime {
         instance = null
     }
 
+    @Synchronized internal fun setForTest(controller: ActivationController) {
+        instance = controller
+    }
+
     private fun lockedController() = ActivationController(
         LazyActivationStore { throw ActivationStorageException() },
         LicenseVerifier(emptyMap()),

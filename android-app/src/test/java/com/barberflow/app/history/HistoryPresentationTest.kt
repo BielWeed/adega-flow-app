@@ -1,0 +1,215 @@
+package com.barberflow.app.history
+
+import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.AuditEventEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ReminderEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+class HistoryPresentationTest {
+    private val zone = ZoneId.of("America/Sao_Paulo")
+    private val today = LocalDate.of(2026, 12, 16)
+
+    private fun epochMs(date: LocalDate, time: LocalTime, targetZone: ZoneId = zone): Long =
+        LocalDateTime.of(date, time).atZone(targetZone).toInstant().toEpochMilli()
+
+    @Test
+    fun `lead time chips map to expected minutes and pass validation`() {
+        assertEquals(
+            listOf(
+                "15 min antes" to 15,
+                "30 min antes" to 30,
+                "1 hora antes" to 60,
+                "1 dia antes" to 1_440,
+            ),
+            ReminderLeadOption.entries.map { it.label to it.minutes },
+        )
+        assertTrue(ReminderLeadOption.entries.all { isValidReminderLeadMinutes(it.minutes) })
+    }
+
+    @Test
+    fun `lead minutes validation and due calculation enforce existing bounds`() {
+        assertFalse(isValidReminderLeadMinutes(-1))
+        assertFalse(isValidReminderLeadMinutes(0))
+        assertTrue(isValidReminderLeadMinutes(1))
+        assertTrue(isValidReminderLeadMinutes(10_080))
+        assertFalse(isValidReminderLeadMinutes(10_081))
+
+        val start = epochMs(today, LocalTime.of(15, 0))
+        assertEquals(start - 15 * 60_000L, computeReminderDueEpochMs(start, 15))
+        assertEquals(start - 1_440 * 60_000L, computeReminderDueEpochMs(start, 1_440))
+        assertNull(computeReminderDueEpochMs(start, 0))
+        assertNull(computeReminderDueEpochMs(start, 10_081))
+        assertNull(computeReminderDueEpochMs(30_000L, 1))
+    }
+
+    @Test
+    fun `reminderRequestKey is deterministic sha256 hex matching legacy format`() {
+        val keyA = reminderRequestKey("apt-1", 1_700_000_000_000L)
+        val keyB = reminderRequestKey("apt-1", 1_700_000_000_000L)
+        val keyOtherDue = reminderRequestKey("apt-1", 1_700_000_060_000L)
+        val keyOtherId = reminderRequestKey("apt-2", 1_700_000_000_000L)
+
+        assertEquals(64, keyA.length)
+        assertTrue(keyA.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals(keyA, keyB)
+        assertFalse(keyA == keyOtherDue)
+        assertFalse(keyA == keyOtherId)
+    }
+
+    @Test
+    fun `formatReminderRelativeTime formats upcoming durations cleanly`() {
+        val now = epochMs(today, LocalTime.of(14, 0))
+
+        assertEquals(RelativeReminderTime("em menos de 1 min", isOverdue = false), formatReminderRelativeTime(now + 30_000L, now))
+        assertEquals(RelativeReminderTime("em 1 min", isOverdue = false), formatReminderRelativeTime(now + 60_000L, now))
+        assertEquals(RelativeReminderTime("em 40 min", isOverdue = false), formatReminderRelativeTime(now + 40 * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 1 h", isOverdue = false), formatReminderRelativeTime(now + 60 * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 1 h 05", isOverdue = false), formatReminderRelativeTime(now + 65 * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 2 h 30", isOverdue = false), formatReminderRelativeTime(now + 150 * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 1 dia", isOverdue = false), formatReminderRelativeTime(now + 1_440 * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 1 dia e 2 h", isOverdue = false), formatReminderRelativeTime(now + (1_440 + 120) * 60_000L, now))
+        assertEquals(RelativeReminderTime("em 3 dias", isOverdue = false), formatReminderRelativeTime(now + 3 * 1_440 * 60_000L, now))
+    }
+
+    @Test
+    fun `formatReminderRelativeTime formats overdue durations and exact boundary as overdue`() {
+        val now = epochMs(today, LocalTime.of(14, 0))
+
+        assertEquals(RelativeReminderTime("vencido agora", isOverdue = true), formatReminderRelativeTime(now, now))
+        assertEquals(RelativeReminderTime("vencido agora", isOverdue = true), formatReminderRelativeTime(now - 45_000L, now))
+        assertEquals(RelativeReminderTime("vencido há 10 min", isOverdue = true), formatReminderRelativeTime(now - 10 * 60_000L, now))
+        assertEquals(RelativeReminderTime("vencido há 1 h", isOverdue = true), formatReminderRelativeTime(now - 60 * 60_000L, now))
+        assertEquals(RelativeReminderTime("vencido há 1 h 35", isOverdue = true), formatReminderRelativeTime(now - 95 * 60_000L, now))
+        assertEquals(RelativeReminderTime("vencido há 1 dia", isOverdue = true), formatReminderRelativeTime(now - 1_440 * 60_000L, now))
+        assertEquals(RelativeReminderTime("vencido há 2 dias", isOverdue = true), formatReminderRelativeTime(now - 2 * 1_440 * 60_000L, now))
+    }
+
+    @Test
+    fun `translateAuditKind translates known codes and keeps unknown text intact`() {
+        assertEquals("Horário marcado", translateAuditKind("BOOKED"))
+        assertEquals("Horário cancelado", translateAuditKind("CANCELLED"))
+        assertEquals("Horário remarcado", translateAuditKind("RESCHEDULED"))
+        assertEquals("Lembrete criado", translateAuditKind("REMINDER_CREATED"))
+        assertEquals("Lembrete feito", translateAuditKind("REMINDER_DONE"))
+        assertEquals("Lembrete cancelado", translateAuditKind("REMINDER_CANCELLED"))
+        assertEquals("CUSTOM_AUDIT_EVENT", translateAuditKind("CUSTOM_AUDIT_EVENT"))
+        assertEquals("CUSTOM_AUDIT_EVENT", translateAuditKind("  CUSTOM_AUDIT_EVENT  "))
+        assertEquals("Operação local", translateAuditKind("   "))
+    }
+
+    @Test
+    fun `formatHistoryDateTime and formatRelativeDay respect timezone`() {
+        val now = epochMs(today, LocalTime.of(14, 32))
+        assertEquals("16/12 14:32", formatHistoryDateTime(now, zone))
+        assertEquals("16/12 17:32", formatHistoryDateTime(now, ZoneId.of("UTC")))
+
+        assertEquals("Hoje", formatRelativeDay(epochMs(today, LocalTime.of(18, 0)), now, zone))
+        assertEquals("Amanhã", formatRelativeDay(epochMs(today.plusDays(1), LocalTime.of(9, 0)), now, zone))
+        assertEquals("Ontem", formatRelativeDay(epochMs(today.minusDays(1), LocalTime.of(20, 0)), now, zone))
+        assertEquals("20/12", formatRelativeDay(epochMs(LocalDate.of(2026, 12, 20), LocalTime.of(10, 0)), now, zone))
+    }
+
+    @Test
+    fun `buildHistoryScreenModel builds reminders future bookings and sorted history`() {
+        val now = epochMs(today, LocalTime.of(14, 0))
+        val client = ClientEntity("c1", "João Pedro", "34999990000")
+        val pastBooking = AppointmentEntity("a-past", "c1", "p1", "s1", now - 3_600_000L, now - 1_800_000L, "CONFIRMED")
+        val cancelledBooking = AppointmentEntity("a-cancel", "c1", "p1", "s1", now + 7_200_000L, now + 9_000_000L, "CANCELLED")
+        val futureLater = AppointmentEntity("a-later", "missing-client", "p1", "s1", epochMs(today.plusDays(1), LocalTime.of(9, 30)), epochMs(today.plusDays(1), LocalTime.of(10, 0)), "CONFIRMED")
+        val futureSoon = AppointmentEntity("a-soon", "c1", "p1", "s1", epochMs(today, LocalTime.of(15, 0)), epochMs(today, LocalTime.of(15, 30)), "CONFIRMED")
+
+        val overdueReminder = ReminderEntity("r-overdue", "a-soon", now - 10 * 60_000L, "PENDING", "k1")
+        val pendingReminder = ReminderEntity("r-pending", "a-soon", now + 40 * 60_000L, "PENDING", "k2")
+        val doneReminder = ReminderEntity("r-done", "a-soon", now + 10 * 60_000L, "DONE", "k3")
+        val orphanCancelled = ReminderEntity("r-orphan", "missing-apt", now + 20 * 60_000L, "CANCELLED", "k4")
+
+        val olderAudit = AuditEventEntity("e1", "BOOKED", "a-soon", epochMs(today, LocalTime.of(10, 15)))
+        val newerAudit = AuditEventEntity("e2", "RESCHEDULED", null, epochMs(today, LocalTime.of(14, 32)))
+
+        val model = buildHistoryScreenModel(
+            appointments = listOf(pastBooking, cancelledBooking, futureLater, futureSoon),
+            reminders = listOf(overdueReminder, pendingReminder, doneReminder, orphanCancelled),
+            audit = listOf(olderAudit, newerAudit),
+            clients = listOf(client),
+            nowEpochMs = now,
+            zone = zone,
+        )
+
+        assertEquals(listOf("a-soon", "a-later"), model.futureBookings.map { it.appointmentId })
+        assertEquals("Hoje 15:00 · João Pedro", model.futureBookings[0].summaryLabel)
+        assertEquals("Amanhã 09:30 · Cliente", model.futureBookings[1].summaryLabel)
+        assertFalse(model.hasMoreBookings)
+
+        assertEquals(4, model.reminders.size)
+        assertEquals(ReminderStatusKind.OVERDUE, model.reminders[0].statusKind)
+        assertEquals("vencido há 10 min", model.reminders[0].statusLabel)
+        assertEquals("13:50", model.reminders[0].timeLabel)
+        assertEquals("João Pedro", model.reminders[0].clientName)
+        assertEquals("Horário: Hoje às 15:00", model.reminders[0].appointmentLabel)
+        assertTrue(model.reminders[0].canAct)
+
+        assertEquals(ReminderStatusKind.PENDING, model.reminders[1].statusKind)
+        assertEquals("em 40 min", model.reminders[1].statusLabel)
+        assertTrue(model.reminders[1].canAct)
+
+        assertEquals(ReminderStatusKind.DONE, model.reminders[2].statusKind)
+        assertEquals("Feito", model.reminders[2].statusLabel)
+        assertFalse(model.reminders[2].canAct)
+
+        assertEquals(ReminderStatusKind.CANCELLED, model.reminders[3].statusKind)
+        assertEquals("Agendamento indisponível", model.reminders[3].clientName)
+        assertNull(model.reminders[3].appointmentLabel)
+        assertFalse(model.reminders[3].canAct)
+
+        assertEquals(listOf("e2", "e1"), model.events.map { it.id })
+        assertEquals("Horário remarcado", model.events[0].title)
+        assertNull(model.events[0].clientName)
+        assertEquals("16/12 14:32", model.events[0].dateTimeLabel)
+        assertEquals("Horário marcado", model.events[1].title)
+        assertEquals("João Pedro", model.events[1].clientName)
+        assertEquals("16/12 10:15", model.events[1].dateTimeLabel)
+        assertFalse(model.hasMoreEvents)
+    }
+
+    @Test
+    fun `buildHistoryScreenModel enforces 100 item cap and sets truncation flags`() {
+        val now = epochMs(today, LocalTime.of(12, 0))
+        val client = ClientEntity("c1", "Carlos", "")
+        val bookings = (1..105).map { idx ->
+            val start = now + idx * 3_600_000L
+            AppointmentEntity("a-$idx", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED")
+        }
+        val reminders = (1..101).map { idx ->
+            ReminderEntity("r-$idx", "a-1", now + idx * 60_000L, "PENDING", "key-$idx")
+        }
+        val audits = (1..100).map { idx ->
+            AuditEventEntity("e-$idx", "BOOKED", "a-1", now - idx * 60_000L)
+        }
+
+        val model = buildHistoryScreenModel(
+            appointments = bookings,
+            reminders = reminders,
+            audit = audits,
+            clients = listOf(client),
+            nowEpochMs = now,
+            zone = zone,
+        )
+
+        assertEquals(105, model.futureBookings.size)
+        assertEquals(100, model.visibleBookings.size)
+        assertTrue(model.hasMoreBookings)
+        assertEquals(100, model.reminders.size)
+        assertTrue(model.hasMoreReminders)
+        assertEquals(100, model.events.size)
+        assertTrue(model.hasMoreEvents)
+    }
+}

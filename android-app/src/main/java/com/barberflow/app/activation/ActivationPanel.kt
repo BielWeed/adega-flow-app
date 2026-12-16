@@ -28,6 +28,10 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import com.barberflow.app.instalacao.EtapaInstalacao
+import com.barberflow.app.instalacao.GuiaPrimaryStepButton
+import com.barberflow.app.instalacao.proximaEtapa
+import com.barberflow.app.instalacao.rotuloBotaoFinal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,7 +59,11 @@ internal fun activationProblemMessage(problem: ActivationProblem): String = when
 internal fun deviceShareText(deviceCode: String): String = "Código do meu aparelho (Barber Flow): $deviceCode"
 
 @Composable
-fun ActivationPanel() {
+fun ActivationPanel(
+    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    onProximo: ((EtapaInstalacao) -> Unit)? = null,
+    onVoltar: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -143,6 +151,20 @@ fun ActivationPanel() {
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (feedback.isNotBlank()) Text(feedback)
+        if (state.activated) {
+            val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.ATIVACAO) else null
+            val acaoFinal: (() -> Unit)? = when {
+                proxima != null && onProximo != null -> ({ onProximo(proxima) })
+                onVoltar != null -> onVoltar
+                else -> null
+            }
+            if (acaoFinal != null) {
+                GuiaPrimaryStepButton(
+                    label = rotuloBotaoFinal(proxima),
+                    onClick = acaoFinal,
+                )
+            }
+        }
 
         Text("Instale o Barber Flow no perfil principal do celular (fora de Apps Duplos ou Segundo Espaço).")
         Text("Guarde o código de ativação: se reinstalar o app neste celular, ele vale de novo.")
