@@ -18,7 +18,6 @@ import android.content.Context
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import com.barberflow.app.DemoData
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
@@ -54,12 +53,27 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Para o robô funcionar", "Cópia de segurança")
         activity.click("Cópia de segurança")
         activity.shows("Fazer cópia agora")
+        activity.doesNotShow("Dados de exemplo", "Adicionar dados de demonstração")
+        assertTrue(
+            "Cópia de segurança não deve citar demonstração; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("demonstração", ignoreCase = true) },
+        )
     }
 
     @Test fun `Ajuda pill reopens the orientation`() {
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
         activity.click("Ajuda")
-        activity.shows("Comece pelo seu negócio")
+        activity.shows("Comece pelo seu negócio", "4. Veja como o robô responde", "Ver exemplo de conversa")
+        activity.doesNotShow("4. Experimente sem WhatsApp", "Ver dados de demonstração")
+        val allTexts = texts(activity)
+        assertTrue(
+            "Ajuda não deve citar demonstração; tem: $allTexts",
+            allTexts.none { it.contains("demonstração", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
+            allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+        )
     }
 
     @Test fun `Funcionamento shows simple status, saves chosen timezone, and keeps support tools collapsed`() {
@@ -560,11 +574,15 @@ class ShellInteractionTest : ShellHarness() {
     }
 
     @Test fun `warning feedback banner stays visible after the success timeout and dismisses on tap`() {
-        runBlocking { DemoData.create(db) }
-        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-        activity.shows("Adicionar dados de demonstração")
-        activity.click("Adicionar dados de demonstração")
-        val expected = "Catálogo de demonstração já existe; seus dados foram mantidos."
+        runBlocking { db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael")) }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Rafael")
+        activity.click("Rafael")
+        activity.shows("Folgas e bloqueios")
+        activity.click("Folgas e bloqueios")
+        activity.shows("Salvar bloqueio")
+        activity.click("Salvar bloqueio")
+        val expected = "Bloqueio salvo. Confira os agendamentos já marcados."
         activity.shows(expected)
         val politeWarning = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
@@ -755,11 +773,25 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `first run shows the orientation inside the shell and its buttons go to the named places`() {
         finishOnboarding(false)
         val activity = launch(null)
-        activity.shows("Comece pelo seu negócio", *barLabels.toTypedArray())
-        activity.doesNotShow("Abrir o teste do robô")
+        activity.shows(
+            "Comece pelo seu negócio",
+            "4. Veja como o robô responde",
+            "Exemplo de conversa, sem enviar nada",
+            "Ver exemplo de conversa",
+            *barLabels.toTypedArray(),
+        )
+        activity.doesNotShow("Abrir o teste do robô", "4. Experimente sem WhatsApp", "Ver dados de demonstração")
         assertTrue(
             "a orientação inicial não deve citar Testar o robô; tem: ${texts(activity)}",
             texts(activity).none { it.contains("Testar o robô", ignoreCase = true) },
+        )
+        assertTrue(
+            "a orientação inicial não deve citar demonstração; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("demonstração", ignoreCase = true) },
+        )
+        assertTrue(
+            "a orientação inicial não deve citar Experimente sem WhatsApp; tem: ${texts(activity)}",
+            texts(activity).none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
         )
         activity.click("Abrir ativação")
         activity.shows("Ativação")
@@ -777,7 +809,6 @@ class ShellInteractionTest : ShellHarness() {
             "Configurar equipe e expediente" to "Equipe",
             "Abrir clientes" to "Buscar por nome ou telefone",
             "Abrir agenda" to "Semana",
-            "Ver dados de demonstração" to "Adicionar dados de demonstração",
             "Ver exemplo de conversa" to "Jeito de falar",
             "Configurar conversas" to "Robô respondendo",
         )) {

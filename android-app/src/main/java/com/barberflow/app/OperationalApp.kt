@@ -149,12 +149,6 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
-        onDemo = {
-            execute {
-                if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Veja um exemplo em Instalação › Mensagens do robô › Ver exemplo."
-                else throw FeedbackNotice("Catálogo de demonstração já existe; seus dados foram mantidos.")
-            }
-        },
         onExport = { export.launch("barber-flow-dados.json") },
         onPickBackup = { pickBackup.launch(arrayOf("application/json", "text/plain")) },
         onRestoreDismiss = { restoreUriText = null },

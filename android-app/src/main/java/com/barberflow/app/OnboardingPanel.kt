@@ -105,10 +105,8 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Destination) -> Unit, onOpenBa
             OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.CLIENTES)) }) { Text("Abrir clientes") }
             OutlinedButton(onClick = { onNavigate(Destination.Tab(MainTab.AGENDA)) }) { Text("Abrir agenda") }
         }
-        OnboardingStep("4. Experimente sem WhatsApp", "Opcional: dados de exemplo e prévia") {
-            Text("Em Instalação › Cópia de segurança, escolha “Adicionar dados de demonstração” se quiser registros fictícios identificados como demonstração. A inclusão depende desse toque explícito e grava dados locais.")
-            Text("Veja um exemplo de conversa em Instalação › Mensagens do robô › Ver exemplo, sem enviar mensagens reais.")
-            OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.COPIA)) }) { Text("Ver dados de demonstração") }
+        OnboardingStep("4. Veja como o robô responde", "Exemplo de conversa, sem enviar nada") {
+            Text("Em Mensagens do robô, toque em Ver exemplo para ver uma conversa de mentira com o estilo escolhido. Nada é enviado.")
             OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)) }) { Text("Ver exemplo de conversa") }
         }
         OnboardingStep("5. Ativação", activationSummary(status?.activation, runtimeError)) {

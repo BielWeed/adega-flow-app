@@ -160,45 +160,6 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
         )
     }
 
-    InstalacaoCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "Dados de exemplo",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = "Adiciona serviços, equipe e clientes fictícios para você experimentar o app sem mexer nos seus dados reais.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            OutlinedButton(
-                enabled = !busy,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = GuiaButtonShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                onClick = actions.onDemo,
-            ) {
-                Text(
-                    text = "Adicionar dados de demonstração",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
-
     var eraseDialog by rememberSaveable { mutableStateOf(false) }
     InstalacaoCard {
         Column(

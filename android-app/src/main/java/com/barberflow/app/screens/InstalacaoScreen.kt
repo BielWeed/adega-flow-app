@@ -98,7 +98,6 @@ import kotlinx.coroutines.withContext
  */
 internal class CopiaActions(
     val restoreUri: Uri?,
-    val onDemo: () -> Unit,
     val onExport: () -> Unit,
     val onPickBackup: () -> Unit,
     val onRestoreDismiss: () -> Unit,

@@ -69,9 +69,54 @@ class ShellScreensTest : ShellHarness() {
         }
     }
 
-    @Test fun `Copia keeps all four data actions`() {
-        launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-            .shows("Fazer cópia agora", "Restaurar cópia", "Adicionar dados de demonstração", "Apagar todos os dados")
+    @Test fun `Copia keeps the three data actions and hides demo data`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
+        activity.shows("Fazer cópia agora", "Restaurar cópia", "Apagar todos os dados")
+        activity.doesNotShow("Dados de exemplo", "Adicionar dados de demonstração")
+        val allTexts = texts(activity)
+        assertTrue(
+            "Cópia de segurança não deve citar demonstração; tem: $allTexts",
+            allTexts.none { it.contains("demonstração", ignoreCase = true) },
+        )
+        assertTrue(
+            "Cópia de segurança não deve citar dados de exemplo; tem: $allTexts",
+            allTexts.none { it.contains("dados de exemplo", ignoreCase = true) },
+        )
+        assertTrue(
+            "Cópia de segurança não deve citar Experimente sem WhatsApp; tem: $allTexts",
+            allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+        )
+    }
+
+    @Test fun `Ajuda shows step 4 about robot example and hides demo data and Experimente sem WhatsApp`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
+        activity.shows(
+            "Comece pelo seu negócio",
+            "1. Serviços",
+            "2. Equipe e expediente",
+            "3. Clientes e agenda",
+            "4. Veja como o robô responde",
+            "Exemplo de conversa, sem enviar nada",
+            "Em Mensagens do robô, toque em Ver exemplo para ver uma conversa de mentira com o estilo escolhido. Nada é enviado.",
+            "Ver exemplo de conversa",
+            "5. Ativação",
+            "6. Conversas com consentimento",
+        )
+        activity.doesNotShow(
+            "4. Experimente sem WhatsApp",
+            "Opcional: dados de exemplo e prévia",
+            "Ver dados de demonstração",
+            "Adicionar dados de demonstração",
+        )
+        val allTexts = texts(activity)
+        assertTrue(
+            "Ajuda não deve citar demonstração; tem: $allTexts",
+            allTexts.none { it.contains("demonstração", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
+            allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+        )
     }
 
     @Test fun `Instalacao lists every item and Ajuda`() {
