@@ -111,6 +111,9 @@ internal fun NovoAgendamentoScreen(
         mutableStateOf(parseIsoTimeOrNull(args.time)?.format(TIME_FORMATTER).orEmpty())
     }
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
+    var encaixeError by rememberSaveable { mutableStateOf<String?>(null) }
+    val permitirEncaixe by rememberPermitirEncaixe()
 
     val activeProfessionals = remember(data.professionals) { data.professionals.filter { it.active } }
     val activeServices = remember(data.services) { data.services.filter { it.active } }
@@ -163,15 +166,63 @@ internal fun NovoAgendamentoScreen(
         )
     }
 
+    val selectedEncaixeValid = remember(
+        permitirEncaixe,
+        selectedDate,
+        selectedLocalTime,
+        selectedService,
+        selectedProfessional,
+        nowEpochMs,
+        zone,
+        data.workingHours,
+        data.timeBlocks,
+        data.appointments,
+    ) {
+        if (!permitirEncaixe || selectedLocalTime == null || selectedService == null ||
+            !selectedService.active || selectedService.durationMinutes <= 0 ||
+            selectedProfessional == null || !selectedProfessional.active
+        ) {
+            false
+        } else {
+            encaixeValido(
+                date = selectedDate,
+                start = selectedLocalTime,
+                durationMs = selectedService.durationMinutes * 60_000L,
+                nowEpochMs = nowEpochMs,
+                zone = zone,
+                workingHours = data.workingHours,
+                blocks = data.timeBlocks,
+                appointments = data.appointments,
+                professionalId = selectedProfessional.id,
+            ) == EncaixeResultado.Ok
+        }
+    }
+    val readySlot = selectedLocalTime?.takeIf { it in availableSlots || selectedEncaixeValid }
+    val selectedEncaixe = readySlot?.takeIf { it !in availableSlots }
+
     // Só reconcilia depois que o expediente do profissional chegou do banco: os Flows de serviços, equipe e
     // expediente não têm ordem garantida (ex.: o app volta depois de o Android matá-lo), e com o expediente ainda
     // ausente a lista de livres é vazia e apagaria o horário que o toque de origem já trazia.
     val hoursLoaded = selectedProfessional != null && data.workingHours.any { it.professionalId == selectedProfessional.id }
-    LaunchedEffect(selectedService?.id, selectedProfessional?.id, selectedDate, availableSlots, hoursLoaded) {
+    LaunchedEffect(
+        selectedService?.id,
+        selectedProfessional?.id,
+        selectedDate,
+        availableSlots,
+        selectedEncaixeValid,
+        hoursLoaded,
+        permitirEncaixe,
+    ) {
         if (hoursLoaded && selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
-            if (reconcileSelectedTime(selectedLocalTime, availableSlots) == null) {
+            if (readySlot == null) {
                 selectedTimeText = ""
             }
+        }
+        if (!permitirEncaixe) {
+            encaixeError = null
+            showTimePicker = false
+        } else if (selectedService == null || selectedProfessional == null) {
+            showTimePicker = false
         }
     }
 
@@ -255,6 +306,7 @@ internal fun NovoAgendamentoScreen(
                                 enabled = !host.busy,
                                 onClick = {
                                     serviceId = service.id
+                                    encaixeError = null
                                     if (selectedProfessional != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -266,7 +318,20 @@ internal fun NovoAgendamentoScreen(
                                             blocks = data.timeBlocks,
                                             appointments = data.appointments,
                                         )
-                                        if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                                        if (reconcileSelectedBookingTime(
+                                                currentSelected = selectedLocalTime,
+                                                availableSlots = nextSlots,
+                                                permitirEncaixe = permitirEncaixe,
+                                                date = selectedDate,
+                                                service = service,
+                                                professional = selectedProfessional,
+                                                nowEpochMs = nowEpochMs,
+                                                zone = zone,
+                                                workingHours = data.workingHours,
+                                                blocks = data.timeBlocks,
+                                                appointments = data.appointments,
+                                            ) == null
+                                        ) {
                                             selectedTimeText = ""
                                         }
                                     }
@@ -295,6 +360,7 @@ internal fun NovoAgendamentoScreen(
                                 enabled = !host.busy,
                                 onClick = {
                                     professionalId = professional.id
+                                    encaixeError = null
                                     if (selectedService != null && selectedLocalTime != null) {
                                         val nextSlots = bookingFreeSlots(
                                             date = selectedDate,
@@ -306,7 +372,20 @@ internal fun NovoAgendamentoScreen(
                                             blocks = data.timeBlocks,
                                             appointments = data.appointments,
                                         )
-                                        if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                                        if (reconcileSelectedBookingTime(
+                                                currentSelected = selectedLocalTime,
+                                                availableSlots = nextSlots,
+                                                permitirEncaixe = permitirEncaixe,
+                                                date = selectedDate,
+                                                service = selectedService,
+                                                professional = professional,
+                                                nowEpochMs = nowEpochMs,
+                                                zone = zone,
+                                                workingHours = data.workingHours,
+                                                blocks = data.timeBlocks,
+                                                appointments = data.appointments,
+                                            ) == null
+                                        ) {
                                             selectedTimeText = ""
                                         }
                                     }
@@ -325,6 +404,7 @@ internal fun NovoAgendamentoScreen(
                     enabled = !host.busy,
                     onSelectDate = { picked ->
                         selectedDateText = picked.toString()
+                        encaixeError = null
                         if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                             val nextSlots = bookingFreeSlots(
                                 date = picked,
@@ -336,7 +416,20 @@ internal fun NovoAgendamentoScreen(
                                 blocks = data.timeBlocks,
                                 appointments = data.appointments,
                             )
-                            if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                            if (reconcileSelectedBookingTime(
+                                    currentSelected = selectedLocalTime,
+                                    availableSlots = nextSlots,
+                                    permitirEncaixe = permitirEncaixe,
+                                    date = picked,
+                                    service = selectedService,
+                                    professional = selectedProfessional,
+                                    nowEpochMs = nowEpochMs,
+                                    zone = zone,
+                                    workingHours = data.workingHours,
+                                    blocks = data.timeBlocks,
+                                    appointments = data.appointments,
+                                ) == null
+                            ) {
                                 selectedTimeText = ""
                             }
                         }
@@ -354,9 +447,21 @@ internal fun NovoAgendamentoScreen(
                         slots = availableSlots,
                         selectedTime = selectedLocalTime,
                         enabled = !host.busy,
-                        onSelectTime = { slot -> selectedTimeText = slot.format(TIME_FORMATTER) },
+                        onSelectTime = { slot ->
+                            selectedTimeText = slot.format(TIME_FORMATTER)
+                            encaixeError = null
+                        },
                         emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
+                        hideEmptyState = selectedEncaixe != null,
                     )
+                    if (permitirEncaixe) {
+                        EncaixeSlotControls(
+                            selectedEncaixe = selectedEncaixe,
+                            errorMessage = encaixeError,
+                            enabled = !host.busy,
+                            onOpenTimePicker = { showTimePicker = true },
+                        )
+                    }
                 } else {
                     EmptySelectionHint("Escolha o serviço e o profissional para ver os horários livres.")
                 }
@@ -376,7 +481,6 @@ internal fun NovoAgendamentoScreen(
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    val readySlot = selectedLocalTime?.takeIf { it in availableSlots }
                     val summaryText = if (selectedService != null && readySlot != null) {
                         formatBookingSummaryLine(
                             date = selectedDate,
@@ -455,6 +559,7 @@ internal fun NovoAgendamentoScreen(
             onSelect = { picked ->
                 selectedDateText = picked.toString()
                 showDatePicker = false
+                encaixeError = null
                 if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
                     val nextSlots = bookingFreeSlots(
                         date = picked,
@@ -466,9 +571,60 @@ internal fun NovoAgendamentoScreen(
                         blocks = data.timeBlocks,
                         appointments = data.appointments,
                     )
-                    if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                    if (reconcileSelectedBookingTime(
+                            currentSelected = selectedLocalTime,
+                            availableSlots = nextSlots,
+                            permitirEncaixe = permitirEncaixe,
+                            date = picked,
+                            service = selectedService,
+                            professional = selectedProfessional,
+                            nowEpochMs = nowEpochMs,
+                            zone = zone,
+                            workingHours = data.workingHours,
+                            blocks = data.timeBlocks,
+                            appointments = data.appointments,
+                        ) == null
+                    ) {
                         selectedTimeText = ""
                     }
+                }
+            },
+        )
+    }
+
+    if (showTimePicker && permitirEncaixe && selectedProfessional != null && selectedService != null) {
+        val initialTime = remember(selectedDate, selectedProfessional.id, selectedLocalTime, availableSlots, data.workingHours) {
+            defaultEncaixePickerTime(
+                selectedTime = selectedLocalTime,
+                availableSlots = availableSlots,
+                date = selectedDate,
+                workingHours = data.workingHours,
+                professionalId = selectedProfessional.id,
+            )
+        }
+        AgendaTimePickerDialog(
+            initialTime = initialTime,
+            onDismiss = { showTimePicker = false },
+            onSelect = { picked ->
+                showTimePicker = false
+                val currentNow = System.currentTimeMillis()
+                nowEpochMs = currentNow
+                val resultado = encaixeValido(
+                    date = selectedDate,
+                    start = picked,
+                    durationMs = selectedService.durationMinutes * 60_000L,
+                    nowEpochMs = currentNow,
+                    zone = zone,
+                    workingHours = data.workingHours,
+                    blocks = data.timeBlocks,
+                    appointments = data.appointments,
+                    professionalId = selectedProfessional.id,
+                )
+                if (resultado == EncaixeResultado.Ok) {
+                    selectedTimeText = picked.format(TIME_FORMATTER)
+                    encaixeError = null
+                } else {
+                    encaixeError = encaixeMensagemErro(resultado)
                 }
             },
         )

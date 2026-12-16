@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.TeamSchedulePanel
+import com.barberflow.app.agenda.rememberPermitirEncaixeControl
 import com.barberflow.app.barbearia.formatDuration
 import com.barberflow.app.barbearia.formatPriceInput
 import com.barberflow.app.barbearia.formatPriceReais
@@ -92,6 +94,7 @@ internal fun BarbeariaScreen(
     val dao = db.dao()
     val services = data.services
     val professionals = data.professionals
+    val (permitirEncaixe, setPermitirEncaixe) = rememberPermitirEncaixeControl()
 
     var serviceSheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingServiceId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -294,6 +297,60 @@ internal fun BarbeariaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = "Agenda",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .toggleable(
+                            value = permitirEncaixe,
+                            role = Role.Switch,
+                            onValueChange = setPermitirEncaixe,
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Permitir encaixe",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "Deixa marcar em qualquer horário livre, fora da grade do robô.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = permitirEncaixe,
+                        onCheckedChange = null,
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))

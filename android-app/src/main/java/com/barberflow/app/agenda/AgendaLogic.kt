@@ -393,6 +393,141 @@ internal fun reconcileSelectedTime(
     availableSlots: List<LocalTime>,
 ): LocalTime? = currentSelected?.takeIf { it in availableSlots }
 
+sealed interface EncaixeResultado {
+    data object Ok : EncaixeResultado
+    data object NoPassado : EncaixeResultado
+    data object ForaDoExpediente : EncaixeResultado
+    data object NaFolga : EncaixeResultado
+    data object Conflito : EncaixeResultado
+}
+
+/**
+ * Valida um encaixe fora da grade para [professionalId] na data [date] começando em [start]
+ * com duração [durationMs], aplicando exatamente as mesmas regras de expediente, bloqueio e
+ * sobreposição usadas por `freeSlots` e `BookingStore`.
+ */
+fun encaixeValido(
+    date: LocalDate,
+    start: LocalTime,
+    durationMs: Long,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    workingHours: List<WorkingHoursEntity>,
+    blocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+    professionalId: String,
+    excludeAppointmentId: String? = null,
+): EncaixeResultado {
+    if (durationMs <= 0L || professionalId.isBlank()) return EncaixeResultado.ForaDoExpediente
+
+    val startEpochMs = LocalDateTime.of(date, start).atZone(zone).toInstant().toEpochMilli()
+    if (startEpochMs <= nowEpochMs) return EncaixeResultado.NoPassado
+
+    val dayOfWeek = date.dayOfWeek.value
+    val fitsWorkingHours = workingHours.any { hours ->
+        if (hours.professionalId != professionalId || hours.dayOfWeek != dayOfWeek) {
+            false
+        } else {
+            val from = date.atStartOfDay()
+                .plusMinutes(hours.startMinute.toLong())
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+            val until = date.atStartOfDay()
+                .plusMinutes(hours.endMinute.toLong())
+                .atZone(zone)
+                .toInstant()
+                .toEpochMilli()
+            startEpochMs >= from && until - startEpochMs >= durationMs
+        }
+    }
+    if (!fitsWorkingHours) return EncaixeResultado.ForaDoExpediente
+
+    val endEpochMs = startEpochMs + durationMs
+    val blocked = blocks.any { block ->
+        block.professionalId == professionalId &&
+            block.startsAtEpochMs < endEpochMs &&
+            block.endsAtEpochMs > startEpochMs
+    }
+    if (blocked) return EncaixeResultado.NaFolga
+
+    val hasConflict = appointments.any { appointment ->
+        appointment.id != excludeAppointmentId &&
+            appointment.professionalId == professionalId &&
+            appointment.status == STATUS_CONFIRMED &&
+            appointment.startsAtEpochMs < endEpochMs &&
+            appointment.endsAtEpochMs > startEpochMs
+    }
+    if (hasConflict) return EncaixeResultado.Conflito
+
+    return EncaixeResultado.Ok
+}
+
+fun encaixeMensagemErro(resultado: EncaixeResultado): String? = when (resultado) {
+    EncaixeResultado.Ok -> null
+    EncaixeResultado.NoPassado -> "Escolha um horário no futuro."
+    EncaixeResultado.ForaDoExpediente -> "Horário fora do expediente deste profissional."
+    EncaixeResultado.NaFolga -> "Horário cruza uma folga ou bloqueio."
+    EncaixeResultado.Conflito -> "Já existe outro agendamento nesse horário."
+}
+
+/**
+ * Mantém o horário selecionado se ainda estiver na grade livre OU se for um encaixe válido
+ * quando [permitirEncaixe] estiver ligado.
+ */
+internal fun reconcileSelectedBookingTime(
+    currentSelected: LocalTime?,
+    availableSlots: List<LocalTime>,
+    permitirEncaixe: Boolean,
+    date: LocalDate,
+    service: ServiceEntity?,
+    professional: ProfessionalEntity?,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    workingHours: List<WorkingHoursEntity>,
+    blocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+): LocalTime? {
+    if (currentSelected == null) return null
+    if (currentSelected in availableSlots) return currentSelected
+    if (!permitirEncaixe) return null
+    if (service == null || !service.active || service.durationMinutes <= 0) return null
+    if (professional == null || !professional.active) return null
+    val result = encaixeValido(
+        date = date,
+        start = currentSelected,
+        durationMs = service.durationMinutes * 60_000L,
+        nowEpochMs = nowEpochMs,
+        zone = zone,
+        workingHours = workingHours,
+        blocks = blocks,
+        appointments = appointments,
+        professionalId = professional.id,
+    )
+    return currentSelected.takeIf { result == EncaixeResultado.Ok }
+}
+
+/** Escolhe o horário inicial para abrir o seletor de encaixe. */
+internal fun defaultEncaixePickerTime(
+    selectedTime: LocalTime?,
+    availableSlots: List<LocalTime>,
+    date: LocalDate,
+    workingHours: List<WorkingHoursEntity>,
+    professionalId: String?,
+): LocalTime {
+    if (selectedTime != null) return selectedTime
+    availableSlots.firstOrNull()?.let { return it }
+    val firstStartMinute = professionalId?.let { id ->
+        workingHours
+            .filter { it.professionalId == id && it.dayOfWeek == date.dayOfWeek.value }
+            .minOfOrNull { it.startMinute }
+    }
+    if (firstStartMinute != null) {
+        return LocalTime.of((firstStartMinute / 60).coerceIn(0, 23), (firstStartMinute % 60).coerceIn(0, 59))
+    }
+    return LocalTime.of(9, 0)
+}
+
 /** Verifica se um agendamento atende às pré-condições de remarcação aceitas pelo `BookingStore`. */
 internal fun canRescheduleAppointment(
     appointment: AppointmentEntity,

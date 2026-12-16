@@ -91,7 +91,10 @@ internal fun RemarcarSheet(
     var targetDateText by rememberSaveable(appointment.id) { mutableStateOf(initialTargetDate.toString()) }
     var selectedTimeText by rememberSaveable(appointment.id) { mutableStateOf("") }
     var showDatePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    var encaixeError by rememberSaveable(appointment.id) { mutableStateOf<String?>(null) }
     var confirmCancel by rememberSaveable(appointment.id) { mutableStateOf(false) }
+    val permitirEncaixe by rememberPermitirEncaixe()
     // ID de idempotência do BookingStore.reschedule preservado em rotação/retry para o mesmo alvo.
     val operationId = rememberSaveable(appointment.id, targetDateText, selectedTimeText) {
         UUID.randomUUID().toString()
@@ -137,9 +140,49 @@ internal fun RemarcarSheet(
         )
     }
 
-    LaunchedEffect(availableSlots) {
-        if (selectedLocalTime != null && reconcileSelectedTime(selectedLocalTime, availableSlots) == null) {
+    val originalDurationMs = appointment.endsAtEpochMs - appointment.startsAtEpochMs
+    val selectedEncaixeValid = remember(
+        canReschedule,
+        permitirEncaixe,
+        selectedLocalTime,
+        targetDate,
+        appointment,
+        originalDurationMs,
+        nowEpochMs,
+        zone,
+        data.workingHours,
+        data.timeBlocks,
+        data.appointments,
+    ) {
+        if (!canReschedule || !permitirEncaixe || selectedLocalTime == null) {
+            false
+        } else {
+            val candidateEpochMs = LocalDateTime.of(targetDate, selectedLocalTime).atZone(zone).toInstant().toEpochMilli()
+            candidateEpochMs != appointment.startsAtEpochMs &&
+                encaixeValido(
+                    date = targetDate,
+                    start = selectedLocalTime,
+                    durationMs = originalDurationMs,
+                    nowEpochMs = nowEpochMs,
+                    zone = zone,
+                    workingHours = data.workingHours,
+                    blocks = data.timeBlocks,
+                    appointments = data.appointments,
+                    professionalId = appointment.professionalId,
+                    excludeAppointmentId = appointment.id,
+                ) == EncaixeResultado.Ok
+        }
+    }
+    val readySlot = selectedLocalTime?.takeIf { it in availableSlots || selectedEncaixeValid }
+    val selectedEncaixe = readySlot?.takeIf { it !in availableSlots }
+
+    LaunchedEffect(availableSlots, selectedEncaixeValid, permitirEncaixe, canReschedule) {
+        if (selectedLocalTime != null && readySlot == null) {
             selectedTimeText = ""
+        }
+        if (!permitirEncaixe || !canReschedule) {
+            encaixeError = null
+            showTimePicker = false
         }
     }
 
@@ -256,6 +299,7 @@ internal fun RemarcarSheet(
                             onSelectDate = { picked ->
                                 targetDateText = picked.toString()
                                 selectedTimeText = ""
+                                encaixeError = null
                             },
                             onOpenDatePicker = { showDatePicker = true },
                         )
@@ -267,9 +311,21 @@ internal fun RemarcarSheet(
                             slots = availableSlots,
                             selectedTime = selectedLocalTime,
                             enabled = !host.busy,
-                            onSelectTime = { slot -> selectedTimeText = slot.format(TIME_FORMATTER) },
+                            onSelectTime = { slot ->
+                                selectedTimeText = slot.format(TIME_FORMATTER)
+                                encaixeError = null
+                            },
                             emptyMessage = "Sem horários livres neste dia. Escolha outra data.",
+                            hideEmptyState = selectedEncaixe != null,
                         )
+                        if (permitirEncaixe) {
+                            EncaixeSlotControls(
+                                selectedEncaixe = selectedEncaixe,
+                                errorMessage = encaixeError,
+                                enabled = !host.busy,
+                                onOpenTimePicker = { showTimePicker = true },
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -279,13 +335,11 @@ internal fun RemarcarSheet(
                     )
                 }
 
-                val readySlot = selectedLocalTime?.takeIf { it in availableSlots }
                 Button(
                     onClick = {
                         val slot = readySlot ?: return@Button
                         val date = targetDate
                         val opId = operationId
-                        val originalDurationMs = appointment.endsAtEpochMs - appointment.startsAtEpochMs
                         host.execute {
                             val newStart = LocalDateTime.of(date, slot).atZone(zone).toInstant().toEpochMilli()
                             val updated = BookingStore(db).reschedule(
@@ -348,7 +402,52 @@ internal fun RemarcarSheet(
             onSelect = { picked ->
                 targetDateText = picked.toString()
                 selectedTimeText = ""
+                encaixeError = null
                 showDatePicker = false
+            },
+        )
+    }
+
+    if (showTimePicker && permitirEncaixe && canReschedule) {
+        val initialTime = remember(targetDate, appointment.professionalId, selectedLocalTime, availableSlots, data.workingHours) {
+            defaultEncaixePickerTime(
+                selectedTime = selectedLocalTime,
+                availableSlots = availableSlots,
+                date = targetDate,
+                workingHours = data.workingHours,
+                professionalId = appointment.professionalId,
+            )
+        }
+        AgendaTimePickerDialog(
+            initialTime = initialTime,
+            onDismiss = { showTimePicker = false },
+            onSelect = { picked ->
+                showTimePicker = false
+                val currentNow = System.currentTimeMillis()
+                nowEpochMs = currentNow
+                val candidateEpochMs = LocalDateTime.of(targetDate, picked).atZone(zone).toInstant().toEpochMilli()
+                if (candidateEpochMs == appointment.startsAtEpochMs) {
+                    encaixeError = "Este já é o horário atual."
+                } else {
+                    val resultado = encaixeValido(
+                        date = targetDate,
+                        start = picked,
+                        durationMs = originalDurationMs,
+                        nowEpochMs = currentNow,
+                        zone = zone,
+                        workingHours = data.workingHours,
+                        blocks = data.timeBlocks,
+                        appointments = data.appointments,
+                        professionalId = appointment.professionalId,
+                        excludeAppointmentId = appointment.id,
+                    )
+                    if (resultado == EncaixeResultado.Ok) {
+                        selectedTimeText = picked.format(TIME_FORMATTER)
+                        encaixeError = null
+                    } else {
+                        encaixeError = encaixeMensagemErro(resultado)
+                    }
+                }
             },
         )
     }
