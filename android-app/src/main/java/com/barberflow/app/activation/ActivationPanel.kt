@@ -60,7 +60,7 @@ internal fun deviceShareText(deviceCode: String): String = "Código do meu apare
 
 @Composable
 fun ActivationPanel(
-    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximo: ((EtapaInstalacao) -> Unit)? = null,
     onVoltar: (() -> Unit)? = null,
 ) {
@@ -151,7 +151,7 @@ fun ActivationPanel(
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (feedback.isNotBlank()) Text(feedback)
-        if (state.activated) {
+        if (state.activated && etapasPendentes != null) {
             val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.ATIVACAO) else null
             val acaoFinal: (() -> Unit)? = when {
                 proxima != null && onProximo != null -> ({ onProximo(proxima) })

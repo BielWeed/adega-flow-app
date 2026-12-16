@@ -70,7 +70,7 @@ private val IllustrationLineMuted = Color(0xFFD0C9BE)
 @Composable
 fun BateriaScreen(
     onBack: () -> Unit,
-    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximo: ((EtapaInstalacao) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
@@ -266,10 +266,13 @@ fun BateriaScreen(
                     )
                 }
 
-                if (!tudoFeito) {
+                val mostrarBotaoFinal = tudoFeito && etapasPendentes != null
+                if (!mostrarBotaoFinal) {
                     Spacer(Modifier.height(24.dp))
-                    DeviceBrandChip(brandName = nomeMarca)
-                    Spacer(Modifier.height(24.dp))
+                    if (!tudoFeito) {
+                        DeviceBrandChip(brandName = nomeMarca)
+                        Spacer(Modifier.height(24.dp))
+                    }
                     Spacer(Modifier.navigationBarsPadding())
                 } else {
                     Spacer(Modifier.height(16.dp))
@@ -277,7 +280,7 @@ fun BateriaScreen(
             }
         }
 
-        if (tudoFeito) {
+        if (tudoFeito && etapasPendentes != null) {
             val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.BATERIA) else null
             Box(
                 modifier = Modifier

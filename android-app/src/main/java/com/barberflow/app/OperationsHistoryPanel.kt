@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -32,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +56,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,12 +73,15 @@ import com.barberflow.app.history.AUTO_REFRESH_INTERVAL_MS
 import com.barberflow.app.history.BookingChoiceModel
 import com.barberflow.app.history.DEFAULT_REMINDER_LEAD_MINUTES
 import com.barberflow.app.history.HistoryEventModel
+import com.barberflow.app.history.MAX_REMINDER_LEAD_MINUTES
+import com.barberflow.app.history.MIN_REMINDER_LEAD_MINUTES
 import com.barberflow.app.history.ReminderCardModel
 import com.barberflow.app.history.ReminderLeadOption
 import com.barberflow.app.history.ReminderStatusKind
 import com.barberflow.app.history.buildHistoryScreenModel
 import com.barberflow.app.history.computeReminderDueEpochMs
 import com.barberflow.app.history.isValidReminderLeadMinutes
+import com.barberflow.app.history.parseCustomReminderLeadMinutes
 import com.barberflow.app.history.reminderRequestKey
 import com.barberflow.app.instalacao.GuiaAllDoneBannerBackground
 import com.barberflow.app.instalacao.GuiaAllDoneBannerBorder
@@ -117,6 +123,8 @@ fun OperationsHistoryPanel(db: AppDatabase) {
     var feedbackIsError by remember { mutableStateOf(false) }
     var selectedBookingId by rememberSaveable { mutableStateOf("") }
     var leadMinutes by rememberSaveable { mutableIntStateOf(DEFAULT_REMINDER_LEAD_MINUTES) }
+    var useCustomLead by rememberSaveable { mutableStateOf(false) }
+    var customLeadInput by rememberSaveable { mutableStateOf("") }
     var chooseBooking by remember { mutableStateOf(false) }
     var cancelId by remember { mutableStateOf<String?>(null) }
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
@@ -193,7 +201,12 @@ fun OperationsHistoryPanel(db: AppDatabase) {
     val selectedBooking = remember(model.futureBookings, selectedBookingId) {
         model.futureBookings.find { it.appointmentId == selectedBookingId }
     }
-    val canCreateReminder = editable && selectedBooking != null && isValidReminderLeadMinutes(leadMinutes)
+    val effectiveLeadMinutes = remember(useCustomLead, customLeadInput, leadMinutes) {
+        if (useCustomLead) parseCustomReminderLeadMinutes(customLeadInput) else leadMinutes
+    }
+    val customLeadHasError = useCustomLead && customLeadInput.isNotBlank() && effectiveLeadMinutes == null
+    val canCreateReminder = editable && selectedBooking != null && effectiveLeadMinutes != null &&
+        isValidReminderLeadMinutes(effectiveLeadMinutes)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -207,7 +220,7 @@ fun OperationsHistoryPanel(db: AppDatabase) {
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Anote aqui o que você quer lembrar antes de um horário. O lembrete aparece nesta tela.",
+                text = "Não toca alarme: o lembrete aparece aqui nesta tela.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -323,9 +336,37 @@ fun OperationsHistoryPanel(db: AppDatabase) {
                 )
                 LeadTimeChipGrid(
                     selectedMinutes = leadMinutes,
+                    customSelected = useCustomLead,
                     enabled = editable,
-                    onSelect = { leadMinutes = it },
+                    onSelectPreset = { minutes ->
+                        useCustomLead = false
+                        leadMinutes = minutes
+                    },
+                    onSelectCustom = {
+                        useCustomLead = true
+                    },
                 )
+                if (useCustomLead) {
+                    OutlinedTextField(
+                        value = customLeadInput,
+                        onValueChange = { next -> customLeadInput = next.filter(Char::isDigit).take(6) },
+                        label = { Text("Quantos minutos antes?") },
+                        singleLine = true,
+                        enabled = editable,
+                        isError = customLeadHasError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        supportingText = {
+                            Text(
+                                text = if (customLeadHasError) {
+                                    "Digite um número entre $MIN_REMINDER_LEAD_MINUTES e $MAX_REMINDER_LEAD_MINUTES minutos (até 7 dias)."
+                                } else {
+                                    "De $MIN_REMINDER_LEAD_MINUTES a $MAX_REMINDER_LEAD_MINUTES minutos (até 7 dias)."
+                                },
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             GuiaPrimaryStepButton(
@@ -335,11 +376,15 @@ fun OperationsHistoryPanel(db: AppDatabase) {
                     val booking = appointments.firstOrNull {
                         it.id == selectedBookingId && it.status == "CONFIRMED"
                     }
+                    val chosenLead = effectiveLeadMinutes
                     if (booking == null) {
                         feedback = "Esse horário não está mais disponível. Escolha outro horário."
                         feedbackIsError = true
+                    } else if (chosenLead == null) {
+                        feedback = "Digite um número entre $MIN_REMINDER_LEAD_MINUTES e $MAX_REMINDER_LEAD_MINUTES minutos."
+                        feedbackIsError = true
                     } else {
-                        val due = computeReminderDueEpochMs(booking.startsAtEpochMs, leadMinutes)
+                        val due = computeReminderDueEpochMs(booking.startsAtEpochMs, chosenLead)
                         if (due == null) {
                             feedback = "Não deu para criar o lembrete. Escolha outro tempo antes."
                             feedbackIsError = true
@@ -746,8 +791,10 @@ private fun BookingPickerButton(
 @Composable
 private fun LeadTimeChipGrid(
     selectedMinutes: Int,
+    customSelected: Boolean,
     enabled: Boolean,
-    onSelect: (Int) -> Unit,
+    onSelectPreset: (Int) -> Unit,
+    onSelectCustom: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -759,46 +806,68 @@ private fun LeadTimeChipGrid(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 rowOptions.forEach { option ->
-                    val isSelected = option.minutes == selectedMinutes
-                    Surface(
-                        onClick = { onSelect(option.minutes) },
+                    LeadTimeChip(
+                        label = option.label,
+                        isSelected = !customSelected && option.minutes == selectedMinutes,
                         enabled = enabled,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .semantics { selected = isSelected },
-                        shape = ChipShape,
-                        color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondary,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                        onClick = { onSelectPreset(option.minutes) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
+        }
+        LeadTimeChip(
+            label = "Outro",
+            isSelected = customSelected,
+            enabled = enabled,
+            onClick = onSelectCustom,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun LeadTimeChip(
+    label: String,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { selected = isSelected },
+        shape = ChipShape,
+        color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSecondary,
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isSelected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

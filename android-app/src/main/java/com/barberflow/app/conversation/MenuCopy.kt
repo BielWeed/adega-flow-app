@@ -8,6 +8,11 @@ package com.barberflow.app.conversation
 object MenuCopy {
     const val MAIN_LINES = "1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*"
     const val MAIN_FOOTER = "Responda com o *número* da opção."
+    const val TIME_PAGE_SIZE = 12
+    const val MORE_TIMES_LABEL = "Ver mais horários"
+    const val MORNING_HEADER = "*🌅 Manhã*"
+    const val AFTERNOON_HEADER = "*☀️ Tarde*"
+    const val EVENING_HEADER = "*🌙 Noite*"
     fun menusFooter(menusOnly: Boolean) = if (menusOnly) "\n0️⃣ Menu principal" else ""
     fun numberPrefix(index: Int): String = when (index) {
         0 -> "0️⃣"

@@ -11,52 +11,139 @@ class RoboGuiaLogicTest {
     @Test
     fun `covers all 8 boolean combinations for current step visual states and readiness`() {
         // 1. (F, F, F) -> passo 1 atual, 2 e 3 futuros
-        val fff = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = false, servico = false))
+        val fff = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = false, servico = false, pausado = false))
         assertEquals(1, fff.passoAtual)
         assertEquals(listOf(EstadoPasso.ATUAL, EstadoPasso.FUTURO, EstadoPasso.FUTURO), fff.estados)
+        assertFalse(fff.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, fff.estadoFinal)
         assertFalse(fff.tudoPronto)
 
         // 2. (F, F, T) -> sem notificações, serviço não conta como feito nem atual; passo 1 atual
-        val fft = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = false, servico = true))
+        val fft = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = false, servico = true, pausado = false))
         assertEquals(1, fft.passoAtual)
         assertEquals(listOf(EstadoPasso.ATUAL, EstadoPasso.FUTURO, EstadoPasso.FUTURO), fft.estados)
+        assertFalse(fft.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, fft.estadoFinal)
         assertFalse(fft.tudoPronto)
 
         // 3. (F, T, F) -> notificações liberadas mas termo não aceito: passo 1 atual e passo 2 aparece como FEITO
-        val ftf = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = true, servico = false))
+        val ftf = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = true, servico = false, pausado = false))
         assertEquals(1, ftf.passoAtual)
         assertEquals(listOf(EstadoPasso.ATUAL, EstadoPasso.FEITO, EstadoPasso.FUTURO), ftf.estados)
+        assertFalse(ftf.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, ftf.estadoFinal)
         assertFalse(ftf.tudoPronto)
 
         // 4. (F, T, T) -> notificações e serviço ok mas termo não aceito: passo 1 atual, 2 e 3 feitos
-        val ftt = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = true, servico = true))
+        val ftt = calcularProgressoRoboGuia(EstadoRoboGuia(termo = false, notificacoes = true, servico = true, pausado = false))
         assertEquals(1, ftt.passoAtual)
         assertEquals(listOf(EstadoPasso.ATUAL, EstadoPasso.FEITO, EstadoPasso.FEITO), ftt.estados)
+        assertFalse(ftt.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, ftt.estadoFinal)
         assertFalse(ftt.tudoPronto)
 
         // 5. (T, F, F) -> termo aceito, falta notificação: passo 2 atual
-        val tff = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = false, servico = false))
+        val tff = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = false, servico = false, pausado = false))
         assertEquals(2, tff.passoAtual)
         assertEquals(listOf(EstadoPasso.FEITO, EstadoPasso.ATUAL, EstadoPasso.FUTURO), tff.estados)
+        assertFalse(tff.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, tff.estadoFinal)
         assertFalse(tff.tudoPronto)
 
         // 6. (T, F, T) -> passo 3 nunca pode ser atual nem feito enquanto o passo 2 não estiver feito
-        val tft = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = false, servico = true))
+        val tft = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = false, servico = true, pausado = false))
         assertEquals(2, tft.passoAtual)
         assertEquals(listOf(EstadoPasso.FEITO, EstadoPasso.ATUAL, EstadoPasso.FUTURO), tft.estados)
+        assertFalse(tft.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, tft.estadoFinal)
         assertFalse(tft.tudoPronto)
 
         // 7. (T, T, F) -> termo e notificações feitos, aguardando serviço: passo 3 atual
-        val ttf = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = true, servico = false))
+        val ttf = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = true, servico = false, pausado = false))
         assertEquals(3, ttf.passoAtual)
         assertEquals(listOf(EstadoPasso.FEITO, EstadoPasso.FEITO, EstadoPasso.ATUAL), ttf.estados)
+        assertFalse(ttf.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.EM_ANDAMENTO, ttf.estadoFinal)
         assertFalse(ttf.tudoPronto)
 
-        // 8. (T, T, T) -> tudo pronto
-        val ttt = calcularProgressoRoboGuia(EstadoRoboGuia(termo = true, notificacoes = true, servico = true))
-        assertNull(ttt.passoAtual)
-        assertEquals(listOf(EstadoPasso.FEITO, EstadoPasso.FEITO, EstadoPasso.FEITO), ttt.estados)
-        assertTrue(ttt.tudoPronto)
+        // 8. (T, T, T) com robô ligado e licença ativa -> respondendo (tudoPronto == true)
+        val tttLigado = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = false, licencaAtiva = true),
+        )
+        assertNull(tttLigado.passoAtual)
+        assertEquals(listOf(EstadoPasso.FEITO, EstadoPasso.FEITO, EstadoPasso.FEITO), tttLigado.estados)
+        assertTrue(tttLigado.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.RESPONDENDO, tttLigado.estadoFinal)
+        assertTrue(tttLigado.tudoPronto)
+    }
+
+    @Test
+    fun `final state distinguishes paused unactivated checking and responding when all 3 steps are done`() {
+        val pausado = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = true, licencaAtiva = true),
+        )
+        assertNull(pausado.passoAtual)
+        assertTrue(pausado.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.PRONTO_PARA_LIGAR, pausado.estadoFinal)
+        assertFalse(pausado.tudoPronto)
+
+        val semLicencaPausado = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = true, licencaAtiva = false),
+        )
+        assertTrue(semLicencaPausado.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.PRECISA_ATIVACAO, semLicencaPausado.estadoFinal)
+        assertFalse(semLicencaPausado.tudoPronto)
+
+        val semLicencaDespausado = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = false, licencaAtiva = false),
+        )
+        assertTrue(semLicencaDespausado.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.PRECISA_ATIVACAO, semLicencaDespausado.estadoFinal)
+        assertFalse(semLicencaDespausado.tudoPronto)
+
+        val conferindoLicenca = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = false, licencaAtiva = null),
+        )
+        assertTrue(conferindoLicenca.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.CONFERINDO_ATIVACAO, conferindoLicenca.estadoFinal)
+        assertFalse(conferindoLicenca.tudoPronto)
+
+        val respondendo = calcularProgressoRoboGuia(
+            EstadoRoboGuia(termo = true, notificacoes = true, servico = true, pausado = false, licencaAtiva = true),
+        )
+        assertTrue(respondendo.passosConcluidos)
+        assertEquals(EstadoFinalRoboGuia.RESPONDENDO, respondendo.estadoFinal)
+        assertTrue(respondendo.tudoPronto)
+    }
+
+    @Test
+    fun `podeLigarRobo and motivoNaoPodeLigarRobo cover all prerequisite combinations`() {
+        assertTrue(podeLigarRobo(termoAceito = true, notificacoesLiberadas = true, licencaAtiva = true))
+        assertNull(motivoNaoPodeLigarRobo(termoAceito = true, notificacoesLiberadas = true, licencaAtiva = true))
+
+        // Só falta licença -> FALTA_ATIVACAO
+        assertFalse(podeLigarRobo(termoAceito = true, notificacoesLiberadas = true, licencaAtiva = false))
+        assertEquals(
+            MotivoNaoPodeLigarRobo.FALTA_ATIVACAO,
+            motivoNaoPodeLigarRobo(termoAceito = true, notificacoesLiberadas = true, licencaAtiva = false),
+        )
+
+        // Falta termo ou notificações (com ou sem licença) -> FALTA_PASSO_A_PASSO
+        val faltandoPasso = listOf(
+            Triple(false, false, false),
+            Triple(false, false, true),
+            Triple(false, true, false),
+            Triple(false, true, true),
+            Triple(true, false, false),
+            Triple(true, false, true),
+        )
+        for ((termo, notif, licenca) in faltandoPasso) {
+            assertFalse(podeLigarRobo(termoAceito = termo, notificacoesLiberadas = notif, licencaAtiva = licenca))
+            assertEquals(
+                MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO,
+                motivoNaoPodeLigarRobo(termoAceito = termo, notificacoesLiberadas = notif, licencaAtiva = licenca),
+            )
+        }
     }
 
     @Test

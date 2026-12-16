@@ -94,13 +94,23 @@ class HistoryPresentationTest {
     }
 
     @Test
+    fun `parseCustomReminderLeadMinutes validates range 1 to 10080 and rejects invalid text`() {
+        assertNull(parseCustomReminderLeadMinutes(""))
+        assertNull(parseCustomReminderLeadMinutes("   "))
+        assertNull(parseCustomReminderLeadMinutes("abc"))
+        assertNull(parseCustomReminderLeadMinutes("0"))
+        assertNull(parseCustomReminderLeadMinutes("-10"))
+        assertNull(parseCustomReminderLeadMinutes("10081"))
+        assertEquals(1, parseCustomReminderLeadMinutes("1"))
+        assertEquals(45, parseCustomReminderLeadMinutes(" 45 "))
+        assertEquals(10_080, parseCustomReminderLeadMinutes("10080"))
+    }
+
+    @Test
     fun `translateAuditKind translates known codes and keeps unknown text intact`() {
         assertEquals("Horário marcado", translateAuditKind("BOOKED"))
         assertEquals("Horário cancelado", translateAuditKind("CANCELLED"))
         assertEquals("Horário remarcado", translateAuditKind("RESCHEDULED"))
-        assertEquals("Lembrete criado", translateAuditKind("REMINDER_CREATED"))
-        assertEquals("Lembrete feito", translateAuditKind("REMINDER_DONE"))
-        assertEquals("Lembrete cancelado", translateAuditKind("REMINDER_CANCELLED"))
         assertEquals("CUSTOM_AUDIT_EVENT", translateAuditKind("CUSTOM_AUDIT_EVENT"))
         assertEquals("CUSTOM_AUDIT_EVENT", translateAuditKind("  CUSTOM_AUDIT_EVENT  "))
         assertEquals("Operação local", translateAuditKind("   "))

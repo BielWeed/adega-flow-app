@@ -51,10 +51,6 @@ import com.barberflow.app.SettingsPanel
 import com.barberflow.app.activation.ActivationPanel
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
-import com.barberflow.app.instalacao.CHECKLIST_BATTERY_ID
-import com.barberflow.app.instalacao.CHECKLIST_CONSENT_ID
-import com.barberflow.app.instalacao.CHECKLIST_LISTENER_ID
-import com.barberflow.app.instalacao.CHECKLIST_NOTIFICATIONS_ID
 import com.barberflow.app.instalacao.ChecklistItemRow
 import com.barberflow.app.instalacao.CopiaPanel
 import com.barberflow.app.instalacao.EtapaInstalacao
@@ -67,12 +63,15 @@ import com.barberflow.app.instalacao.InstalacaoDivider
 import com.barberflow.app.instalacao.InstalacaoSectionHeader
 import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
+import com.barberflow.app.instalacao.MotivoNaoPodeLigarRobo
 import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
 import com.barberflow.app.instalacao.etapasPendentes
 import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.instalacao.formatConversationCounts
 import com.barberflow.app.instalacao.funcionamentoStatusLabel
+import com.barberflow.app.instalacao.motivoNaoPodeLigarRobo
+import com.barberflow.app.instalacao.podeLigarRobo
 import com.barberflow.app.instalacao.readInstallationHealth
 import com.barberflow.app.instalacao.rotuloBotao
 import com.barberflow.app.instalacao.shouldShowSummaryCard
@@ -202,8 +201,18 @@ internal fun InstalacaoScreen(
             } else {
                 val activation = ActivationRuntime.get(context).also { it.initialize() }
                 val permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-                if (!settings.operationalEnabled || !permission || !activation.view().automationAllowed) {
-                    notice = "Termine o passo a passo “Ligar o robô” aqui na Instalação."
+                val licencaAtiva = activation.view().automationAllowed
+                val motivo = motivoNaoPodeLigarRobo(
+                    termoAceito = settings.operationalEnabled,
+                    notificacoesLiberadas = permission,
+                    licencaAtiva = licencaAtiva,
+                )
+                if (!podeLigarRobo(settings.operationalEnabled, permission, licencaAtiva)) {
+                    notice = when (motivo) {
+                        MotivoNaoPodeLigarRobo.FALTA_ATIVACAO -> "Ative o aparelho primeiro."
+                        MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null ->
+                            "Termine o passo a passo “Ligar o robô” aqui na Instalação."
+                    }
                     ""
                 } else {
                     settings.paused = false
@@ -280,7 +289,7 @@ internal fun InstalacaoScreen(
             if (shouldShowSummaryCard(summary)) {
                 InstalacaoSummaryCard(
                     summary = summary,
-                    onAction = onOpen,
+                    onAction = host.navigate,
                 )
             }
 
@@ -297,15 +306,7 @@ internal fun InstalacaoScreen(
                     if (index > 0) InstalacaoDivider()
                     ChecklistItemRow(
                         item = item,
-                        // Bateria abre o passo a passo da bateria; notificações, serviço e termo abrem o passo a passo do robô.
-                        onClick = {
-                            when (item.id) {
-                                CHECKLIST_BATTERY_ID -> host.navigate(Destination.Bateria)
-                                CHECKLIST_NOTIFICATIONS_ID, CHECKLIST_LISTENER_ID, CHECKLIST_CONSENT_ID ->
-                                    host.navigate(Destination.RoboGuia)
-                                else -> onOpen(item.target)
-                            }
-                        },
+                        onClick = { host.navigate(item.target) },
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -317,7 +318,7 @@ internal fun InstalacaoScreen(
                     state = switchState,
                     busy = host.busy,
                     onToggle = toggleRobot,
-                    onFix = onOpen,
+                    onFix = host.navigate,
                     onForcePause = { toggleRobot(false) },
                 )
                 InstalacaoDivider()
@@ -393,7 +394,7 @@ internal fun InstalacaoItemScreen(
     onboardingNavigate: (Destination) -> Unit,
     onOpenBarbearia: (BarbeariaSection) -> Unit,
     onboardingFinish: () -> Unit,
-    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {

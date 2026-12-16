@@ -46,12 +46,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.AppStartup
+import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.messaging.MessagingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +73,7 @@ private const val NOTIFICATION_SETTINGS_FALLBACK =
 @Composable
 fun RoboGuiaScreen(
     onBack: () -> Unit,
-    etapasPendentes: List<EtapaInstalacao> = emptyList(),
+    etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximo: ((EtapaInstalacao) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
@@ -84,14 +86,19 @@ fun RoboGuiaScreen(
     var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
     var notificacoesLiberadas by remember(context) { mutableStateOf(lerNotificacoesLiberadas(context)) }
     var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
+    var pausado by remember(context) { mutableStateOf(settings.paused) }
+    var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
     var salvandoTermo by remember { mutableStateOf(false) }
+    var ligandoRobo by remember { mutableStateOf(false) }
     var demorandoConectar by remember { mutableStateOf(false) }
     var erroPasso by rememberSaveable { mutableStateOf<String?>(null) }
+    var erroLigar by rememberSaveable { mutableStateOf<String?>(null) }
 
     val atualizarEstados = {
         termoAceito = settings.operationalEnabled
         notificacoesLiberadas = lerNotificacoesLiberadas(context)
         servicoConectado = settings.listenerConnected
+        pausado = settings.paused
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -99,6 +106,7 @@ fun RoboGuiaScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 atualizarEstados()
                 erroPasso = null
+                erroLigar = null
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -109,6 +117,7 @@ fun RoboGuiaScreen(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 atualizarEstados()
+                licencaAtiva = lerLicencaAtiva(context)
                 delay(POLL_INTERVAL_MS)
             }
         }
@@ -119,6 +128,8 @@ fun RoboGuiaScreen(
             termo = termoAceito,
             notificacoes = notificacoesLiberadas,
             servico = servicoConectado,
+            pausado = pausado,
+            licencaAtiva = licencaAtiva,
         ),
     )
 
@@ -194,16 +205,16 @@ fun RoboGuiaScreen(
 
                 Spacer(Modifier.height(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (progresso.tudoPronto) {
+                    if (progresso.estadoFinal == EstadoFinalRoboGuia.RESPONDENDO) {
                         GuiaAllDoneBannerCard(
-                            title = "Pronto! O robô já pode responder seus clientes.",
+                            title = "Pronto! O robô está respondendo seus clientes.",
                         )
                     }
 
                     GuiaStepCard(
                         number = 1,
                         title = "Aceitar o termo do robô",
-                        explanation = "O robô lê as mensagens do WhatsApp Business deste celular e responde quem escrever, para marcar, remarcar e cancelar horários. Quem você bloquear não recebe resposta. Você pode pausar o robô quando quiser.",
+                        explanation = "Ao aceitar, o robô poderá ler as notificações do WhatsApp Business e responder quem escrever para marcar horário. Quem você bloquear em Conversas não recebe resposta. Você pode pausar quando quiser.",
                         state = progresso.passo1,
                         errorMessage = if (progresso.passoAtual == 1) erroPasso else null,
                         actionContent = {
@@ -214,11 +225,12 @@ fun RoboGuiaScreen(
                                     scope.launch {
                                         salvandoTermo = true
                                         try {
-                                            val atualizado = withContext(Dispatchers.IO) {
+                                            val (atualizado, pausadoAgora) = withContext(Dispatchers.IO) {
                                                 settings.operationalEnabled = true
-                                                settings.operationalEnabled
+                                                settings.operationalEnabled to settings.paused
                                             }
                                             termoAceito = atualizado
+                                            pausado = pausadoAgora
                                             erroPasso = null
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
@@ -302,9 +314,125 @@ fun RoboGuiaScreen(
                             }
                         },
                     )
+                    when (progresso.estadoFinal) {
+                        EstadoFinalRoboGuia.CONFERINDO_ATIVACAO -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = GuiaCardShape,
+                                color = GuiaCardDoneBackground,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 0.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "Conferindo a ativação do aparelho…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        EstadoFinalRoboGuia.PRECISA_ATIVACAO -> {
+                            AcaoFinalRoboCard(
+                                titulo = "Ative o aparelho primeiro",
+                                explicacao = "Os 3 passos estão prontos, mas falta ativar este aparelho para o robô poder responder.",
+                                erro = null,
+                                rotuloBotao = "Ativar o aparelho",
+                                botaoHabilitado = true,
+                                onClick = {
+                                    if (onProximo != null) {
+                                        onProximo(EtapaInstalacao.ATIVACAO)
+                                    } else {
+                                        onBack()
+                                    }
+                                },
+                            )
+                        }
+
+                        EstadoFinalRoboGuia.PRONTO_PARA_LIGAR -> {
+                            AcaoFinalRoboCard(
+                                titulo = "Falta só ligar o robô.",
+                                explicacao = "Os 3 passos estão prontos, mas o robô ainda está pausado. Toque abaixo para começar a responder quem escrever no WhatsApp Business.",
+                                erro = erroLigar,
+                                rotuloBotao = "Ligar o robô agora",
+                                botaoHabilitado = !ligandoRobo,
+                                onClick = {
+                                    scope.launch {
+                                        ligandoRobo = true
+                                        try {
+                                            val resultado = withContext(Dispatchers.IO) {
+                                                val activation = ActivationRuntime.get(context).also { it.initialize() }
+                                                val licenca = activation.view().automationAllowed
+                                                val permissao = lerNotificacoesLiberadas(context)
+                                                val termo = settings.operationalEnabled
+                                                val motivo = motivoNaoPodeLigarRobo(
+                                                    termoAceito = termo,
+                                                    notificacoesLiberadas = permissao,
+                                                    licencaAtiva = licenca,
+                                                )
+                                                if (podeLigarRobo(termo, permissao, licenca)) {
+                                                    settings.paused = false
+                                                    LigarRoboResultado(
+                                                        termo = termo,
+                                                        notificacoes = permissao,
+                                                        servico = settings.listenerConnected,
+                                                        pausado = settings.paused,
+                                                        licencaAtiva = licenca,
+                                                        erro = null,
+                                                    )
+                                                } else {
+                                                    val mensagem = when (motivo) {
+                                                        MotivoNaoPodeLigarRobo.FALTA_ATIVACAO ->
+                                                            "Ative o aparelho primeiro."
+                                                        MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO, null ->
+                                                            "Termine os passos acima antes de ligar o robô."
+                                                    }
+                                                    LigarRoboResultado(
+                                                        termo = termo,
+                                                        notificacoes = permissao,
+                                                        servico = settings.listenerConnected,
+                                                        pausado = settings.paused,
+                                                        licencaAtiva = licenca,
+                                                        erro = mensagem,
+                                                    )
+                                                }
+                                            }
+                                            termoAceito = resultado.termo
+                                            notificacoesLiberadas = resultado.notificacoes
+                                            servicoConectado = resultado.servico
+                                            pausado = resultado.pausado
+                                            licencaAtiva = resultado.licencaAtiva
+                                            erroLigar = resultado.erro
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            erroLigar = "Não foi possível ligar agora. Tente de novo."
+                                        } finally {
+                                            ligandoRobo = false
+                                        }
+                                    }
+                                },
+                            )
+                        }
+
+                        EstadoFinalRoboGuia.EM_ANDAMENTO, EstadoFinalRoboGuia.RESPONDENDO -> Unit
+                    }
                 }
 
-                if (!progresso.tudoPronto) {
+                val mostrarBotaoFinal = progresso.tudoPronto && etapasPendentes != null
+                if (!mostrarBotaoFinal) {
                     Spacer(Modifier.height(24.dp))
                     Spacer(Modifier.navigationBarsPadding())
                 } else {
@@ -313,7 +441,7 @@ fun RoboGuiaScreen(
             }
         }
 
-        if (progresso.tudoPronto) {
+        if (progresso.tudoPronto && etapasPendentes != null) {
             val proxima = if (onProximo != null) proximaEtapa(etapasPendentes, atual = EtapaInstalacao.ROBO) else null
             Box(
                 modifier = Modifier
@@ -332,6 +460,67 @@ fun RoboGuiaScreen(
                     },
                 )
             }
+        }
+    }
+}
+
+private data class LigarRoboResultado(
+    val termo: Boolean,
+    val notificacoes: Boolean,
+    val servico: Boolean,
+    val pausado: Boolean,
+    val licencaAtiva: Boolean,
+    val erro: String?,
+)
+
+@Composable
+private fun AcaoFinalRoboCard(
+    titulo: String,
+    explicacao: String,
+    erro: String?,
+    rotuloBotao: String,
+    botaoHabilitado: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = titulo,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = explicacao,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!erro.isNullOrBlank()) {
+                Text(
+                    text = erro,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            GuiaPrimaryStepButton(
+                label = rotuloBotao,
+                enabled = botaoHabilitado,
+                onClick = onClick,
+            )
         }
     }
 }
@@ -376,6 +565,16 @@ private fun AjudaDiscretaCard(
 
 private fun lerNotificacoesLiberadas(context: Context): Boolean =
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+private suspend fun lerLicencaAtiva(context: Context): Boolean? = withContext(Dispatchers.IO) {
+    try {
+        ActivationRuntime.get(context).also { it.initialize() }.view().automationAllowed
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private fun abrirConfiguracao(context: Context, intent: Intent): Boolean {
     if (context.findActivity() == null) {

@@ -401,8 +401,13 @@ class ShellInteractionTest : ShellHarness() {
             fromActivation.click("Próximo passo: liberar a bateria")
             fromActivation.shows("Deixar o robô", "Passo 1 de 3")
 
+            // Com os 3 passos prontos mas robô pausado (paused == true), o guia pede para ligar antes de dizer pronto.
             val fromRobot = relaunch(AppNavigationState().navigate(Destination.RoboGuia))
-            fromRobot.shows("Pronto! O robô já pode responder seus clientes.", "Próximo passo: liberar a bateria")
+            fromRobot.shows("Falta só ligar o robô.", "Ligar o robô agora")
+            fromRobot.doesNotShow("Pronto! O robô está respondendo seus clientes.")
+            fromRobot.click("Ligar o robô agora")
+            fromRobot.shows("Pronto! O robô está respondendo seus clientes.", "Próximo passo: liberar a bateria")
+            assertFalse("tocar em Ligar o robô agora deve gravar paused = false", messagingSettings.paused)
             fromRobot.click("Próximo passo: liberar a bateria")
             fromRobot.shows("Deixar o robô", "Passo 1 de 3")
 
@@ -439,6 +444,36 @@ class ShellInteractionTest : ShellHarness() {
             com.barberflow.app.messaging.MessagingSettings(context).setListenerConnected(false)
             keysDir?.deleteRecursively()
         }
+    }
+
+    @Test fun `RoboGuia asks to activate device first when 3 steps are done without license`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        try {
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            val messagingSettings = com.barberflow.app.messaging.MessagingSettings(context)
+            messagingSettings.operationalEnabled = true
+            messagingSettings.setListenerConnected(true)
+
+            val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+            activity.shows("Ative o aparelho primeiro", "Ativar o aparelho")
+            activity.doesNotShow("Pronto! O robô está respondendo seus clientes.", "Ligar o robô agora")
+            activity.click("Ativar o aparelho")
+            activity.shows("Ativação", "Código deste aparelho")
+        } finally {
+            com.barberflow.app.messaging.MessagingSettings(context).setListenerConnected(false)
+        }
+    }
+
+    @Test fun `OperationsHistoryPanel explains no alarm and Outro chip opens custom minutes input`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.HISTORICO)))
+        activity.shows("Lembretes e histórico", "Não toca alarme: o lembrete aparece aqui nesta tela.", "Outro")
+        activity.doesNotShow("Quantos minutos antes?")
+        activity.click("Outro")
+        activity.shows("Quantos minutos antes?")
     }
 
     // --- Clientes e Barbearia ---

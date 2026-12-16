@@ -4,6 +4,7 @@ import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
 import com.barberflow.app.messaging.RobotStatus
+import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,7 +87,7 @@ class InstalacaoLogicTest {
     }
 
     @Test
-    fun `missing notification permission triggers attention pointing to conversas`() {
+    fun `missing notification permission triggers attention pointing to robo guia`() {
         val summary = summarizeInstallation(
             robot = activeRobot.copy(notificationPermission = false),
             outbox = cleanOutbox,
@@ -94,12 +95,15 @@ class InstalacaoLogicTest {
         )
         assertEquals(InstallStatus.ATTENTION, summary.status)
         assertEquals("Atenção", summary.title)
-        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
+        assertEquals(Destination.RoboGuia, summary.actionDestination)
+        assertNull(summary.actionItem)
         assertTrue(summary.detail.contains("notificações"))
+        assertTrue(summary.detail.contains("Toque para ver o passo a passo"))
+        assertFalse(summary.detail.contains("Conversas", ignoreCase = true))
     }
 
     @Test
-    fun `disconnected listener triggers attention pointing to conversas`() {
+    fun `disconnected listener triggers attention pointing to robo guia`() {
         val summary = summarizeInstallation(
             robot = activeRobot.copy(listenerConnected = false),
             outbox = cleanOutbox,
@@ -107,16 +111,18 @@ class InstalacaoLogicTest {
         )
         assertEquals(InstallStatus.ATTENTION, summary.status)
         assertEquals("Atenção", summary.title)
-        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
+        assertEquals(Destination.RoboGuia, summary.actionDestination)
+        assertNull(summary.actionItem)
         assertEquals(
-            "Serviço de notificações desconectado. Desligue e ligue o acesso a notificações do Barber Flow.",
+            "Serviço de notificações desconectado. Toque para ver o passo a passo.",
             summary.detail,
         )
         assertFalse(summary.detail.contains("feche e abra", ignoreCase = true))
+        assertFalse(summary.detail.contains("Conversas", ignoreCase = true))
     }
 
     @Test
-    fun `missing operational consent triggers attention pointing to conversas`() {
+    fun `missing operational consent triggers attention pointing to robo guia`() {
         val summary = summarizeInstallation(
             robot = activeRobot.copy(operationalConsent = false),
             outbox = cleanOutbox,
@@ -124,8 +130,10 @@ class InstalacaoLogicTest {
         )
         assertEquals(InstallStatus.ATTENTION, summary.status)
         assertEquals("Atenção", summary.title)
-        assertEquals(InstallItem.CONVERSAS, summary.actionItem)
-        assertTrue(summary.detail.contains("Conversas"))
+        assertEquals(Destination.RoboGuia, summary.actionDestination)
+        assertNull(summary.actionItem)
+        assertTrue(summary.detail.contains("Toque para ver o passo a passo"))
+        assertFalse(summary.detail.contains("Conversas", ignoreCase = true))
     }
 
     @Test
@@ -291,11 +299,11 @@ class InstalacaoLogicTest {
         assertEquals("Aceito no passo a passo", allOk[3].subtitle)
         assertEquals(
             listOf(
-                InstallItem.ATIVACAO,
-                InstallItem.CONVERSAS,
-                InstallItem.CONVERSAS,
-                InstallItem.CONVERSAS,
-                InstallItem.FUNCIONAMENTO,
+                Destination.InstalacaoItem(InstallItem.ATIVACAO),
+                Destination.RoboGuia,
+                Destination.RoboGuia,
+                Destination.RoboGuia,
+                Destination.Bateria,
             ),
             allOk.map { it.target },
         )
@@ -332,7 +340,7 @@ class InstalacaoLogicTest {
         )
         assertEquals(CheckState.PENDING, disconnectedWithPermission[2].state)
         assertEquals("Conectar o serviço", disconnectedWithPermission[2].title)
-        assertEquals("Desconectado · desligue e ligue o acesso", disconnectedWithPermission[2].subtitle)
+        assertEquals("Desconectado · toque para ver o passo a passo", disconnectedWithPermission[2].subtitle)
         assertFalse(disconnectedWithPermission[2].subtitle.contains("feche e abra", ignoreCase = true))
         assertEquals(CheckState.PENDING, disconnectedWithPermission[4].state)
         assertEquals("Liberar a bateria", disconnectedWithPermission[4].title)
@@ -344,13 +352,14 @@ class InstalacaoLogicTest {
         assertFalse(checking.checked)
         assertFalse(checking.switchEnabled)
         assertFalse(checking.canForcePause)
-        assertNull(checking.fixItem)
+        assertNull(checking.fixDestination)
 
         val active = evaluateRobotSwitch(activeRobot)
         assertTrue(active.checked)
         assertTrue(active.switchEnabled)
         assertFalse(active.canForcePause)
-        assertNull(active.fixItem)
+        assertEquals("Robô ligado: respondendo quem escrever.", active.subtitle)
+        assertNull(active.fixDestination)
 
         val readyToTurnOn = evaluateRobotSwitch(activeRobot.copy(paused = true))
         assertFalse(readyToTurnOn.checked)
@@ -360,34 +369,49 @@ class InstalacaoLogicTest {
         val readyToTurnOnDisconnected = evaluateRobotSwitch(activeRobot.copy(paused = true, listenerConnected = false))
         assertFalse(readyToTurnOnDisconnected.checked)
         assertTrue(readyToTurnOnDisconnected.switchEnabled)
-        assertEquals(InstallItem.CONVERSAS, readyToTurnOnDisconnected.fixItem)
+        assertEquals(Destination.RoboGuia, readyToTurnOnDisconnected.fixDestination)
+        assertTrue(readyToTurnOnDisconnected.subtitle.contains("passo a passo"))
 
         val noLicense = evaluateRobotSwitch(activeRobot.copy(paused = true, licensed = false))
         assertFalse(noLicense.checked)
         assertFalse(noLicense.switchEnabled)
-        assertEquals(InstallItem.ATIVACAO, noLicense.fixItem)
+        assertEquals(Destination.InstalacaoItem(InstallItem.ATIVACAO), noLicense.fixDestination)
 
         val noPermission = evaluateRobotSwitch(activeRobot.copy(paused = true, notificationPermission = false))
         assertFalse(noPermission.checked)
         assertFalse(noPermission.switchEnabled)
-        assertEquals(InstallItem.CONVERSAS, noPermission.fixItem)
+        assertEquals(Destination.RoboGuia, noPermission.fixDestination)
+        assertTrue(noPermission.subtitle.contains("passo a passo"))
+        assertFalse(noPermission.subtitle.contains("Conversas", ignoreCase = true))
 
         val noConsent = evaluateRobotSwitch(activeRobot.copy(paused = true, operationalConsent = false))
         assertFalse(noConsent.checked)
         assertFalse(noConsent.switchEnabled)
-        assertEquals(InstallItem.CONVERSAS, noConsent.fixItem)
+        assertEquals(Destination.RoboGuia, noConsent.fixDestination)
+        assertTrue(noConsent.subtitle.contains("passo a passo"))
+        assertFalse(noConsent.subtitle.contains("Conversas", ignoreCase = true))
 
         // Se paused == false mas algum sinal caiu, nunca aparece ligado e ainda permite pausar.
         val degradedListener = evaluateRobotSwitch(activeRobot.copy(paused = false, listenerConnected = false))
         assertFalse(degradedListener.checked)
         assertFalse(degradedListener.switchEnabled)
         assertTrue(degradedListener.canForcePause)
-        assertEquals(InstallItem.CONVERSAS, degradedListener.fixItem)
+        assertEquals(Destination.RoboGuia, degradedListener.fixDestination)
+        assertTrue(degradedListener.subtitle.contains("passo a passo"))
+        assertFalse(degradedListener.subtitle.contains("Conversas", ignoreCase = true))
+
+        val degradedConsent = evaluateRobotSwitch(activeRobot.copy(paused = false, operationalConsent = false))
+        assertFalse(degradedConsent.checked)
+        assertFalse(degradedConsent.switchEnabled)
+        assertTrue(degradedConsent.canForcePause)
+        assertEquals(Destination.RoboGuia, degradedConsent.fixDestination)
+        assertTrue(degradedConsent.subtitle.contains("passo a passo"))
+        assertFalse(degradedConsent.subtitle.contains("Conversas", ignoreCase = true))
 
         val degradedLicense = evaluateRobotSwitch(activeRobot.copy(paused = false, licensed = false))
         assertFalse(degradedLicense.checked)
         assertTrue(degradedLicense.canForcePause)
-        assertEquals(InstallItem.ATIVACAO, degradedLicense.fixItem)
+        assertEquals(Destination.InstalacaoItem(InstallItem.ATIVACAO), degradedLicense.fixDestination)
     }
 
     @Test

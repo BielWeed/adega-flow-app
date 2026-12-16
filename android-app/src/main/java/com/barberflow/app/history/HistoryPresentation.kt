@@ -85,6 +85,13 @@ internal data class HistoryScreenModel(
 internal fun isValidReminderLeadMinutes(minutes: Int): Boolean =
     minutes in MIN_REMINDER_LEAD_MINUTES..MAX_REMINDER_LEAD_MINUTES
 
+/**
+ * Converte o texto digitado no campo "Outro" (em minutos antes) em um inteiro válido (1..10080),
+ * ou `null` se estiver vazio, não numérico ou fora da faixa.
+ */
+internal fun parseCustomReminderLeadMinutes(raw: String): Int? =
+    raw.trim().toIntOrNull()?.takeIf(::isValidReminderLeadMinutes)
+
 /** Calcula o instante de vencimento do lembrete, ou `null` se a antecedência ou o resultado forem inválidos. */
 internal fun computeReminderDueEpochMs(appointmentStartsAtEpochMs: Long, leadMinutes: Int): Long? {
     if (!isValidReminderLeadMinutes(leadMinutes)) return null
@@ -150,9 +157,6 @@ internal fun translateAuditKind(kind: String): String {
         "BOOKED" -> "Horário marcado"
         "CANCELLED" -> "Horário cancelado"
         "RESCHEDULED" -> "Horário remarcado"
-        "REMINDER_CREATED" -> "Lembrete criado"
-        "REMINDER_DONE" -> "Lembrete feito"
-        "REMINDER_CANCELLED" -> "Lembrete cancelado"
         "" -> "Operação local"
         else -> normalized
     }

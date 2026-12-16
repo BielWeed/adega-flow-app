@@ -38,6 +38,17 @@ internal fun parseClientName(raw: String): String? {
     }
 }
 
+/** Parses a direct time typed by the customer ("15:00", "9:30", "15h", "15h30") into canonical "HH:mm". */
+internal fun parseTypedTime(raw: String): String? {
+    val trimmed = raw.trim()
+    val match = Regex("^(\\d{1,2})(?::(\\d{2})|[hH](\\d{2})?)$").matchEntire(trimmed) ?: return null
+    val hour = match.groupValues[1].toIntOrNull() ?: return null
+    val minutePart = match.groupValues[2].ifEmpty { match.groupValues[3] }
+    val minute = if (minutePart.isEmpty()) 0 else minutePart.toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return "%02d:%02d".format(Locale.ROOT, hour, minute)
+}
+
 class PersistentConversationCoordinator(
     private val db: AppDatabase,
     private val operational: Boolean = false,
@@ -266,14 +277,32 @@ class PersistentConversationCoordinator(
                 }
             }
             Step.TIME -> {
-                val chosen = MenuSnapshot.read(db.menus().get(conversationId))?.takeIf { it.kind == "TIME" }?.choice(text.trim())
-                val time = chosen?.id ?: if (menusOnly) null else text.trim()
+                val timeSnapshot = menu?.takeIf { it.kind == "TIME" }
+                val askedMore = timeSnapshot != null && timeSnapshot.hasMore && (
+                    timeSnapshot.isMoreChoice(text) ||
+                        (!menusOnly && input in setOf("ver mais", "ver mais horarios", "mais horarios"))
+                    )
+                if (askedMore && timeSnapshot != null) {
+                    return timeMenu(
+                        conversationId,
+                        now,
+                        current,
+                        menusOnly = menusOnly,
+                        page = timeSnapshot.page + 1,
+                        afterSlot = timeSnapshot.items.lastOrNull()?.id,
+                    )
+                }
+                val chosen = timeSnapshot?.choice(text.trim())
+                // Em menusOnly, a regra existente (ConversationMenusModeTest) recusa texto livre na escolha de horário.
+                val typed = if (chosen == null && !menusOnly) parseTypedTime(text) else null
+                val time = chosen?.id ?: typed
                 val start = slot(current.date, time)
                 when {
                     chosen != null && (start == null || start <= now || !slotFreeFor(current, start)) ->
-                        timeMenu(conversationId, now, current, text("occupied_time_warning"), menusOnly)
-                    start == null || start <= now -> if (menusOnly) timeMenu(conversationId, now, current, text("time_instruction_menus"), menusOnly).copy(unrecognizedInput = true)
-                    else engine.invalid(current, "Informe um horário futuro válido (*HH:mm*).")
+                        timeMenu(conversationId, now, current, text("occupied_time_warning"), menusOnly, page = timeSnapshot?.page ?: 0)
+                    start == null || start <= now ->
+                        if (menusOnly) timeMenu(conversationId, now, current, text("time_instruction_menus"), menusOnly, page = timeSnapshot?.page ?: 0).copy(unrecognizedInput = true)
+                        else engine.invalid(current, "Informe um horário futuro válido (*HH:mm*).")
                     else -> reviewFor(engine, current, requireNotNull(time), menusOnly)
                 }
             }
@@ -464,20 +493,58 @@ class PersistentConversationCoordinator(
         val body = joinBlocks(prefix.orEmpty(), menu.lines(), text(if (menusOnly) "date_instruction_menus" else "date_instruction_hybrid") + menusFooter(menusOnly))
         return Transition(session.copy(step = Step.DATE, date = null, time = null), body, messageKey = "choose_date")
     }
-    private suspend fun timeMenu(id: String, now: Long, session: Session, prefix: String? = null, menusOnly: Boolean = false): Transition {
+    private suspend fun timeMenu(
+        id: String,
+        now: Long,
+        session: Session,
+        prefix: String? = null,
+        menusOnly: Boolean = false,
+        page: Int = 0,
+        afterSlot: String? = null,
+    ): Transition {
         val zone = businessZone() ?: return Transition(session, "Configure um fuso horário válido no estabelecimento.")
         val date = session.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val service = session.service?.let { db.dao().service(it) }
         val target = session.targetAppointmentId?.let { db.dao().appointment(it) }
         val durationMs = service?.durationMinutes?.toLong()?.times(60_000L) ?: target?.let { it.endsAtEpochMs - it.startsAtEpochMs } ?: 0L
-        val slots = if (date == null || durationMs <= 0L) emptyList() else availableSlots(session.professional.orEmpty(), date, durationMs, now, zone)
-        if (slots.isEmpty()) return Transition(session.copy(step = Step.DATE, date = null, time = null),
-            joinBlocks(prefix.orEmpty(), text("no_slots_warning") + menusFooter(menusOnly)), messageKey = "choose_date")
+        val allSlots = if (date == null || durationMs <= 0L) emptyList() else availableSlots(session.professional.orEmpty(), date, durationMs, now, zone)
+        if (allSlots.isEmpty()) return Transition(
+            session.copy(step = Step.DATE, date = null, time = null),
+            joinBlocks(prefix.orEmpty(), text("no_slots_warning") + menusFooter(menusOnly)),
+            messageKey = "choose_date",
+            menuPrefix = joinBlocks(prefix.orEmpty(), text("no_slots_warning")),
+        )
+        val safePage = page.coerceAtLeast(0)
+        val remaining = if (afterSlot != null) {
+            allSlots.filter { it > afterSlot }
+        } else {
+            val offset = safePage * MenuCopy.TIME_PAGE_SIZE
+            if (offset < allSlots.size) allSlots.drop(offset) else emptyList()
+        }
+        val (effectivePage, pageSlots, hasMore) = if (remaining.isNotEmpty()) {
+            Triple(safePage, remaining.take(MenuCopy.TIME_PAGE_SIZE), remaining.size > MenuCopy.TIME_PAGE_SIZE)
+        } else {
+            val lastPage = (allSlots.size - 1) / MenuCopy.TIME_PAGE_SIZE
+            val lastSlice = allSlots.drop(lastPage * MenuCopy.TIME_PAGE_SIZE)
+            Triple(lastPage, lastSlice.take(MenuCopy.TIME_PAGE_SIZE), lastSlice.size > MenuCopy.TIME_PAGE_SIZE)
+        }
+        val effectivePrefix = if (remaining.isEmpty() && afterSlot != null) prefix ?: text("occupied_time_warning") else prefix
         val expected = MenuSnapshot.read(db.menus().get(id))
-        val menu = MenuSnapshot("TIME", slots.map { MenuChoice(it, it, session.date.orEmpty()) },
-            expected?.service ?: service?.let(::serviceChoice), expected?.professional, expected?.target)
+        val menu = MenuSnapshot(
+            kind = "TIME",
+            items = pageSlots.map { MenuChoice(it, it, session.date.orEmpty()) },
+            service = expected?.service ?: service?.let(::serviceChoice),
+            professional = expected?.professional,
+            target = expected?.target,
+            page = effectivePage,
+            hasMore = hasMore,
+        )
         saveMenu(id, now, menu)
-        val body = joinBlocks(prefix.orEmpty(), menu.lines(), text(if (menusOnly) "time_instruction_menus" else "time_instruction_hybrid") + menusFooter(menusOnly))
+        val body = joinBlocks(
+            effectivePrefix.orEmpty(),
+            menu.timeLines(),
+            text(if (menusOnly) "time_instruction_menus" else "time_instruction_hybrid") + menusFooter(menusOnly),
+        )
         return Transition(session.copy(step = Step.TIME), body, messageKey = "choose_time")
     }
     private suspend fun availableSlots(professionalId: String, date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<String> {
@@ -493,7 +560,6 @@ class PersistentConversationCoordinator(
             .flatMapTo(sortedSetOf<LocalTime>()) { pid ->
                 freeSlots(date, durationMs, now, zone, workingHours, blocks, appointments, pid)
             }
-            .take(10)
             .map { it.format(formatter) }
     }
     private suspend fun slotFreeFor(current: Session, start: Long): Boolean {

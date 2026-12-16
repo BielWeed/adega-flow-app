@@ -3,31 +3,88 @@ package com.barberflow.app.instalacao
 /** Estado visual de um passo nas telas de passo a passo (Bateria e Ligar o robô). */
 enum class EstadoPasso { FEITO, ATUAL, FUTURO }
 
-/** Estado dos 3 passos do guia "Ligar o robô do WhatsApp". */
+/** Motivo que impede ligar o robô (`paused = false`) neste momento. */
+enum class MotivoNaoPodeLigarRobo {
+    /** Falta aceitar o termo ou liberar o acesso a notificações no passo a passo. */
+    FALTA_PASSO_A_PASSO,
+    /** Aparelho ainda não foi ativado (licença inativa). */
+    FALTA_ATIVACAO,
+}
+
+/**
+ * Mesma regra usada pelo interruptor da Instalação e pelo botão final do guia "Ligar o robô":
+ * devolve o motivo que impede gravar `paused = false`, ou `null` quando todos os pré-requisitos estão ok.
+ */
+fun motivoNaoPodeLigarRobo(
+    termoAceito: Boolean,
+    notificacoesLiberadas: Boolean,
+    licencaAtiva: Boolean,
+): MotivoNaoPodeLigarRobo? = when {
+    !termoAceito || !notificacoesLiberadas -> MotivoNaoPodeLigarRobo.FALTA_PASSO_A_PASSO
+    !licencaAtiva -> MotivoNaoPodeLigarRobo.FALTA_ATIVACAO
+    else -> null
+}
+
+/**
+ * Verdadeiro quando o robô pode ser ligado (`paused = false`):
+ * termo aceito, permissão de notificações liberada e licença ativa.
+ */
+fun podeLigarRobo(
+    termoAceito: Boolean,
+    notificacoesLiberadas: Boolean,
+    licencaAtiva: Boolean,
+): Boolean = motivoNaoPodeLigarRobo(
+    termoAceito = termoAceito,
+    notificacoesLiberadas = notificacoesLiberadas,
+    licencaAtiva = licencaAtiva,
+) == null
+
+/** Estado final do guia após avaliar os 3 passos, a ativação do aparelho e a pausa geral (`paused`). */
+enum class EstadoFinalRoboGuia {
+    /** Ainda falta concluir um dos 3 passos (termo, notificações ou serviço). */
+    EM_ANDAMENTO,
+    /** Os 3 passos estão feitos; conferindo se o aparelho está ativado. */
+    CONFERINDO_ATIVACAO,
+    /** Os 3 passos estão feitos, mas falta ativar o aparelho. */
+    PRECISA_ATIVACAO,
+    /** Os 3 passos e a ativação estão prontos, mas o robô segue pausado (`paused == true`). */
+    PRONTO_PARA_LIGAR,
+    /** Os 3 passos e a ativação estão prontos e o robô está ligado (`paused == false`). */
+    RESPONDENDO,
+}
+
+/** Estado dos 3 passos do guia "Ligar o robô do WhatsApp", mais pausa geral e ativação do aparelho. */
 data class EstadoRoboGuia(
     val termo: Boolean,
     val notificacoes: Boolean,
     val servico: Boolean,
+    val pausado: Boolean = true,
+    val licencaAtiva: Boolean? = true,
 )
 
-/** Resultado derivado para desenhar o progresso e os 3 cartões do guia do robô. */
+/** Resultado derivado para desenhar o progresso, os 3 cartões e a ação final do guia do robô. */
 data class ProgressoRoboGuia(
     val passoAtual: Int?,
     val passo1: EstadoPasso,
     val passo2: EstadoPasso,
     val passo3: EstadoPasso,
-    val tudoPronto: Boolean,
+    val passosConcluidos: Boolean,
+    val estadoFinal: EstadoFinalRoboGuia,
 ) {
+    /** Verdadeiro somente quando os 3 passos estão feitos, a licença está ativa e o robô está ligado (`!pausado`). */
+    val tudoPronto: Boolean get() = estadoFinal == EstadoFinalRoboGuia.RESPONDENDO
     val estados: List<EstadoPasso> get() = listOf(passo1, passo2, passo3)
 }
 
 /**
- * Calcula o passo atual (1, 2, 3 ou `null` quando tudo está pronto) e o estado visual de cada passo.
+ * Calcula o passo atual (1, 2, 3 ou `null` quando os 3 passos estão feitos), o estado visual de cada passo
+ * e o estado final do guia (considerando ativação do aparelho e pausa geral).
  *
  * Regras:
  * - O passo atual é o primeiro não feito na ordem 1 -> 2 -> 3 (o passo 3 só pode ser atual se o 2 estiver feito).
  * - Se notificações já estiverem liberadas mas o termo não estiver aceito, o passo atual é o 1 e o 2 aparece como FEITO.
  * - O passo 3 só aparece como FEITO quando notificações estão liberadas e o serviço está conectado.
+ * - `tudoPronto` só é verdadeiro quando os 3 passos estão feitos, `licencaAtiva == true` e `pausado == false`.
  */
 fun calcularProgressoRoboGuia(estado: EstadoRoboGuia): ProgressoRoboGuia {
     val passoAtual = when {
@@ -47,11 +104,20 @@ fun calcularProgressoRoboGuia(estado: EstadoRoboGuia): ProgressoRoboGuia {
         passoAtual == 3 -> EstadoPasso.ATUAL
         else -> EstadoPasso.FUTURO
     }
+    val passosConcluidos = passoAtual == null
+    val estadoFinal = when {
+        !passosConcluidos -> EstadoFinalRoboGuia.EM_ANDAMENTO
+        estado.licencaAtiva == null -> EstadoFinalRoboGuia.CONFERINDO_ATIVACAO
+        !estado.licencaAtiva -> EstadoFinalRoboGuia.PRECISA_ATIVACAO
+        estado.pausado -> EstadoFinalRoboGuia.PRONTO_PARA_LIGAR
+        else -> EstadoFinalRoboGuia.RESPONDENDO
+    }
     return ProgressoRoboGuia(
         passoAtual = passoAtual,
         passo1 = passo1,
         passo2 = passo2,
         passo3 = passo3,
-        tudoPronto = passoAtual == null,
+        passosConcluidos = passosConcluidos,
+        estadoFinal = estadoFinal,
     )
 }

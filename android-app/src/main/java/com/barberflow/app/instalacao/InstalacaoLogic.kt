@@ -5,18 +5,23 @@ import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.conversationAttention
+import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 
 /** Estado geral exibido no cartão-resumo do topo da Instalação e na linha Funcionamento. */
 enum class InstallStatus { CHECKING, OK, ATTENTION }
 
-/** Resumo puro da tela Instalação: título, frase explicativa e item opcional que resolve o alerta. */
+/** Resumo puro da tela Instalação: título, frase explicativa e destino opcional que resolve o alerta. */
 data class InstallSummary(
     val status: InstallStatus,
     val title: String,
     val detail: String,
-    val actionItem: InstallItem? = null,
-)
+    val actionDestination: Destination? = null,
+) {
+    /** Item da Instalação quando [actionDestination] aponta para [Destination.InstalacaoItem], ou `null`. */
+    val actionItem: InstallItem?
+        get() = (actionDestination as? Destination.InstalacaoItem)?.item
+}
 
 /** Id da linha "Bateria sem restrição" do checklist: ela abre o passo a passo da bateria. */
 const val CHECKLIST_BATTERY_ID = "battery"
@@ -28,13 +33,13 @@ const val CHECKLIST_CONSENT_ID = "consent"
 /** Estado visual de cada requisito no checklist "Para o robô funcionar". */
 enum class CheckState { OK, PENDING, CHECKING }
 
-/** Uma linha do checklist "Para o robô funcionar", sempre ligada ao item que resolve. */
+/** Uma linha do checklist "Para o robô funcionar", sempre ligada ao destino que resolve. */
 data class ChecklistItem(
     val id: String,
     val title: String,
     val subtitle: String,
     val state: CheckState,
-    val target: InstallItem,
+    val target: Destination,
 )
 
 /** Estado derivado do interruptor "Robô ligado" (nunca aparece ligado quando inativo). */
@@ -44,7 +49,7 @@ data class RobotSwitchState(
     /** Verdadeiro quando `paused == false` mas outro sinal caiu: ainda permite pausar explicitamente. */
     val canForcePause: Boolean,
     val subtitle: String,
-    val fixItem: InstallItem?,
+    val fixDestination: Destination?,
 )
 
 /** Contagem de conversas do WhatsApp separando ativas, pausadas (ou em atendimento humano) e sem vínculo. */
@@ -76,7 +81,7 @@ fun summarizeInstallation(
             status = InstallStatus.CHECKING,
             title = "Conferindo…",
             detail = "Verificando o robô do WhatsApp e o aparelho.",
-            actionItem = null,
+            actionDestination = null,
         )
     }
 
@@ -85,7 +90,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "Ative este aparelho para o robô poder responder.",
-            actionItem = InstallItem.ATIVACAO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.ATIVACAO),
         )
     }
 
@@ -93,8 +98,8 @@ fun summarizeInstallation(
         return InstallSummary(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
-            detail = "Libere a permissão de notificações para o robô ver o WhatsApp.",
-            actionItem = InstallItem.CONVERSAS,
+            detail = "Libere a permissão de notificações para o robô ver o WhatsApp. Toque para ver o passo a passo.",
+            actionDestination = Destination.RoboGuia,
         )
     }
 
@@ -102,8 +107,8 @@ fun summarizeInstallation(
         return InstallSummary(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
-            detail = "Serviço de notificações desconectado. Desligue e ligue o acesso a notificações do Barber Flow.",
-            actionItem = InstallItem.CONVERSAS,
+            detail = "Serviço de notificações desconectado. Toque para ver o passo a passo.",
+            actionDestination = Destination.RoboGuia,
         )
     }
 
@@ -111,8 +116,8 @@ fun summarizeInstallation(
         return InstallSummary(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
-            detail = "Falta autorizar o robô na tela Conversas.",
-            actionItem = InstallItem.CONVERSAS,
+            detail = "Falta aceitar o termo do robô. Toque para ver o passo a passo.",
+            actionDestination = Destination.RoboGuia,
         )
     }
 
@@ -126,7 +131,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = message,
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -140,7 +145,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = message,
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -149,7 +154,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "Robô desligado. Ligue a chave abaixo para responder no WhatsApp.",
-            actionItem = null,
+            actionDestination = null,
         )
     }
 
@@ -158,7 +163,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "Não foi possível consultar o diagnóstico. Abra Funcionamento para atualizar.",
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -167,7 +172,7 @@ fun summarizeInstallation(
             status = InstallStatus.CHECKING,
             title = "Conferindo…",
             detail = "Verificando respostas e funcionamento deste aparelho.",
-            actionItem = null,
+            actionDestination = null,
         )
     }
 
@@ -176,7 +181,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "Diagnóstico inconsistente. Abra Funcionamento para atualizar.",
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -185,7 +190,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "A bateria está com restrição e pode parar o robô em segundo plano.",
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -194,7 +199,7 @@ fun summarizeInstallation(
             status = InstallStatus.ATTENTION,
             title = "Atenção",
             detail = "Não foi possível conferir a bateria. Veja em Funcionamento.",
-            actionItem = InstallItem.FUNCIONAMENTO,
+            actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
         )
     }
 
@@ -202,7 +207,7 @@ fun summarizeInstallation(
         status = InstallStatus.OK,
         title = "Tudo certo",
         detail = "Robô ativo no WhatsApp e aparelho sem alertas.",
-        actionItem = InstallItem.FUNCIONAMENTO,
+        actionDestination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO),
     )
 }
 
@@ -240,7 +245,7 @@ fun buildChecklistItems(
             robot.licensed -> CheckState.OK
             else -> CheckState.PENDING
         },
-        target = InstallItem.ATIVACAO,
+        target = Destination.InstalacaoItem(InstallItem.ATIVACAO),
     ),
     ChecklistItem(
         id = CHECKLIST_NOTIFICATIONS_ID,
@@ -259,7 +264,7 @@ fun buildChecklistItems(
             robot.notificationPermission -> CheckState.OK
             else -> CheckState.PENDING
         },
-        target = InstallItem.CONVERSAS,
+        target = Destination.RoboGuia,
     ),
     ChecklistItem(
         id = CHECKLIST_LISTENER_ID,
@@ -271,7 +276,7 @@ fun buildChecklistItems(
         subtitle = when {
             robot == null -> "Conferindo conexão do serviço…"
             robot.listenerConnected -> "Escutando mensagens do WhatsApp"
-            robot.notificationPermission -> "Desconectado · desligue e ligue o acesso"
+            robot.notificationPermission -> "Desconectado · toque para ver o passo a passo"
             else -> "Aguardando a permissão de notificações"
         },
         state = when {
@@ -279,7 +284,7 @@ fun buildChecklistItems(
             robot.listenerConnected -> CheckState.OK
             else -> CheckState.PENDING
         },
-        target = InstallItem.CONVERSAS,
+        target = Destination.RoboGuia,
     ),
     ChecklistItem(
         id = CHECKLIST_CONSENT_ID,
@@ -298,7 +303,7 @@ fun buildChecklistItems(
             robot.operationalConsent -> CheckState.OK
             else -> CheckState.PENDING
         },
-        target = InstallItem.CONVERSAS,
+        target = Destination.RoboGuia,
     ),
     ChecklistItem(
         id = CHECKLIST_BATTERY_ID,
@@ -318,7 +323,7 @@ fun buildChecklistItems(
             batteryRestricted == true || diagnosticFailed -> CheckState.PENDING
             else -> CheckState.CHECKING
         },
-        target = InstallItem.FUNCIONAMENTO,
+        target = Destination.Bateria,
     ),
 )
 
@@ -336,7 +341,7 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
             switchEnabled = false,
             canForcePause = false,
             subtitle = "Conferindo o estado do robô…",
-            fixItem = null,
+            fixDestination = null,
         )
     }
 
@@ -345,8 +350,8 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
             checked = true,
             switchEnabled = true,
             canForcePause = false,
-            subtitle = "Responde os clientes vinculados",
-            fixItem = null,
+            subtitle = "Robô ligado: respondendo quem escrever.",
+            fixDestination = null,
         )
     }
 
@@ -357,33 +362,37 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
                 switchEnabled = false,
                 canForcePause = true,
                 subtitle = "Ative o aparelho para o robô voltar a responder",
-                fixItem = InstallItem.ATIVACAO,
+                fixDestination = Destination.InstalacaoItem(InstallItem.ATIVACAO),
             )
             !robot.notificationPermission -> RobotSwitchState(
                 checked = false,
                 switchEnabled = false,
                 canForcePause = true,
-                subtitle = "Libere as notificações para o robô voltar a responder",
-                fixItem = InstallItem.CONVERSAS,
+                subtitle = "Libere as notificações · toque para ver o passo a passo",
+                fixDestination = Destination.RoboGuia,
             )
             !robot.operationalConsent -> RobotSwitchState(
                 checked = false,
                 switchEnabled = false,
                 canForcePause = true,
-                subtitle = "Autorize o robô em Conversas para voltar a responder",
-                fixItem = InstallItem.CONVERSAS,
+                subtitle = "Aceite o termo do robô · toque para ver o passo a passo",
+                fixDestination = Destination.RoboGuia,
             )
             else -> RobotSwitchState(
                 checked = false,
                 switchEnabled = false,
                 canForcePause = true,
-                subtitle = "Serviço desconectado · toque para conferir em Conversas",
-                fixItem = InstallItem.CONVERSAS,
+                subtitle = "Serviço desconectado · toque para ver o passo a passo",
+                fixDestination = Destination.RoboGuia,
             )
         }
     }
 
-    val prerequisitesMet = robot.licensed && robot.notificationPermission && robot.operationalConsent
+    val prerequisitesMet = podeLigarRobo(
+        termoAceito = robot.operationalConsent,
+        notificacoesLiberadas = robot.notificationPermission,
+        licencaAtiva = robot.licensed,
+    )
     if (prerequisitesMet) {
         return if (robot.listenerConnected) {
             RobotSwitchState(
@@ -391,15 +400,15 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
                 switchEnabled = true,
                 canForcePause = false,
                 subtitle = "Desligado · toque para ligar o robô",
-                fixItem = null,
+                fixDestination = null,
             )
         } else {
             RobotSwitchState(
                 checked = false,
                 switchEnabled = true,
                 canForcePause = false,
-                subtitle = "Desligado · serviço de notificações desconectado",
-                fixItem = InstallItem.CONVERSAS,
+                subtitle = "Desligado · serviço desconectado · toque para ver o passo a passo",
+                fixDestination = Destination.RoboGuia,
             )
         }
     }
@@ -410,21 +419,21 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
             switchEnabled = false,
             canForcePause = false,
             subtitle = "Ative o aparelho para poder ligar",
-            fixItem = InstallItem.ATIVACAO,
+            fixDestination = Destination.InstalacaoItem(InstallItem.ATIVACAO),
         )
         !robot.notificationPermission -> RobotSwitchState(
             checked = false,
             switchEnabled = false,
             canForcePause = false,
-            subtitle = "Libere as notificações para poder ligar",
-            fixItem = InstallItem.CONVERSAS,
+            subtitle = "Libere as notificações · toque para ver o passo a passo",
+            fixDestination = Destination.RoboGuia,
         )
         else -> RobotSwitchState(
             checked = false,
             switchEnabled = false,
             canForcePause = false,
-            subtitle = "Autorize o robô em Conversas para poder ligar",
-            fixItem = InstallItem.CONVERSAS,
+            subtitle = "Aceite o termo do robô · toque para ver o passo a passo",
+            fixDestination = Destination.RoboGuia,
         )
     }
 }

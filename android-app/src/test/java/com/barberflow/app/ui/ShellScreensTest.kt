@@ -53,7 +53,7 @@ class ShellScreensTest : ShellHarness() {
         val marker = mapOf(
             InstallItem.ATIVACAO to "Ativação",
             InstallItem.CONVERSAS to "Conversas do WhatsApp Business",
-            InstallItem.MENSAGENS to "Configurações locais",
+            InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes. Você pode mudar qualquer mensagem.",
             InstallItem.SIMULADOR to "Simulador local",
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",

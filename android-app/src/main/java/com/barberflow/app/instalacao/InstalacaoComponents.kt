@@ -63,7 +63,7 @@ import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
 import com.barberflow.app.diagnostics.DiagnosticReport
 import com.barberflow.app.diagnostics.DiagnosticSafetySnapshot
 import com.barberflow.app.messaging.MessagingSettings
-import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,12 +136,13 @@ internal suspend fun readEtapasPendentes(context: Context): List<EtapaInstalacao
 /**
  * Acompanha as etapas pendentes enquanto uma das 3 telas da configuração está aberta,
  * relendo ao voltar das Configurações do Android e a cada 1,5 s.
+ * Começa em `null` (carregando) até a primeira leitura terminar, evitando trocar o rótulo do botão final na tela.
  */
 @Composable
-internal fun rememberEtapasPendentes(): List<EtapaInstalacao> {
+internal fun rememberEtapasPendentes(): List<EtapaInstalacao>? {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    var pendentes by remember { mutableStateOf<List<EtapaInstalacao>>(emptyList()) }
+    var pendentes by remember { mutableStateOf<List<EtapaInstalacao>?>(null) }
     LaunchedEffect(context, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -189,12 +190,12 @@ internal fun InstalacaoCard(
 
 /**
  * Cartão-resumo do topo da Instalação: mostra o motivo do alerta e, quando há destino
- * ([InstallSummary.actionItem]), o toque leva direto ao item que resolve.
+ * ([InstallSummary.actionDestination]), o toque leva direto à tela que resolve.
  */
 @Composable
 internal fun InstalacaoSummaryCard(
     summary: InstallSummary,
-    onAction: (InstallItem) -> Unit,
+    onAction: (Destination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val containerColor = when (summary.status) {
@@ -231,7 +232,7 @@ internal fun InstalacaoSummaryCard(
         InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
         InstallStatus.OK, InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onSurface
     }
-    val actionItem = summary.actionItem
+    val actionDestination = summary.actionDestination
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -244,8 +245,8 @@ internal fun InstalacaoSummaryCard(
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .let { base ->
-                    if (actionItem != null) {
-                        base.clickable(role = Role.Button) { onAction(actionItem) }
+                    if (actionDestination != null) {
+                        base.clickable(role = Role.Button) { onAction(actionDestination) }
                     } else {
                         base
                     }
@@ -283,7 +284,7 @@ internal fun InstalacaoSummaryCard(
                     color = detailColor,
                 )
             }
-            if (actionItem != null) {
+            if (actionDestination != null) {
                 Spacer(Modifier.width(8.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -406,16 +407,16 @@ internal fun RobotToggleRow(
     state: RobotSwitchState,
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
-    onFix: (InstallItem) -> Unit,
+    onFix: (Destination) -> Unit,
     onForcePause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val fixItem = state.fixItem
-    val rowModifier = if (!state.switchEnabled && fixItem != null) {
+    val fixDestination = state.fixDestination
+    val rowModifier = if (!state.switchEnabled && fixDestination != null) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = !busy, role = Role.Button) { onFix(fixItem) }
+            .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) }
     } else {
         Modifier
             .fillMaxWidth()
@@ -439,11 +440,11 @@ internal fun RobotToggleRow(
                 )
             }
             Spacer(Modifier.width(12.dp))
-            val textColumnModifier = if (state.switchEnabled && fixItem != null) {
+            val textColumnModifier = if (state.switchEnabled && fixDestination != null) {
                 Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .clickable(enabled = !busy, role = Role.Button) { onFix(fixItem) }
+                    .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) }
             } else {
                 Modifier.weight(1f)
             }
@@ -459,7 +460,7 @@ internal fun RobotToggleRow(
                 Text(
                     text = state.subtitle,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = if (fixItem != null) {
+                    color = if (fixDestination != null) {
                         MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
