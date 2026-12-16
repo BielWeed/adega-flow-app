@@ -32,8 +32,8 @@ class ShellScreensTest : ShellHarness() {
         val expected = mapOf(
             MainTab.HOJE to "PREVISTO NO DIA",
             MainTab.AGENDA to "Novo agendamento",
-            MainTab.CLIENTES to "Adicionar cliente",
-            MainTab.BARBEARIA to "Adicionar serviço",
+            MainTab.CLIENTES to "Novo cliente",
+            MainTab.BARBEARIA to "+ Adicionar",
         )
         for ((tab, marker) in expected) {
             controller?.let { runCatching { it.pause().stop().destroy() } }
@@ -44,7 +44,7 @@ class ShellScreensTest : ShellHarness() {
     }
 
     @Test fun `Barbearia carries both services and team`() {
-        launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA))).shows("Serviços", "Equipe", "Adicionar profissional", "Horários de atendimento")
+        launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA))).shows("Serviços", "Equipe", "+ Adicionar")
     }
 
     // --- cada item da Instalação abre, sem barra inferior ---

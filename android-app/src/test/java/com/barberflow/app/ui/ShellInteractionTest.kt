@@ -13,6 +13,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import android.content.Context
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,7 +79,7 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `bottom bar tap moves between tabs`() {
         val activity = launch(AppNavigationState())
         activity.click("Clientes")
-        activity.shows("Adicionar cliente")
+        activity.shows("Novo cliente", "Buscar por nome ou telefone")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.shows("PREVISTO NO DIA")
     }
@@ -171,6 +172,67 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Confirmado", "Cancelar agendamento")
     }
 
+    // --- Clientes e Barbearia ---
+
+    /** Espera o Room (outra thread) gravar: devolve o primeiro valor que satisfaz [ok], ou o último lido. */
+    private fun <T> awaitDb(read: suspend () -> T, ok: (T) -> Boolean): T {
+        var value = runBlocking { read() }
+        var tries = 0
+        while (!ok(value) && tries++ < 40) { Thread.sleep(25); settle(); value = runBlocking { read() } }
+        return value
+    }
+
+    @Test fun `tapping a client edits that same client and does not create another`() {
+        runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows("Maria", "1 CADASTRADO")
+        activity.click("Maria")
+        activity.shows("Editar cliente", "Salvar cliente")
+        activity.click("Salvar cliente")
+        activity.shows("Cliente salvo.")
+        val all = awaitDb({ db.dao().clients().first() }, { it.isNotEmpty() })
+        assertEquals("editar não pode duplicar o cliente", listOf("c1"), all.map { it.id })
+        assertEquals("o telefone não pode se perder ao salvar", "34999990000", all.single().phone)
+    }
+
+    @Test fun `a new client without a name is refused and nothing is saved`() {
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.click("Novo cliente")
+        activity.shows("Adicionar cliente")
+        activity.click("Adicionar cliente")
+        activity.shows("Informe o nome do cliente.")
+        Thread.sleep(200); settle()
+        assertTrue("nenhum cliente pode ser gravado sem nome", runBlocking { db.dao().clients().first() }.isEmpty())
+    }
+
+    @Test fun `editing a deactivated service keeps it deactivated`() {
+        runBlocking { db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L, active = false)) }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Corte", "Inativo")
+        activity.click("Corte")
+        activity.shows("Serviço ativo", "Desativado para novos agendamentos", "Salvar serviço")
+        activity.click("Salvar serviço")
+        activity.shows("Serviço salvo.")
+        val saved = awaitDb({ db.dao().service("s1") }, { it != null })
+        assertEquals("salvar uma edição não pode reativar o serviço", false, saved?.active)
+        assertEquals(3_500L, saved?.priceCents)
+    }
+
+    @Test fun `a professional opens its own detail with the schedule and back returns to Barbearia`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
+        activity.shows("Rafael", "Bruno", "Pausado")
+        activity.click("Bruno")
+        // quem está pausado também abre: o dono precisa conseguir religar as novas reservas
+        activity.shows("Aceita novas reservas", "Pausado para novos agendamentos", "Horários de atendimento", "Salvar nome")
+        activity.onBackPressedDispatcher.onBackPressed(); settle()
+        activity.shows("Serviços", "Equipe", "Rafael")
+        assertFalse("o voltar do detalhe não pode sair do app", activity.isFinishing)
+    }
+
     // --- rotação ---
 
     @Test fun `the orientation does not come back after rotation once the user left it`() {
@@ -180,9 +242,9 @@ class ShellInteractionTest : ShellHarness() {
         started.setup(); settle()
         started.get().shows("Comece pelo seu negócio")
         started.get().click("Clientes")
-        started.get().shows("Adicionar cliente")
+        started.get().shows("Novo cliente", "Buscar por nome ou telefone")
         started.recreate(); settle()
-        started.get().shows("Adicionar cliente")
+        started.get().shows("Novo cliente", "Buscar por nome ou telefone")
         started.get().doesNotShow("Comece pelo seu negócio")
     }
 
@@ -211,7 +273,7 @@ class ShellInteractionTest : ShellHarness() {
         second.shows("Exportar dados locais")
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.onBackPressedDispatcher.onBackPressed(); settle()
-        second.shows("Adicionar cliente")
+        second.shows("Novo cliente", "Buscar por nome ou telefone")
     }
 
     // --- orientação inicial (Foco 5) ---
@@ -232,9 +294,9 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `orientation buttons for services team clients and agenda land on the right tab`() {
         for ((button, marker) in listOf(
-            "Configurar serviços" to "Adicionar serviço",
-            "Configurar equipe e expediente" to "Adicionar profissional",
-            "Abrir clientes" to "Adicionar cliente",
+            "Configurar serviços" to "Serviços",
+            "Configurar equipe e expediente" to "Equipe",
+            "Abrir clientes" to "Buscar por nome ou telefone",
             "Abrir agenda" to "Semana",
             "Ver dados de demonstração" to "Adicionar dados de demonstração",
             "Abrir o teste do robô" to "Simulador local",

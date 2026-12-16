@@ -28,11 +28,11 @@ private val brazilDate = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.forLan
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, zone: ZoneId, busy: Boolean, execute: (suspend () -> String) -> Unit) {
+fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, zone: ZoneId, busy: Boolean, execute: (suspend () -> String) -> Unit, initialProfessionalId: String? = null) {
     val dao = db.dao()
     val hours by dao.workingHours().collectAsState(emptyList())
     val blocks by dao.timeBlocks().collectAsState(emptyList())
-    var selected by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable(initialProfessionalId) { mutableStateOf(initialProfessionalId.orEmpty()) }
     var chooser by remember { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var dayMask by rememberSaveable { mutableIntStateOf(0) }
@@ -47,8 +47,11 @@ fun TeamSchedulePanel(db: AppDatabase, professionals: List<ProfessionalEntity>, 
     var blockStart by rememberSaveable { mutableIntStateOf(540) }
     var blockEnd by rememberSaveable { mutableIntStateOf(1080) }
     var dateDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(professionals.map { it.id }) {
-        if (professionals.none { it.id == selected }) selected = professionals.firstOrNull()?.id.orEmpty()
+    LaunchedEffect(professionals.map { it.id }, initialProfessionalId) {
+        if (professionals.none { it.id == selected }) {
+            selected = initialProfessionalId?.takeIf { id -> professionals.any { it.id == id } }
+                ?: professionals.firstOrNull()?.id.orEmpty()
+        }
     }
     Text("Horários de atendimento", style = MaterialTheme.typography.titleLarge)
     Text("Escolha o profissional para organizar a jornada e as folgas.")

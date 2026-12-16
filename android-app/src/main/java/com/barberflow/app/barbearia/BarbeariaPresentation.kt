@@ -1,0 +1,172 @@
+package com.barberflow.app.barbearia
+
+import com.barberflow.app.data.WorkingHoursEntity
+
+private val SHORT_WEEKDAYS_PT_BR = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+private val PRICE_WITH_COMMA = Regex("^(\\d+|\\d{1,3}(\\.\\d{3})+),(\\d{1,2})$")
+private val PRICE_WITH_DOT = Regex("^(\\d+)\\.(\\d{1,2})$")
+private val PRICE_INTEGER = Regex("^\\d+$")
+private val REAIS_PREFIX = Regex("^[Rr]\\$\\s*")
+
+/** Formata centavos em reais no padrão do desenho ("R$ 35", "R$ 35,50", "R$ 1.250"). */
+internal fun formatPriceReais(priceCents: Long): String {
+    val negative = priceCents < 0
+    val absCents = if (negative) {
+        if (priceCents == Long.MIN_VALUE) Long.MAX_VALUE else -priceCents
+    } else {
+        priceCents
+    }
+    val reais = formatThousandsPtBr(absCents / 100L)
+    val cents = absCents % 100L
+    val prefix = if (negative) "-R$ " else "R$ "
+    return if (cents == 0L) "$prefix$reais"
+    else "$prefix$reais,${cents.toString().padStart(2, '0')}"
+}
+
+/** Formata centavos para edição em campo de texto ("35,00", "19,90"). */
+internal fun formatPriceInput(priceCents: Long): String {
+    val safe = priceCents.coerceAtLeast(0L)
+    val reais = safe / 100L
+    val cents = safe % 100L
+    return "$reais,${cents.toString().padStart(2, '0')}"
+}
+
+/**
+ * Converte texto em reais ("35", "35,50", "35.50", "1.250,50", "R$ 35,00") para centavos não negativos.
+ * Retorna `null` se vazio, negativo, com mais de duas casas decimais ou malformado.
+ */
+internal fun parsePriceCents(raw: String): Long? {
+    val cleaned = REAIS_PREFIX.replace(raw.trim(), "").trim()
+    if (cleaned.isEmpty()) return null
+    val (intPart, fracPart) = PRICE_WITH_COMMA.matchEntire(cleaned)?.let { match ->
+        match.groupValues[1].replace(".", "") to match.groupValues[3]
+    } ?: PRICE_WITH_DOT.matchEntire(cleaned)?.let { match ->
+        match.groupValues[1] to match.groupValues[2]
+    } ?: PRICE_INTEGER.matchEntire(cleaned)?.let { cleaned to "00" }
+        ?: return null
+
+    val reais = intPart.toLongOrNull() ?: return null
+    val cents = fracPart.padEnd(2, '0').toLongOrNull() ?: return null
+    if (reais > Long.MAX_VALUE / 100L) return null
+    val base = reais * 100L
+    if (base > Long.MAX_VALUE - cents) return null
+    return base + cents
+}
+
+/** Valida a duração de um serviço (1 a 1440 minutos, mesma regra de `domain.Service`). */
+internal fun parseDurationMinutes(raw: String): Int? =
+    raw.trim().toIntOrNull()?.takeIf { it in 1..1440 }
+
+/** Formata a duração em minutos para exibição nos cartões ("30 min"). */
+internal fun formatDuration(durationMinutes: Int): String = "$durationMinutes min"
+
+/** Formata um minuto do dia (0..1440) em "HH:mm" ("09:00", "19:00", "24:00"). */
+internal fun formatClockMinute(minute: Int): String {
+    val clamped = minute.coerceIn(0, 1440)
+    val hours = (clamped / 60).toString().padStart(2, '0')
+    val mins = (clamped % 60).toString().padStart(2, '0')
+    return "$hours:$mins"
+}
+
+/** Compacta dias ISO (1=Seg..7=Dom) em forma legível: "Seg a Sáb", "Sex e Sáb", "Seg, Qua, Sex". */
+internal fun formatDaysCompact(days: Collection<Int>): String {
+    val sorted = days.filter { it in 1..7 }.distinct().sorted()
+    if (sorted.isEmpty()) return ""
+    val runs = mutableListOf<IntRange>()
+    var runStart = sorted.first()
+    var runEnd = runStart
+    for (index in 1 until sorted.size) {
+        val day = sorted[index]
+        if (day == runEnd + 1) {
+            runEnd = day
+        } else {
+            runs += runStart..runEnd
+            runStart = day
+            runEnd = day
+        }
+    }
+    runs += runStart..runEnd
+    return runs.joinToString(", ") { range ->
+        val size = range.last - range.first + 1
+        when {
+            size >= 3 -> "${SHORT_WEEKDAYS_PT_BR[range.first - 1]} a ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
+            size == 2 && runs.size == 1 ->
+                "${SHORT_WEEKDAYS_PT_BR[range.first - 1]} e ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
+            size == 2 ->
+                "${SHORT_WEEKDAYS_PT_BR[range.first - 1]}, ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
+            else -> SHORT_WEEKDAYS_PT_BR[range.first - 1]
+        }
+    }
+}
+
+/**
+ * Resume o expediente semanal de um profissional para o cartão da Equipe
+ * (ex.: "Seg a Sáb · 09:00–19:00", "Sem expediente configurado").
+ */
+internal fun formatWorkingHoursSummary(
+    professionalId: String,
+    workingHours: List<WorkingHoursEntity>,
+): String {
+    val own = workingHours.filter { it.professionalId == professionalId }
+    if (own.isEmpty()) return "Sem expediente configurado"
+
+    val byDay = own
+        .groupBy { it.dayOfWeek }
+        .toSortedMap()
+        .mapValues { (_, rows) -> mergeContiguousRanges(rows) }
+
+    val groups = LinkedHashMap<List<Pair<Int, Int>>, MutableList<Int>>()
+    for ((day, ranges) in byDay) {
+        groups.getOrPut(ranges) { mutableListOf() }.add(day)
+    }
+
+    if (groups.size == 1) {
+        val (ranges, days) = groups.entries.first()
+        return "${formatDaysCompact(days)} · ${formatRanges(ranges)}"
+    }
+
+    if (groups.size == 2 && groups.keys.all { it.size == 1 }) {
+        return groups.entries.joinToString(" · ") { (ranges, days) ->
+            "${formatDaysCompact(days)} ${formatRanges(ranges)}"
+        }
+    }
+
+    return "${formatDaysCompact(byDay.keys)} · horários variados"
+}
+
+private fun mergeContiguousRanges(rows: List<WorkingHoursEntity>): List<Pair<Int, Int>> {
+    val sorted = rows.sortedWith(compareBy<WorkingHoursEntity>({ it.startMinute }, { it.endMinute }))
+    val merged = mutableListOf<Pair<Int, Int>>()
+    for (row in sorted) {
+        val last = merged.lastOrNull()
+        if (last != null && row.startMinute <= last.second) {
+            merged[merged.lastIndex] = last.first to maxOf(last.second, row.endMinute)
+        } else {
+            merged += row.startMinute to row.endMinute
+        }
+    }
+    return merged
+}
+
+private fun formatRanges(ranges: List<Pair<Int, Int>>): String =
+    ranges.joinToString(", ") { (start, end) ->
+        "${formatClockMinute(start)}–${formatClockMinute(end)}"
+    }
+
+private fun formatThousandsPtBr(value: Long): String {
+    val digits = value.toString()
+    if (digits.length <= 3) return digits
+    return buildString(digits.length + digits.length / 3) {
+        val firstGroup = digits.length % 3
+        if (firstGroup > 0) {
+            append(digits, 0, firstGroup)
+            append('.')
+        }
+        var index = firstGroup
+        while (index < digits.length) {
+            if (index > firstGroup) append('.')
+            append(digits, index, index + 3)
+            index += 3
+        }
+    }
+}
