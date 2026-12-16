@@ -180,6 +180,8 @@ class FeedbackTest {
                 sharedRuns++
                 "Duplicado."
             }
+            // The launched action only starts when this coroutine yields: give it the turn first.
+            repeat(10) { if (sharedRuns == 0) kotlinx.coroutines.yield() }
             assertEquals(1, sharedRuns)
             secondGate.complete("Cliente salvo.")
         }

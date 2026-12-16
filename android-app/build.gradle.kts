@@ -203,7 +203,10 @@ tasks.withType<Test>().configureEach {
     // O worker de teste vem com 512 MB por padrão e cada teste Robolectric de sandbox novo (FreshSandboxRunner) deixa
     // classes carregadas: perto do fim da suíte o heap fica 99% cheio e o GC roda sem parar (1.337 coletas completas
     // vistas no jstack), o teste "trava" até o teto de 15 min. 1 GB dá folga sem mudar nenhum teste.
-    maxHeapSize = "1g"
+    // 16/12/2026 23h: com 779 testes, 1 GB também encheu no CI (OutOfMemoryError + estouro dos 15 min). Um JVM
+    // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
+    maxHeapSize = "2g"
+    forkEvery = 50
     systemProperty("robolectric.logging.enabled", "true")
     testLogging {
         events("started", "passed", "skipped", "failed")
