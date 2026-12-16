@@ -1,5 +1,6 @@
 package com.barberflow.app
 
+import com.barberflow.app.data.DataMaintenanceLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -20,7 +21,10 @@ class RestoreCompletionTest {
         val original = IllegalArgumentException("Invalid backup")
         var cleared = false
         val result = runCatching { restoreThenClearPreferences({ throw original }, { cleared = true }) }
-        assertSame(original, result.exceptionOrNull())
+        // The maintenance lock runs the work in withContext, so coroutine stack-trace recovery may hand back a copy.
+        val failure = result.exceptionOrNull()
+        assertEquals(original::class, failure!!::class)
+        assertEquals(original.message, failure.message)
         assertFalse(cleared)
     }
 
@@ -33,6 +37,90 @@ class RestoreCompletionTest {
 
     @Test fun `cancellation is not converted to a cleanup warning`() = runBlocking {
         val cancelled = CancellationException("Stopped")
-        assertSame(cancelled, runCatching { restoreThenClearPreferences({}, { throw cancelled }) }.exceptionOrNull())
+        val failure = runCatching { restoreThenClearPreferences({}, { throw cancelled }) }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertEquals(cancelled.message, failure!!.message)
+        assertFalse(DataMaintenanceLock.isMaintenanceActive)
+    }
+
+    @Test fun `restoreThenClearPreferences keeps maintenance lock active across restore and preference cleanup`() = runBlocking {
+        var activeDuringRestore = false
+        var activeDuringClear = false
+        val result = restoreThenClearPreferences(
+            restore = { activeDuringRestore = DataMaintenanceLock.isMaintenanceActive },
+            clearPreferences = { activeDuringClear = DataMaintenanceLock.isMaintenanceActive },
+        )
+        assertEquals(RestoreCompletion.COMPLETE, result)
+        assertTrue(activeDuringRestore)
+        assertTrue(activeDuringClear)
+        assertFalse(DataMaintenanceLock.isMaintenanceActive)
+    }
+
+    @Test fun `validateAndRestore rejects invalid backup before pausing robot or touching storage`() = runBlocking {
+        var paused = false
+        var restored = false
+        var cleared = false
+
+        val readFailure = BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
+        val fromRead = runCatching {
+            validateAndRestore(
+                readJson = { throw readFailure },
+                validate = { fail("validate não deve rodar se leitura já falhou") },
+                pauseBeforeWrite = { paused = true },
+                restore = { restored = true },
+                clearPreferences = { cleared = true },
+            )
+        }.exceptionOrNull()
+        assertSame(readFailure, fromRead)
+        assertFalse("Falha na leitura não pode pausar o robô", paused)
+        assertFalse(restored)
+        assertFalse(cleared)
+        assertFalse(DataMaintenanceLock.isMaintenanceActive)
+
+        val validationFailure = BackupValidationException(BackupValidationError.NEWER_APP_VERSION)
+        val fromValidation = runCatching {
+            validateAndRestore(
+                readJson = { "{}" },
+                validate = { throw validationFailure },
+                pauseBeforeWrite = { paused = true },
+                restore = { restored = true },
+                clearPreferences = { cleared = true },
+            )
+        }.exceptionOrNull()
+        assertSame(validationFailure, fromValidation)
+        assertFalse("Falha na validação não pode pausar o robô", paused)
+        assertFalse(restored)
+        assertFalse(cleared)
+        assertFalse(DataMaintenanceLock.isMaintenanceActive)
+    }
+
+    @Test fun `validateAndRestore validates first then pauses restores and clears under maintenance lock`() = runBlocking {
+        val steps = mutableListOf<String>()
+        val result = validateAndRestore(
+            readJson = {
+                assertFalse("Leitura ocorre antes de travar manutenção", DataMaintenanceLock.isMaintenanceActive)
+                steps += "read"
+                "{\"ok\":true}"
+            },
+            validate = {
+                assertFalse("Validação ocorre antes de travar manutenção", DataMaintenanceLock.isMaintenanceActive)
+                steps += "validate"
+            },
+            pauseBeforeWrite = {
+                assertTrue("Pausa ocorre dentro da trava de manutenção", DataMaintenanceLock.isMaintenanceActive)
+                steps += "pause"
+            },
+            restore = {
+                assertTrue("Restore ocorre dentro da trava de manutenção", DataMaintenanceLock.isMaintenanceActive)
+                steps += "restore"
+            },
+            clearPreferences = {
+                assertTrue("Limpeza ocorre dentro da trava de manutenção", DataMaintenanceLock.isMaintenanceActive)
+                steps += "clear"
+            },
+        )
+        assertEquals(RestoreCompletion.COMPLETE, result)
+        assertEquals(listOf("read", "validate", "pause", "restore", "clear"), steps)
+        assertFalse(DataMaintenanceLock.isMaintenanceActive)
     }
 }

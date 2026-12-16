@@ -53,7 +53,7 @@ class ConversationBindings(private val db: AppDatabase) {
             current.copy(
                 clientId = clientId,
                 invalidStreak = 0,
-                automationSince = maxOf(now, current.automationSince + 1),
+                automationSince = nextGeneration(current.automationSince, now),
             ),
         )
         true
@@ -88,7 +88,7 @@ class ConversationBindings(private val db: AppDatabase) {
             current.copy(
                 paused = false,
                 invalidStreak = 0,
-                automationSince = maxOf(now, current.automationSince + 1),
+                automationSince = nextGeneration(current.automationSince, now),
             ),
         )
         true
@@ -114,7 +114,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 blocked = false,
                 paused = false,
                 invalidStreak = 0,
-                automationSince = maxOf(now, current.automationSince + 1),
+                automationSince = nextGeneration(current.automationSince, now),
             ),
         )
         true
@@ -150,9 +150,20 @@ class ConversationBindings(private val db: AppDatabase) {
                 clientId = null,
                 paused = false,
                 invalidStreak = 0,
-                automationSince = maxOf(now, current.automationSince + 1),
+                automationSince = nextGeneration(current.automationSince, now),
             ),
         )
         true
     }
 }
+
+/**
+ * Next automation generation: always different from the current one (so stale work is rejected),
+ * and never in the future. A generation recorded while the clock was ahead would otherwise make the
+ * conversation ignore every new message until the real clock caught up.
+ */
+internal fun nextGeneration(current: Long, now: Long): Long =
+    if (current - now > FUTURE_GENERATION_TOLERANCE_MS) now.coerceAtLeast(0L) else maxOf(now, current + 1)
+
+// Small backward clock steps keep the generation increasing; only a generation far in the future is pulled back.
+internal const val FUTURE_GENERATION_TOLERANCE_MS = 10 * 60_000L

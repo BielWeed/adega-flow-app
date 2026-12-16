@@ -87,13 +87,16 @@ class FuncionamentoPresentationTest {
     }
 
     @Test
-    fun `missing whatsapp prerequisites never claim robot is on and point to Ligar o robo`() {
+    fun `missing whatsapp prerequisites never claim robot is on or paused and point to Ligar o robo`() {
         val lines = buildFuncionamentoStatusLines(
             robot = activeRobot.copy(listenerConnected = false),
             outbox = cleanOutbox.copy(pending = 4L),
             batteryRestricted = false,
         )
-        assertEquals(FuncionamentoStatusLine("robot", "Robô pausado", FuncionamentoStatusTone.ERROR), lines[0])
+        assertEquals(
+            FuncionamentoStatusLine("robot", "Robô desligado — falta configurar o WhatsApp", FuncionamentoStatusTone.ERROR),
+            lines[0],
+        )
         assertEquals(
             FuncionamentoStatusLine("whatsapp", "Não está recebendo — abra Ligar o robô", FuncionamentoStatusTone.ERROR),
             lines[1],
@@ -101,6 +104,65 @@ class FuncionamentoPresentationTest {
         assertEquals(
             FuncionamentoStatusLine("pending_replies", "4 respostas esperando para sair", FuncionamentoStatusTone.ATTENTION),
             lines[3],
+        )
+
+        val pausedWithoutPrereqs = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(paused = true, notificationPermission = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("robot", "Robô desligado — falta configurar o WhatsApp", FuncionamentoStatusTone.ERROR),
+            pausedWithoutPrereqs[0],
+        )
+        assertEquals(
+            FuncionamentoStatusLine("whatsapp", "Não está recebendo — abra Ligar o robô", FuncionamentoStatusTone.ERROR),
+            pausedWithoutPrereqs[1],
+        )
+    }
+
+    @Test
+    fun `unlicensed device shows Aparelho nao ativado and never shows green Recebendo mensagens`() {
+        val unlicensedWithPermissions = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(licensed = false, paused = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("robot", "Aparelho não ativado", FuncionamentoStatusTone.ERROR),
+            unlicensedWithPermissions[0],
+        )
+        assertEquals(
+            FuncionamentoStatusLine("whatsapp", "Não está respondendo — ative o aparelho", FuncionamentoStatusTone.ERROR),
+            unlicensedWithPermissions[1],
+        )
+
+        val unlicensedAndPaused = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(licensed = false, paused = true),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("robot", "Aparelho não ativado", FuncionamentoStatusTone.ERROR),
+            unlicensedAndPaused[0],
+        )
+        assertEquals(
+            FuncionamentoStatusLine("whatsapp", "Não está respondendo — ative o aparelho", FuncionamentoStatusTone.ERROR),
+            unlicensedAndPaused[1],
+        )
+
+        val unlicensedWithoutPermissions = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(licensed = false, paused = true, operationalConsent = false),
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("robot", "Aparelho não ativado", FuncionamentoStatusTone.ERROR),
+            unlicensedWithoutPermissions[0],
+        )
+        assertEquals(
+            FuncionamentoStatusLine("whatsapp", "Não está recebendo — abra Ligar o robô", FuncionamentoStatusTone.ERROR),
+            unlicensedWithoutPermissions[1],
         )
     }
 

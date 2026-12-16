@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -125,8 +126,8 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val focusedProfessionalId = resolveFocusedProfessionalId(activeProfessionals, selectedProfessionalId)
     val shortestDurationMs = remember(data.services) { shortestActiveServiceDurationMs(data.services) }
 
-    LaunchedEffect(activeProfessionals, selectedProfessionalId) {
-        if (selectedProfessionalId.isNotEmpty() && data.professionals.isNotEmpty() && effectiveFilterId == null) {
+    LaunchedEffect(data.professionalsLoaded, activeProfessionals, selectedProfessionalId) {
+        if (data.professionalsLoaded && selectedProfessionalId.isNotEmpty() && effectiveFilterId == null) {
             selectedProfessionalId = ""
         }
     }
@@ -465,8 +466,8 @@ private fun AgendaModeSelector(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(28.dp))
             .background(AgendaSegmentedTrackColor)
             .padding(4.dp),
     ) {
@@ -476,7 +477,8 @@ private fun AgendaModeSelector(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(16.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(24.dp))
                     .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(mode) }
                     .semantics { selected = isSelected },

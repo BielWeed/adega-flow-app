@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -57,11 +58,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.barbearia.formatPhone
+import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BookingStore
@@ -108,6 +113,7 @@ internal fun NovoAgendamentoScreen(
     var showNewClientDialog by rememberSaveable { mutableStateOf(false) }
     var newClientName by rememberSaveable { mutableStateOf("") }
     var newClientPhone by rememberSaveable { mutableStateOf("") }
+    var newClientPhoneError by rememberSaveable { mutableStateOf(false) }
 
     var professionalId by rememberSaveable { mutableStateOf(args.professionalId.orEmpty()) }
     var serviceId by rememberSaveable { mutableStateOf("") }
@@ -126,8 +132,8 @@ internal fun NovoAgendamentoScreen(
     val activeProfessionals = remember(data.professionals) { data.professionals.filter { it.active } }
     val activeServices = remember(data.services) { data.services.filter { it.active } }
 
-    LaunchedEffect(data.professionals) {
-        if (data.professionals.isNotEmpty()) {
+    LaunchedEffect(data.professionalsLoaded, data.professionals) {
+        if (data.professionalsLoaded) {
             if (professionalId.isNotEmpty() && activeProfessionals.none { it.id == professionalId }) {
                 professionalId = ""
             } else if (professionalId.isEmpty() && activeProfessionals.size == 1) {
@@ -136,8 +142,8 @@ internal fun NovoAgendamentoScreen(
         }
     }
 
-    LaunchedEffect(data.services) {
-        if (data.services.isNotEmpty()) {
+    LaunchedEffect(data.servicesLoaded, data.services) {
+        if (data.servicesLoaded) {
             if (serviceId.isNotEmpty() && activeServices.none { it.id == serviceId }) {
                 serviceId = ""
             } else if (serviceId.isEmpty() && activeServices.size == 1) {
@@ -213,6 +219,8 @@ internal fun NovoAgendamentoScreen(
     // ausente a lista de livres é vazia e apagaria o horário que o toque de origem já trazia.
     val hoursLoaded = selectedProfessional != null && data.workingHours.any { it.professionalId == selectedProfessional.id }
     LaunchedEffect(
+        data.servicesLoaded,
+        data.professionalsLoaded,
         selectedService?.id,
         selectedProfessional?.id,
         selectedDate,
@@ -229,7 +237,7 @@ internal fun NovoAgendamentoScreen(
         if (!permitirEncaixe) {
             encaixeError = null
             showTimePicker = false
-        } else if (selectedService == null || selectedProfessional == null) {
+        } else if (data.servicesLoaded && data.professionalsLoaded && (selectedService == null || selectedProfessional == null)) {
             showTimePicker = false
         }
     }
@@ -318,6 +326,7 @@ internal fun NovoAgendamentoScreen(
                                 newClientName = ""
                                 newClientPhone = ""
                             }
+                            newClientPhoneError = false
                             showNewClientDialog = true
                         },
                     )
@@ -715,7 +724,10 @@ internal fun NovoAgendamentoScreen(
 
     if (showNewClientDialog) {
         AlertDialog(
-            onDismissRequest = { showNewClientDialog = false },
+            onDismissRequest = {
+                showNewClientDialog = false
+                newClientPhoneError = false
+            },
             title = { Text("Novo cliente") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -724,13 +736,29 @@ internal fun NovoAgendamentoScreen(
                         onValueChange = { newClientName = it },
                         label = { Text("Nome do cliente") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Next,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = newClientPhone,
-                        onValueChange = { newClientPhone = it },
+                        onValueChange = {
+                            newClientPhone = it
+                            if (newClientPhoneError && isValidClientPhone(it)) newClientPhoneError = false
+                        },
                         label = { Text("Telefone") },
+                        placeholder = { Text("(34) 99999-9999") },
                         singleLine = true,
+                        isError = newClientPhoneError,
+                        supportingText = if (newClientPhoneError) {
+                            { Text("Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.") }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -741,6 +769,11 @@ internal fun NovoAgendamentoScreen(
                     onClick = {
                         val trimmedName = newClientName.trim()
                         val trimmedPhone = newClientPhone.trim()
+                        if (!isValidClientPhone(trimmedPhone)) {
+                            newClientPhoneError = true
+                            return@TextButton
+                        }
+                        newClientPhoneError = false
                         host.execute {
                             require(trimmedName.isNotBlank())
                             val createdId = UUID.randomUUID().toString()
@@ -752,6 +785,7 @@ internal fun NovoAgendamentoScreen(
                                 showNewClientDialog = false
                                 newClientName = ""
                                 newClientPhone = ""
+                                newClientPhoneError = false
                             }
                             "Cliente salvo."
                         }
@@ -759,7 +793,12 @@ internal fun NovoAgendamentoScreen(
                 ) { Text("Salvar cliente") }
             },
             dismissButton = {
-                TextButton(onClick = { showNewClientDialog = false }) { Text("Cancelar") }
+                TextButton(
+                    onClick = {
+                        showNewClientDialog = false
+                        newClientPhoneError = false
+                    },
+                ) { Text("Cancelar") }
             },
         )
     }

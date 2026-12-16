@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.data.DataMaintenanceLock
 import android.app.Notification
 import android.os.UserHandle
 import android.os.UserManager
@@ -163,6 +164,33 @@ internal suspend fun deliverOperationalReply(
     }
 }
 
+/**
+ * Records an operational send result only when the outcome is terminal (no further retry scheduled),
+ * so a single unavailable message never consumes all global failure strikes across its own retries.
+ */
+internal suspend fun finalizeOperationalAttempt(
+    result: SendResult?,
+    work: QueuedOperationalWork,
+    settings: MessagingSettings,
+    canRetry: suspend () -> Boolean,
+    findPendingRetryAt: suspend () -> Long?,
+): RetryDirective? {
+    val retry = if (
+        result is SendResult.Unavailable &&
+        !MessagingSettings.isQuotaUnavailable(result) &&
+        work.attempt < OperationalEventDispatcher.MAX_RETRIES &&
+        canRetry()
+    ) {
+        findPendingRetryAt()?.let(::RetryDirective)
+    } else {
+        null
+    }
+    if (result != null && retry == null) {
+        settings.recordOperationalResult(result)
+    }
+    return retry
+}
+
 class WhatsAppNotificationService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = Channel<Pair<IncomingMessage, Notification>>(32)
@@ -184,16 +212,19 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (!settings.operationalEnabled) return null
         val batch = work.batch
         val notificationKey = work.notificationKey
-        val bindings = ConversationBindings(db)
-        bindings.observe(batch.identityHash, batch.displayLabel, System.currentTimeMillis())
-        var expectedBinding = bindings.get(batch.identityHash)
         fun currentNotification() = activeNotifications?.firstOrNull { it.key == notificationKey }
         fun currentMatches(): Boolean {
             val current = currentNotification() ?: return false
             val parsed = OperationalNotificationParser.parse(current.packageName, serial(current.user), current.notification)
             return parsed?.identityHash == batch.identityHash && parsed.events == batch.events
         }
-        val allowed: suspend () -> Boolean = { authorized() && currentMatches() }
+        if (!currentMatches()) return null
+        val bindings = ConversationBindings(db)
+        // Restore/erase in progress: drop without writing (the restored data stays paused as promised).
+        DataMaintenanceLock.withProcessingIfIdle {
+            bindings.observe(batch.identityHash, batch.displayLabel, System.currentTimeMillis())
+        } ?: return null
+        var expectedBinding = bindings.get(batch.identityHash)
         var pacingElapsedMs = 0L
         val pacedRunner = ReplyPacing {
             val started = System.currentTimeMillis()
@@ -207,7 +238,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             notificationKey,
             currentNotification = ::currentNotification,
             profileSerial = ::serial,
-            authorized = allowed,
+            authorized = { authorized() },
             deliver = { effect ->
                 deliverOperationalReply(
                     bindings = bindings,
@@ -226,20 +257,25 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val processor = OperationalMessageProcessor(
             db = db,
             adapter = adapter,
-            enabled = allowed,
+            enabled = { authorized() },
             onDispatch = { expectedBinding = it },
             settings = settings,
             replyPacing = pacedRunner,
+            snapshotCurrent = { currentMatches() },
         )
         val result = processor.process(batch)
-        if (result != null) settings.recordOperationalResult(result)
-        if (result !is SendResult.Unavailable || MessagingSettings.isQuotaUnavailable(result)) return null
-        if (work.attempt >= OperationalEventDispatcher.MAX_RETRIES || !allowed()) return null
-        val batchOutboxIds = batch.events.asSequence().filter { !it.own }.map { "reply:${it.eventKey}" }.toSet()
-        val pending = db.dao().pendingOutboxForConversation(batch.identityHash)
-            .firstOrNull { it.id in batchOutboxIds && it.attempts < 3 }
-            ?: return null
-        return RetryDirective(pending.nextAttemptAt)
+        return finalizeOperationalAttempt(
+            result = result,
+            work = work,
+            settings = settings,
+            canRetry = { authorized() && currentMatches() },
+            findPendingRetryAt = {
+                val batchOutboxIds = batch.events.asSequence().filter { !it.own }.map { "reply:${it.eventKey}" }.toSet()
+                db.dao().pendingOutboxForConversation(batch.identityHash)
+                    .firstOrNull { it.id in batchOutboxIds && it.attempts < 3 }
+                    ?.nextAttemptAt
+            },
+        )
     }
 
     override fun onCreate() {

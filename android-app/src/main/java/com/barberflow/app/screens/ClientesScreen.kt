@@ -72,6 +72,7 @@ import com.barberflow.app.barbearia.buildClientStatuses
 import com.barberflow.app.barbearia.buildClientVisitSummary
 import com.barberflow.app.barbearia.filterClients
 import com.barberflow.app.barbearia.formatPhone
+import com.barberflow.app.barbearia.isValidClientPhone
 import com.barberflow.app.barbearia.nameInitials
 import com.barberflow.app.barbearia.shouldTintClientAvatar
 import com.barberflow.app.data.AppDatabase
@@ -95,6 +96,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var formName by rememberSaveable { mutableStateOf("") }
     var formPhone by rememberSaveable { mutableStateOf("") }
     var nameError by rememberSaveable { mutableStateOf(false) }
+    var phoneError by rememberSaveable { mutableStateOf(false) }
 
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -110,8 +112,8 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val filteredClients = remember(clients, query) { filterClients(clients, query) }
 
     val editingStillExists = editingClientId == null || clients.any { it.id == editingClientId }
-    LaunchedEffect(sheetOpen, editingStillExists) {
-        if (sheetOpen && !editingStillExists) {
+    LaunchedEffect(data.clientsLoaded, sheetOpen, editingStillExists) {
+        if (data.clientsLoaded && sheetOpen && !editingStillExists) {
             sheetOpen = false
             editingClientId = null
         }
@@ -182,6 +184,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                             formName = client.name
                                             formPhone = client.phone
                                             nameError = false
+                                            phoneError = false
                                             sheetOpen = true
                                         },
                                     )
@@ -201,6 +204,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 formName = ""
                 formPhone = ""
                 nameError = false
+                phoneError = false
                 sheetOpen = true
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -264,10 +268,17 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
                 OutlinedTextField(
                     value = formPhone,
-                    onValueChange = { formPhone = it },
+                    onValueChange = {
+                        formPhone = it
+                        if (phoneError && isValidClientPhone(it)) phoneError = false
+                    },
                     label = { Text("Telefone") },
                     placeholder = { Text("(34) 99999-9999") },
                     singleLine = true,
+                    isError = phoneError,
+                    supportingText = if (phoneError) {
+                        { Text("Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.") }
+                    } else null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Phone,
                         imeAction = ImeAction.Done,
@@ -279,12 +290,14 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     enabled = !host.busy,
                     onClick = {
                         val trimmedName = formName.trim()
-                        if (trimmedName.isEmpty()) {
-                            nameError = true
-                        } else {
+                        val trimmedPhone = formPhone.trim()
+                        val validName = trimmedName.isNotEmpty()
+                        val validPhone = isValidClientPhone(trimmedPhone)
+                        nameError = !validName
+                        phoneError = !validPhone
+                        if (validName && validPhone) {
                             val existingId = editingClientId
                             val targetId = existingId ?: UUID.randomUUID().toString()
-                            val trimmedPhone = formPhone.trim()
                             host.execute {
                                 val existingSource = existingId?.let { dao.client(it)?.source }
                                 dao.saveClient(ClientEntity(targetId, trimmedName, trimmedPhone, source = existingSource, nameConfirmed = true))
@@ -294,6 +307,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     formName = ""
                                     formPhone = ""
                                     nameError = false
+                                    phoneError = false
                                 }
                                 "Cliente salvo."
                             }

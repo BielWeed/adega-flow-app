@@ -137,7 +137,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
     val restoreUri = actions.restoreUri
     if (restoreUri != null) {
         AlertDialog(
-            onDismissRequest = actions.onRestoreDismiss,
+            onDismissRequest = { if (!busy) actions.onRestoreDismiss() },
             title = { Text("Restaurar substitui a agenda atual. Continuar?") },
             text = {
                 Text(
@@ -148,12 +148,18 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { actions.onRestoreConfirm(restoreUri) }) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { actions.onRestoreConfirm(restoreUri) },
+                ) {
                     Text("Restaurar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = actions.onRestoreDismiss) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = actions.onRestoreDismiss,
+                ) {
                     Text("Cancelar")
                 }
             },
@@ -197,13 +203,14 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
 
     if (eraseDialog) {
         AlertDialog(
-            onDismissRequest = { eraseDialog = false },
+            onDismissRequest = { if (!busy) eraseDialog = false },
             title = { Text("Apagar todos os dados?") },
             text = {
                 Text("Clientes, serviços, equipe, horários e agendamentos serão apagados deste aparelho. Faça uma cópia antes se precisar guardar.")
             },
             confirmButton = {
                 TextButton(
+                    enabled = !busy,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         eraseDialog = false
@@ -212,7 +219,10 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 ) { Text("Apagar tudo") }
             },
             dismissButton = {
-                TextButton(onClick = { eraseDialog = false }) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { eraseDialog = false },
+                ) {
                     Text("Cancelar")
                 }
             },

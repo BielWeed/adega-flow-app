@@ -93,6 +93,26 @@ class ClientPresentationTest {
     }
 
     @Test
+    fun `isValidClientPhone allows empty and 8 to 15 digits without letters and rejects invalid inputs`() {
+        assertTrue(isValidClientPhone(""))
+        assertTrue(isValidClientPhone("   "))
+        assertTrue(isValidClientPhone("32124567"))
+        assertTrue(isValidClientPhone("3212-4567"))
+        assertTrue(isValidClientPhone("(34) 99123-4567"))
+        assertTrue(isValidClientPhone("+55 34 99123-4567"))
+        assertTrue(isValidClientPhone("123456789012345"))
+
+        assertFalse(isValidClientPhone("1"))
+        assertFalse(isValidClientPhone("1234567"))
+        assertFalse(isValidClientPhone("1234567890123456"))
+        assertFalse(isValidClientPhone("---"))
+        assertFalse(isValidClientPhone("() - +"))
+        assertFalse(isValidClientPhone("abc"))
+        assertFalse(isValidClientPhone("3499123456a"))
+        assertFalse(isValidClientPhone("ramal 12345678"))
+    }
+
+    @Test
     fun `nameInitials builds one or two uppercase initials`() {
         assertEquals("AS", nameInitials("André Souza"))
         assertEquals("JP", nameInitials("João Pedro"))

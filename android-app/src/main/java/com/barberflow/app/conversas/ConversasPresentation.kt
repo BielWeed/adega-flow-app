@@ -59,6 +59,28 @@ internal data class RobotHeaderStatus(
     val showSetupButton: Boolean,
 )
 
+/** Estado derivado do interruptor principal em Conversas: nunca fica habilitado sem pré-requisitos. */
+internal data class RobotMasterSwitchState(
+    val robotOn: Boolean,
+    val switchEnabled: Boolean,
+    /** Verdadeiro quando `paused == false` mas faltam pré-requisitos: mostra botão explícito "Pausar robô agora". */
+    val canForcePause: Boolean,
+)
+
+internal fun evaluateConversationsRobotSwitch(
+    consent: Boolean,
+    permission: Boolean,
+    licensed: Boolean,
+    paused: Boolean,
+): RobotMasterSwitchState {
+    val prerequisitesMet = consent && permission && licensed
+    return RobotMasterSwitchState(
+        robotOn = !paused && prerequisitesMet,
+        switchEnabled = prerequisitesMet,
+        canForcePause = !paused && !prerequisitesMet,
+    )
+}
+
 /** Extrai a inicial maiúscula (pt-BR) para o avatar circular; retorna "?" se não houver letra ou dígito. */
 internal fun avatarInitial(name: String): String {
     val trimmed = name.trim()

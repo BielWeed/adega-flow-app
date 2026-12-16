@@ -23,8 +23,20 @@ private fun encaixePrefs(context: Context): SharedPreferences =
 fun permitirEncaixe(context: Context): Boolean =
     encaixePrefs(context).getBoolean(KEY_PERMITIR_ENCAIXE, DEFAULT_PERMITIR_ENCAIXE)
 
-fun salvarPermitirEncaixe(context: Context, v: Boolean) {
+fun salvarPermitirEncaixe(context: Context, v: Boolean): Boolean =
     encaixePrefs(context).edit().putBoolean(KEY_PERMITIR_ENCAIXE, v).commit()
+
+fun limparPermitirEncaixe(context: Context): Boolean =
+    encaixePrefs(context).edit().clear().commit()
+
+internal fun aplicarToggleEncaixe(
+    context: Context,
+    valorAtual: Boolean,
+    novoValor: Boolean,
+): Boolean = if (salvarPermitirEncaixe(context, novoValor)) {
+    permitirEncaixe(context)
+} else {
+    valorAtual
 }
 
 @Composable
@@ -65,7 +77,7 @@ internal fun rememberPermitirEncaixeControl(): Pair<Boolean, (Boolean) -> Unit> 
     val context = LocalContext.current
     val state = rememberPermitirEncaixeMutableState(context)
     return state.value to { novoValor ->
-        salvarPermitirEncaixe(context, novoValor)
-        state.value = novoValor
+        val valorAnterior = state.value
+        state.value = aplicarToggleEncaixe(context, valorAnterior, novoValor)
     }
 }

@@ -353,12 +353,14 @@ class InstalacaoLogicTest {
             permission: Boolean,
             listener: Boolean,
             paused: Boolean = false,
+            licensed: Boolean = true,
         ): ChecklistItem = buildChecklistItems(
             robot = activeRobot.copy(
                 operationalConsent = consent,
                 notificationPermission = permission,
                 listenerConnected = listener,
                 paused = paused,
+                licensed = licensed,
             ),
             batteryRestricted = false,
         )[1]
@@ -402,11 +404,25 @@ class InstalacaoLogicTest {
         assertEquals("Ligar o robô", onlyDisconnected.title)
         assertEquals("Serviço desconectado · toque para ver o passo a passo", onlyDisconnected.subtitle)
 
-        // Todos os 3 requisitos do guia prontos (mesmo pausado) -> OK
-        val readyEvenPaused = robotRow(consent = true, permission = true, listener = true, paused = true)
-        assertEquals(CheckState.OK, readyEvenPaused.state)
-        assertEquals("Robô ligado", readyEvenPaused.title)
-        assertEquals("Notificações liberadas, serviço conectado e termo aceito", readyEvenPaused.subtitle)
+        // Todos os 3 requisitos do guia prontos, mas robô pausado -> pronto para ligar (nunca "Robô ligado")
+        val readyButPaused = robotRow(consent = true, permission = true, listener = true, paused = true, licensed = true)
+        assertEquals(CheckState.OK, readyButPaused.state)
+        assertEquals("Robô pronto para ligar", readyButPaused.title)
+        assertEquals("Notificações liberadas, serviço conectado e termo aceito", readyButPaused.subtitle)
+
+        // Todos os 3 requisitos prontos, mas sem ativação (mesmo com paused = false) -> pronto para ligar
+        val readyButUnlicensed = robotRow(consent = true, permission = true, listener = true, paused = false, licensed = false)
+        assertEquals(CheckState.OK, readyButUnlicensed.state)
+        assertEquals("Robô pronto para ligar", readyButUnlicensed.title)
+
+        val readyPausedAndUnlicensed = robotRow(consent = true, permission = true, listener = true, paused = true, licensed = false)
+        assertEquals(CheckState.OK, readyPausedAndUnlicensed.state)
+        assertEquals("Robô pronto para ligar", readyPausedAndUnlicensed.title)
+
+        // Só quando ativo de fato (isActive == true) mostra "Robô ligado"
+        val fullyActive = robotRow(consent = true, permission = true, listener = true, paused = false, licensed = true)
+        assertEquals(CheckState.OK, fullyActive.state)
+        assertEquals("Robô ligado", fullyActive.title)
     }
 
     @Test

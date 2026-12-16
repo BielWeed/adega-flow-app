@@ -60,6 +60,20 @@ internal fun digitsOnly(value: String): String = buildString(value.length) {
     }
 }
 
+internal const val MIN_PHONE_DIGITS = 8
+internal const val MAX_PHONE_DIGITS = 15
+
+/**
+ * Valida o telefone do cliente: vazio continua permitido; se preenchido, não aceita letras
+ * e exige de 8 a 15 dígitos (0-9).
+ */
+internal fun isValidClientPhone(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return true
+    if (trimmed.any { it.isLetter() }) return false
+    return digitsOnly(trimmed).length in MIN_PHONE_DIGITS..MAX_PHONE_DIGITS
+}
+
 /** Filtra clientes por nome ou telefone sem diferenciar acento, maiúscula ou máscara do número. */
 internal fun filterClients(clients: List<ClientEntity>, query: String): List<ClientEntity> {
     val trimmed = query.trim()

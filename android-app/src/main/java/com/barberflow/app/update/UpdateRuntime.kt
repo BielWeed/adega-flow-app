@@ -12,12 +12,15 @@ import androidx.compose.ui.platform.LocalContext
 import com.barberflow.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -39,6 +42,9 @@ object UpdateRuntime {
     private val downloadActive = AtomicBoolean(false)
 
     @Volatile
+    private var lastAppContext: Context? = null
+
+    @Volatile
     private var activeSessionId: Int = -1
 
     @Volatile
@@ -54,12 +60,45 @@ object UpdateRuntime {
     private val _availableBannerUpdate = MutableStateFlow<VerifiedUpdate?>(null)
     val availableBannerUpdate: StateFlow<VerifiedUpdate?> = _availableBannerUpdate.asStateFlow()
 
-    private val refetchReasons: Set<UpdateFailureReason> = setOf(
+    /**
+     * Falhas que não se resolvem repetindo o mesmo APK em cache ou a mesma URL do manifesto:
+     * exigem apagar o APK em cache e consultar o manifesto novamente.
+     */
+    internal val refetchReasons: Set<UpdateFailureReason> = setOf(
         UpdateFailureReason.INTEGRITY_FAILED,
         UpdateFailureReason.INVALID_PACKAGE,
         UpdateFailureReason.DOWNLOAD_SECURITY,
         UpdateFailureReason.DOWNLOAD_TOO_LARGE,
+        UpdateFailureReason.DOWNLOAD_UNAVAILABLE,
+        UpdateFailureReason.INSTALL_INCOMPATIBLE,
+        UpdateFailureReason.INSTALL_BLOCKED,
+        UpdateFailureReason.INSTALL_FAILED,
     )
+
+    @Volatile
+    internal var configProvider: () -> UpdateConfiguration? = ::configuredOrNull
+
+    @Volatile
+    internal var manifestFetcher: (UpdateConfiguration) -> VerifiedUpdate? = ::defaultFetchManifest
+
+    @Volatile
+    internal var apkDownloader: (File, VerifiedUpdate, (DownloadProgress) -> Unit, () -> Boolean) -> File =
+        ::defaultDownloadApk
+
+    @Volatile
+    internal var apkValidator: (Context, File, Int) -> ApkValidationResult = ::defaultValidateApk
+
+    @Volatile
+    internal var canInstallChecker: (Context) -> Boolean = UpdateInstaller::canRequestPackageInstalls
+
+    @Volatile
+    internal var sessionAbandoner: (Context, Int) -> Unit = UpdateInstaller::abandonSession
+
+    @Volatile
+    internal var apkInstaller: (Context, File, Int, Int, (Int) -> Unit) -> Int = ::defaultInstallApk
+
+    @Volatile
+    internal var clockMillis: () -> Long = System::currentTimeMillis
 
     init {
         UpdateInstaller.setEventListener(::handleInstallEvent)
@@ -74,8 +113,59 @@ object UpdateRuntime {
         }.getOrNull()
     }
 
+    private fun defaultFetchManifest(config: UpdateConfiguration): VerifiedUpdate? =
+        UpdateClient(config).check(
+            packageName = BuildConfig.APPLICATION_ID,
+            currentVersion = BuildConfig.VERSION_CODE,
+            now = clockMillis,
+        )
+
+    private fun defaultDownloadApk(
+        updatesDir: File,
+        update: VerifiedUpdate,
+        onProgress: (DownloadProgress) -> Unit,
+        isCancelled: () -> Boolean,
+    ): File = UpdateDownloader(updatesDir).download(
+        update = update,
+        onProgress = onProgress,
+        isCancelled = isCancelled,
+    )
+
+    private fun defaultValidateApk(
+        appContext: Context,
+        apkFile: File,
+        expectedVersionCode: Int,
+    ): ApkValidationResult = UpdateApkValidator.validateAndDeleteOnFailure(
+        apkFile = apkFile,
+        expectedVersionCode = expectedVersionCode,
+        inspector = AndroidApkInspector(appContext),
+    )
+
+    private fun defaultInstallApk(
+        appContext: Context,
+        apkFile: File,
+        expectedVersionCode: Int,
+        previousSessionId: Int,
+        onSessionCreated: (Int) -> Unit,
+    ): Int = UpdateInstaller.install(
+        context = appContext,
+        apkFile = apkFile,
+        expectedVersionCode = expectedVersionCode,
+        previousSessionId = previousSessionId,
+        onSessionCreated = onSessionCreated,
+    )
+
     private fun initialStateFromBuildConfig(): UpdateCheckState =
         if (configuredOrNull() == null) UpdateCheckState.NotConfigured else UpdateCheckState.Idle
+
+    private fun isBusyState(state: UpdateCheckState): Boolean =
+        state is UpdateCheckState.Checking ||
+            state is UpdateCheckState.Preparing ||
+            state is UpdateCheckState.Downloading ||
+            state is UpdateCheckState.Verifying
+
+    private fun isOperationRunningLocked(): Boolean =
+        activeJob?.isActive == true || downloadActive.get() || isBusyState(_state.value)
 
     /**
      * Executa faxina (1 vez por processo) e checagem automática (máx. 1 vez / 12 h, só se configurado),
@@ -83,6 +173,7 @@ object UpdateRuntime {
      */
     suspend fun runStartupTasks(context: Context) {
         val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
         withContext(Dispatchers.IO) {
             ensureStartupCleanup(appContext)
             if (BuildConfig.UPDATE_MANIFEST_URL.isBlank() || BuildConfig.UPDATE_PUBLIC_KEY.isBlank()) {
@@ -92,16 +183,17 @@ object UpdateRuntime {
                 manifestUrl = BuildConfig.UPDATE_MANIFEST_URL,
                 publicKey = BuildConfig.UPDATE_PUBLIC_KEY,
                 store = SharedPrefsUpdateCheckStore(appContext),
-                fetcher = { config ->
-                    UpdateClient(config).check(BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE)
-                },
+                now = clockMillis,
+                fetcher = manifestFetcher,
             )
             val candidate = checker.checkIfDue()
             if (candidate != null) {
                 _availableBannerUpdate.value = candidate
-                val current = _state.value
-                if (current is UpdateCheckState.Idle || current is UpdateCheckState.UpToDate) {
-                    _state.value = UpdateCheckState.Available(candidate)
+                synchronized(scopeLock) {
+                    val current = _state.value
+                    if (current is UpdateCheckState.Idle || current is UpdateCheckState.UpToDate) {
+                        _state.value = UpdateCheckState.Available(candidate)
+                    }
                 }
             }
         }
@@ -109,6 +201,7 @@ object UpdateRuntime {
 
     fun ensureStartupCleanup(context: Context) {
         val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
         if (!downloadActive.get() && startupCleanupDone.compareAndSet(false, true)) {
             runCatching {
                 UpdateCleanup.cleanOldUpdates(
@@ -119,58 +212,85 @@ object UpdateRuntime {
         }
     }
 
-    fun checkForUpdates() {
-        val activeConfig = configuredOrNull() ?: return
-        val current = _state.value
-        if (current is UpdateCheckState.Checking ||
-            current is UpdateCheckState.Downloading ||
-            current is UpdateCheckState.Verifying
-        ) {
-            return
+    fun checkForUpdates(context: Context? = null) {
+        val appContext = context?.let { it.applicationContext ?: it }
+        if (appContext != null) {
+            lastAppContext = appContext
         }
-        launchExclusive {
-            clearPendingConfirmation()
+        val activeConfig = configProvider() ?: return
+        synchronized(scopeLock) {
+            if (isOperationRunningLocked()) return
+            abandonActiveSession(appContext)
             _state.value = UpdateCheckState.Checking
-            try {
-                val candidate = UpdateClient(activeConfig).check(
-                    packageName = BuildConfig.APPLICATION_ID,
-                    currentVersion = BuildConfig.VERSION_CODE,
-                )
-                if (candidate == null) {
-                    _availableBannerUpdate.value = null
-                    _state.value = UpdateCheckState.UpToDate
-                } else {
-                    _availableBannerUpdate.value = candidate
-                    _state.value = UpdateCheckState.Available(candidate)
+            val job = workScope.launch(start = CoroutineStart.LAZY) {
+                val self = coroutineContext[Job]
+                try {
+                    val candidate = manifestFetcher(activeConfig)
+                    coroutineContext.ensureActive()
+                    val isCurrent = synchronized(scopeLock) { activeJob === self }
+                    if (isCurrent) {
+                        if (candidate == null) {
+                            _availableBannerUpdate.value = null
+                            _state.value = UpdateCheckState.UpToDate
+                        } else {
+                            _availableBannerUpdate.value = candidate
+                            _state.value = UpdateCheckState.Available(candidate)
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (!coroutineContext.isActive) {
+                        throw CancellationException("Update check cancelled").apply { initCause(error) }
+                    }
+                    if (synchronized(scopeLock) { activeJob === self }) {
+                        _state.value = UpdateCheckState.Failed(classifyUpdateError(error))
+                    }
+                } finally {
+                    synchronized(scopeLock) {
+                        if (activeJob === self) {
+                            activeJob = null
+                            if (_state.value is UpdateCheckState.Checking) {
+                                _state.value = UpdateCheckState.Idle
+                            }
+                        }
+                    }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                _state.value = UpdateCheckState.Failed(classifyUpdateError(error))
             }
+            activeJob = job
+            job.start()
         }
     }
 
     /** Iniciado somente pelo toque explícito do barbeiro em "Atualizar agora" ou "Tentar de novo". */
     fun startUpdate(context: Context, update: VerifiedUpdate) {
         val appContext = context.applicationContext ?: context
-        if (isUpdateExpired(update, System.currentTimeMillis())) {
-            _availableBannerUpdate.value = null
-            _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
-            return
+        lastAppContext = appContext
+        synchronized(scopeLock) {
+            if (isOperationRunningLocked()) return
+            if (isUpdateExpired(update, clockMillis())) {
+                abandonActiveSession(appContext)
+                _availableBannerUpdate.value = null
+                _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                return
+            }
+            if (!canInstallChecker(appContext)) {
+                abandonActiveSession(appContext)
+                _state.value = UpdateCheckState.NeedsPermission(update)
+                return
+            }
+            beginDownloadVerifyAndInstallLocked(appContext, update)
         }
-        if (!UpdateInstaller.canRequestPackageInstalls(appContext)) {
-            _state.value = UpdateCheckState.NeedsPermission(update)
-            return
-        }
-        beginDownloadVerifyAndInstall(appContext, update)
     }
 
     fun openPermissionSettings(context: Context) {
+        val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
         val current = _state.value as? UpdateCheckState.NeedsPermission ?: return
         val opened = UpdateInstaller.openUnknownSourcesSettings(context)
         if (!opened) {
-            _state.value = UpdateCheckState.InstallFailed(
+            enterInstallFailed(
+                context = appContext,
                 reason = UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE,
                 update = current.update,
             )
@@ -183,6 +303,8 @@ object UpdateRuntime {
      * - ou confere de novo a permissão ao voltar dos Ajustes.
      */
     fun onResumeInUpdatePanel(context: Context) {
+        val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
         val confirmToLaunch = synchronized(confirmLock) {
             isPanelResumed = true
             if (_state.value is UpdateCheckState.AwaitingConfirmation &&
@@ -202,13 +324,17 @@ object UpdateRuntime {
             return
         }
         val current = _state.value as? UpdateCheckState.NeedsPermission ?: return
-        val appContext = context.applicationContext ?: context
-        if (UpdateInstaller.canRequestPackageInstalls(appContext)) {
-            if (isUpdateExpired(current.update, System.currentTimeMillis())) {
-                _availableBannerUpdate.value = null
-                _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
-            } else {
-                beginDownloadVerifyAndInstall(appContext, current.update)
+        if (canInstallChecker(appContext)) {
+            synchronized(scopeLock) {
+                if (isOperationRunningLocked()) return
+                val latest = _state.value as? UpdateCheckState.NeedsPermission ?: return
+                if (isUpdateExpired(latest.update, clockMillis())) {
+                    abandonActiveSession(appContext)
+                    _availableBannerUpdate.value = null
+                    _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                } else {
+                    beginDownloadVerifyAndInstallLocked(appContext, latest.update)
+                }
             }
         }
     }
@@ -221,7 +347,13 @@ object UpdateRuntime {
     }
 
     fun onSecondaryAction(context: Context) {
+        val appContext = context.applicationContext ?: context
+        lastAppContext = appContext
         when (val current = _state.value) {
+            is UpdateCheckState.Checking,
+            is UpdateCheckState.Preparing,
+            is UpdateCheckState.Downloading,
+            is UpdateCheckState.Verifying -> return
             is UpdateCheckState.AwaitingConfirmation -> {
                 val confirmToLaunch = synchronized(confirmLock) {
                     val intent = pendingConfirmIntent
@@ -236,13 +368,17 @@ object UpdateRuntime {
                 }
             }
             is UpdateCheckState.InstallFailed -> {
-                if (current.reason in refetchReasons || isUpdateExpired(current.update, System.currentTimeMillis())) {
-                    checkForUpdates()
+                if (current.reason in refetchReasons || isUpdateExpired(current.update, clockMillis())) {
+                    deleteCachedApk(appContext, current.update.versionCode)
+                    if (_availableBannerUpdate.value == current.update) {
+                        _availableBannerUpdate.value = null
+                    }
+                    checkForUpdates(appContext)
                 } else {
                     startUpdate(context, current.update)
                 }
             }
-            else -> checkForUpdates()
+            else -> checkForUpdates(appContext)
         }
     }
 
@@ -253,7 +389,7 @@ object UpdateRuntime {
                 ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
             abandonActiveSession(context)
             if (update != null) {
-                _state.value = UpdateCheckState.InstallFailed(failure, update)
+                enterInstallFailed(context, failure, update)
             }
         }
     }
@@ -265,21 +401,45 @@ object UpdateRuntime {
         }
     }
 
-    private fun abandonActiveSession(context: Context): Int {
+    private fun deleteCachedApk(context: Context?, versionCode: Int) {
+        val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
+        runCatching {
+            val updatesDir = UpdateCleanup.updatesDir(target)
+            File(updatesDir, "$versionCode.apk").delete()
+            File(updatesDir, "$versionCode.apk.part").delete()
+        }
+    }
+
+    private fun enterInstallFailed(context: Context?, reason: UpdateFailureReason, update: VerifiedUpdate) {
+        if (reason in refetchReasons) {
+            deleteCachedApk(context, update.versionCode)
+            if (_availableBannerUpdate.value == update) {
+                _availableBannerUpdate.value = null
+            }
+        }
+        _state.value = UpdateCheckState.InstallFailed(reason, update)
+    }
+
+    private fun abandonActiveSession(context: Context?): Int {
         clearPendingConfirmation()
         val previousId = activeSessionId
         activeSessionId = -1
-        if (previousId != -1) {
-            UpdateInstaller.abandonSession(context, previousId)
+        activeInstallUpdate = null
+        val target = context?.let { it.applicationContext ?: it } ?: lastAppContext
+        if (previousId != -1 && target != null) {
+            sessionAbandoner(target, previousId)
         }
         return previousId
     }
 
-    private fun beginDownloadVerifyAndInstall(appContext: Context, update: VerifiedUpdate) {
+    /** Deve ser chamado com [scopeLock] adquirido e nenhuma outra operação ativa. */
+    private fun beginDownloadVerifyAndInstallLocked(appContext: Context, update: VerifiedUpdate) {
         if (!downloadActive.compareAndSet(false, true)) return
-        launchExclusive {
+        _state.value = UpdateCheckState.Preparing(update)
+        val job = workScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val previousSessionId = abandonActiveSession(appContext)
+                coroutineContext.ensureActive()
                 val updatesDir = UpdateCleanup.updatesDir(appContext)
                 val cachedApk = File(updatesDir, "${update.versionCode}.apk")
                 val apkFile = if (cachedApk.isFile && verifyFileSha256(cachedApk, update.sha256)) {
@@ -290,79 +450,106 @@ object UpdateRuntime {
                     var lastPublishedPercent = -1
                     var lastPublishedAtMs = 0L
                     val currentJob = coroutineContext[Job]
-                    UpdateDownloader(updatesDir).download(
-                        update = update,
-                        onProgress = { progress ->
-                            val nowMs = System.currentTimeMillis()
-                            val percent = progress.totalBytes?.takeIf { it > 0L }?.let { total ->
-                                ((progress.bytesDownloaded.coerceIn(0L, total) * 100L) / total).toInt()
-                            }
-                            val shouldEmit = when {
-                                percent != null -> percent != lastPublishedPercent
-                                else -> lastPublishedAtMs == 0L || (nowMs - lastPublishedAtMs) >= 200L
-                            }
-                            if (shouldEmit) {
-                                if (percent != null) lastPublishedPercent = percent
-                                lastPublishedAtMs = nowMs
-                                _state.value = UpdateCheckState.Downloading(
-                                    update = update,
-                                    bytesDownloaded = progress.bytesDownloaded,
-                                    totalBytes = progress.totalBytes,
-                                )
+                    apkDownloader(
+                        updatesDir,
+                        update,
+                        { progress ->
+                            if (currentJob == null || currentJob.isActive) {
+                                val nowMs = clockMillis()
+                                val percent = progress.totalBytes?.takeIf { it > 0L }?.let { total ->
+                                    ((progress.bytesDownloaded.coerceIn(0L, total) * 100L) / total).toInt()
+                                }
+                                val shouldEmit = when {
+                                    percent != null -> percent != lastPublishedPercent
+                                    else -> lastPublishedAtMs == 0L || (nowMs - lastPublishedAtMs) >= 200L
+                                }
+                                if (shouldEmit) {
+                                    if (percent != null) lastPublishedPercent = percent
+                                    lastPublishedAtMs = nowMs
+                                    _state.value = UpdateCheckState.Downloading(
+                                        update = update,
+                                        bytesDownloaded = progress.bytesDownloaded,
+                                        totalBytes = progress.totalBytes,
+                                    )
+                                }
                             }
                         },
-                        isCancelled = { currentJob?.isActive == false },
+                        { currentJob?.isActive == false },
                     )
                 }
 
+                coroutineContext.ensureActive()
                 _state.value = UpdateCheckState.Verifying(update)
                 if (!verifyFileSha256(apkFile, update.sha256)) {
                     apkFile.delete()
-                    _state.value = UpdateCheckState.InstallFailed(UpdateFailureReason.INTEGRITY_FAILED, update)
-                    return@launchExclusive
+                    enterInstallFailed(appContext, UpdateFailureReason.INTEGRITY_FAILED, update)
+                    return@launch
                 }
 
-                val validation = UpdateApkValidator.validateAndDeleteOnFailure(
-                    apkFile = apkFile,
-                    expectedVersionCode = update.versionCode,
-                    inspector = AndroidApkInspector(appContext),
-                )
+                val validation = apkValidator(appContext, apkFile, update.versionCode)
+                coroutineContext.ensureActive()
                 if (validation is ApkValidationResult.Invalid) {
-                    _state.value = UpdateCheckState.InstallFailed(
-                        reason = classifyApkValidationFailure(validation.reason),
-                        update = update,
-                    )
-                    return@launchExclusive
+                    enterInstallFailed(appContext, classifyApkValidationFailure(validation.reason), update)
+                    return@launch
                 }
 
-                if (!UpdateInstaller.canRequestPackageInstalls(appContext)) {
+                if (!canInstallChecker(appContext)) {
+                    abandonActiveSession(appContext)
                     _state.value = UpdateCheckState.NeedsPermission(update)
-                    return@launchExclusive
+                    return@launch
                 }
 
+                coroutineContext.ensureActive()
                 activeInstallUpdate = update
-                UpdateInstaller.install(
-                    context = appContext,
-                    apkFile = apkFile,
-                    expectedVersionCode = update.versionCode,
-                    previousSessionId = previousSessionId,
-                    onSessionCreated = { sessionId ->
-                        activeSessionId = sessionId
-                    },
-                )
+                apkInstaller(
+                    appContext,
+                    apkFile,
+                    update.versionCode,
+                    previousSessionId,
+                ) { sessionId ->
+                    activeSessionId = sessionId
+                }
                 if (_state.value is UpdateCheckState.Verifying) {
                     _state.value = UpdateCheckState.AwaitingConfirmation(update)
                 }
             } catch (cancelled: CancellationException) {
+                if (synchronized(scopeLock) { activeJob === coroutineContext[Job] }) {
+                    abandonActiveSession(appContext)
+                }
                 throw cancelled
             } catch (downloadError: UpdateDownloadException) {
-                _state.value = UpdateCheckState.InstallFailed(classifyDownloadFailure(downloadError), update)
-            } catch (_: Exception) {
-                _state.value = UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_FAILED, update)
+                val isCurrent = synchronized(scopeLock) { activeJob === coroutineContext[Job] }
+                if (downloadError.failure == UpdateDownloadFailure.CANCELLED || !coroutineContext.isActive) {
+                    if (isCurrent) abandonActiveSession(appContext)
+                    throw CancellationException("Download cancelled").apply { initCause(downloadError) }
+                }
+                if (isCurrent) {
+                    enterInstallFailed(appContext, classifyDownloadFailure(downloadError), update)
+                }
+            } catch (error: Exception) {
+                val isCurrent = synchronized(scopeLock) { activeJob === coroutineContext[Job] }
+                if (isCurrent) abandonActiveSession(appContext)
+                if (!coroutineContext.isActive) {
+                    throw CancellationException("Update cancelled").apply { initCause(error) }
+                }
+                if (isCurrent) {
+                    enterInstallFailed(appContext, UpdateFailureReason.INSTALL_FAILED, update)
+                }
             } finally {
                 downloadActive.set(false)
+                val self = coroutineContext[Job]
+                synchronized(scopeLock) {
+                    if (activeJob === self) {
+                        activeJob = null
+                        if (isBusyState(_state.value)) {
+                            _state.value = UpdateCheckState.Available(update)
+                        }
+                    }
+                }
             }
         }
+        activeJob = job
+        job.start()
     }
 
     private fun handleInstallEvent(event: InstallCallbackEvent) {
@@ -396,15 +583,9 @@ object UpdateRuntime {
             is InstallCallbackEvent.Failed -> {
                 clearPendingConfirmation()
                 activeSessionId = -1
-                _state.value = UpdateCheckState.InstallFailed(event.reason, update)
+                activeInstallUpdate = null
+                enterInstallFailed(lastAppContext, event.reason, update)
             }
-        }
-    }
-
-    private fun launchExclusive(block: suspend () -> Unit) {
-        synchronized(scopeLock) {
-            activeJob?.cancel()
-            activeJob = workScope.launch { block() }
         }
     }
 
@@ -421,8 +602,17 @@ object UpdateRuntime {
         }
         startupCleanupDone.set(false)
         downloadActive.set(false)
+        lastAppContext = null
         activeSessionId = -1
         activeInstallUpdate = null
+        configProvider = ::configuredOrNull
+        manifestFetcher = ::defaultFetchManifest
+        apkDownloader = ::defaultDownloadApk
+        apkValidator = ::defaultValidateApk
+        canInstallChecker = UpdateInstaller::canRequestPackageInstalls
+        sessionAbandoner = UpdateInstaller::abandonSession
+        apkInstaller = ::defaultInstallApk
+        clockMillis = System::currentTimeMillis
         _availableBannerUpdate.value = null
         _state.value = initialStateFromBuildConfig()
         UpdateInstaller.setEventListener(::handleInstallEvent)
@@ -439,6 +629,10 @@ object UpdateRuntime {
         if (update != null) {
             _state.value = UpdateCheckState.Available(update)
         }
+    }
+
+    internal fun setInstallFailedForTest(reason: UpdateFailureReason, update: VerifiedUpdate) {
+        _state.value = UpdateCheckState.InstallFailed(reason, update)
     }
 }
 
@@ -461,7 +655,7 @@ internal fun rememberAvailableUpdate(): State<VerifiedUpdate?> {
     val rawState = UpdateRuntime.availableBannerUpdate.collectAsState()
     return remember(rawState) {
         derivedStateOf {
-            rawState.value?.takeUnless { isUpdateExpired(it, System.currentTimeMillis()) }
+            rawState.value?.takeUnless { isUpdateExpired(it, UpdateRuntime.clockMillis()) }
         }
     }
 }

@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val FEEDBACK_SUCCESS_DURATION_MS = 4_000L
 
@@ -58,22 +59,40 @@ internal fun operationalExecute(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     onBusyChange: (Boolean) -> Unit,
     onFeedback: (String, FeedbackKind) -> Unit,
-): (suspend () -> String) -> Unit = { block ->
-    scope.launch {
-        onBusyChange(true)
-        try {
-            onFeedback(withContext(dispatcher) { block() }, FeedbackKind.SUCCESS)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (notice: FeedbackNotice) {
-            onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)
-        } catch (failure: ScheduleInputException) {
-            onFeedback(failure.message ?: "Confira os horários selecionados.", FeedbackKind.ERROR)
-        } catch (_: IllegalArgumentException) {
-            onFeedback("Confira os campos: valores ou intervalo inválidos.", FeedbackKind.ERROR)
-        } catch (_: Exception) {
-            onFeedback("Não foi possível salvar. Seus dados anteriores foram preservados.", FeedbackKind.ERROR)
-        } finally {
+    inFlight: AtomicBoolean = AtomicBoolean(false),
+): (suspend () -> String) -> Unit = execute@{ block ->
+    if (!inFlight.compareAndSet(false, true)) return@execute
+    onBusyChange(true)
+    val job = try {
+        scope.launch {
+            try {
+                onFeedback(withContext(dispatcher) { block() }, FeedbackKind.SUCCESS)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (notice: FeedbackNotice) {
+                onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)
+            } catch (failure: ScheduleInputException) {
+                onFeedback(failure.message ?: "Confira os horários selecionados.", FeedbackKind.ERROR)
+            } catch (invalidBackup: com.barberflow.app.BackupValidationException) {
+                onFeedback(invalidBackup.userMessage, FeedbackKind.ERROR)
+            } catch (_: IllegalArgumentException) {
+                onFeedback("Confira os campos: valores ou intervalo inválidos.", FeedbackKind.ERROR)
+            } catch (_: Exception) {
+                onFeedback("Não foi possível salvar. Seus dados anteriores foram preservados.", FeedbackKind.ERROR)
+            } finally {
+                if (inFlight.compareAndSet(true, false)) {
+                    onBusyChange(false)
+                }
+            }
+        }
+    } catch (failure: Throwable) {
+        if (inFlight.compareAndSet(true, false)) {
+            onBusyChange(false)
+        }
+        throw failure
+    }
+    job.invokeOnCompletion {
+        if (inFlight.compareAndSet(true, false)) {
             onBusyChange(false)
         }
     }

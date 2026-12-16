@@ -115,15 +115,15 @@ internal fun BarbeariaScreen(
     var editProNameError by rememberSaveable { mutableStateOf(false) }
 
     val selectedProfessional = selectedProfessionalId?.let { id -> professionals.find { it.id == id } }
-    LaunchedEffect(selectedProfessionalId, selectedProfessional) {
-        if (selectedProfessionalId != null && selectedProfessional == null) {
+    LaunchedEffect(data.professionalsLoaded, selectedProfessionalId, selectedProfessional) {
+        if (data.professionalsLoaded && selectedProfessionalId != null && selectedProfessional == null) {
             selectedProfessionalId = null
         }
     }
 
     val editingService = editingServiceId?.let { id -> services.find { it.id == id } }
-    LaunchedEffect(serviceSheetOpen, editingServiceId, editingService) {
-        if (serviceSheetOpen && editingServiceId != null && editingService == null) {
+    LaunchedEffect(data.servicesLoaded, serviceSheetOpen, editingServiceId, editingService) {
+        if (data.servicesLoaded && serviceSheetOpen && editingServiceId != null && editingService == null) {
             serviceSheetOpen = false
             editingServiceId = null
         }
@@ -178,6 +178,8 @@ internal fun BarbeariaScreen(
             },
             onBack = { selectedProfessionalId = null },
         )
+    } else if (selectedProfessionalId != null && !data.professionalsLoaded) {
+        Box(Modifier.fillMaxSize())
     } else {
         Column(
             modifier = Modifier
@@ -456,7 +458,22 @@ internal fun BarbeariaScreen(
                 if (editingService != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .toggleable(
+                                value = editingService.active,
+                                enabled = !host.busy,
+                                role = Role.Switch,
+                                onValueChange = { active ->
+                                    val targetId = editingService.id
+                                    host.execute {
+                                        val latest = dao.service(targetId) ?: editingService
+                                        dao.saveService(latest.copy(active = active))
+                                        "Serviço atualizado. Agendamentos existentes foram preservados."
+                                    }
+                                },
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -479,14 +496,7 @@ internal fun BarbeariaScreen(
                         Switch(
                             checked = editingService.active,
                             enabled = !host.busy,
-                            onCheckedChange = { active ->
-                                val targetId = editingService.id
-                                host.execute {
-                                    val latest = dao.service(targetId) ?: editingService
-                                    dao.saveService(latest.copy(active = active))
-                                    "Serviço atualizado. Agendamentos existentes foram preservados."
-                                }
-                            },
+                            onCheckedChange = null,
                         )
                     }
                 }
@@ -678,7 +688,15 @@ private fun ProfessionalDetailView(
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .toggleable(
+                                value = professional.active,
+                                enabled = !host.busy,
+                                role = Role.Switch,
+                                onValueChange = onToggleActive,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -701,7 +719,7 @@ private fun ProfessionalDetailView(
                         Switch(
                             checked = professional.active,
                             enabled = !host.busy,
-                            onCheckedChange = onToggleActive,
+                            onCheckedChange = null,
                         )
                     }
                 }

@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.data.DataMaintenanceLock
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.conversation.OutboxDispatcher
@@ -8,8 +9,6 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 class OperationalMessageProcessor(
@@ -22,8 +21,11 @@ class OperationalMessageProcessor(
     private val settings: MessagingSettings? = null,
     // Pass by name only; defaults to ReplyPacing.None so existing tests never sleep. Production injects ReplyPacing.Default.
     private val replyPacing: ReplyPacing = ReplyPacing.None,
+    // Pass by name only: separates "notification snapshot still matches" from robot authorization (`enabled`).
+    private val snapshotCurrent: suspend () -> Boolean = { true },
 ) {
-    suspend fun process(batch: OperationalBatch): SendResult? = processing.withLock {
+    // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
+    suspend fun process(batch: OperationalBatch): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
         val currentTime = now()
         if (currentTime < 0 || !batch.identityHash.matches(Regex("wa:[0-9a-f]{64}"))) return@withLock null
         if (batch.events.isEmpty() || batch.events.size > 25 || batch.events.any {
@@ -31,9 +33,11 @@ class OperationalMessageProcessor(
             }) return@withLock null
         val events = batch.events.filter { currentTime - it.timestamp <= 300_000 }.sortedBy { it.timestamp }
         if (events.isEmpty()) return@withLock null
+        if (!snapshotCurrent()) return@withLock null
         val bindings = ConversationBindings(db)
         if (enabled()) bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
         val outcome = try { db.withTransaction {
+            if (!snapshotCurrent()) throw StaleBatchException()
             val dao = db.dao()
             val initialBinding = bindings.get(batch.identityHash)
             if (initialBinding != null && initialBinding.blocked) {
@@ -45,6 +49,7 @@ class OperationalMessageProcessor(
             val missingLinkedClient = initialClientId != null && dao.client(initialClientId) == null
             val duplicateLinkedClient = initialClientId != null && bindings.clientLinkedElsewhere(batch.identityHash, initialClientId)
             if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || !enabled()) {
+                if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 var ownSeen = false
                 for (event in events) {
@@ -60,6 +65,7 @@ class OperationalMessageProcessor(
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) unseenOwn = true
             }
             if (unseenOwn) {
+                if (!snapshotCurrent()) throw StaleBatchException()
                 bindings.pause(batch.identityHash)
                 return@withTransaction TransactionOutcome.Nothing
             }
@@ -89,6 +95,7 @@ class OperationalMessageProcessor(
                     }
                 }
                 if (pendingItems.isEmpty()) return@withTransaction TransactionOutcome.Nothing
+                if (!snapshotCurrent()) throw StaleBatchException()
                 val quota = settings?.checkOperationalQuota(batch.identityHash, currentTime, initialBinding.automationSince)
                     ?: OperationalQuotaResult.ALLOWED
                 return@withTransaction when (quota) {
@@ -109,6 +116,7 @@ class OperationalMessageProcessor(
             }
             val initialSession = dao.conversation(batch.identityHash)
             if (initialSession?.paused == true || initialSession?.step == "HUMAN") {
+                if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 dao.saveMessagingBinding(
@@ -123,6 +131,7 @@ class OperationalMessageProcessor(
                 OperationalQuotaResult.ALLOWED -> Unit
                 OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
                 OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
+                    if (!snapshotCurrent()) throw StaleBatchException()
                     val nextStreak = maxOf(initialBinding.invalidStreak, LOOP_BREAKER_LIMIT)
                     dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak))
                     dao.cancelPendingOutbox(batch.identityHash)
@@ -130,6 +139,7 @@ class OperationalMessageProcessor(
                     return@withTransaction TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince)
                 }
                 OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
+                    if (!snapshotCurrent()) throw StaleBatchException()
                     for (event in events) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     return@withTransaction TransactionOutcome.GlobalQuotaPaused
                 }
@@ -156,7 +166,10 @@ class OperationalMessageProcessor(
             } else initialBinding
             val clientId = requireNotNull(activeBinding.clientId)
             val generation = activeBinding.automationSince
-            val coordinator = PersistentConversationCoordinator(db, operational = true) { id -> blocked(id, clientId, generation) }
+            val coordinator = PersistentConversationCoordinator(db, operational = true) { id ->
+                if (!snapshotCurrent()) throw StaleBatchException()
+                blocked(id, clientId, generation)
+            }
             var lastReply: String? = null
             var streak = activeBinding.invalidStreak
             var loopPaused = false
@@ -188,7 +201,7 @@ class OperationalMessageProcessor(
             }
             // A newer notification can replace this snapshot while a confirmation is being persisted.
             // Roll back the entire batch, including provisional client, booking and inbound claims, instead of committing a partial transition.
-            if (!enabled()) throw StaleBatchException()
+            if (!enabled() || !snapshotCurrent()) throw StaleBatchException()
             val currentBinding = bindings.get(batch.identityHash) ?: throw StaleBatchException()
             if (currentBinding.blocked || currentBinding.clientId != clientId || currentBinding.automationSince != generation ||
                 currentBinding.paused || bindings.clientLinkedElsewhere(batch.identityHash, clientId))
@@ -254,20 +267,23 @@ class OperationalMessageProcessor(
                 var anySent = false
                 for ((index, item) in outcome.items.withIndex()) {
                     val isSecondaryAfterSent = anySent && index > 0 && !item.isConfirmation
-                    if (replyPacing !== ReplyPacing.None) {
-                        when (evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
-                            DispatchGate.READY -> Unit
-                            DispatchGate.CANCEL -> {
-                                for (j in index until outcome.items.size) {
-                                    db.dao().cancelOutboxById(outcome.items[j].outboxId)
-                                }
-                                return@withLock finalResult
+                    when (evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
+                        DispatchGate.READY -> Unit
+                        DispatchGate.CANCEL -> {
+                            for (j in index until outcome.items.size) {
+                                db.dao().cancelOutboxById(outcome.items[j].outboxId)
                             }
-                            DispatchGate.DEFER -> {
-                                if (!isSecondaryAfterSent) return@withLock finalResult
-                                continue
-                            }
+                            return@withLock finalResult
                         }
+                        DispatchGate.DEFER -> {
+                            if (isSecondaryAfterSent) {
+                                db.dao().cancelOutboxById(item.outboxId)
+                                break
+                            }
+                            return@withLock finalResult
+                        }
+                    }
+                    if (replyPacing !== ReplyPacing.None && !anySent) {
                         // Wait outside any database transaction and before claiming the outbox row so cancellation or
                         // process death during the delay never leaves an UNCERTAIN send.
                         replyPacing.beforeSend()
@@ -279,10 +295,7 @@ class OperationalMessageProcessor(
                                 }
                                 return@withLock finalResult
                             }
-                            DispatchGate.DEFER -> {
-                                if (!isSecondaryAfterSent) return@withLock finalResult
-                                continue
-                            }
+                            DispatchGate.DEFER -> return@withLock finalResult
                         }
                     }
                     val result = OutboxDispatcher(
@@ -302,7 +315,10 @@ class OperationalMessageProcessor(
                             break
                         }
                         return@withLock result
-                    } else if (!isSecondaryAfterSent) {
+                    } else if (isSecondaryAfterSent) {
+                        db.dao().cancelOutboxById(item.outboxId)
+                        break
+                    } else {
                         return@withLock finalResult
                     }
                 }
@@ -339,7 +355,7 @@ class OperationalMessageProcessor(
     }
 
     private suspend fun externallyBlocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
-        if (!enabled()) return true
+        if (!enabled() || !snapshotCurrent()) return true
         val dao = db.dao()
         val current = dao.messagingBinding(conversationId) ?: return true
         if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
@@ -370,7 +386,7 @@ class OperationalMessageProcessor(
         if (settings != null && (settings.paused || !settings.operationalEnabled)) {
             return DispatchGate.CANCEL
         }
-        if (!enabled()) {
+        if (!enabled() || !snapshotCurrent()) {
             return DispatchGate.DEFER
         }
         return DispatchGate.READY
@@ -393,7 +409,6 @@ class OperationalMessageProcessor(
 
     companion object {
         // The service may be recreated while a callback is finishing. Serialize all instances in this process.
-        private val processing = Mutex()
         internal const val LOOP_BREAKER_LIMIT = 3
     }
 }

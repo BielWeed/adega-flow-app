@@ -180,6 +180,188 @@ class MessagingSafetyTest {
         assertFalse(settings.lastDiagnostic.contains("internal detail"))
     }
 
+    @Test fun `single unavailable message exhausting all retries counts only one operational failure and does not pause robot`() = runTest {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val chat = "wa:" + "a".repeat(64)
+        val batch = OperationalBatch(
+            identityHash = chat,
+            identitySource = OperationalIdentitySource.SHORTCUT,
+            displayLabel = "Cliente",
+            events = listOf(OperationalEvent("m1", "oi", 1_000L, own = false)),
+        )
+        val unavailable = SendResult.Unavailable("Notificação indisponível")
+
+        // Tentativa 0: retry agendado -> não contabiliza falha.
+        val retry0 = finalizeOperationalAttempt(
+            result = unavailable,
+            work = QueuedOperationalWork(batch, "key-1", attempt = 0),
+            settings = settings,
+            canRetry = { true },
+            findPendingRetryAt = { 2_000L },
+        )
+        assertEquals(RetryDirective(2_000L), retry0)
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Tentativa 1: retry agendado -> ainda não contabiliza falha.
+        val retry1 = finalizeOperationalAttempt(
+            result = unavailable,
+            work = QueuedOperationalWork(batch, "key-1", attempt = 1),
+            settings = settings,
+            canRetry = { true },
+            findPendingRetryAt = { 7_000L },
+        )
+        assertEquals(RetryDirective(7_000L), retry1)
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Tentativa 2 (MAX_RETRIES): resultado terminal -> contabiliza exatamente 1 falha e mantém robô ativo.
+        val retry2 = finalizeOperationalAttempt(
+            result = unavailable,
+            work = QueuedOperationalWork(batch, "key-1", attempt = OperationalEventDispatcher.MAX_RETRIES),
+            settings = settings,
+            canRetry = { true },
+            findPendingRetryAt = { 12_000L },
+        )
+        assertNull(retry2)
+        assertEquals(1, prefs.getInt("op_failures", 0))
+        assertFalse("Uma única mensagem falhando todas as tentativas não pode pausar o robô", settings.paused)
+    }
+
+    @Test fun `terminal results count at most one failure per message reset on sent and pause only after three terminal failures`() = runTest {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val chat = "wa:" + "b".repeat(64)
+        fun work(eventId: String, attempt: Int) = QueuedOperationalWork(
+            batch = OperationalBatch(
+                identityHash = chat,
+                identitySource = OperationalIdentitySource.SHORTCUT,
+                displayLabel = "Cliente",
+                events = listOf(OperationalEvent(eventId, "oi", 1_000L, own = false)),
+            ),
+            notificationKey = "key-$eventId",
+            attempt = attempt,
+        )
+
+        // Mensagem 1: Failed é terminal imediatamente -> 1 falha.
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Failed("erro"),
+                work = work("f1", attempt = 0),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(1, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Mensagem 2: Unavailable sem nova tentativa pendente é terminal -> 2 falhas.
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Unavailable("Sem ação"),
+                work = work("f2", attempt = 0),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { null },
+            ),
+        )
+        assertEquals(2, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Mensagem 3: Unavailable na tentativa 0 com retry agendado não soma a 3ª falha nem pausa.
+        assertEquals(
+            RetryDirective(2_000L),
+            finalizeOperationalAttempt(
+                result = SendResult.Unavailable("Temporário"),
+                work = work("ok3", attempt = 0),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(2, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Mensagem 3 envia na tentativa 1 -> zera falhas.
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Sent,
+                work = work("ok3", attempt = 1),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { null },
+            ),
+        )
+        assertEquals(0, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        // Resultado null e Unavailable de cota nunca contam falha.
+        assertNull(
+            finalizeOperationalAttempt(
+                result = null,
+                work = work("n1", attempt = 0),
+                settings = settings,
+                canRetry = { false },
+                findPendingRetryAt = { null },
+            ),
+        )
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Unavailable(MessagingSettings.RATE_LIMIT_UNAVAILABLE_REASON),
+                work = work("q1", attempt = 0),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(0, prefs.getInt("op_failures", 0))
+
+        // Três mensagens distintas com falha terminal pausam o robô apenas na 3ª.
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Unavailable("Notificação indisponível"),
+                work = work("t1", attempt = 0),
+                settings = settings,
+                canRetry = { false },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(1, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Failed("erro"),
+                work = work("t2", attempt = 0),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(2, prefs.getInt("op_failures", 0))
+        assertFalse(settings.paused)
+
+        assertNull(
+            finalizeOperationalAttempt(
+                result = SendResult.Unavailable("Notificação indisponível"),
+                work = work("t3", attempt = OperationalEventDispatcher.MAX_RETRIES),
+                settings = settings,
+                canRetry = { true },
+                findPendingRetryAt = { 2_000L },
+            ),
+        )
+        assertEquals(3, prefs.getInt("op_failures", 0))
+        assertTrue(settings.paused)
+    }
+
     @Test fun `pause and consent each block replies`() = runTest {
         val settings = MessagingSettings(context)
         val adapter = FakeMessagingAdapter()

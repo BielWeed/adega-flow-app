@@ -87,7 +87,7 @@ class ConfigurarTudoLogicTest {
         assertEquals("Configurar tudo", rotuloBotao(3))
         assertEquals("Configurar tudo", rotuloBotao(3, total = 3))
         assertEquals("Continuar configuração · faltam 2", rotuloBotao(2))
-        assertEquals("Continuar configuração · faltam 1", rotuloBotao(1))
+        assertEquals("Continuar configuração · falta 1", rotuloBotao(1))
         assertEquals("", rotuloBotao(0))
         assertEquals("", rotuloBotao(-1))
 
@@ -100,7 +100,7 @@ class ConfigurarTudoLogicTest {
             rotuloBotao(listOf(EtapaInstalacao.ROBO, EtapaInstalacao.BATERIA)),
         )
         assertEquals(
-            "Continuar configuração · faltam 1",
+            "Continuar configuração · falta 1",
             rotuloBotao(listOf(EtapaInstalacao.BATERIA)),
         )
         assertEquals("", rotuloBotao(emptyList()))

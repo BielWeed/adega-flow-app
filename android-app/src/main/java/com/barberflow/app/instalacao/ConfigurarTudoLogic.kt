@@ -28,12 +28,14 @@ fun proximaEtapa(
 /**
  * Rótulo do botão principal no topo da Instalação:
  * - nenhuma etapa feita ([pendentes] >= [total]): "Configurar tudo"
- * - algumas feitas: "Continuar configuração · faltam N"
+ * - falta 1 etapa: "Continuar configuração · falta 1"
+ * - faltam 2 ou mais: "Continuar configuração · faltam N"
  * - nenhuma pendente ([pendentes] <= 0): vazio (o botão não deve aparecer)
  */
 fun rotuloBotao(pendentes: Int, total: Int = 3): String = when {
     pendentes <= 0 -> ""
     pendentes >= total -> "Configurar tudo"
+    pendentes == 1 -> "Continuar configuração · falta 1"
     else -> "Continuar configuração · faltam $pendentes"
 }
 

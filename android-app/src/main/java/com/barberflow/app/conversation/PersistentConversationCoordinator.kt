@@ -165,7 +165,9 @@ class PersistentConversationCoordinator(
                 unrecognizedInput = reply != null && transition.unrecognizedInput,
             )
         }
-        val restart = normalize(text) in setOf("menu", "reiniciar")
+        val normalizedInput = normalize(text)
+        val restart = normalizedInput in setOf("menu", "reiniciar") || (menusOnly && normalizedInput == "0")
+        val wasComplete = current.step == Step.COMPLETE
         if (expired || restart) {
             current = Session()
             bookingKey = UUID.randomUUID().toString()
@@ -175,6 +177,9 @@ class PersistentConversationCoordinator(
         if (action != null && action.session != current) bookingKey = UUID.randomUUID().toString()
         var transition = if (expired) mainMenu(conversationId, now, engine).let { it.copy(messageKey = "expired") }
             else action ?: validatedTransition(current, text, now, engine, conversationId, clientId, menusOnly, withEmojis)
+        if (!expired && !restart && wasComplete && transition.session.step != Step.COMPLETE) {
+            bookingKey = UUID.randomUUID().toString()
+        }
         val bookingAttempt = transition.command is Command.ConfirmBooking
         val confirmationAction = transition.command is Command.ConfirmBooking ||
             transition.command is Command.CancelBooking ||
@@ -253,7 +258,13 @@ class PersistentConversationCoordinator(
         if (menusOnly && input == "0") return mainMenu(conversationId, now, engine)
         if (input == "voltar") {
             val back = engine.handle(current, text)
-            if (current.mode != ConversationMode.BOOK) return if (current.mode == ConversationMode.CANCEL) mainMenu(conversationId, now, engine) else back
+            if (current.mode != ConversationMode.BOOK) {
+                return when {
+                    current.mode == ConversationMode.CANCEL -> mainMenu(conversationId, now, engine)
+                    back.session.step == Step.DATE -> dateMenu(conversationId, now, back.session, menusOnly = menusOnly)
+                    else -> back
+                }
+            }
             return when (back.session.step) {
                 Step.START -> mainMenu(conversationId, now, engine)
                 Step.SERVICE -> servicesMenu(conversationId, now, menusOnly)
@@ -412,10 +423,19 @@ class PersistentConversationCoordinator(
                     else -> reviewFor(engine, current, requireNotNull(time), menusOnly)
                 }
             }
-            Step.REVIEW -> when {
-                menusOnly && input == "1" -> engine.handle(current, "confirmar")
-                menusOnly && input == "2" -> if (current.mode == ConversationMode.CANCEL) mainMenu(conversationId, now, engine) else engine.handle(current, "voltar")
-                else -> engine.handle(current, text)
+            Step.REVIEW -> {
+                val reviewCta = text(if (current.mode == ConversationMode.CANCEL) "cancel_review_cta_menus" else "review_cta_menus")
+                val reviewTransition = when {
+                    menusOnly && input == "1" -> engine.handle(current, "confirmar")
+                    menusOnly && input == "2" -> if (current.mode == ConversationMode.CANCEL) mainMenu(conversationId, now, engine) else engine.handle(current, "voltar")
+                    menusOnly -> engine.invalid(current, reviewCta)
+                    else -> engine.handle(current, text)
+                }
+                if (menusOnly && reviewTransition.unrecognizedInput) {
+                    engine.invalid(reviewTransition.session, reviewCta)
+                } else {
+                    reviewTransition
+                }
             }
             Step.START, Step.ASK_NAME -> mainMenu(conversationId, now, engine)
             else -> engine.handle(current, text)
@@ -446,21 +466,22 @@ class PersistentConversationCoordinator(
                 val cta = text(if (menusOnly) "action_cta_menus" else "action_cta_hybrid")
                 return Transition(Session(step = Step.SERVICE), joinBlocks("*${choice.label}*", "1️⃣ *Reagendar*\n2️⃣ *Cancelar*", cta))
             }
-            if (!input.startsWith("cancelar") && !input.startsWith("reagendar")) return Transition(Session(step = Step.SERVICE),
+            if (menusOnly || (!input.startsWith("cancelar") && !input.startsWith("reagendar"))) return Transition(Session(step = Step.SERVICE),
                 joinBlocks("Escolha um *número* da lista:", snapshot.lines(), if (menusOnly) "0️⃣ Menu principal" else "Ou digite *menu* para sair."), unrecognizedInput = true)
         }
         if (snapshot?.kind == "ACTION") {
             if (input == "voltar") return appointmentsMenu(conversationId, clientId, now, menusOnly)
             if (menusOnly && input == "0") return mainMenu(conversationId, now, engine)
+            // Exact words stay accepted (they are unambiguous); only extra text after them asks for the number.
             val action = when (input) { "1", "reagendar" -> "reagendar"; "2", "cancelar" -> "cancelar"; else -> null }
             if (action != null) {
                 val target = snapshot.target
                 val booking = target?.let { db.dao().appointment(it.id) }
                 if (target == null || !validBooking(booking, clientId, now) || bookingChoice(booking!!) != target) return staleAppointment(conversationId)
                 saveMenu(conversationId, now, snapshot.copy(kind = "ACTIVE"))
-                return beginAction(action, booking!!, target, menusOnly)
+                return beginAction(conversationId, action, booking!!, target, menusOnly)
             }
-            if (!input.startsWith("cancelar ") && !input.startsWith("reagendar ")) return Transition(current,
+            if (menusOnly || (!input.startsWith("cancelar ") && !input.startsWith("reagendar "))) return Transition(current,
                 if (menusOnly) "Responda *1* para reagendar, *2* para cancelar ou *0* para o menu principal." else "Responda *1* para reagendar, *2* para cancelar ou *voltar* para consultar a lista.", unrecognizedInput = true)
         }
         if (menusOnly) return null
@@ -473,10 +494,37 @@ class PersistentConversationCoordinator(
         if (!validBooking(booking, clientId, now)) return staleAppointment(conversationId)
         val target = bookingChoice(booking!!)
         saveMenu(conversationId, now, MenuSnapshot("ACTIVE", target = target))
-        return beginAction(action, booking, target, menusOnly)
+        return beginAction(conversationId, action, booking, target, menusOnly)
     }
 
-    private suspend fun beginAction(action: String, booking: AppointmentEntity, target: MenuChoice, menusOnly: Boolean): Transition {
+    private suspend fun inactiveRescheduleRefusal(
+        conversationId: String,
+        serviceId: String,
+        professionalId: String,
+        menusOnly: Boolean,
+    ): Transition? {
+        val serviceActive = db.dao().service(serviceId)?.active == true
+        val professionalActive = db.dao().professional(professionalId)?.active == true
+        if (serviceActive && professionalActive) return null
+        db.menus().delete(conversationId)
+        val reason = when {
+            !serviceActive && !professionalActive -> "o serviço e o profissional não estão mais disponíveis"
+            !serviceActive -> "o serviço não está mais disponível"
+            else -> "o profissional não está mais disponível"
+        }
+        return Transition(
+            Session(step = Step.START),
+            "Não é possível remarcar este agendamento porque $reason. Você pode cancelar o horário pelo menu ou digitar *atendente* para falar com a barbearia." + menusFooter(menusOnly),
+        )
+    }
+
+    private suspend fun beginAction(
+        conversationId: String,
+        action: String,
+        booking: AppointmentEntity,
+        target: MenuChoice,
+        menusOnly: Boolean,
+    ): Transition {
         if (action == "cancelar") {
             val cta = text(if (menusOnly) "cancel_review_cta_menus" else "cancel_review_cta_hybrid")
             return Transition(
@@ -485,6 +533,7 @@ class PersistentConversationCoordinator(
                 messageKey = "review",
             )
         }
+        inactiveRescheduleRefusal(conversationId, booking.serviceId, booking.professionalId, menusOnly)?.let { return it }
         return Transition(Session(step = Step.DATE, service = booking.serviceId, professional = booking.professionalId,
             mode = ConversationMode.RESCHEDULE, targetAppointmentId = booking.id), "")
     }
@@ -505,7 +554,8 @@ class PersistentConversationCoordinator(
         if (target == null || target.clientId != clientId ||
             (target.status != "CONFIRMED" && !(session.mode == ConversationMode.CANCEL && target.status == "CANCELLED")) ||
             (target.status == "CONFIRMED" && target.startsAtEpochMs < now)) {
-            return Transition(Session(step = Step.SERVICE),
+            db.menus().delete(conversationId)
+            return Transition(Session(step = Step.START),
                 if (menusOnly) "Agendamento não encontrado ou indisponível.${menusFooter(true)}" else "Agendamento não encontrado ou indisponível. Digite agendamentos para consultar.")
         }
         if (session.mode == ConversationMode.CANCEL) {
@@ -518,8 +568,10 @@ class PersistentConversationCoordinator(
                 }
                 return Transition(session.copy(step = Step.COMPLETE), styledText("cancelled_details", preferences, values), messageKey = "cancelled")
             }
-            return Transition(Session(step = Step.SERVICE), "Não foi possível cancelar. Consulte seus agendamentos.${menusFooter(menusOnly)}")
+            db.menus().delete(conversationId)
+            return Transition(Session(step = Step.START), "Não foi possível cancelar. Consulte seus agendamentos.${menusFooter(menusOnly)}")
         }
+        inactiveRescheduleRefusal(conversationId, target.serviceId, target.professionalId, menusOnly)?.let { return it }
         val startsAt = slot(session.date, session.time)
         if (startsAt == null || startsAt <= now) return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "Informe um horário futuro válido. O agendamento original foi mantido.")
         val endsAt = startsAt + (target.endsAtEpochMs - target.startsAtEpochMs)
@@ -559,7 +611,7 @@ class PersistentConversationCoordinator(
         if (client?.source == "whatsapp" && db.dao().upcoming(clientId, now).count { it.id != bookingKey } >= 2) {
             db.menus().delete(conversationId)
             return Transition(
-                Session(step = Step.SERVICE),
+                Session(step = Step.START),
                 "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
             )
         }
@@ -673,7 +725,8 @@ class PersistentConversationCoordinator(
     }
     private suspend fun dayHasHours(professionalId: String, date: LocalDate): Boolean {
         val dao = db.dao()
-        val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id } else listOf(professionalId)
+        val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id }
+        else listOfNotNull(dao.professional(professionalId)?.takeIf { it.active }?.id)
         return professionals.any { dao.workingHoursFor(it, date.dayOfWeek.value).isNotEmpty() }
     }
     private suspend fun dateMenu(id: String, now: Long, session: Session, prefix: String? = null, menusOnly: Boolean = false): Transition {
@@ -711,8 +764,7 @@ class PersistentConversationCoordinator(
         val zone = businessZone() ?: return Transition(session, "Configure um fuso horário válido no estabelecimento.", menuRendered = true)
         val date = session.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val service = session.service?.let { db.dao().service(it) }
-        val target = session.targetAppointmentId?.let { db.dao().appointment(it) }
-        val durationMs = service?.durationMinutes?.toLong()?.times(60_000L) ?: target?.let { it.endsAtEpochMs - it.startsAtEpochMs } ?: 0L
+        val durationMs = sessionDurationMs(session)
         val allSlots = if (date == null || durationMs <= 0L) emptyList() else availableSlots(session.professional.orEmpty(), date, durationMs, now, zone)
         if (allSlots.isEmpty()) {
             return dateMenu(
@@ -770,7 +822,8 @@ class PersistentConversationCoordinator(
     }
     private suspend fun availableSlots(professionalId: String, date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<String> {
         val dao = db.dao()
-        val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id } else listOf(professionalId)
+        val professionals = if (professionalId == "qualquer") dao.activeProfessionals().map { it.id }
+        else listOfNotNull(dao.professional(professionalId)?.takeIf { it.active }?.id)
         if (professionals.isEmpty()) return emptyList()
         val workingHours = professionals.flatMap { dao.workingHoursFor(it, date.dayOfWeek.value) }
         if (workingHours.isEmpty()) return emptyList()
@@ -781,14 +834,43 @@ class PersistentConversationCoordinator(
             .flatMapTo(sortedSetOf<LocalTime>()) { pid ->
                 freeSlots(date, durationMs, now, zone, workingHours, blocks, appointments, pid)
             }
+            .filter { time -> zone.rules.getValidOffsets(date.atTime(time)).size == 1 }
             .map { it.format(formatter) }
+    }
+    private suspend fun sessionDurationMs(session: Session): Long {
+        val dao = db.dao()
+        if (session.mode == ConversationMode.RESCHEDULE) {
+            val target = session.targetAppointmentId?.let { dao.appointment(it) }
+            if (target != null) return (target.endsAtEpochMs - target.startsAtEpochMs).coerceAtLeast(0L)
+        }
+        val service = session.service?.let { dao.service(it) }
+        return service?.durationMinutes?.toLong()?.times(60_000L)
+            ?: session.targetAppointmentId?.let { dao.appointment(it) }?.let { (it.endsAtEpochMs - it.startsAtEpochMs).coerceAtLeast(0L) }
+            ?: 0L
     }
     private suspend fun slotFreeFor(current: Session, start: Long): Boolean {
         val dao = db.dao()
-        val service = dao.service(current.service.orEmpty()) ?: return false
-        val end = start + service.durationMinutes * 60_000L
-        val professionals = if (current.professional == "qualquer") dao.activeProfessionals().map { it.id } else listOf(current.professional.orEmpty())
-        return professionals.any { dao.blocked(it, start, end) == 0 && dao.overlapCount(it, start, end) == 0 }
+        val durationMs = sessionDurationMs(current)
+        if (durationMs <= 0L) return false
+        val end = start + durationMs
+        val zone = businessZone() ?: return false
+        val date = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        val professionals = if (current.professional == "qualquer") {
+            dao.activeProfessionals().map { it.id }
+        } else {
+            listOfNotNull(dao.professional(current.professional.orEmpty())?.takeIf { it.active }?.id)
+        }
+        val exceptId = if (current.mode == ConversationMode.RESCHEDULE) current.targetAppointmentId else null
+        return professionals.any { professionalId ->
+            val fitsWorkingHours = dao.workingHoursFor(professionalId, date.dayOfWeek.value).any { hours ->
+                val from = date.atStartOfDay().plusMinutes(hours.startMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
+                val until = date.atStartOfDay().plusMinutes(hours.endMinute.toLong()).atZone(zone).toInstant().toEpochMilli()
+                start >= from && end <= until
+            }
+            if (!fitsWorkingHours || dao.blocked(professionalId, start, end) > 0) false
+            else if (exceptId != null) dao.conflicting(professionalId, start, end, exceptId) == 0
+            else dao.overlapCount(professionalId, start, end) == 0
+        }
     }
     private suspend fun reviewFor(engine: ConversationEngine, current: Session, time: String, menusOnly: Boolean): Transition =
         engine.handle(current, time).let { result ->

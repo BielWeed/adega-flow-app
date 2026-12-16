@@ -26,6 +26,13 @@ internal data class AppData(
     /** `null` até o banco responder. Atenção: o `paused` daqui é do simulador, não do robô do WhatsApp. */
     val botSettings: BotSettingsEntity?,
     val zone: ZoneId,
+    val servicesLoaded: Boolean = true,
+    val professionalsLoaded: Boolean = true,
+    val clientsLoaded: Boolean = true,
+    val appointmentsLoaded: Boolean = true,
+    val workingHoursLoaded: Boolean = true,
+    val timeBlocksLoaded: Boolean = true,
+    val messagingBindingsLoaded: Boolean = true,
 )
 
 /** O que a tela pode pedir ao host: gravar com aviso de resultado, ir a outro lugar, abrir um agendamento. */

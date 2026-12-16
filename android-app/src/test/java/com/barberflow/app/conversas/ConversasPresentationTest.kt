@@ -138,6 +138,29 @@ class ConversasPresentationTest {
     }
 
     @Test
+    fun `evaluateConversationsRobotSwitch disables switch without prerequisites and offers explicit force pause when unpaused`() {
+        val active = evaluateConversationsRobotSwitch(consent = true, permission = true, licensed = true, paused = false)
+        assertEquals(RobotMasterSwitchState(robotOn = true, switchEnabled = true, canForcePause = false), active)
+
+        val pausedReady = evaluateConversationsRobotSwitch(consent = true, permission = true, licensed = true, paused = true)
+        assertEquals(RobotMasterSwitchState(robotOn = false, switchEnabled = true, canForcePause = false), pausedReady)
+
+        // Sem pré-requisitos e pausado: switch desligado e desabilitado, sem botão extra.
+        val pausedMissingPrereq = evaluateConversationsRobotSwitch(consent = false, permission = true, licensed = true, paused = true)
+        assertEquals(RobotMasterSwitchState(robotOn = false, switchEnabled = false, canForcePause = false), pausedMissingPrereq)
+
+        // Sem pré-requisitos e NÃO pausado: switch desligado e DESABILITADO, mas oferece "Pausar robô agora".
+        for (state in listOf(
+            evaluateConversationsRobotSwitch(consent = false, permission = true, licensed = true, paused = false),
+            evaluateConversationsRobotSwitch(consent = true, permission = false, licensed = true, paused = false),
+            evaluateConversationsRobotSwitch(consent = true, permission = true, licensed = false, paused = false),
+            evaluateConversationsRobotSwitch(consent = false, permission = false, licensed = false, paused = false),
+        )) {
+            assertEquals(RobotMasterSwitchState(robotOn = false, switchEnabled = false, canForcePause = true), state)
+        }
+    }
+
+    @Test
     fun `safeConversationName never leaks technical ids and formats confirmation copy`() {
         val confirmedClient = ClientEntity("c1", "Lucas", "", nameConfirmed = true)
         val unconfirmedClient = ClientEntity("c2", "Contato Auto", "", nameConfirmed = false)

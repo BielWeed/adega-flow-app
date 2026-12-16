@@ -36,6 +36,8 @@ internal const val UPDATE_OUT_OF_VALIDITY_MESSAGE =
 
 internal const val UPDATE_BUTTON_UPDATE_NOW = "Atualizar agora"
 
+internal const val UPDATE_PREPARING_MESSAGE = "Preparando atualização…"
+
 internal const val UPDATE_VERIFYING_MESSAGE = "Conferindo o arquivo…"
 
 internal const val UPDATE_PERMISSION_TITLE = "Falta uma permissão"
@@ -74,6 +76,7 @@ enum class UpdateErrorKind {
 /** Motivo de falha durante download, conferência ou instalação dentro do app. */
 enum class UpdateFailureReason {
     DOWNLOAD_NETWORK,
+    DOWNLOAD_UNAVAILABLE,
     DOWNLOAD_TIMEOUT,
     DOWNLOAD_TOO_LARGE,
     DOWNLOAD_SECURITY,
@@ -109,6 +112,9 @@ sealed interface UpdateCheckState {
 
     /** Versão mais nova verificada e pronta para baixar e instalar dentro do app. */
     data class Available(val update: VerifiedUpdate) : UpdateCheckState
+
+    /** Preparando o download ou a instalação da atualização. */
+    data class Preparing(val update: VerifiedUpdate) : UpdateCheckState
 
     /** Download do arquivo da atualização em andamento. */
     data class Downloading(
@@ -183,17 +189,26 @@ internal fun formatDownloadProgress(bytesDownloaded: Long, totalBytes: Long?): P
 internal fun formatInstallFailureMessage(reason: UpdateFailureReason): String {
     val detail = when (reason) {
         UpdateFailureReason.DOWNLOAD_NETWORK -> "a internet falhou durante o download."
+        UpdateFailureReason.DOWNLOAD_UNAVAILABLE ->
+            "o arquivo da atualização não está disponível agora. Toque em Tentar de novo para procurar outra vez."
         UpdateFailureReason.DOWNLOAD_TIMEOUT -> "demorou demais para baixar."
-        UpdateFailureReason.DOWNLOAD_TOO_LARGE -> "o arquivo passou do tamanho permitido."
-        UpdateFailureReason.DOWNLOAD_SECURITY -> "o endereço foi recusado por segurança."
-        UpdateFailureReason.INTEGRITY_FAILED -> "o arquivo baixado não passou na conferência de segurança."
-        UpdateFailureReason.INVALID_PACKAGE -> "o arquivo baixado não é do Barber Flow."
+        UpdateFailureReason.DOWNLOAD_TOO_LARGE ->
+            "o arquivo passou do tamanho permitido. Toque em Tentar de novo para procurar outra vez."
+        UpdateFailureReason.DOWNLOAD_SECURITY ->
+            "o endereço foi recusado por segurança. Toque em Tentar de novo para procurar outra vez."
+        UpdateFailureReason.INTEGRITY_FAILED ->
+            "o arquivo baixado não passou na conferência de segurança. Toque em Tentar de novo para procurar outra vez."
+        UpdateFailureReason.INVALID_PACKAGE ->
+            "o arquivo baixado não é do Barber Flow. Toque em Tentar de novo para procurar outra vez."
         UpdateFailureReason.INSTALL_CANCELLED -> "a instalação foi cancelada."
         UpdateFailureReason.STORAGE_FULL -> "falta espaço livre no celular."
-        UpdateFailureReason.INSTALL_BLOCKED -> "o celular bloqueou a instalação."
-        UpdateFailureReason.INSTALL_INCOMPATIBLE -> "esta versão não funciona neste celular."
+        UpdateFailureReason.INSTALL_BLOCKED ->
+            "o celular bloqueou a instalação. Toque em Tentar de novo para procurar outra vez."
+        UpdateFailureReason.INSTALL_INCOMPATIBLE ->
+            "esta versão não funciona neste celular. Toque em Tentar de novo para procurar outra versão."
         UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE -> "não foi possível abrir a tela de permissão."
-        UpdateFailureReason.INSTALL_FAILED -> "o Android não conseguiu concluir a instalação."
+        UpdateFailureReason.INSTALL_FAILED ->
+            "o Android não conseguiu concluir a instalação. Toque em Tentar de novo para procurar outra vez."
     }
     return "Não deu certo: $detail"
 }
@@ -219,7 +234,7 @@ internal fun classifyDownloadFailure(error: Throwable): UpdateFailureReason = wh
         UpdateDownloadFailure.TIMEOUT -> UpdateFailureReason.DOWNLOAD_TIMEOUT
         UpdateDownloadFailure.HASH_MISMATCH -> UpdateFailureReason.INTEGRITY_FAILED
         UpdateDownloadFailure.STORAGE_ERROR -> UpdateFailureReason.STORAGE_FULL
-        UpdateDownloadFailure.HTTP_ERROR,
+        UpdateDownloadFailure.HTTP_ERROR -> UpdateFailureReason.DOWNLOAD_UNAVAILABLE
         UpdateDownloadFailure.NETWORK_ERROR,
         UpdateDownloadFailure.CANCELLED -> UpdateFailureReason.DOWNLOAD_NETWORK
     }
@@ -314,6 +329,19 @@ internal fun presentUpdateState(
                 showPrivacyNote = false,
             )
         }
+
+        is UpdateCheckState.Preparing -> UpdatePresentation(
+            versionLabel = version,
+            statusMessage = UPDATE_PREPARING_MESSAGE,
+            statusTone = UpdateStatusTone.GRAY,
+            isChecking = true,
+            progressFraction = null,
+            installAction = null,
+            showCheckButton = false,
+            checkButtonLabel = "",
+            checkButtonEnabled = false,
+            showPrivacyNote = false,
+        )
 
         is UpdateCheckState.Downloading -> {
             val (message, fraction) = formatDownloadProgress(state.bytesDownloaded, state.totalBytes)

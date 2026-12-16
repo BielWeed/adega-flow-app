@@ -70,6 +70,11 @@ fun buildFuncionamentoStatusLines(
 ): List<FuncionamentoStatusLine> {
     val lines = ArrayList<FuncionamentoStatusLine>(6)
 
+    val whatsappReady = robot != null &&
+        robot.operationalConsent &&
+        robot.notificationPermission &&
+        robot.listenerConnected
+
     lines += when {
         robot == null -> FuncionamentoStatusLine(
             id = "robot",
@@ -81,15 +86,20 @@ fun buildFuncionamentoStatusLines(
             text = "Robô ligado",
             tone = FuncionamentoStatusTone.OK,
         )
-        robot.paused -> FuncionamentoStatusLine(
+        !robot.licensed -> FuncionamentoStatusLine(
             id = "robot",
-            text = "Robô pausado",
-            tone = FuncionamentoStatusTone.ATTENTION,
+            text = "Aparelho não ativado",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+        !whatsappReady -> FuncionamentoStatusLine(
+            id = "robot",
+            text = "Robô desligado — falta configurar o WhatsApp",
+            tone = FuncionamentoStatusTone.ERROR,
         )
         else -> FuncionamentoStatusLine(
             id = "robot",
             text = "Robô pausado",
-            tone = FuncionamentoStatusTone.ERROR,
+            tone = FuncionamentoStatusTone.ATTENTION,
         )
     }
 
@@ -99,15 +109,20 @@ fun buildFuncionamentoStatusLines(
             text = "Conferindo mensagens do WhatsApp…",
             tone = FuncionamentoStatusTone.CHECKING,
         )
-        robot.operationalConsent && robot.notificationPermission && robot.listenerConnected -> FuncionamentoStatusLine(
-            id = "whatsapp",
-            text = "Recebendo mensagens do WhatsApp",
-            tone = FuncionamentoStatusTone.OK,
-        )
-        else -> FuncionamentoStatusLine(
+        !whatsappReady -> FuncionamentoStatusLine(
             id = "whatsapp",
             text = "Não está recebendo — abra Ligar o robô",
             tone = FuncionamentoStatusTone.ERROR,
+        )
+        !robot.licensed -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Não está respondendo — ative o aparelho",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+        else -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Recebendo mensagens do WhatsApp",
+            tone = FuncionamentoStatusTone.OK,
         )
     }
 

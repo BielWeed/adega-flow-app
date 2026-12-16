@@ -63,7 +63,12 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `Ajuda pill reopens the orientation`() {
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
         activity.click("Ajuda")
-        activity.shows("Comece pelo seu negócio", "4. Veja como o robô responde", "Ver exemplo de conversa")
+        activity.shows(
+            "Comece pelo seu negócio",
+            "4. Veja como o robô responde",
+            "Ver exemplo de conversa",
+            "O robô responde todo mundo que escreve no seu WhatsApp Business. Quem não for cliente, você bloqueia em Conversas.",
+        )
         activity.doesNotShow("4. Experimente sem WhatsApp", "Ver dados de demonstração")
         val allTexts = texts(activity)
         assertTrue(
@@ -73,6 +78,14 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue(
             "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
             allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar teste técnico; tem: $allTexts",
+            allTexts.none { it.contains("teste técnico", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar validação em aparelho físico; tem: $allTexts",
+            allTexts.none { it.contains("validação em aparelho físico", ignoreCase = true) },
         )
     }
 
@@ -394,7 +407,7 @@ class ShellInteractionTest : ShellHarness() {
             fresh.shows("Ativação", "Código deste aparelho")
             fresh.doesNotShow(*barLabels.toTypedArray())
 
-            // 2) Ativação e robô prontos, só bateria pendente: "Continuar configuração · faltam 1" abre a Bateria.
+            // 2) Ativação e robô prontos, só bateria pendente: "Continuar configuração · falta 1" abre a Bateria.
             Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
             keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
             val keys = TestKeys(keysDir)
@@ -418,18 +431,19 @@ class ShellInteractionTest : ShellHarness() {
             val onlyBattery = relaunch(AppNavigationState().navigate(Destination.Instalacao))
             onlyBattery.shows(
                 "Aparelho ativado",
-                "Robô ligado",
+                "Robô pronto para ligar",
                 "Notificações liberadas, serviço conectado e termo aceito",
                 "Liberar a bateria",
-                "Continuar configuração · faltam 1",
+                "Continuar configuração · falta 1",
             )
             onlyBattery.doesNotShow(
                 "Configurar tudo",
+                "Continuar configuração · faltam 1",
                 "Notificações liberadas",
                 "Serviço conectado",
                 "Termo aceito",
             )
-            onlyBattery.click("Continuar configuração · faltam 1")
+            onlyBattery.click("Continuar configuração · falta 1")
             onlyBattery.shows("Deixar o robô", "Passo 1 de 3", "Liberar a bateria")
             onlyBattery.doesNotShow(*barLabels.toTypedArray())
 
@@ -462,6 +476,7 @@ class ShellInteractionTest : ShellHarness() {
             )
             allReady.doesNotShow(
                 "Configurar tudo",
+                "Continuar configuração · falta 1",
                 "Continuar configuração · faltam 1",
                 "Continuar configuração · faltam 2",
                 "3 passos simples: ativar, ligar o robô e liberar a bateria.",

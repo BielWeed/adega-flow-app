@@ -1,15 +1,19 @@
 package com.barberflow.app.ui
 
 import androidx.compose.ui.semantics.LiveRegionMode
+import com.barberflow.app.RESTORE_PREFERENCES_CLEANUP_NOTICE
 import com.barberflow.app.ScheduleInputException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Regras puras da faixa de aviso: tempo de permanência, liveRegion e classificação do `execute`. */
 class FeedbackTest {
@@ -112,5 +116,85 @@ class FeedbackTest {
         }
         assertTrue(shown.isEmpty())
         assertEquals(listOf(true, false), busyLog)
+    }
+
+    @Test fun `execute discards reentrant call while another action is in flight and accepts next after completion`() = runBlocking {
+        val gate = CompletableDeferred<String>()
+        val busyLog = mutableListOf<Boolean>()
+        val shown = mutableListOf<Pair<String, FeedbackKind>>()
+        var runs = 0
+
+        coroutineScope {
+            val execute = operationalExecute(
+                scope = this,
+                dispatcher = Dispatchers.Unconfined,
+                onBusyChange = { busyLog += it },
+                onFeedback = { text, kind -> shown += text to kind },
+            )
+            execute {
+                runs++
+                gate.await()
+            }
+            // Segunda chamada imediata (toque duplo): deve ser descartada sem rodar o bloco nem apagar o aviso.
+            execute {
+                runs++
+                ""
+            }
+            // launch only starts the first block on the next turn of the event loop.
+            kotlinx.coroutines.yield()
+            assertEquals("segunda chamada não pode reentrar enquanto a primeira está em andamento", 1, runs)
+            assertEquals(listOf(true), busyLog)
+
+            gate.complete("Agendamento salvo.")
+        }
+
+        assertEquals(1, runs)
+        assertEquals(listOf("Agendamento salvo." to FeedbackKind.SUCCESS), shown)
+        assertEquals(listOf(true, false), busyLog)
+
+        // Depois de terminar, uma nova chamada volta a ser aceita.
+        coroutineScope {
+            val sharedLock = AtomicBoolean(false)
+            val first = operationalExecute(
+                scope = this,
+                dispatcher = Dispatchers.Unconfined,
+                onBusyChange = {},
+                onFeedback = { text, kind -> shown += text to kind },
+                inFlight = sharedLock,
+            )
+            val second = operationalExecute(
+                scope = this,
+                dispatcher = Dispatchers.Unconfined,
+                onBusyChange = {},
+                onFeedback = { text, kind -> shown += text to kind },
+                inFlight = sharedLock,
+            )
+            val secondGate = CompletableDeferred<String>()
+            var sharedRuns = 0
+            first {
+                sharedRuns++
+                secondGate.await()
+            }
+            // Simula recomposição gerando outro lambda com a mesma trava compartilhada.
+            second {
+                sharedRuns++
+                "Duplicado."
+            }
+            assertEquals(1, sharedRuns)
+            secondGate.complete("Cliente salvo.")
+        }
+        assertEquals(
+            listOf(
+                "Agendamento salvo." to FeedbackKind.SUCCESS,
+                "Cliente salvo." to FeedbackKind.SUCCESS,
+            ),
+            shown,
+        )
+    }
+
+    @Test fun `restore preferences cleanup notice points to Conversas and Ligar o robo without obsolete copy`() {
+        assertTrue(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Conversas / Ligar o robô"))
+        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("teste de mensagens", ignoreCase = true))
+        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Funcionamento", ignoreCase = true))
     }
 }

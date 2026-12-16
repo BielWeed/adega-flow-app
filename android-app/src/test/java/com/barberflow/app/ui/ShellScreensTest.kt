@@ -101,6 +101,7 @@ class ShellScreensTest : ShellHarness() {
             "Ver exemplo de conversa",
             "5. Ativação",
             "6. Conversas com consentimento",
+            "O robô responde todo mundo que escreve no seu WhatsApp Business. Quem não for cliente, você bloqueia em Conversas.",
         )
         activity.doesNotShow(
             "4. Experimente sem WhatsApp",
@@ -116,6 +117,22 @@ class ShellScreensTest : ShellHarness() {
         assertTrue(
             "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
             allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve mandar vincular manualmente; tem: $allTexts",
+            allTexts.none { it.contains("vincule manualmente", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar somente as conversas escolhidas; tem: $allTexts",
+            allTexts.none { it.contains("somente as conversas escolhidas", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar teste técnico; tem: $allTexts",
+            allTexts.none { it.contains("teste técnico", ignoreCase = true) },
+        )
+        assertTrue(
+            "Ajuda não deve citar validação em aparelho físico; tem: $allTexts",
+            allTexts.none { it.contains("validação em aparelho físico", ignoreCase = true) },
         )
     }
 

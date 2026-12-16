@@ -213,9 +213,17 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun templates(): MessageTemplateDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
+        @Volatile private var instanceAppContext: Context? = null
+        internal fun appContextFor(db: AppDatabase): Context? =
+            if (instance === db) instanceAppContext else null
+
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { instance = it }
+            val appContext = context.applicationContext ?: context
+            instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "barber-flow.db")
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also {
+                    instanceAppContext = appContext
+                    instance = it
+                }
         }
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {

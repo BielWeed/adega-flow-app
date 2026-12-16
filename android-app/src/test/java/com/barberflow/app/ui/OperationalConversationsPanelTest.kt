@@ -1,12 +1,15 @@
 package com.barberflow.app.ui
 
 import android.content.Context
+import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -224,5 +227,112 @@ class OperationalConversationsPanelTest : ShellHarness() {
 
         activity.shows("Conversa separada do cliente.", "Bloquear")
         activity.doesNotShow(sharedNotice, "WhatsApp: João Zap", "Devolver ao robô")
+    }
+
+    private fun ShellTestActivity.doubleTapButton(label: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: error("nenhum botão '$label' na tela; tem: ${texts(this)}")
+        val action = node.config[SemanticsActions.OnClick].action!!
+        action.invoke()
+        // Segundo toque imediato no mesmo quadro, antes da recomposição.
+        action.invoke()
+        settle()
+    }
+
+    @Test
+    fun `double tap on Trocar cliente, Separar and Bloquear confirmation dialogs does not crash`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
+        val idChat = "wa:" + "7".repeat(56) + "aaaaaaaa"
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Lucas", "", source = "whatsapp", nameConfirmed = true))
+            db.dao().saveClient(ClientEntity("c2", "Pedro", "", source = "whatsapp", nameConfirmed = true))
+            db.dao().saveMessagingBinding(MessagingBindingEntity(idChat, "Lucas Zap", "c1", paused = false, lastSeenAt = 500))
+        }
+
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        activity.shows("Lucas")
+
+        // 1) Toque duplo em "Confirmar" do diálogo "Trocar cliente"
+        activity.clickByContentDescription("Mais opções de Lucas")
+        activity.click("Trocar cliente")
+        activity.shows("Trocar cliente", "Pedro", "Confirmar")
+        activity.click("Pedro")
+        activity.doubleTapButton("Confirmar")
+        val relinked = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.clientId == "c2" })
+        assertEquals("c2", relinked?.clientId)
+        activity.shows("Cliente da conversa atualizado.")
+        // The list comes from a Room flow on another thread: wait until the card shows the new client.
+        activity.shows("Pedro")
+
+        // 2) Toque duplo em "Separar" do diálogo de separação
+        activity.clickByContentDescription("Mais opções de Pedro")
+        activity.click("Separar do cliente")
+        activity.shows("Separar Lucas Zap do cadastro Pedro?", "Separar")
+        activity.doubleTapButton("Separar")
+        val separated = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.clientId == null })
+        assertNull(separated?.clientId)
+        activity.shows("Conversa separada do cliente.")
+
+        // 3) Toque duplo em "Bloquear" do diálogo de bloqueio
+        activity.click("Bloquear")
+        activity.shows("Bloquear Lucas Zap?", "Bloquear")
+        activity.doubleTapButton("Bloquear")
+        val blocked = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.blocked == true })
+        assertTrue(blocked?.blocked == true)
+        activity.shows("Conversa bloqueada.")
+    }
+
+    @Test
+    fun `Ativar o aparelho from robot guide opened via Conversas navigates to Activation instead of looping`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        try {
+            Settings.Secure.putString(
+                context.contentResolver,
+                "enabled_notification_listeners",
+                "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+            )
+            settings.operationalEnabled = true
+            settings.setListenerConnected(true)
+
+            val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+            activity.shows("Robô respondendo", "Falta ativar este aparelho na Instalação.", "Ligar o robô")
+
+            activity.click("Ligar o robô")
+            activity.shows("Ligar o robô do WhatsApp", "Ative o aparelho primeiro", "Ativar o aparelho")
+
+            activity.click("Ativar o aparelho")
+            activity.shows("Ativação", "Código deste aparelho")
+            activity.doesNotShow("Robô respondendo")
+        } finally {
+            settings.setListenerConnected(false)
+        }
+    }
+
+    @Test
+    fun `robot switch in Conversas is disabled without prerequisites and offers Pausar robo agora when unpaused`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        settings.operationalEnabled = false
+        settings.paused = false
+
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        activity.shows("Robô respondendo", "Pausar robô agora")
+
+        val switchNode = roots(activity).flatMap { it.walk().toList() }
+            .single { it.config.contains(SemanticsProperties.ToggleableState) }
+        assertEquals(ToggleableState.Off, switchNode.config[SemanticsProperties.ToggleableState])
+        assertTrue(
+            "sem pré-requisitos o interruptor deve ficar desabilitado",
+            switchNode.config.contains(SemanticsProperties.Disabled),
+        )
+
+        activity.click("Pausar robô agora")
+        activity.shows("Robô pausado.")
+        assertTrue("tocar em Pausar robô agora deve gravar paused = true", settings.paused)
+        activity.doesNotShow("Pausar robô agora")
     }
 }

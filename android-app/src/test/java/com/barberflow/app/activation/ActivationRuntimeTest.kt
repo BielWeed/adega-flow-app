@@ -221,4 +221,26 @@ class ActivationRuntimeTest {
         c.initialize()
         assertEquals(ActivationResult.INVALID_CODE, c.activate(keys.issuer().issue(id)))
     }
+
+    @Test fun deviceId_whenInitiallyNull_isRetriedLaterAndCachedOnceAvailable() = runBlocking {
+        setAndroidId(null)
+        val c = ActivationRuntime.newController(context, keys.verifier)
+        c.initialize()
+        assertEquals(ActivationProblem.NO_DEVICE_ID, c.view().problem)
+        assertNull(c.view().deviceCode)
+        assertEquals(ActivationResult.NO_DEVICE_ID, c.activate("qualquer coisa"))
+
+        // Assim que ANDROID_ID fica disponível, a próxima leitura recupera sem guardar null para sempre.
+        setAndroidId("0123456789abcdef")
+        val expectedId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+        assertNull(c.view().problem)
+        assertEquals(DeviceCode.format(expectedId), c.view().deviceCode)
+        assertEquals(ActivationResult.ACTIVATED, c.activate(keys.issuer().issue(expectedId)))
+        assertTrue(c.view().automationAllowed)
+
+        // Depois de lido com sucesso, o valor não-nulo continua em cache no processo.
+        setAndroidId(null)
+        assertEquals(DeviceCode.format(expectedId), c.view().deviceCode)
+        assertTrue(c.view().automationAllowed)
+    }
 }

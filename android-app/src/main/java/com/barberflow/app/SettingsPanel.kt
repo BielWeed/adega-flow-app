@@ -52,6 +52,7 @@ import com.barberflow.app.mensagens.stylePresetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The host supplies scrolling. Changes remain local and never enable messaging. */
 @Composable
@@ -69,13 +70,14 @@ fun SettingsPanel(db: AppDatabase) {
     var feedback by remember { mutableStateOf("") }
     var feedbackIsError by remember { mutableStateOf(false) }
 
-    var presetTouched by remember(db) { mutableStateOf(false) }
-    var stylePresetId by remember(db) { mutableStateOf(ConversationStyles.PADRAO) }
+    var presetTouched by rememberSaveable { mutableStateOf(false) }
+    var stylePresetId by rememberSaveable { mutableStateOf(ConversationStyles.PADRAO) }
     var exampleDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     var moreOptionsOpen by rememberSaveable { mutableStateOf(false) }
-    var timeout by remember { mutableStateOf("30") }
-    var confirmRevoke by remember { mutableStateOf(false) }
+    var timeoutTouched by rememberSaveable { mutableStateOf(false) }
+    var timeout by rememberSaveable { mutableStateOf("30") }
+    var confirmRevoke by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(db, refresh) {
         loading = true
@@ -92,6 +94,9 @@ fun SettingsPanel(db: AppDatabase) {
                 if (!presetTouched) {
                     stylePresetId = presetSelectionFor(configuration.stylePresetId).stylePresetId
                 }
+                if (!timeoutTouched) {
+                    timeout = configuration.timeoutMinutes.toString()
+                }
                 loading = false
             }
         } catch (cancelled: CancellationException) {
@@ -102,27 +107,39 @@ fun SettingsPanel(db: AppDatabase) {
         }
     }
 
-    LaunchedEffect(preferences.timeoutMinutes) {
-        timeout = preferences.timeoutMinutes.toString()
-    }
-
+    val executeInFlight = remember { AtomicBoolean(false) }
     fun execute(success: String, onSuccess: () -> Unit = {}, action: suspend () -> Unit) {
-        scope.launch {
-            busy = true
-            try {
-                action()
-                onSuccess()
-                feedback = success
-                feedbackIsError = false
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: IllegalArgumentException) {
-                feedback = "Escolha um tempo entre 1 e 120 minutos. Os valores anteriores foram mantidos."
-                feedbackIsError = true
-            } catch (_: Exception) {
-                feedback = "Não foi possível salvar agora. Tente novamente."
-                feedbackIsError = true
-            } finally {
+        if (!executeInFlight.compareAndSet(false, true)) return
+        busy = true
+        val job = try {
+            scope.launch {
+                try {
+                    action()
+                    onSuccess()
+                    feedback = success
+                    feedbackIsError = false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IllegalArgumentException) {
+                    feedback = "Escolha um tempo entre 1 e 120 minutos. Os valores anteriores foram mantidos."
+                    feedbackIsError = true
+                } catch (_: Exception) {
+                    feedback = "Não foi possível salvar agora. Tente novamente."
+                    feedbackIsError = true
+                } finally {
+                    if (executeInFlight.compareAndSet(true, false)) {
+                        busy = false
+                    }
+                }
+            }
+        } catch (failure: Throwable) {
+            if (executeInFlight.compareAndSet(true, false)) {
+                busy = false
+            }
+            throw failure
+        }
+        job.invokeOnCompletion {
+            if (executeInFlight.compareAndSet(true, false)) {
                 busy = false
             }
         }
@@ -288,7 +305,10 @@ fun SettingsPanel(db: AppDatabase) {
                     )
                     OutlinedTextField(
                         value = timeout,
-                        onValueChange = { timeout = it },
+                        onValueChange = {
+                            timeoutTouched = true
+                            timeout = it
+                        },
                         label = { Text("Minutos sem resposta") },
                         supportingText = { Text("Escolha entre 1 e 120 minutos. Padrão: 30.") },
                         isError = !timeoutValid,
@@ -300,7 +320,10 @@ fun SettingsPanel(db: AppDatabase) {
                         label = "Salvar tempo",
                         enabled = canEdit && timeoutValid,
                         onClick = {
-                            execute("Tempo de espera salvo neste aparelho.") {
+                            execute(
+                                success = "Tempo de espera salvo neste aparelho.",
+                                onSuccess = { timeoutTouched = false },
+                            ) {
                                 settings.save(
                                     requireNotNull(timeout.toIntOrNull()),
                                     preferences.greeting,
@@ -313,7 +336,13 @@ fun SettingsPanel(db: AppDatabase) {
                         label = "Voltar para 30 minutos",
                         enabled = canEdit,
                         onClick = {
-                            execute("Tempo de espera voltou para 30 minutos.") {
+                            execute(
+                                success = "Tempo de espera voltou para 30 minutos.",
+                                onSuccess = {
+                                    timeoutTouched = false
+                                    timeout = "30"
+                                },
+                            ) {
                                 settings.save(30, preferences.greeting, preferences.invalidInput)
                             }
                         },

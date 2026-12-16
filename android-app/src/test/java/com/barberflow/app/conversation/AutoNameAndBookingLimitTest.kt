@@ -94,7 +94,7 @@ class AutoNameAndBookingLimitTest {
 
         // 3º horário futuro é recusado.
         val third = bookNext()
-        assertEquals(Step.SERVICE, third.session.step)
+        assertEquals(Step.START, third.session.step)
         assertEquals(
             "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
             third.reply,

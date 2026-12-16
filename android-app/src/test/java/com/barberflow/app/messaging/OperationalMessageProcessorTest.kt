@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
 import kotlinx.coroutines.async
@@ -29,6 +30,10 @@ class OperationalMessageProcessorTest {
     private fun event(id: String, body: String = "oi", own: Boolean = false, time: Long = clock) = OperationalEvent(id, body, time, own)
     private fun batch(vararg events: OperationalEvent) = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", events.toList())
     private fun processor(gate: suspend () -> Boolean = { true }) = OperationalMessageProcessor(db, fake, gate, now = { clock })
+    private fun hasInboundEvent(eventKey: String): Boolean =
+        db.openHelper.writableDatabase.query(
+            SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(eventKey)),
+        ).use { cursor -> cursor.moveToFirst() }
     private fun open() = Room.databaseBuilder(context, AppDatabase::class.java, "operational-processor-test.db").build()
 
     @Before fun setup() = runBlocking {
@@ -508,5 +513,85 @@ class OperationalMessageProcessorTest {
         assertFalse(bindings.get(chat)!!.paused)
         assertEquals(2, fake.sent.size)
         assertTrue("Conversa única deve consultar seus horários normalmente: ${fake.sent.last().second}", fake.sent.last().second.contains("11:00"))
+    }
+
+    @Test fun `stale notification snapshot never records inbound events or cancels outbox so newer batch processes both messages`() = runBlocking {
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
+        processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        val repliesBefore = fake.sent.size
+
+        // Também valida que um outbox pendente não é cancelado por snapshot velho.
+        db.dao().enqueue(OutboxEntity("pending-keep", chat, "aguarde", "confirm:pending-keep"))
+
+        val m1 = event("m1-confirm", "1", time = clock - 1)
+        val m2 = event("m2-thanks", "obrigado", time = clock)
+        val batch1 = batch(m1)
+        val batch2 = batch(m1, m2)
+        // Notificação ativa já mudou para [m1, m2] antes de o 1º lote [m1] ser avaliado.
+        val activeEvents = listOf(m1, m2)
+
+        val firstResult = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { clock },
+            snapshotCurrent = { activeEvents == batch1.events },
+        ).process(batch1)
+
+        assertNull("Snapshot desatualizado deve abortar sem efeito", firstResult)
+        assertFalse("m1 não pode ficar gravado em inbound_events após snapshot velho", hasInboundEvent(m1.eventKey))
+        assertEquals("Outbox pendente não pode ser cancelado por snapshot velho", "PENDING", db.dao().outboxMessage("pending-keep")?.state)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertTrue(db.dao().appointments().first().isEmpty())
+        assertEquals(repliesBefore, fake.sent.size)
+
+        db.dao().cancelOutboxById("pending-keep")
+
+        val secondResult = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { clock },
+            snapshotCurrent = { activeEvents == batch2.events },
+        ).process(batch2)
+
+        assertEquals(SendResult.Sent, secondResult)
+        assertTrue("m1 deve estar em inbound_events após o segundo lote", hasInboundEvent(m1.eventKey))
+        assertTrue("m2 deve estar em inbound_events após o segundo lote", hasInboundEvent(m2.eventKey))
+        assertEquals("COMPLETE", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().appointments().first().size)
+        assertEquals("SENT", db.dao().outboxMessage("reply:m1-confirm")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:m2-thanks")?.state)
+        val sentReplies = fake.sent.drop(repliesBefore)
+        assertEquals("Segundo lote deve processar e enviar confirmação de m1 e resposta de m2", 2, sentReplies.size)
+        assertTrue("Confirmação de m1 deve sair primeiro: $sentReplies", sentReplies.first().second.contains("Horário confirmado"))
+    }
+
+    @Test fun `snapshot becoming stale during confirmation rolls back booking and inbound event without burning message`() = runBlocking {
+        val setup = listOf("oi", "1", "1", "1", "1", "2")
+        processor().process(batch(*setup.mapIndexed { i, text -> event("setup$i", text, time = clock - 20 + i) }.toTypedArray()))
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+
+        val confirmEvent = event("mid-stale-confirm", "1", time = clock - 1)
+        val thanksEvent = event("mid-stale-thanks", "obrigado", time = clock)
+        val staleDuringTx = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { clock },
+            snapshotCurrent = { db.dao().appointments().first().isEmpty() },
+        ).process(batch(confirmEvent))
+
+        assertNull(staleDuringTx)
+        assertTrue(db.dao().appointments().first().isEmpty())
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        assertNull(db.dao().outboxMessage("reply:mid-stale-confirm"))
+        assertFalse(hasInboundEvent(confirmEvent.eventKey))
+
+        assertEquals(SendResult.Sent, processor().process(batch(confirmEvent, thanksEvent)))
+        assertEquals(1, db.dao().appointments().first().size)
+        assertEquals("SENT", db.dao().outboxMessage("reply:mid-stale-confirm")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:mid-stale-thanks")?.state)
     }
 }

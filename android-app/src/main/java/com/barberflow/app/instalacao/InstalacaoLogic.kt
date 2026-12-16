@@ -282,7 +282,7 @@ private fun buildRobotChecklistItem(robot: RobotStatus?): ChecklistItem {
     if (allOk) {
         return ChecklistItem(
             id = CHECKLIST_ROBOT_ID,
-            title = "Robô ligado",
+            title = if (robot.isActive) "Robô ligado" else "Robô pronto para ligar",
             subtitle = "Notificações liberadas, serviço conectado e termo aceito",
             state = CheckState.OK,
             target = Destination.RoboGuia,

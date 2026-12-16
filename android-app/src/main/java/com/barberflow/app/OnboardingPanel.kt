@@ -122,8 +122,8 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Destination) -> Unit, onOpenBa
             else -> "Consentimento registrado; confira os demais requisitos em Instalação › Conversas"
         }) {
             Text("Permissão de notificações: ${when (status?.permission) { true -> "concedida"; false -> "não concedida"; null -> "não consultada" }}. Serviço: ${when (status?.connected) { true -> "conectado"; false -> "desconectado"; null -> "não consultado" }}.")
-            Text("Em Instalação › Conversas, confira a conversa original e vincule manualmente ao cliente correto. Nomes exibidos não comprovam identidade. Autorize e retome somente as conversas escolhidas.")
-            Text("Mensagens próprias detectadas pausam a conversa por segurança. WhatsApp Business, notificações e entrega de respostas ainda precisam de validação em aparelho físico. O teste técnico de Instalação › Funcionamento é separado da automação de agendamentos.")
+            Text("O robô responde todo mundo que escreve no seu WhatsApp Business. Quem não for cliente, você bloqueia em Conversas.")
+            Text("Mensagens próprias detectadas pausam a conversa por segurança.")
             OutlinedButton(onClick = { onNavigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)) }) { Text("Configurar conversas") }
         }
         TextButton(onClick = { refresh++ }) { Text("Atualizar estados locais") }

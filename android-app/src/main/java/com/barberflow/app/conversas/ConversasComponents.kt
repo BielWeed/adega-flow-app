@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -96,6 +97,8 @@ internal fun RobotMasterCard(
     onToggle: (Boolean) -> Unit,
     onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier,
+    canForcePause: Boolean = false,
+    onForcePause: () -> Unit = {},
 ) {
     val containerColor = when (headerStatus.tone) {
         RobotHeaderTone.ON -> GuiaAllDoneBannerBackground
@@ -140,7 +143,15 @@ internal fun RobotMasterCard(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .toggleable(
+                        value = robotOn,
+                        enabled = switchEnabled,
+                        role = Role.Switch,
+                        onValueChange = onToggle,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -181,7 +192,7 @@ internal fun RobotMasterCard(
                     Switch(
                         checked = robotOn,
                         enabled = switchEnabled,
-                        onCheckedChange = onToggle,
+                        onCheckedChange = null,
                         modifier = Modifier.scale(1.22f),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
@@ -201,6 +212,18 @@ internal fun RobotMasterCard(
                     enabled = !busy,
                     onClick = onOpenSetup,
                 )
+            }
+
+            if (canForcePause) {
+                TextButton(
+                    onClick = onForcePause,
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("Pausar robô agora")
+                }
             }
         }
     }

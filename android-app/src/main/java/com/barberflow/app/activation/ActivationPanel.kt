@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -69,9 +70,9 @@ fun ActivationPanel(
     val clipboard = LocalClipboardManager.current
     var controller by remember { mutableStateOf<ActivationController?>(null) }
     var view by remember { mutableStateOf<ActivationView?>(null) }
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf("") }
+    var feedback by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val active = withContext(Dispatchers.IO) { ActivationRuntime.get(context).also { it.initialize() } }

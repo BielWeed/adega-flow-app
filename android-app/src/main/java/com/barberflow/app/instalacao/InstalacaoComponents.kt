@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -412,15 +414,22 @@ internal fun RobotToggleRow(
     modifier: Modifier = Modifier,
 ) {
     val fixDestination = state.fixDestination
-    val rowModifier = if (!state.switchEnabled && fixDestination != null) {
+    val toggleEnabled = !busy && state.switchEnabled
+    val lockedWithFix = !state.switchEnabled && fixDestination != null
+    val rowModifier = if (lockedWithFix) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) }
     } else {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .toggleable(
+                value = state.checked,
+                enabled = toggleEnabled,
+                role = Role.Switch,
+                onValueChange = onToggle,
+            )
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -428,19 +437,7 @@ internal fun RobotToggleRow(
             modifier = rowModifier.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PowerSettingsNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = if (state.checked) BarberColors.Ok else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            val textColumnModifier = if (state.switchEnabled && fixDestination != null) {
+            val labelSectionModifier = if (!state.switchEnabled && fixDestination != null) {
                 Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -448,39 +445,89 @@ internal fun RobotToggleRow(
             } else {
                 Modifier.weight(1f)
             }
-            Column(
-                modifier = textColumnModifier,
-                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            Row(
+                modifier = labelSectionModifier,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Robô ligado",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = state.subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = if (fixDestination != null) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
+                Box(
+                    modifier = Modifier.size(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PowerSettingsNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (state.checked) BarberColors.Ok else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Text(
+                        text = "Robô ligado",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (state.switchEnabled && fixDestination != null) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable(enabled = !busy, role = Role.Button) { onFix(fixDestination) },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = state.subtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+                        Text(
+                            text = state.subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            color = if (fixDestination != null) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
-            Switch(
-                checked = state.checked,
-                onCheckedChange = onToggle,
-                enabled = !busy && state.switchEnabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    checkedBorderColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = MaterialTheme.colorScheme.surface,
-                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
-                ),
-            )
+            val switchBoxModifier = if (lockedWithFix) {
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = state.checked,
+                        enabled = false,
+                        role = Role.Switch,
+                        onValueChange = {},
+                    )
+                    .semantics { contentDescription = "Robô ligado" }
+            } else {
+                Modifier
+            }
+            Box(
+                modifier = switchBoxModifier,
+                contentAlignment = Alignment.Center,
+            ) {
+                Switch(
+                    checked = state.checked,
+                    onCheckedChange = null,
+                    enabled = toggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.surface,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+                    ),
+                )
+            }
         }
         if (state.canForcePause) {
             TextButton(

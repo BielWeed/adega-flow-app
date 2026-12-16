@@ -19,6 +19,8 @@ import java.time.ZoneId
  * - Em cada janela `[from, until]`, percorre candidatos a partir de `from` em passos de [durationMs]
  *   enquanto o atendimento couber inteiro na janela (`start + durationMs <= until`).
  * - Exige horário estritamente futuro (`start > nowEpochMs`).
+ * - Exclui horários locais ambíguos ou inexistentes em transições de horário de verão
+ *   (`zone.rules.getValidOffsets(local).size != 1`), espelhando `slot()` do coordenador.
  * - Exclui qualquer intervalo `[start, start + durationMs)` que sobreponha um bloqueio/folga
  *   ([TimeBlockEntity]) do mesmo profissional (`startsAtEpochMs < end && endsAtEpochMs > start`).
  * - Exclui qualquer intervalo que sobreponha um agendamento `CONFIRMED` ([AppointmentEntity]) do
@@ -64,7 +66,10 @@ fun freeSlots(
         while (until - start >= durationMs) {
             val end = start + durationMs
             if (start > nowEpochMs && isSlotFree(start, end, professionalBlocks, confirmedAppointments)) {
-                starts.add(start)
+                val local = Instant.ofEpochMilli(start).atZone(zone).toLocalDateTime()
+                if (local.toLocalDate() == date && zone.rules.getValidOffsets(local).size == 1) {
+                    starts.add(start)
+                }
             }
             start = end
         }

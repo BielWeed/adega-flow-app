@@ -44,12 +44,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.*
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal const val RESTORE_COMPLETE_MESSAGE =
+    "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
+internal const val RESTORE_PREFERENCES_CLEANUP_NOTICE =
+    "Catálogo e agenda restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
 
 /**
  * Dono do banco e das ações que gravam (exportar, restaurar, apagar, `execute`, aviso de resultado).
  * Onde o usuário está vem de [AppNavigationState] (sobrevive à rotação); cada tela recebe o banco, os dados já
  * lidos ([AppData]) e as ações do host ([ScreenHost]). O host não rola: cada tela rola por conta própria.
- * Mensagens do WhatsApp continuam exigindo consentimento explícito até a validação física.
+ * Mensagens do WhatsApp exigem consentimento explícito e ativação do aparelho.
  */
 @Composable
 fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
@@ -74,7 +80,8 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         clientsOrNull != null &&
         workingHoursOrNull != null &&
         timeBlocksOrNull != null
-    val messagingBindings by dao.messagingBindings().collectAsState(emptyList())
+    val messagingBindingsOrNull: List<MessagingBindingEntity>? by dao.messagingBindings().collectAsState(initial = null)
+    val messagingBindings = messagingBindingsOrNull.orEmpty()
     val botSettings by dao.settings().collectAsState(null)
     val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
     val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
@@ -128,7 +135,13 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
             finally { busy = false }
         }
     }
-    val execute = operationalExecute(scope = scope, onBusyChange = { busy = it }, onFeedback = showFeedback)
+    val executeInFlight = remember { AtomicBoolean(false) }
+    val execute = operationalExecute(
+        scope = scope,
+        onBusyChange = { busy = it },
+        onFeedback = showFeedback,
+        inFlight = executeInFlight,
+    )
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
@@ -145,7 +158,24 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
         if (onboardingPreferences.edit().putBoolean("completed", true).commit()) nav = nav.navigate(Destination.Tab(MainTab.HOJE))
         else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
     }
-    val data = AppData(services, professionals, clients, appointments, workingHours, timeBlocks, messagingBindings, botSettings, zone)
+    val data = AppData(
+        services = services,
+        professionals = professionals,
+        clients = clients,
+        appointments = appointments,
+        workingHours = workingHours,
+        timeBlocks = timeBlocks,
+        messagingBindings = messagingBindings,
+        botSettings = botSettings,
+        zone = zone,
+        servicesLoaded = servicesOrNull != null,
+        professionalsLoaded = professionalsOrNull != null,
+        clientsLoaded = clientsOrNull != null,
+        appointmentsLoaded = appointmentsOrNull != null,
+        workingHoursLoaded = workingHoursOrNull != null,
+        timeBlocksLoaded = timeBlocksOrNull != null,
+        messagingBindingsLoaded = messagingBindingsOrNull != null,
+    )
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
@@ -156,22 +186,24 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
             restoreUriText = null
             execute {
                 val messaging = com.barberflow.app.messaging.MessagingSettings(context)
-                messaging.paused = true
-                val json = readBackup(context, uri)
-                when (restoreThenClearPreferences(
-                    restore = { LocalDataTransfer(db).restoreJson(json) },
-                    clearPreferences = { messaging.clearLocalData() }
+                // Read and validate first: an invalid or newer-version file pauses nothing and changes nothing.
+                when (validateAndRestore(
+                    readJson = { readBackup(context, uri) },
+                    validate = { LocalDataTransfer(db).validateBackup(it) },
+                    pauseBeforeWrite = { messaging.paused = true },
+                    restore = { LocalDataTransfer(db).restoreJson(it) },
+                    clearPreferences = { messaging.clearLocalData() },
                 )) {
-                    RestoreCompletion.COMPLETE -> "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice("Catálogo e agenda restaurados. O teste de mensagens permanece pausado, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Funcionamento antes de reativar.")
+                    RestoreCompletion.COMPLETE -> RESTORE_COMPLETE_MESSAGE
+                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice(RESTORE_PREFERENCES_CLEANUP_NOTICE)
                 }
             }
         },
         onEraseConfirmed = {
             execute {
                 com.barberflow.app.messaging.MessagingSettings(context).clearLocalData()
-                LocalDataTransfer(db).erase()
-                "Dados excluídos. Teste de mensagens pausado e consentimento removido."
+                LocalDataTransfer(db).erase(context)
+                "Dados excluídos. Automação pausada e consentimento removido."
             }
         },
     )
@@ -245,15 +277,5 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
 
 private fun readBackup(context: android.content.Context, uri: android.net.Uri): String {
     val input = context.contentResolver.openInputStream(uri) ?: error("Arquivo indisponível")
-    return input.use { stream ->
-        val bytes = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val count = stream.read(buffer)
-            if (count == -1) break
-            require(bytes.size() + count <= LocalDataTransfer.MAX_RESTORE_BYTES) { "Arquivo maior que o limite" }
-            bytes.write(buffer, 0, count)
-        }
-        bytes.toString("UTF-8")
-    }
+    return LocalDataTransfer.readBackupStream(input)
 }

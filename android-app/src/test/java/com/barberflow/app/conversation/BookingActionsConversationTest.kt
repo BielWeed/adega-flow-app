@@ -92,7 +92,7 @@ class BookingActionsConversationTest {
         db.dao().saveService(ServiceEntity("cut", "Corte", 15, 1990))
         assertEquals(Step.DATE, startRescheduleFirst().session.step)
         assertEquals(Step.TIME, send("1").session.step)
-        // Com serviço de 15 min a partir das 09:00, opção 1 é 09:15 (now + 15 min); duração original de 30 min vai até 09:45.
+        // Mesmo após mudar o serviço para 15 min, a remarcação mantém a grade da duração original (30 min): opção 1 é 09:30 (now + 30 min) até 10:00.
         assertEquals(Step.REVIEW, send("1").session.step)
         val operation = db.dao().conversation("chat")!!.bookingKey
         db.close()
@@ -101,8 +101,8 @@ class BookingActionsConversationTest {
         val result = coordinator.process("reschedule-confirm", "chat", "client", "1", now)
         assertEquals(Step.COMPLETE, result.session.step)
         assertEquals("mine", result.bookingId)
-        assertEquals(now + 15 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
-        assertEquals(now + 45 * minute, db.dao().appointment("mine")!!.endsAtEpochMs)
+        assertEquals(now + 30 * minute, db.dao().appointment("mine")!!.startsAtEpochMs)
+        assertEquals(now + 60 * minute, db.dao().appointment("mine")!!.endsAtEpochMs)
         assertNotNull(db.dao().bookingOperation(operation))
         assertTrue(coordinator.process("reschedule-confirm", "chat", "client", "1", now).duplicate)
     }

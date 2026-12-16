@@ -53,6 +53,7 @@ import com.barberflow.app.conversas.NotificationHelpCard
 import com.barberflow.app.conversas.RobotMasterCard
 import com.barberflow.app.conversas.SHARED_CLIENT_CARD_MESSAGE
 import com.barberflow.app.conversas.SeparateConfirmationDialog
+import com.barberflow.app.conversas.evaluateConversationsRobotSwitch
 import com.barberflow.app.conversas.formatLastMessageRelative
 import com.barberflow.app.conversas.robotHeaderStatus
 import com.barberflow.app.conversas.safeClientName
@@ -75,6 +76,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val CONVERSAS_UI_PREFS = "conversas_ui"
 private const val KEY_EVERYONE_BANNER_DISMISSED = "everyone_banner_dismissed"
@@ -87,12 +89,15 @@ private const val RELATIVE_CLOCK_REFRESH_MS = 30_000L
 fun OperationalConversationsPanel(
     db: AppDatabase,
     onOpenRobotGuide: (() -> Unit)? = null,
+    onOpenActivation: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val settings = remember { MessagingSettings(context) }
     val uiPrefs = remember { context.applicationContext.getSharedPreferences(CONVERSAS_UI_PREFS, Context.MODE_PRIVATE) }
     val bindings = remember { ConversationBindings(db) }
-    val conversations by db.dao().messagingBindings().collectAsState(emptyList())
+    val conversationsOrNull by db.dao().messagingBindings().collectAsState(initial = null)
+    val conversationsLoaded = conversationsOrNull != null
+    val conversations = conversationsOrNull.orEmpty()
     val clients by db.dao().clients().collectAsState(emptyList())
     val sessions by db.dao().conversations().collectAsState(emptyList())
     val scope = rememberCoroutineScope()
@@ -105,8 +110,8 @@ fun OperationalConversationsPanel(
     var bannerDismissed by remember { mutableStateOf(uiPrefs.getBoolean(KEY_EVERYONE_BANNER_DISMISSED, false)) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var chosenClient by remember { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosenClient by rememberSaveable { mutableStateOf<String?>(null) }
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var blockedExpanded by rememberSaveable { mutableStateOf(false) }
     var menuConversationId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -117,18 +122,34 @@ fun OperationalConversationsPanel(
     var pendingSeparateClientName by rememberSaveable { mutableStateOf("") }
     var showRobotGuide by rememberSaveable { mutableStateOf(false) }
 
-    val execute: (suspend () -> String) -> Unit = { block ->
-        scope.launch {
-            busy = true
-            try {
-                feedback = withContext(Dispatchers.IO) { block() }
-                consent = settings.operationalEnabled
-                paused = settings.paused
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                feedback = "Operação não concluída. Tente novamente."
-            } finally {
+    val executeInFlight = remember { AtomicBoolean(false) }
+    val execute: (suspend () -> String) -> Unit = execute@{ block ->
+        if (!executeInFlight.compareAndSet(false, true)) return@execute
+        busy = true
+        val job = try {
+            scope.launch {
+                try {
+                    feedback = withContext(Dispatchers.IO) { block() }
+                    consent = settings.operationalEnabled
+                    paused = settings.paused
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    feedback = "Operação não concluída. Tente novamente."
+                } finally {
+                    if (executeInFlight.compareAndSet(true, false)) {
+                        busy = false
+                    }
+                }
+            }
+        } catch (failure: Throwable) {
+            if (executeInFlight.compareAndSet(true, false)) {
+                busy = false
+            }
+            throw failure
+        }
+        job.invokeOnCompletion {
+            if (executeInFlight.compareAndSet(true, false)) {
                 busy = false
             }
         }
@@ -163,8 +184,12 @@ fun OperationalConversationsPanel(
         if (problem == NotificationAccessProblem.DISCONNECTED) AppStartup.rebindListener(context)
     }
 
-    val prerequisitesMet = consent && permission && licensed
-    val robotOn = !paused && prerequisitesMet
+    val switchState = evaluateConversationsRobotSwitch(
+        consent = consent,
+        permission = permission,
+        licensed = licensed,
+        paused = paused,
+    )
     val headerStatus = robotHeaderStatus(
         consent = consent,
         permission = permission,
@@ -187,13 +212,20 @@ fun OperationalConversationsPanel(
     }
 
     RobotMasterCard(
-        robotOn = robotOn,
-        switchEnabled = !busy && (!paused || prerequisitesMet),
+        robotOn = switchState.robotOn,
+        switchEnabled = !busy && switchState.switchEnabled,
         headerStatus = headerStatus,
         busy = busy,
+        canForcePause = switchState.canForcePause,
+        onForcePause = {
+            execute {
+                settings.paused = true
+                "Robô pausado."
+            }
+        },
         onToggle = { turnOn ->
             execute {
-                if (!turnOn || !settings.paused) {
+                if (!turnOn) {
                     settings.paused = true
                     "Robô pausado."
                 } else {
@@ -337,8 +369,8 @@ fun OperationalConversationsPanel(
     val menuConversation = menuConversationId?.let { id ->
         activeConversations.find { it.conversationId == id }
     }
-    LaunchedEffect(menuConversationId, menuConversation) {
-        if (menuConversationId != null && menuConversation == null) {
+    LaunchedEffect(conversationsLoaded, menuConversationId, menuConversation) {
+        if (conversationsLoaded && menuConversationId != null && menuConversation == null) {
             menuConversationId = null
         }
     }
@@ -380,8 +412,8 @@ fun OperationalConversationsPanel(
             contactName = pendingSeparateContactName,
             clientName = pendingSeparateClientName,
             busy = busy,
-            onConfirm = {
-                val id = pendingSeparateId!!
+            onConfirm = confirm@{
+                val id = pendingSeparateId ?: return@confirm
                 pendingSeparateId = null
                 execute {
                     if (bindings.separate(id)) "Conversa separada do cliente."
@@ -396,8 +428,8 @@ fun OperationalConversationsPanel(
         BlockConfirmationDialog(
             name = pendingBlockName,
             busy = busy,
-            onConfirm = {
-                val id = pendingBlockId!!
+            onConfirm = confirm@{
+                val id = pendingBlockId ?: return@confirm
                 pendingBlockId = null
                 execute {
                     if (bindings.block(id)) "Conversa bloqueada."
@@ -431,10 +463,10 @@ fun OperationalConversationsPanel(
         },
         confirmButton = {
             TextButton(
-                enabled = chosenClient != null,
-                onClick = {
-                    val id = selected!!
-                    val clientId = chosenClient!!
+                enabled = !busy && selected != null && chosenClient != null,
+                onClick = confirm@{
+                    val id = selected ?: return@confirm
+                    val clientId = chosenClient ?: return@confirm
                     selected = null
                     execute {
                         when {
@@ -446,7 +478,7 @@ fun OperationalConversationsPanel(
                 },
             ) { Text("Confirmar") }
         },
-        dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancelar") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { selected = null }) { Text("Cancelar") } },
     )
 
     if (showRobotGuide) {
@@ -461,7 +493,15 @@ fun OperationalConversationsPanel(
                 color = MaterialTheme.colorScheme.background,
             ) {
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                    RoboGuiaScreen(onBack = { showRobotGuide = false })
+                    RoboGuiaScreen(
+                        onBack = { showRobotGuide = false },
+                        onOpenActivation = onOpenActivation?.let { open ->
+                            {
+                                showRobotGuide = false
+                                open()
+                            }
+                        },
+                    )
                 }
             }
         }

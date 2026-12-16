@@ -35,12 +35,12 @@ object ActivationRuntime {
     }
 
     internal fun newController(app: Context, verifier: LicenseVerifier): ActivationController {
-        // O identificador do aparelho não muda durante o processo: lê uma vez só.
-        val deviceId by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { deviceIdOrNull(app) }
+        // O identificador válido não muda durante o processo, mas null/falha nunca fica guardado.
+        val deviceIdCache = NonNullDeviceIdCache { deviceIdOrNull(app) }
         return ActivationController(
             LazyActivationStore { FileActivationStore(File(app.noBackupFilesDir, FILE_NAME)) },
             verifier,
-        ) { deviceId }
+        ) { deviceIdCache.get() }
     }
 
     @Synchronized internal fun resetForTest() {
@@ -91,4 +91,13 @@ private class LazyActivationStore(private val create: () -> ActivationStore) : A
     override fun read(): String? = store().read()
     override fun write(value: String) = store().write(value)
     override fun clear() = store().clear()
+}
+
+/** Guarda o identificador do aparelho só depois de lê-lo com sucesso; `null` é tentado de novo. */
+private class NonNullDeviceIdCache(private val read: () -> UUID?) {
+    @Volatile private var cached: UUID? = null
+
+    fun get(): UUID? = cached ?: synchronized(this) {
+        cached ?: read()?.also { cached = it }
+    }
 }

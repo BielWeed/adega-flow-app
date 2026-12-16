@@ -95,6 +95,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val ChipShape = RoundedCornerShape(12.dp)
 private val ActionButtonShape = RoundedCornerShape(12.dp)
@@ -125,8 +126,8 @@ fun OperationsHistoryPanel(db: AppDatabase) {
     var leadMinutes by rememberSaveable { mutableIntStateOf(DEFAULT_REMINDER_LEAD_MINUTES) }
     var useCustomLead by rememberSaveable { mutableStateOf(false) }
     var customLeadInput by rememberSaveable { mutableStateOf("") }
-    var chooseBooking by remember { mutableStateOf(false) }
-    var cancelId by remember { mutableStateOf<String?>(null) }
+    var chooseBooking by rememberSaveable { mutableStateOf(false) }
+    var cancelId by rememberSaveable { mutableStateOf<String?>(null) }
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(db, retryTrigger) {
@@ -168,20 +169,36 @@ fun OperationsHistoryPanel(db: AppDatabase) {
         }
     }
 
+    val executeInFlight = remember { AtomicBoolean(false) }
     fun execute(action: suspend () -> Pair<String, Boolean>) {
-        scope.launch {
-            busy = true
-            try {
-                val (message, isError) = action()
-                feedback = message
-                feedbackIsError = isError
-                now = System.currentTimeMillis()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                feedback = "Não deu para concluir agora. Tente de novo em instantes."
-                feedbackIsError = true
-            } finally {
+        if (!executeInFlight.compareAndSet(false, true)) return
+        busy = true
+        val job = try {
+            scope.launch {
+                try {
+                    val (message, isError) = action()
+                    feedback = message
+                    feedbackIsError = isError
+                    now = System.currentTimeMillis()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    feedback = "Não deu para concluir agora. Tente de novo em instantes."
+                    feedbackIsError = true
+                } finally {
+                    if (executeInFlight.compareAndSet(true, false)) {
+                        busy = false
+                    }
+                }
+            }
+        } catch (failure: Throwable) {
+            if (executeInFlight.compareAndSet(true, false)) {
+                busy = false
+            }
+            throw failure
+        }
+        job.invokeOnCompletion {
+            if (executeInFlight.compareAndSet(true, false)) {
                 busy = false
             }
         }

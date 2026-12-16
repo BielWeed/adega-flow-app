@@ -143,7 +143,7 @@ class ReplyPacingTest {
     }
 
     @Test
-    fun `pacing runs once per dispatched message when confirmation and follow up go in the same batch`() = runBlocking {
+    fun `pacing runs once per batch when confirmation and follow up go in the same batch`() = runBlocking {
         var t = clock - 30_000L
         fun stepBatch(id: String, body: String): OperationalBatch {
             t += 1_000L
@@ -176,7 +176,111 @@ class ReplyPacingTest {
 
         assertEquals(SendResult.Sent, result)
         assertEquals(2, fake.sent.size - repliesBefore)
-        assertEquals("Espera deve ser chamada uma vez para cada envio do lote", 2, pacingCalls)
+        assertEquals("Espera deve ser chamada apenas uma vez no lote (antes do primeiro envio)", 1, pacingCalls)
+    }
+
+    @Test
+    fun `secondary item after first send is cancelled instead of left pending when notification changes`() = runBlocking {
+        var t = clock - 30_000L
+        fun stepBatch(id: String, body: String): OperationalBatch {
+            t += 1_000L
+            return batch(event(id, body, time = t))
+        }
+        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
+            assertEquals(
+                SendResult.Sent,
+                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-stale-$idx", body)),
+            )
+        }
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+
+        var currentMatches = true
+        var pacingCalls = 0
+        val dispatched = mutableListOf<Pair<String, String>>()
+        val mutatingAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                dispatched += conversationId to body
+                // Simula a notificação mudando logo após o envio do 1º item do lote.
+                currentMatches = false
+                return SendResult.Sent
+            }
+        }
+
+        val tConfirm = clock - 1_000L
+        val tThanks = clock
+        val combined = batch(
+            event("confirm-after-change", "1", time = tConfirm),
+            event("thanks-after-change", "obrigado", time = tThanks),
+        )
+        val result = OperationalMessageProcessor(
+            db = db,
+            adapter = mutatingAdapter,
+            enabled = { settings.operationalEnabled && !settings.paused },
+            now = { tThanks },
+            settings = settings,
+            replyPacing = ReplyPacing { pacingCalls++ },
+            snapshotCurrent = { currentMatches },
+        ).process(combined)
+
+        assertEquals(SendResult.Sent, result)
+        assertEquals("Não deve repetir a espera de cadência no 2º item", 1, pacingCalls)
+        assertEquals(1, dispatched.size)
+        assertTrue(dispatched.single().second.contains("Horário confirmado"))
+        assertEquals("SENT", db.dao().outboxMessage("reply:confirm-after-change")?.state)
+        assertEquals(
+            "2º item que cai em DEFER após o 1º envio deve ser cancelado, nunca ficar PENDING",
+            "CANCELLED",
+            db.dao().outboxMessage("reply:thanks-after-change")?.state,
+        )
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+    }
+
+    @Test
+    fun `first dispatch gate still cancels secondary item on pause after first send without extra pacing`() = runBlocking {
+        var t = clock - 30_000L
+        fun stepBatch(id: String, body: String): OperationalBatch {
+            t += 1_000L
+            return batch(event(id, body, time = t))
+        }
+        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
+            assertEquals(
+                SendResult.Sent,
+                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-pause-$idx", body)),
+            )
+        }
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+
+        var pacingCalls = 0
+        val dispatched = mutableListOf<Pair<String, String>>()
+        val pauseAfterFirstAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                dispatched += conversationId to body
+                settings.paused = true
+                return SendResult.Sent
+            }
+        }
+
+        val tConfirm = clock - 1_000L
+        val tThanks = clock
+        val combined = batch(
+            event("confirm-pause-mid", "1", time = tConfirm),
+            event("thanks-pause-mid", "obrigado", time = tThanks),
+        )
+        val result = OperationalMessageProcessor(
+            db = db,
+            adapter = pauseAfterFirstAdapter,
+            enabled = { settings.operationalEnabled && !settings.paused },
+            now = { tThanks },
+            settings = settings,
+            replyPacing = ReplyPacing { pacingCalls++ },
+        ).process(combined)
+
+        assertEquals(SendResult.Sent, result)
+        assertEquals(1, pacingCalls)
+        assertEquals(1, dispatched.size)
+        assertEquals("SENT", db.dao().outboxMessage("reply:confirm-pause-mid")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:thanks-pause-mid")?.state)
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
     }
 
     @Test

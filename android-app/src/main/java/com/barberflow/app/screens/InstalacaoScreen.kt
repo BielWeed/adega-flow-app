@@ -396,7 +396,11 @@ internal fun InstalacaoItemScreen(
                     onProximo = onProximoEtapa,
                     onVoltar = onBack,
                 )
-                InstallItem.CONVERSAS -> OperationalConversationsPanel(db)
+                InstallItem.CONVERSAS -> OperationalConversationsPanel(
+                    db = db,
+                    onOpenRobotGuide = { host.navigate(Destination.RoboGuia) },
+                    onOpenActivation = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
+                )
                 InstallItem.MENSAGENS -> SettingsPanel(db)
                 InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(db, data.zone, host.busy, host.execute)
                 InstallItem.ATUALIZACOES -> UpdatePanel()

@@ -5,14 +5,21 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.agenda.permitirEncaixe
+import com.barberflow.app.agenda.salvarPermitirEncaixe
 import com.barberflow.app.data.*
+import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.FakeMessagingAdapter
 import com.barberflow.app.messaging.OperationalBatch
 import com.barberflow.app.messaging.OperationalEvent
 import com.barberflow.app.messaging.OperationalIdentitySource
 import com.barberflow.app.messaging.OperationalMessageProcessor
+import com.barberflow.app.messaging.SendResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -20,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -245,18 +253,27 @@ class LocalDataTransferTest {
         dao.saveMessagingBinding(MessagingBindingEntity(invalidId, "Inválido", "client", paused = true, lastSeenAt = 6_000L, blocked = true))
 
         val transfer = LocalDataTransfer(db)
-        val backup = transfer.exportJson()
+        val rawBackup = JSONObject(transfer.exportJson())
+        val bindingRows = rawBackup.getJSONObject("tables").getJSONArray("messaging_bindings")
+        for (i in 0 until bindingRows.length()) {
+            val row = bindingRows.getJSONObject(i)
+            if (row.getString("conversationId") == blockedLinkedId) {
+                row.put("automationSince", futureAnchor)
+            }
+        }
+        val backup = rawBackup.toString()
         transfer.erase()
 
         val beforeRestore = Instant.now().toEpochMilli()
         transfer.restoreJson(backup)
+        val afterRestoreNow = Instant.now().toEpochMilli()
 
         val blocked = requireNotNull(dao.messagingBinding(blockedId))
         assertTrue(blocked.blocked)
         assertTrue(blocked.paused)
         assertNull(blocked.clientId)
         assertEquals("Spam", blocked.displayLabel)
-        assertTrue(blocked.automationSince >= beforeRestore)
+        assertTrue(blocked.automationSince in beforeRestore..afterRestoreNow)
         assertEquals(0L, blocked.lastProcessedAt)
         assertEquals(0, blocked.invalidStreak)
 
@@ -265,7 +282,7 @@ class LocalDataTransferTest {
         assertTrue(linked.paused)
         assertEquals("client", linked.clientId)
         assertEquals("Contato Maria", linked.displayLabel)
-        assertTrue(linked.automationSince >= beforeRestore)
+        assertTrue(linked.automationSince in beforeRestore..afterRestoreNow)
         assertEquals(0L, linked.lastProcessedAt)
         assertEquals(0, linked.invalidStreak)
 
@@ -273,7 +290,8 @@ class LocalDataTransferTest {
         assertTrue(blockedLinked.blocked)
         assertTrue(blockedLinked.paused)
         assertEquals("client", blockedLinked.clientId)
-        assertEquals(futureAnchor, blockedLinked.automationSince)
+        assertTrue("automationSince no futuro deve ser limitado a no máximo agora", blockedLinked.automationSince in beforeRestore..afterRestoreNow)
+        assertTrue(blockedLinked.automationSince < futureAnchor)
         assertEquals(0L, blockedLinked.lastProcessedAt)
         assertEquals(0, blockedLinked.invalidStreak)
 
@@ -526,6 +544,216 @@ class LocalDataTransferTest {
         assertEquals(defaults.styleConcise, restored.styleConcise)
         assertEquals(defaults.frameStyle, restored.frameStyle)
         assertEquals(defaults.frameTitle, restored.frameTitle)
+    }
+
+    @Test(timeout = 30_000)
+    fun `restore preserves manually paused unlinked conversation and robot keeps ignoring it`() = withDatabase { db ->
+        seedBackup(db)
+        val manualPausedId = "wa:" + "8".repeat(64)
+        val activeUnknownId = "wa:" + "9".repeat(64)
+        val dao = db.dao()
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = manualPausedId,
+                displayLabel = "Contato Pausado Manual",
+                clientId = null,
+                paused = true,
+                lastSeenAt = 2_000L,
+                blocked = false,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = activeUnknownId,
+                displayLabel = "Desconhecido Ativo",
+                clientId = null,
+                paused = false,
+                lastSeenAt = 2_500L,
+                blocked = false,
+            ),
+        )
+
+        val transfer = LocalDataTransfer(db)
+        val backup = transfer.exportJson()
+        transfer.erase()
+        transfer.restoreJson(backup)
+
+        val restored = requireNotNull(dao.messagingBinding(manualPausedId))
+        assertNull(restored.clientId)
+        assertTrue(restored.paused)
+        assertFalse(restored.blocked)
+        assertEquals("Contato Pausado Manual", restored.displayLabel)
+        assertNull(dao.messagingBinding(activeUnknownId))
+
+        // O robô continua sem responder esse contato após a restauração.
+        val fake = FakeMessagingAdapter()
+        val nowMs = Instant.now().toEpochMilli() + 5_000L
+        val processor = OperationalMessageProcessor(db, fake, { true }, now = { nowMs })
+        val result = processor.process(
+            OperationalBatch(
+                identityHash = manualPausedId,
+                identitySource = OperationalIdentitySource.SHORTCUT,
+                displayLabel = "Contato Pausado Manual",
+                events = listOf(OperationalEvent("ev-paused-unlinked", "oi", nowMs, own = false)),
+            ),
+        )
+        assertNull(result)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(listOf("client"), dao.clients().first().map { it.id })
+    }
+
+    @Test(timeout = 30_000)
+    fun `restore clamps future automationSince from backup so conversation is not permanently deaf`() = withDatabase { db ->
+        val fixedNow = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val futureClock = fixedNow + 86_400_000L
+        try {
+            seedBackup(db)
+            val chatId = "wa:" + "c".repeat(64)
+            db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990, active = true))
+            db.dao().saveProfessional(ProfessionalEntity("barber", "Barbeiro", active = true))
+            db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(chatId, "Maria", "client", paused = false, lastSeenAt = fixedNow - 5_000L),
+            )
+            val json = JSONObject(LocalDataTransfer(db, now = { fixedNow }).exportJson())
+            json.getJSONObject("tables").getJSONArray("messaging_bindings").getJSONObject(0)
+                .put("automationSince", futureClock)
+                .put("lastSeenAt", futureClock)
+
+            LocalDataTransfer(db, now = { fixedNow }).restoreJson(json.toString())
+
+            val restored = requireNotNull(db.dao().messagingBinding(chatId))
+            assertEquals(fixedNow, restored.automationSince)
+            assertEquals(fixedNow, restored.lastSeenAt)
+
+            // Ao devolver ao robô, a conversa volta a responder normalmente.
+            assertTrue(ConversationBindings(db).resume(chatId, fixedNow))
+            val msgTime = fixedNow + 1_000L
+            val fake = FakeMessagingAdapter()
+            val processor = OperationalMessageProcessor(db, fake, { true }, now = { msgTime })
+            assertEquals(
+                SendResult.Sent,
+                processor.process(
+                    OperationalBatch(
+                        chatId,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Maria",
+                        listOf(OperationalEvent("ev-after-restore", "oi", msgTime, own = false)),
+                    ),
+                ),
+            )
+            assertEquals(1, fake.sent.size)
+        } finally {
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `invalid backups report plain Portuguese reasons without touching database`() = withDatabase { db ->
+        seedBackup(db)
+        val transfer = LocalDataTransfer(db)
+        val valid = transfer.exportJson()
+        val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
+
+        // 1) Versão mais nova do app.
+        val newer = JSONObject(valid).put("databaseVersion", 12).toString()
+        val newerError = runCatching { transfer.restoreJson(newer) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull(newerError)
+        assertEquals(BackupValidationError.NEWER_APP_VERSION, newerError!!.error)
+        assertEquals("Esta cópia foi feita numa versão mais nova do app.", newerError.userMessage)
+
+        // 2) Arquivo de outro aplicativo ou texto comum.
+        for (wrong in listOf(
+            JSONObject(valid).put("application", "Outro App").toString(),
+            "este arquivo não é json",
+            "[1, 2, 3]",
+        )) {
+            val wrongError = runCatching { transfer.restoreJson(wrong) }.exceptionOrNull() as? BackupValidationException
+            assertNotNull("Esperava BackupValidationException para: $wrong", wrongError)
+            assertEquals(BackupValidationError.NOT_BARBER_FLOW, wrongError!!.error)
+            assertEquals("Arquivo não é uma cópia do Barber Flow.", wrongError.userMessage)
+        }
+
+        // 3) Arquivo grande demais (> 5 MB) na leitura do stream e no restoreJson.
+        val oversizedBytes = ByteArray(LocalDataTransfer.MAX_RESTORE_BYTES + 1) { 'a'.code.toByte() }
+        val streamError = runCatching {
+            LocalDataTransfer.readBackupStream(ByteArrayInputStream(oversizedBytes))
+        }.exceptionOrNull() as? BackupValidationException
+        assertNotNull(streamError)
+        assertEquals(BackupValidationError.FILE_TOO_LARGE, streamError!!.error)
+        assertTrue(streamError.userMessage.contains("5 MB"))
+
+        // 4) Excesso de registros (> 10.000).
+        val many = JSONObject(valid)
+        val sessions = JSONArray()
+        repeat(10_001) { sessions.put(JSONObject()) }
+        many.getJSONObject("tables").put("conversation_sessions", sessions)
+        val recordsError = runCatching { transfer.validateBackup(many.toString()) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull(recordsError)
+        assertEquals(BackupValidationError.TOO_MANY_RECORDS, recordsError!!.error)
+
+        // Nenhum dado local foi tocado.
+        assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
+    }
+
+    @Test(timeout = 30_000)
+    fun `restore and erase hold maintenance lock and finish atomically even if caller coroutine is cancelled`() = withDatabase { db ->
+        withTimeout(15_000) {
+            seedBackup(db)
+            val transfer = LocalDataTransfer(db)
+            val backup = transfer.exportJson()
+            transfer.erase()
+            assertNull(db.dao().client("client"))
+
+            // 1) Cancelar a corrotina chamadora enquanto restore aguarda a trava não interrompe o restore.
+            DataMaintenanceLock.processingMutex.lock()
+            val restoreJob = launch(Dispatchers.IO) { transfer.restoreJson(backup) }
+            try {
+                var tries = 0
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
+                    Thread.sleep(5)
+                }
+                assertTrue("Manutenção deve estar ativa enquanto restore aguarda", DataMaintenanceLock.isMaintenanceActive)
+                // Mensagem chegando durante manutenção é descartada imediatamente.
+                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
+                restoreJob.cancel()
+            } finally {
+                DataMaintenanceLock.processingMutex.unlock()
+            }
+            restoreJob.join()
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+            assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
+            assertNotNull(db.dao().appointment("booking"))
+
+            // 2) Cancelar a corrotina chamadora enquanto erase aguarda a trava não interrompe o erase.
+            DataMaintenanceLock.processingMutex.lock()
+            val eraseJob = launch(Dispatchers.IO) { transfer.erase() }
+            try {
+                var tries = 0
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
+                    Thread.sleep(5)
+                }
+                assertTrue("Manutenção deve estar ativa enquanto erase aguarda", DataMaintenanceLock.isMaintenanceActive)
+                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
+                eraseJob.cancel()
+            } finally {
+                DataMaintenanceLock.processingMutex.unlock()
+            }
+            eraseJob.join()
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+            assertNull(db.dao().client("client"))
+            assertNull(db.dao().appointment("booking"))
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `erase clears EncaixePrefs preference`() = withDatabase { db ->
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(salvarPermitirEncaixe(context, false))
+        assertFalse(permitirEncaixe(context))
+
+        LocalDataTransfer(db).erase(context)
+
+        assertTrue("Apagar todos os dados deve limpar a preferência de encaixe (voltando ao padrão)", permitirEncaixe(context))
     }
 
     private fun withDatabase(block: suspend (AppDatabase) -> Unit) = runBlocking {

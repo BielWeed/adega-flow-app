@@ -1,5 +1,6 @@
 package com.barberflow.app.instalacao
 
+import com.barberflow.app.ui.safeBottomBarPadding
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -88,6 +89,7 @@ fun RoboGuiaScreen(
     onBack: () -> Unit,
     etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximo: ((EtapaInstalacao) -> Unit)? = null,
+    onOpenActivation: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
 
@@ -379,10 +381,10 @@ fun RoboGuiaScreen(
                                 rotuloBotao = "Ativar o aparelho",
                                 botaoHabilitado = true,
                                 onClick = {
-                                    if (onProximo != null) {
-                                        onProximo(EtapaInstalacao.ATIVACAO)
-                                    } else {
-                                        onBack()
+                                    when {
+                                        onOpenActivation != null -> onOpenActivation()
+                                        onProximo != null -> onProximo(EtapaInstalacao.ATIVACAO)
+                                        else -> onBack()
                                     }
                                 },
                             )
@@ -473,7 +475,7 @@ fun RoboGuiaScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .safeBottomBarPadding()
                     .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
             ) {
                 GuiaPrimaryStepButton(

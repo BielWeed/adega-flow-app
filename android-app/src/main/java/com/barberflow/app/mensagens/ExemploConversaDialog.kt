@@ -1,5 +1,6 @@
 package com.barberflow.app.mensagens
 
+import com.barberflow.app.ui.safeBottomBarPadding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -107,7 +108,7 @@ internal fun ExemploConversaDialog(
     val normalizedInitial = remember(initialStylePresetId) {
         presetSelectionFor(initialStylePresetId).stylePresetId
     }
-    var selectedPresetId by rememberSaveable(normalizedInitial) { mutableStateOf(normalizedInitial) }
+    var selectedPresetId by rememberSaveable { mutableStateOf(normalizedInitial) }
 
     val hoje = remember { LocalDate.now() }
     val baloes = remember(selectedPresetId, hoje) {
@@ -285,7 +286,7 @@ internal fun ExemploConversaDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding(),
+                            .safeBottomBarPadding(),
                     ) {
                         HorizontalDivider(
                             thickness = 1.dp,

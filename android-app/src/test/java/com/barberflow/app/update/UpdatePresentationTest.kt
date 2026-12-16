@@ -73,6 +73,18 @@ class UpdatePresentationTest {
     }
 
     @Test(timeout = 30_000)
+    fun `preparing state shows friendly progress message and hides action buttons`() {
+        val view = presentUpdateState(UpdateCheckState.Preparing(sampleUpdate), installedVersionName = "0.4.0")
+        assertEquals(UPDATE_PREPARING_MESSAGE, view.statusMessage)
+        assertEquals(UpdateStatusTone.GRAY, view.statusTone)
+        assertTrue(view.isChecking)
+        assertNull(view.progressFraction)
+        assertNull(view.installAction)
+        assertFalse(view.showCheckButton)
+        assertFalse(view.checkButtonEnabled)
+    }
+
+    @Test(timeout = 30_000)
     fun `available update shows Atualizar agora button without browser flow`() {
         val view = presentUpdateState(UpdateCheckState.Available(sampleUpdate), installedVersionName = "0.4.0")
         assertEquals("Versão nova disponível: 0.5.0", view.statusMessage)
@@ -295,6 +307,14 @@ class UpdatePresentationTest {
             classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.TOO_MANY_REDIRECTS, "loops")),
         )
         assertEquals(
+            UpdateFailureReason.DOWNLOAD_UNAVAILABLE,
+            classifyDownloadFailure(UpdateDownloadException(UpdateDownloadFailure.HTTP_ERROR, "Unexpected HTTP status 404")),
+        )
+        assertTrue(
+            formatInstallFailureMessage(UpdateFailureReason.DOWNLOAD_UNAVAILABLE)
+                .contains("não está disponível"),
+        )
+        assertEquals(
             UpdateFailureReason.INVALID_PACKAGE,
             classifyApkValidationFailure(ApkValidationError.PACKAGE_MISMATCH),
         )
@@ -332,6 +352,7 @@ class UpdatePresentationTest {
             add(UpdateCheckState.Checking)
             add(UpdateCheckState.UpToDate)
             add(UpdateCheckState.Available(sampleUpdate))
+            add(UpdateCheckState.Preparing(sampleUpdate))
             add(UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 42, totalBytes = 100))
             add(UpdateCheckState.Downloading(sampleUpdate, bytesDownloaded = 42, totalBytes = null))
             add(UpdateCheckState.Verifying(sampleUpdate))
