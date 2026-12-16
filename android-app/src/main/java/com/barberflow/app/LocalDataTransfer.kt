@@ -403,11 +403,9 @@ class LocalDataTransfer(
             // linger in old pages. The rows are already gone at this point: a failure here (database busy)
             // must not surface as "your data was preserved", so it is best effort.
             // Must not be called from inside a caller's transaction (VACUUM would wait on its connection).
-            runCatching {
-                val file = db.openHelper.writableDatabase
-                if (!file.inTransaction()) file.execSQL("VACUUM")
-                file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-            }
+            val file = runCatching { db.openHelper.writableDatabase }.getOrNull()
+            if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
+            if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
             val targetContext = context ?: AppDatabase.appContextFor(db)
             if (targetContext != null) {
                 limparPermitirEncaixe(targetContext)

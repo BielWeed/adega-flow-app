@@ -70,6 +70,28 @@ class ConversationBugFixesTest {
         db.close()
     }
 
+    // Pedido do dono 16/12: depois do último horário do dia, o menu de dias não oferece "Hoje".
+    @Test
+    fun `date menu hides today once no slot is left and hides fully booked days`() = runBlocking {
+        db.dao().saveWorkingHours(WorkingHoursEntity("thu", "barber", 4, 9 * 60, 18 * 60))
+        db.dao().saveWorkingHours(WorkingHoursEntity("fri", "barber", 5, 9 * 60, 10 * 60))
+        // Sexta 18/09 lotada: único horário possível (09:00-10:00, serviço de 30 min) todo ocupado.
+        val fridayNine = Instant.parse("2026-09-18T12:00:00Z").toEpochMilli()
+        db.dao().insertAppointment(AppointmentEntity("fri-1", "other", "barber", "cut", fridayNine, fridayNine + 60 * minute, "CONFIRMED"))
+        // Quarta 18:40 em São Paulo: expediente de hoje já acabou.
+        val evening = Instant.parse("2026-09-16T21:40:00Z").toEpochMilli()
+        val dateMenu = listOf("oi", "1", "1", "1").map { send(it, chat = "late", at = evening) }.last()
+        assertEquals(Step.DATE, dateMenu.session.step)
+        val reply = dateMenu.reply!!
+        assertFalse("Hoje não pode aparecer sem horário livre: $reply", reply.contains("Hoje"))
+        assertTrue(reply, reply.contains("Amanhã 17/09"))
+        assertFalse("Dia lotado não pode aparecer: $reply", reply.contains("18/09"))
+
+        // Controle: de manhã, com horário livre, "Hoje" continua no menu.
+        val morning = listOf("oi", "1", "1", "1").map { send(it, chat = "early") }.last()
+        assertTrue(morning.reply!!, morning.reply!!.contains("Hoje 16/09"))
+    }
+
     // Defeito 1: "0" depois de concluir gera bookingKey novo e permite concluir o 2º agendamento.
     @Test
     fun `defect 1 - zero after completing booking generates fresh booking key and books second appointment`() = runBlocking {

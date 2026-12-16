@@ -498,12 +498,12 @@ class BotCommunicationPolishTest {
         val loserReply = requireNotNull(loser.reply)
         assertTrue("Deve avisar que o horário foi ocupado:\n$loserReply", loserReply.contains("Esse horário acabou de ser ocupado."))
         assertTrue("Deve avisar que não há horários livres nesse dia:\n$loserReply", loserReply.contains("Sem horários livres nesse dia. Escolha outro dia:"))
-        assertTrue("Deve mostrar a lista numerada de dias:\n$loserReply", loserReply.contains("2️⃣ Amanhã 17/09"))
+        assertTrue("Deve mostrar a lista numerada de dias:\n$loserReply", loserReply.contains("1️⃣ Amanhã 17/09") && !loserReply.contains("Hoje"))
         assertTrue("Deve incluir instrução do dia e 0 Menu principal:\n$loserReply", loserReply.contains("Responda com o *número* do dia.") && loserReply.contains("0️⃣ Menu principal"))
         assertEquals("DATE", db.menus().get("chat-b")?.kind)
 
-        // Client B can immediately choose option 2 (Amanhã 17/09) and complete the booking!
-        val tomorrowSlots = send("2", chat = "chat-b", clientId = "client-b")
+        // Today is full, so it is no longer offered: option 1 is Amanhã 17/09.
+        val tomorrowSlots = send("1", chat = "chat-b", clientId = "client-b")
         assertEquals(Step.TIME, tomorrowSlots.session.step)
         assertTrue("Deve listar horários de amanhã:\n${tomorrowSlots.reply}", tomorrowSlots.reply!!.contains("1️⃣ 09:00"))
         val reviewB = send("1", chat = "chat-b", clientId = "client-b")

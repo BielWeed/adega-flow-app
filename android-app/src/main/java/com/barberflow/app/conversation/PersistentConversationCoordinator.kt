@@ -732,7 +732,13 @@ class PersistentConversationCoordinator(
     private suspend fun dateMenu(id: String, now: Long, session: Session, prefix: String? = null, menusOnly: Boolean = false): Transition {
         val zone = businessZone() ?: return Transition(session, "Configure um fuso horário válido no estabelecimento.", menuRendered = true)
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val days = (0..6L).map { today.plusDays(it) }.filter { dayHasHours(session.professional.orEmpty(), it) }
+        // Only offer days that still have a free slot: "Hoje" after the last slot of the day (or a fully
+        // booked day) would lead the client straight to "no times available".
+        val durationMs = sessionDurationMs(session)
+        val days = (0..6L).map { today.plusDays(it) }.filter { day ->
+            if (durationMs > 0L) availableSlots(session.professional.orEmpty(), day, durationMs, now, zone).isNotEmpty()
+            else dayHasHours(session.professional.orEmpty(), day)
+        }
         val expected = MenuSnapshot.read(db.menus().get(id))
         val menu = MenuSnapshot("DATE", days.map { day ->
             val base = when (day) {
