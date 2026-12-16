@@ -1,3 +1,4 @@
+import java.time.Duration
 import java.util.Properties
 
 import java.security.AlgorithmParameters
@@ -123,6 +124,18 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     testOptions { unitTests.isIncludeAndroidResources = true }
+}
+
+// Teste que trava não pode mais consumir o CI inteiro em silêncio: no CI (Linux) a tarefa travou 30 min sem
+// imprimir nada. Nome de cada teste ao começar/terminar + teto de 15 min + log de download do Robolectric.
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(15))
+    systemProperty("robolectric.logging.enabled", "true")
+    testLogging {
+        events("started", "passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStandardStreams = System.getenv("CI") == "true"
+    }
 }
 
 dependencies {
