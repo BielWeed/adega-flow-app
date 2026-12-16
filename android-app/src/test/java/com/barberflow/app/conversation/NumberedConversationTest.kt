@@ -37,8 +37,8 @@ class NumberedConversationTest {
 
     @Test fun `numbered happy path never exposes internal identifiers`() = runBlocking {
         val hello = send("oi")
-        assertTrue(hello.reply!!.contains("1 — Agendar"))
-        assertTrue(hello.reply.contains("2 —"))
+        assertTrue(hello.reply!!.contains("1️⃣ *Agendar"))
+        assertTrue(hello.reply.contains("2️⃣"))
         val replies = mutableListOf(hello.reply)
         for (input in listOf("1", "1", "1", "16/09", "10:00", "confirmar")) replies += send(input).reply.orEmpty()
         assertEquals("COMPLETE", db.dao().conversation("chat")!!.step)
@@ -65,7 +65,7 @@ class NumberedConversationTest {
         send("agendamentos")
         db.dao().insertAppointment(booking("earlier-private", 1))
         db.close(); db = open()
-        assertTrue(send("1").reply!!.contains("1 — Reagendar"))
+        assertTrue(send("1").reply!!.contains("1️⃣ *Reagendar*"))
         assertEquals("original-private", send("2").session.targetAppointmentId)
         val cancelled = send("confirmar")
         assertEquals(Step.COMPLETE, cancelled.session.step)
@@ -103,9 +103,9 @@ class NumberedConversationTest {
     @Test fun `back presents fresh professional and service choices and human cannot self resume`() = runBlocking {
         send("oi"); send("1"); send("1"); send("1")
         val professionals = send("voltar")
-        assertTrue(professionals.reply!!.contains("1 — João"))
+        assertTrue(professionals.reply!!.contains("1️⃣ João"))
         val services = send("voltar")
-        assertTrue(services.reply!!.contains("1 — Corte"))
+        assertTrue(services.reply!!.contains("1️⃣ Corte"))
         send("menu")
         assertEquals(Step.HUMAN, send("3").session.step)
         assertNull(send("1").reply)
@@ -140,6 +140,6 @@ class NumberedConversationTest {
         catch (_: android.database.sqlite.SQLiteException) { }
         assertEquals(before, db.menus().get("chat"))
         db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_menu_reply")
-        assertTrue(PersistentConversationCoordinator(db).process("menu-retry", "chat", "client", "1", now).reply!!.contains("1 — Corte"))
+        assertTrue(PersistentConversationCoordinator(db).process("menu-retry", "chat", "client", "1", now).reply!!.contains("1️⃣ Corte"))
     }
 }

@@ -53,7 +53,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.click("Instalação")
         activity.shows("Para o robô funcionar", "Cópia de segurança")
         activity.click("Cópia de segurança")
-        activity.shows("Exportar dados locais")
+        activity.shows("Fazer cópia agora")
     }
 
     @Test fun `Ajuda pill reopens the orientation`() {
@@ -62,10 +62,21 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Comece pelo seu negócio")
     }
 
-    @Test fun `Funcionamento keeps the diagnostics and the timezone, and the message test sits in a collapsed section`() {
+    @Test fun `Funcionamento shows simple status, saves chosen timezone, and keeps support tools collapsed`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
-        activity.shows("Salvar fuso horário", "Saúde do sistema", "Teste técnico (pausa o atendimento real)")
+        activity.shows("Como está o robô", "Horário da agenda", "Horário de Brasília", "Salvar horário", "Ferramentas de suporte")
+        assertFalse("as ferramentas de suporte começam recolhidas", texts(activity).any { it == "Saúde do sistema" })
         assertFalse("o teste de mensagens não pode estar aberto sem o dono pedir", texts(activity).any { it == "Teste de mensagens" })
+
+        activity.click("Acre")
+        activity.click("Salvar horário")
+        activity.shows("Fuso horário salvo. Instantes dos agendamentos foram preservados.")
+        val saved = awaitDb({ db.dao().settingsValue() }, { it?.timezone == "America/Rio_Branco" })
+        assertEquals("America/Rio_Branco", saved?.timezone)
+
+        activity.click("Ferramentas de suporte")
+        activity.shows("Saúde do sistema", "Teste técnico (pausa o atendimento real)")
+        assertFalse("o teste de mensagens continua recolhido até o dono abrir", texts(activity).any { it == "Teste de mensagens" })
         activity.click("Teste técnico (pausa o atendimento real)")
         activity.shows("Teste de mensagens", "Autorizo a resposta automática de teste.")
     }
@@ -74,7 +85,7 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `back walks item to Instalacao to the origin tab to Hoje and then leaves the app`() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)).navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-        activity.shows("Exportar dados locais")
+        activity.shows("Fazer cópia agora")
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.shows("Robô do WhatsApp".uppercase(), "Cópia de segurança")
@@ -579,13 +590,13 @@ class ShellInteractionTest : ShellHarness() {
         val first = started.get()
         first.click("Instalação")
         first.click("Cópia de segurança")
-        first.shows("Exportar dados locais")
+        first.shows("Fazer cópia agora")
 
         // a nova instância nasce com o estado inicial do teste (Hoje); só o estado salvo pode levá-la à Cópia de segurança
         ShellTestActivity.initial = null
         started.recreate(); settle()
         val second = started.get()
-        second.shows("Exportar dados locais")
+        second.shows("Fazer cópia agora")
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.shows("Novo cliente", "Buscar por nome ou telefone")

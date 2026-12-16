@@ -34,7 +34,7 @@ internal data class MenuSnapshot(
     val professional: MenuChoice? = null,
     val target: MenuChoice? = null,
 ) {
-    fun lines(): String = items.mapIndexed { index, item -> "${index + 1} — ${item.label}" }.joinToString("\n")
+    fun lines(): String = items.mapIndexed { index, item -> "${MenuCopy.numberPrefix(index + 1)} ${item.label}" }.joinToString("\n")
     fun choice(text: String): MenuChoice? = text.trim().toIntOrNull()?.let { if (it > 0) items.getOrNull(it - 1) else null }
     fun entity(id: String, now: Long): ConversationMenuEntity {
         val json = JSONObject().put("items", JSONArray().also { array -> items.forEach { array.put(it.json()) } })

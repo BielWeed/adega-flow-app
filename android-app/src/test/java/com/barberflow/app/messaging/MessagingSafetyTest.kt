@@ -45,6 +45,25 @@ class MessagingSafetyTest {
         assertFalse(settings.claimOperationalReply("chat", 999))
         assertTrue(settings.claimOperationalReply("chat", 61000))
     }
+    @Test fun `global hourly cap pauses automation with safety diagnostic and resets after one hour`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val base = 10_000L
+        repeat(60) { index ->
+            val chat = "chat-${index / 10}"
+            assertTrue("claim $index should succeed", settings.claimOperationalReply(chat, base + index))
+        }
+        assertFalse(settings.paused)
+        assertFalse(settings.claimOperationalReply("chat-extra", base + 60))
+        assertTrue("Global hourly cap must pause automation", settings.paused)
+        assertEquals("Muitas respostas em pouco tempo; robô pausado por segurança.", settings.lastDiagnostic)
+        settings.recordOperationalResult(SendResult.Unavailable("Vínculo ou autorização alterados"))
+        assertEquals("Muitas respostas em pouco tempo; robô pausado por segurança.", settings.lastDiagnostic)
+        settings.paused = false
+        assertTrue(settings.claimOperationalReply("chat-extra", base + 3_600_000L))
+    }
     @Test fun `operational repeated failures pause and successful send resets failures`() {
         val settings = enabled()
         repeat(2) { settings.recordOperationalResult(SendResult.Failed("internal detail")) }

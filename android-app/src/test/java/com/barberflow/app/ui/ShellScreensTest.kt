@@ -55,9 +55,9 @@ class ShellScreensTest : ShellHarness() {
             InstallItem.CONVERSAS to "Conversas do WhatsApp Business",
             InstallItem.MENSAGENS to "Configurações locais",
             InstallItem.SIMULADOR to "Simulador local",
-            InstallItem.FUNCIONAMENTO to "Teste técnico (pausa o atendimento real)",
-            InstallItem.ATUALIZACOES to "Versão instalada",
-            InstallItem.COPIA to "Exportar dados locais",
+            InstallItem.FUNCIONAMENTO to "Como está o robô",
+            InstallItem.ATUALIZACOES to "Versão do app",
+            InstallItem.COPIA to "Fazer cópia agora",
             InstallItem.HISTORICO to "Lembretes e histórico",
             InstallItem.AJUDA to "Comece pelo seu negócio",
         )
@@ -72,7 +72,7 @@ class ShellScreensTest : ShellHarness() {
 
     @Test fun `Copia keeps all four data actions`() {
         launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-            .shows("Adicionar dados de demonstração", "Exportar dados locais", "Restaurar catálogo e agenda", "Excluir todos os dados locais")
+            .shows("Fazer cópia agora", "Restaurar cópia", "Adicionar dados de demonstração", "Apagar todos os dados")
     }
 
     @Test fun `Instalacao lists every item and Ajuda`() {

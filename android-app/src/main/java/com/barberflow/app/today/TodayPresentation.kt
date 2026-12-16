@@ -140,17 +140,12 @@ internal fun formatDuration(minutes: Long): String = when {
 
 /**
  * Resumo em linguagem simples das conversas do WhatsApp que precisam de atenção do barbeiro,
- * ou `null` quando não há nenhuma pendente.
+ * ou `null` quando não há nenhuma pendente. Aguardando vínculo não gera mais alerta.
  */
 internal fun formatConversationAttention(awaitingLink: Int, pausedConversations: Int): String? {
-    val parts = buildList {
-        if (awaitingLink == 1) add("1 cliente novo para vincular")
-        else if (awaitingLink > 1) add("$awaitingLink clientes novos para vincular")
-
-        if (pausedConversations == 1) add("1 conversa pausada")
-        else if (pausedConversations > 1) add("$pausedConversations conversas pausadas")
-    }
-    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    if (pausedConversations <= 0) return null
+    return if (pausedConversations == 1) "1 conversa precisa de você"
+    else "$pausedConversations conversas precisam de você"
 }
 
 /** Calcula a fração e o texto da barra de progresso do dia ("1 já passou · 6 pela frente"). */

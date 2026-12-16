@@ -41,7 +41,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     if (!settings.operationalEnabled) continue
                     val bindings = ConversationBindings(db)
                     bindings.observe(batch.identityHash, batch.displayLabel, System.currentTimeMillis())
-                    val expectedBinding = bindings.get(batch.identityHash)
+                    var expectedBinding = bindings.get(batch.identityHash)
                     fun currentNotification() = activeNotifications?.firstOrNull { it.key == notificationKey }
                     fun currentMatches(): Boolean {
                         val current = currentNotification() ?: return false
@@ -52,8 +52,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     val adapter = OperationalAndroidAdapter(applicationContext, batch, notificationKey,
                         currentNotification = ::currentNotification,
                         profileSerial = ::serial, authorized = allowed, deliver = { effect ->
-                            if (expectedBinding == null) SendResult.Unavailable("Conversa não vinculada")
-                            else bindings.deliverIfCurrent(expectedBinding, permitted = {
+                            val expected = expectedBinding
+                            if (expected == null) SendResult.Unavailable("Conversa não vinculada")
+                            else bindings.deliverIfCurrent(expected, permitted = {
                                 settings.operationalEnabled && !settings.paused && settings.listenerConnected &&
                                     ActivationRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches() &&
                                     settings.claimOperationalReply(batch.identityHash, System.currentTimeMillis()) &&
@@ -61,7 +62,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                                     ActivationRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches()
                             }, effect = effect)
                         })
-                    val processor = OperationalMessageProcessor(db, adapter, allowed)
+                    val processor = OperationalMessageProcessor(db, adapter, allowed, onDispatch = { expectedBinding = it })
                     for (attempt in 0 until 3) {
                         val result = processor.process(batch)
                         if (result != null) settings.recordOperationalResult(result)

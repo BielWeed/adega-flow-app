@@ -37,54 +37,54 @@ class ConversationFrozenCopyTest {
     }
     @After fun cleanup() { db.close() }
 
-    private val timeLines = "1 — 09:30\n2 — 10:00\n3 — 10:30\n4 — 11:00\n5 — 11:30\n6 — 12:00\n7 — 12:30\n8 — 13:00\n9 — 13:30\n10 — 14:00"
+    private val timeLines = "1️⃣ 09:30\n2️⃣ 10:00\n3️⃣ 10:30\n4️⃣ 11:00\n5️⃣ 11:30\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30\n🔟 14:00"
 
     @Test fun `menus booking replies stay byte identical with no saved templates`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
         assertEquals(
-            "Olá! Que bom ter você por aqui. ✂️\nComo podemos ajudar?\n1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção.",
+            "*Olá!* Que bom ter você por aqui. ✂️\n\nComo podemos ajudar?\n\n1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n\nResponda com o *número* da opção.",
             send("oi", menusOnly = true).reply)
         assertEquals(
-            "Perfeito! Vamos agendar um horário.\nQual serviço você deseja?\n1 — Corte\nResponda com o número ou digite menu para voltar.\n0 — Menu principal",
+            "✂️ *Vamos agendar seu horário*\n\nQual serviço você deseja?\n\n1️⃣ Corte\n\nResponda com o *número* ou digite *menu* para voltar.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Boa escolha! Agora o profissional.\nCom quem você quer agendar?\n1 — João\n2 — Qualquer disponível\nResponda com o número ou digite voltar.\n0 — Menu principal",
+            "*Boa escolha!* Agora vamos escolher o profissional.\n\nCom quem você quer agendar?\n\n1️⃣ João\n2️⃣ Qualquer disponível\n\nResponda com o *número* ou digite *voltar*.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Qual dia fica melhor para você?\n1 — Hoje 16/09\nResponda com o número do dia.\n0 — Menu principal",
+            "📅 *Qual dia fica melhor para você?*\n\n1️⃣ Hoje 16/09\n\nResponda com o *número* do dia.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Agora vamos escolher o horário.\n$timeLines\nResponda com o número do horário.\n0 — Menu principal",
+            "⏰ *Escolha o melhor horário:*\n\n$timeLines\n\nResponda com o *número* do horário.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Confira os detalhes antes de confirmar:\nConfira seu agendamento: Corte, João, 16/09/2026 às 09:30.\n1 — Confirmar\n2 — Corrigir\n0 — Menu principal",
+            "📅 *Confira os detalhes antes de confirmar:*\n\n*Serviço:* Corte\n*Profissional:* João\n*Dia:* 16/09/2026\n*Hora:* 09:30\n\n1️⃣ *Confirmar*\n2️⃣ *Corrigir*\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Tudo certo! Seu horário está reservado. Até lá! ✂️\nAgendamento confirmado! Corte com João, 16/09/2026 às 09:30.",
+            "✅ *Horário confirmado*\n\n📅 *Dia:* 16/09/2026\n⏰ *Hora:* 09:30\n✂️ *Serviço:* Corte\n💈 *Profissional:* João\n\nSe precisar mudar, responda *menu* e escolha *2* para remarcar ou cancelar.",
             send("1", menusOnly = true).reply)
     }
 
     @Test fun `hybrid booking replies stay byte identical with no saved templates`() = runBlocking {
         assertEquals(
-            "Olá! Que bom ter você por aqui. ✂️\nComo podemos ajudar?\n1 — Agendar horário\n2 — Consultar ou alterar agendamento\n3 — Falar com atendente\nResponda com o número da opção.",
+            "*Olá!* Que bom ter você por aqui. ✂️\n\nComo podemos ajudar?\n\n1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*\n\nResponda com o *número* da opção.",
             send("oi", menusOnly = false).reply)
         assertEquals(
-            "Perfeito! Vamos agendar um horário.\nQual serviço você deseja?\n1 — Corte\nResponda com o número ou digite menu para voltar.",
+            "✂️ *Vamos agendar seu horário*\n\nQual serviço você deseja?\n\n1️⃣ Corte\n\nResponda com o *número* ou digite *menu* para voltar.",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "Boa escolha! Agora o profissional.\nCom quem você quer agendar?\n1 — João\n2 — Qualquer disponível\nResponda com o número ou digite voltar.",
+            "*Boa escolha!* Agora vamos escolher o profissional.\n\nCom quem você quer agendar?\n\n1️⃣ João\n2️⃣ Qualquer disponível\n\nResponda com o *número* ou digite *voltar*.",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "Qual dia fica melhor para você?\n1 — Hoje 16/09\nResponda com o número ou digite a data (DD/MM).",
+            "📅 *Qual dia fica melhor para você?*\n\n1️⃣ Hoje 16/09\n\nResponda com o *número* ou digite a data (*DD/MM*).",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "Agora vamos escolher o horário.\n$timeLines\nResponda com o número ou digite o horário (HH:mm).",
+            "⏰ *Escolha o melhor horário:*\n\n$timeLines\n\nResponda com o *número* ou digite o horário (*HH:mm*).",
             send("1", menusOnly = false).reply)
         assertEquals(
-            "Confira os detalhes antes de confirmar:\nConfira seu agendamento: Corte, João, 16/09/2026 às 09:30. Digite confirmar para concluir ou voltar para corrigir.",
+            "📅 *Confira os detalhes antes de confirmar:*\n\n*Serviço:* Corte\n*Profissional:* João\n*Dia:* 16/09/2026\n*Hora:* 09:30\n\nDigite *confirmar* para concluir ou *voltar* para corrigir.",
             send("09:30", menusOnly = false).reply)
         assertEquals(
-            "Tudo certo! Seu horário está reservado. Até lá! ✂️\nAgendamento confirmado! Corte com João, 16/09/2026 às 09:30.",
+            "✅ *Horário confirmado*\n\n📅 *Dia:* 16/09/2026\n⏰ *Hora:* 09:30\n✂️ *Serviço:* Corte\n💈 *Profissional:* João\n\nSe precisar mudar, responda *menu* e escolha *2* para remarcar ou cancelar.",
             send("confirmar", menusOnly = false).reply)
     }
 
@@ -92,16 +92,16 @@ class ConversationFrozenCopyTest {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
         listOf("oi", "1", "1", "1", "1", "1", "1").forEach { send(it, menusOnly = true) }
         assertEquals(
-            "Vamos conferir seus próximos horários:\nSeus próximos agendamentos:\n1 — Corte com João, 16/09/2026 às 09:30\nResponda com o número para reagendar ou cancelar. Digite menu para voltar.\n0 — Menu principal",
+            "📅 *Seus próximos horários*\n\n1️⃣ Corte com João, 16/09/2026 às 09:30\n\nResponda com o *número* para reagendar ou cancelar, ou digite *menu* para voltar.\n0️⃣ Menu principal",
             send("menu", menusOnly = true).let { send("2", menusOnly = true).reply })
         assertEquals(
-            "Corte com João, 16/09/2026 às 09:30\n1 — Reagendar\n2 — Cancelar\nResponda com o número.\n0 — Menu principal",
+            "*Corte com João, 16/09/2026 às 09:30*\n\n1️⃣ *Reagendar*\n2️⃣ *Cancelar*\n\nResponda com o *número*.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
         assertEquals(
-            "Confira os detalhes antes de confirmar:\nCancelar Corte com João, 16/09/2026 às 09:30?\n1 — Confirmar cancelamento\n2 — Voltar ao menu",
+            "📅 *Confira os detalhes antes de confirmar:*\n\nCancelar *Corte com João, 16/09/2026 às 09:30*?\n\n1️⃣ *Confirmar cancelamento*\n2️⃣ *Voltar ao menu*",
             send("2", menusOnly = true).reply)
         assertEquals(
-            "Seu agendamento foi cancelado. Quando quiser, podemos marcar outro horário.\nAgendamento cancelado. Para marcar outro horário, digite menu.\nCorte com João, 16/09/2026 às 09:30.",
+            "*Agendamento cancelado.* Quando quiser, podemos marcar outro horário.\n\nPara marcar outro horário, responda *menu*.\n\n*Corte* com *João*, 16/09/2026 às 09:30.",
             send("1", menusOnly = true).reply)
     }
 
@@ -111,9 +111,9 @@ class ConversationFrozenCopyTest {
         val taken = Instant.parse("2026-09-16T12:30:00Z").toEpochMilli()
         assertTrue(BookingStore(db).reserve(AppointmentEntity("bk", "client", "barber", "cut", taken, taken + 30 * 60_000L, "CONFIRMED")))
         assertEquals(
-            "Agora vamos escolher o horário.\nEsse horário acabou de ser ocupado. Escolha outro.\n" +
-                "1 — 10:00\n2 — 10:30\n3 — 11:00\n4 — 11:30\n5 — 12:00\n6 — 12:30\n7 — 13:00\n8 — 13:30\n9 — 14:00\n10 — 14:30\n" +
-                "Responda com o número do horário.\n0 — Menu principal",
+            "⏰ *Escolha o melhor horário:*\n\nEsse horário acabou de ser ocupado. Escolha outro:\n\n" +
+                "1️⃣ 10:00\n2️⃣ 10:30\n3️⃣ 11:00\n4️⃣ 11:30\n5️⃣ 12:00\n6️⃣ 12:30\n7️⃣ 13:00\n8️⃣ 13:30\n9️⃣ 14:00\n🔟 14:30\n\n" +
+                "Responda com o *número* do horário.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
     }
 }

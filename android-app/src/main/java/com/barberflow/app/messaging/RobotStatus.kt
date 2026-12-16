@@ -37,21 +37,58 @@ data class RobotStatus(
     /** `MessagingSettings.operationalEnabled`: o consentimento do dono. */
     val operationalConsent: Boolean,
     val paused: Boolean,
-    /** Conversas vistas no WhatsApp que ainda não foram ligadas a um cliente. */
+    /** Mantido por compatibilidade; aguardando vínculo deixou de existir como alerta. */
     val awaitingLink: Int = 0,
-    /** Conversas ligadas a um cliente que estão paradas (atendimento humano). */
+    /** Conversas não bloqueadas que precisam do barbeiro (pausadas, atendimento humano ou corta-loop). */
     val pausedConversations: Int = 0,
+    /** Conversas bloqueadas pelo barbeiro (não geram alerta). */
+    val blockedConversations: Int = 0,
 ) {
     val isActive: Boolean get() = !paused && operationalConsent && notificationPermission && listenerConnected && licensed
-    val needsAttention: Boolean get() = awaitingLink > 0 || pausedConversations > 0
+    val needsAttention: Boolean get() = pausedConversations > 0
 }
 
-/** Mesma conta que a tela de Conversas faz hoje: sem cliente = aguardando vínculo; pausada ou HUMAN = parada. */
+/** Estado exibido na tela Conversas para cada conversa observada. */
+enum class ConversationDisplayState { ROBOT_ACTIVE, OWNER_TOOK_OVER, NEEDS_YOU, BLOCKED }
+
+fun conversationDisplayState(
+    binding: MessagingBindingEntity,
+    session: ConversationSessionEntity?,
+): ConversationDisplayState = when {
+    binding.blocked -> ConversationDisplayState.BLOCKED
+    binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || session?.step == "HUMAN" ->
+        ConversationDisplayState.NEEDS_YOU
+    binding.paused -> ConversationDisplayState.OWNER_TOOK_OVER
+    else -> ConversationDisplayState.ROBOT_ACTIVE
+}
+
+/** Contagens atuais: conversas que precisam do barbeiro e conversas bloqueadas. */
+data class ConversationStatusCounts(
+    val needsYou: Int = 0,
+    val blocked: Int = 0,
+)
+
+fun conversationStatusCounts(
+    bindings: List<MessagingBindingEntity>,
+    sessions: List<ConversationSessionEntity>,
+): ConversationStatusCounts {
+    val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
+    val blocked = bindings.count { it.blocked }
+    val needsYou = bindings.count { binding ->
+        !binding.blocked && (binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)
+    }
+    return ConversationStatusCounts(needsYou = needsYou, blocked = blocked)
+}
+
+/** Compatibilidade com `instalacao/InstalacaoLogic.kt`: retorna `(semVínculo, pausadasOuHumanas)` ignorando bloqueados. */
 fun conversationAttention(bindings: List<MessagingBindingEntity>, sessions: List<ConversationSessionEntity>): Pair<Int, Int> {
-    val awaiting = bindings.count { it.clientId == null }
+    val awaiting = bindings.count { !it.blocked && it.clientId == null }
     // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela Hoje aberta o dia inteiro.
     val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
-    val stopped = bindings.count { binding -> binding.clientId != null && (binding.paused || binding.conversationId in human) }
+    val stopped = bindings.count { binding ->
+        !binding.blocked && binding.clientId != null &&
+            (binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)
+    }
     return awaiting to stopped
 }
 
@@ -59,15 +96,16 @@ fun conversationAttention(bindings: List<MessagingBindingEntity>, sessions: List
 suspend fun readRobotStatus(context: Context, db: AppDatabase): RobotStatus = withContext(Dispatchers.IO) {
     val settings = MessagingSettings(context)
     val activation = ActivationRuntime.get(context).also { it.initialize() }
-    val (awaiting, stopped) = conversationAttention(db.dao().messagingBindings().first(), db.dao().conversations().first())
+    val counts = conversationStatusCounts(db.dao().messagingBindings().first(), db.dao().conversations().first())
     RobotStatus(
         licensed = activation.view().automationAllowed,
         notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
         listenerConnected = settings.listenerConnected,
         operationalConsent = settings.operationalEnabled,
         paused = settings.paused,
-        awaitingLink = awaiting,
-        pausedConversations = stopped,
+        awaitingLink = 0,
+        pausedConversations = counts.needsYou,
+        blockedConversations = counts.blocked,
     )
 }
 

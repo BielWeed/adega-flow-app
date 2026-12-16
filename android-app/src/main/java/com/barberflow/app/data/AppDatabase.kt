@@ -69,7 +69,17 @@ data class ConversationMetricsEntity(@PrimaryKey val source: String, val started
 }
 
 @Entity(tableName = "messaging_bindings")
-data class MessagingBindingEntity(@PrimaryKey val conversationId: String, val displayLabel: String, val clientId: String?, val paused: Boolean, val lastSeenAt: Long, val automationSince: Long = 0, val lastProcessedAt: Long = 0)
+data class MessagingBindingEntity(
+    @PrimaryKey val conversationId: String,
+    val displayLabel: String,
+    val clientId: String?,
+    val paused: Boolean,
+    val lastSeenAt: Long,
+    val automationSince: Long = 0,
+    val lastProcessedAt: Long = 0,
+    @ColumnInfo(defaultValue = "0") val blocked: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val invalidStreak: Int = 0,
+)
 
 @Entity(tableName = "services")
 data class ServiceEntity(@PrimaryKey val id: String, val name: String, val durationMinutes: Int, val priceCents: Long, val active: Boolean = true) {
@@ -82,7 +92,13 @@ data class ProfessionalEntity(@PrimaryKey val id: String, val name: String, val 
 }
 
 @Entity(tableName = "clients")
-data class ClientEntity(@PrimaryKey val id: String, val name: String, val phone: String) {
+data class ClientEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val phone: String,
+    val source: String? = null,
+    @ColumnInfo(defaultValue = "1") val nameConfirmed: Boolean = true,
+) {
     init { require(id.isNotBlank()); require(name.isNotBlank()) }
 }
 
@@ -130,8 +146,8 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
     @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
     @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)
-    @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
-    @Query("SELECT COUNT(*) FROM messaging_bindings WHERE clientId IS NULL") suspend fun unknownBindingCount(): Int
+    @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
+    @Query("SELECT COUNT(*) FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0") suspend fun unknownBindingCount(): Int
     @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
     suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAppointment(value: AppointmentEntity)
@@ -184,7 +200,7 @@ data class ConversationSessionEntity(
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
     ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class], version=10, exportSchema=true)
+    ConversationMenuEntity::class, MessageTemplateEntity::class], version=11, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
@@ -193,7 +209,16 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile private var instance: AppDatabase? = null
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { instance = it }
+        }
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messaging_bindings ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messaging_bindings ADD COLUMN invalidStreak INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE clients ADD COLUMN source TEXT")
+                db.execSQL("ALTER TABLE clients ADD COLUMN nameConfirmed INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("UPDATE messaging_bindings SET paused = 0 WHERE clientId IS NULL AND blocked = 0")
+            }
         }
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {

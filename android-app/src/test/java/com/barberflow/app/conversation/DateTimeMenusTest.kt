@@ -42,18 +42,18 @@ class DateTimeMenusTest {
 
     @Test fun `date step offers numbered working days only with typed fallback`() = runBlocking {
         val dateMenu = reachDateMenu()
-        assertTrue(dateMenu.reply!!.contains("1 — Hoje 16/09"))
-        assertTrue(dateMenu.reply!!.contains("Responda com o número ou digite a data"))
+        assertTrue(dateMenu.reply!!.contains("1️⃣ Hoje 16/09"))
+        assertTrue(dateMenu.reply!!.contains("Responda com o *número* ou digite a data"))
         assertFalse(dateMenu.reply!!.contains("Informe a data (DD/MM"))
         assertFalse(dateMenu.reply!!.contains("17/09"))
         assertFalse(dateMenu.reply!!.contains("23/09"))
         val slots = send("16/09")
-        assertTrue(slots.reply!!.contains("1 — 09:30"))
-        assertTrue(slots.reply!!.contains("2 — 10:00"))
-        assertFalse(slots.reply!!.contains("1 — 09:00"))
+        assertTrue(slots.reply!!.contains("1️⃣ 09:30"))
+        assertTrue(slots.reply!!.contains("2️⃣ 10:00"))
+        assertFalse(slots.reply!!.contains("1️⃣ 09:00"))
         assertFalse(slots.reply!!.contains("14:30"))
         val review = send("1")
-        assertTrue(review.reply!!.contains("Confira seu agendamento"))
+        assertTrue(review.reply!!.contains("*Serviço:* Corte"))
         assertTrue(review.reply!!.contains("09:30"))
         val done = send("confirmar")
         assertEquals(Step.COMPLETE, done.session.step)
@@ -64,7 +64,7 @@ class DateTimeMenusTest {
         reachDateMenu()
         send("16/09")
         val review = send("10:00")
-        assertTrue(review.reply!!.contains("Confira seu agendamento"))
+        assertTrue(review.reply!!.contains("*Serviço:* Corte"))
         assertEquals(Step.COMPLETE, send("confirmar").session.step)
     }
 
@@ -73,7 +73,7 @@ class DateTimeMenusTest {
         db.dao().insertAppointment(AppointmentEntity("sneaky", "client", "barber-private", "service-private", now + 1800000, now + 3600000, "CONFIRMED"))
         val refused = send("1")
         assertTrue(refused.reply!!.contains("acabou de ser ocupado"))
-        assertTrue(refused.reply!!.contains("1 — 10:00"))
+        assertTrue(refused.reply!!.contains("1️⃣ 10:00"))
         assertEquals(Step.TIME, refused.session.step)
         val review = send("1")
         assertTrue(review.reply!!.contains("10:00"))
@@ -86,7 +86,7 @@ class DateTimeMenusTest {
         db.dao().insertAppointment(booking("sneaky", 1))
         val unavailable = send("confirmar")
         assertEquals(Step.TIME, unavailable.session.step)
-        assertTrue(unavailable.reply!!.contains("1 — 09:30"))
+        assertTrue(unavailable.reply!!.contains("1️⃣ 09:30"))
         assertFalse(unavailable.reply!!.contains("Esse horário está indisponível"))
     }
 
@@ -95,7 +95,7 @@ class DateTimeMenusTest {
         send("agendamentos")
         val expired = send("1", now + 31 * 60000)
         assertTrue(expired.reply!!.contains("Vamos começar novamente"))
-        assertTrue(expired.reply!!.contains("1 — Agendar"))
+        assertTrue(expired.reply!!.contains("1️⃣ *Agendar"))
         assertFalse(expired.reply!!.contains("A sessão expirou"))
     }
 
@@ -103,13 +103,13 @@ class DateTimeMenusTest {
         db.dao().insertAppointment(booking("original-private", 2))
         send("agendamentos"); send("1")
         val dateMenu = send("1")
-        assertTrue(dateMenu.reply!!.contains("1 — Hoje 16/09"))
+        assertTrue(dateMenu.reply!!.contains("1️⃣ Hoje 16/09"))
         assertFalse(dateMenu.reply!!.contains("Informe a nova data"))
         val slots = send("1")
-        assertTrue(slots.reply!!.contains("1 — 09:30"))
+        assertTrue(slots.reply!!.contains("1️⃣ 09:30"))
         assertFalse(slots.reply!!.contains("11:00"))
         val review = send("1")
-        assertTrue(review.reply!!.contains("Confira o novo horário"))
+        assertTrue(review.reply!!.contains("*Novo horário:*"))
         assertEquals(Step.COMPLETE, send("confirmar").session.step)
         val moved = db.dao().appointment("original-private")!!
         assertEquals(now + 1800000, moved.startsAtEpochMs)

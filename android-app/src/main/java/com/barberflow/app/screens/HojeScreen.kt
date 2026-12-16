@@ -106,8 +106,8 @@ internal fun HojeScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     val openConversas = { host.navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)) }
-    val attentionSummary = robot?.let { formatConversationAttention(it.awaitingLink, it.pausedConversations) }
-    val attentionCount = robot?.let { it.awaitingLink.coerceAtLeast(0) + it.pausedConversations.coerceAtLeast(0) } ?: 0
+    val attentionSummary = robot?.let { formatConversationAttention(0, it.pausedConversations) }
+    val attentionCount = robot?.pausedConversations?.coerceAtLeast(0) ?: 0
     val listState = rememberLazyListState()
 
     Box(Modifier.fillMaxSize()) {

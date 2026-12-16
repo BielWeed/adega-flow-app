@@ -282,10 +282,12 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         if (trimmedName.isEmpty()) {
                             nameError = true
                         } else {
-                            val targetId = editingClientId ?: UUID.randomUUID().toString()
+                            val existingId = editingClientId
+                            val targetId = existingId ?: UUID.randomUUID().toString()
                             val trimmedPhone = formPhone.trim()
                             host.execute {
-                                dao.saveClient(ClientEntity(targetId, trimmedName, trimmedPhone))
+                                val existingSource = existingId?.let { dao.client(it)?.source }
+                                dao.saveClient(ClientEntity(targetId, trimmedName, trimmedPhone, source = existingSource, nameConfirmed = true))
                                 withContext(Dispatchers.Main) {
                                     sheetOpen = false
                                     editingClientId = null

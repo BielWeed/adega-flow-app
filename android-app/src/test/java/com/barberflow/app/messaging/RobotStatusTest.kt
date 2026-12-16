@@ -1,5 +1,7 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.conversationDisplayName
+import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import org.junit.Assert.assertEquals
@@ -32,24 +34,50 @@ class RobotStatusTest {
         assertEquals("só licença+permissão+serviço+consentimento sem pausa liga", 1, active)
     }
 
-    @Test fun `attention counts unlinked and stopped conversations the way the Conversas screen decides`() {
-        fun binding(id: String, client: String?, paused: Boolean) = MessagingBindingEntity(id, "x", client, paused, 0)
+    @Test fun `status counts separate needs-you from blocked and never alert on unlinked or blocked`() {
+        fun binding(id: String, client: String?, paused: Boolean, blocked: Boolean = false, streak: Int = 0) =
+            MessagingBindingEntity(id, "x", client, paused, 0, blocked = blocked, invalidStreak = streak)
         fun session(id: String, step: String) = ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0, "k")
         val bindings = listOf(
-            binding("a", null, false),          // aguardando vínculo
-            binding("b", null, true),           // aguardando vínculo (pausa sem cliente não vira "parada")
-            binding("c", "cli", true),          // parada pela pausa
-            binding("d", "cli", false),         // parada por atendimento humano
-            binding("e", "cli", false),         // livre
+            binding("a", null, paused = false),                      // livre (sem alerta)
+            binding("b", "c1", paused = true),                       // você assumiu -> needsYou
+            binding("c", "c2", paused = false),                      // HUMAN -> needsYou
+            binding("d", "c3", paused = true, streak = 3),           // corta-loop -> needsYou
+            binding("e", "c4", paused = false),                      // robô atendendo
+            binding("f", "c5", paused = true, blocked = true),       // bloqueado (não conta em needsYou)
+            binding("g", null, paused = true, blocked = true),       // bloqueado sem cliente
         )
-        val sessions = listOf(session("d", "HUMAN"), session("e", "MENU"))
-        assertEquals(2 to 2, conversationAttention(bindings, sessions))
+        val sessions = listOf(session("c", "HUMAN"), session("e", "SERVICE"))
+        assertEquals(ConversationStatusCounts(needsYou = 3, blocked = 2), conversationStatusCounts(bindings, sessions))
+        // Compatibilidade com InstalacaoLogic: bloqueados não entram como sem vínculo nem pausados.
+        assertEquals(1 to 3, conversationAttention(bindings, sessions))
     }
 
-    @Test fun `no conversations means nothing needs attention`() {
-        assertEquals(0 to 0, conversationAttention(emptyList(), emptyList()))
+    @Test fun `display state and display name reflect user-facing labels without internal codes`() {
+        val active = MessagingBindingEntity("wa:" + "a".repeat(64), "João do Zap", "c1", paused = false, lastSeenAt = 1)
+        val tookOver = active.copy(paused = true)
+        val loopPaused = active.copy(paused = true, invalidStreak = 3)
+        val blocked = active.copy(blocked = true, paused = true)
+        val humanSession = ConversationSessionEntity(active.conversationId, "c1", "HUMAN", null, null, null, null, false, 1, "k")
+
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(active, null))
+        assertEquals(ConversationDisplayState.OWNER_TOOK_OVER, conversationDisplayState(tookOver, null))
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(loopPaused, null))
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(active, humanSession))
+        assertEquals(ConversationDisplayState.BLOCKED, conversationDisplayState(blocked, humanSession))
+
+        val provisional = ClientEntity("c1", "João do Zap", "", source = "whatsapp", nameConfirmed = false)
+        val confirmed = ClientEntity("c1", "João Silva", "", source = "whatsapp", nameConfirmed = true)
+        assertEquals("João do Zap", conversationDisplayName(active, provisional))
+        assertEquals("João Silva", conversationDisplayName(active, confirmed))
+        assertFalse(conversationDisplayName(active, confirmed).contains("aaaaaaaa"))
+    }
+
+    @Test fun `no conversations means nothing needs attention and unlinked or blocked do not trigger alert`() {
+        assertEquals(ConversationStatusCounts(0, 0), conversationStatusCounts(emptyList(), emptyList()))
         assertFalse(ok.needsAttention)
-        assertTrue(ok.copy(awaitingLink = 1).needsAttention)
+        assertFalse(ok.copy(awaitingLink = 3).needsAttention)
+        assertFalse(ok.copy(blockedConversations = 5).needsAttention)
         assertTrue(ok.copy(pausedConversations = 1).needsAttention)
     }
 }

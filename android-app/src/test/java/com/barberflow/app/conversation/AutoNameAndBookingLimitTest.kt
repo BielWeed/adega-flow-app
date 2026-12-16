@@ -1,0 +1,125 @@
+package com.barberflow.app.conversation
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.data.*
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class AutoNameAndBookingLimitTest {
+    private lateinit var db: AppDatabase
+    private val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+    private var seq = 0
+    private suspend fun send(chat: String, clientId: String, text: String, at: Long = now) =
+        PersistentConversationCoordinator(db).process("auto-${seq++}", chat, clientId, text, at)
+
+    @Before fun setup() = runBlocking {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
+        db.dao().saveClient(ClientEntity("wa-client", "Contato", "", source = "whatsapp", nameConfirmed = false))
+        db.dao().saveClient(ClientEntity("manual-client", "Maria", "", source = null, nameConfirmed = true))
+    }
+    @After fun teardown() { db.close() }
+
+    @Test fun `parseClientName trims collapses spaces capitalizes words and rejects invalid inputs`() {
+        assertEquals("João Pedro", parseClientName("  joão   pedro  "))
+        assertEquals("Ana Clara", parseClientName("ANA CLARA"))
+        assertEquals("Jo", parseClientName("jo"))
+        assertEquals("A" + "b".repeat(39), parseClientName("a" + "b".repeat(39)))
+
+        assertNull(parseClientName(""))
+        assertNull(parseClientName("   "))
+        assertNull(parseClientName("a"))
+        assertNull(parseClientName("123456"))
+        assertNull(parseClientName("😀✂️"))
+        assertNull(parseClientName("123 👍"))
+        assertNull(parseClientName("a".repeat(41)))
+        assertNull(parseClientName("João\nSilva"))
+    }
+
+    @Test fun `unconfirmed client is asked name rejects invalid and receives menu after valid name`() = runBlocking {
+        val ask = send("wa-chat", "wa-client", "oi")
+        assertEquals(Step.ASK_NAME, ask.session.step)
+        assertFalse(ask.unrecognizedInput)
+        assertTrue(ask.reply!!.contains("qual é o seu *nome*?"))
+
+        val badDigits = send("wa-chat", "wa-client", "99999")
+        assertEquals(Step.ASK_NAME, badDigits.session.step)
+        assertTrue(badDigits.unrecognizedInput)
+        assertFalse(db.dao().client("wa-client")!!.nameConfirmed)
+
+        val badTooLong = send("wa-chat", "wa-client", "x".repeat(41))
+        assertEquals(Step.ASK_NAME, badTooLong.session.step)
+        assertTrue(badTooLong.unrecognizedInput)
+
+        val ok = send("wa-chat", "wa-client", "  marcos   paulo ")
+        assertEquals(Step.SERVICE, ok.session.step)
+        assertFalse(ok.unrecognizedInput)
+        assertTrue(ok.reply!!.contains("Prazer, *Marcos Paulo*!"))
+        assertTrue(ok.reply.contains("1️⃣ *Agendar horário*"))
+        val saved = db.dao().client("wa-client")!!
+        assertEquals("Marcos Paulo", saved.name)
+        assertTrue(saved.nameConfirmed)
+    }
+
+    @Test fun `manual client skips name prompt completely`() = runBlocking {
+        val result = send("manual-chat", "manual-client", "oi")
+        assertEquals(Step.SERVICE, result.session.step)
+        assertFalse(result.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(result.reply.contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `whatsapp client can book two future slots reschedule them and book again after cancel`() = runBlocking {
+        db.dao().saveClient(ClientEntity("wa-client", "Marcos", "", source = "whatsapp", nameConfirmed = true))
+        suspend fun bookAt(time: String) = listOf("menu", "1", "1", "1", "1", time, "confirmar").map { send("wa-chat", "wa-client", it) }.last()
+
+        val first = bookAt("10:00")
+        assertEquals(Step.COMPLETE, first.session.step)
+        val second = bookAt("11:00")
+        assertEquals(Step.COMPLETE, second.session.step)
+        assertEquals(2, db.dao().upcoming("wa-client", now).size)
+
+        // 3º horário futuro é recusado.
+        val third = bookAt("12:00")
+        assertEquals(Step.SERVICE, third.session.step)
+        assertEquals(
+            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+            third.reply,
+        )
+        assertEquals(2, db.dao().upcoming("wa-client", now).size)
+
+        // Remarcar um dos 2 horários continua permitido.
+        val rescheduled = listOf("menu", "2", "1", "1", "1", "14:00", "confirmar").map { send("wa-chat", "wa-client", it) }.last()
+        assertEquals(Step.COMPLETE, rescheduled.session.step)
+        assertEquals(2, db.dao().upcoming("wa-client", now).size)
+
+        // Cancelar 1 libera vaga para marcar um novo horário.
+        assertTrue(BookingStore(db).cancel(requireNotNull(first.bookingId)))
+        assertEquals(1, db.dao().upcoming("wa-client", now).size)
+        val afterCancel = bookAt("15:00")
+        assertEquals(Step.COMPLETE, afterCancel.session.step)
+        assertEquals(2, db.dao().upcoming("wa-client", now).size)
+    }
+
+    @Test fun `manual client has no future booking limit`() = runBlocking {
+        suspend fun bookAt(time: String) = listOf("menu", "1", "1", "1", "1", time, "confirmar").map { send("manual-chat", "manual-client", it) }.last()
+
+        assertEquals(Step.COMPLETE, bookAt("10:00").session.step)
+        assertEquals(Step.COMPLETE, bookAt("11:00").session.step)
+        assertEquals(Step.COMPLETE, bookAt("12:00").session.step)
+        assertEquals(3, db.dao().upcoming("manual-client", now).size)
+    }
+}

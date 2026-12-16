@@ -37,4 +37,27 @@ class MessageTemplatesTest {
         MessageTemplates.definitions.forEach { assertTrue(it.key, MessageTemplates.validate(it.key, it.body)) }
         assertEquals("Oi da casa", MessageTemplates.render("greeting", null, emptyMap(), "Oi da casa"))
     }
+    @Test fun `premium defaults use whatsapp bold structured confirmation and keep all placeholders within limits`() {
+        val greeting = MessageTemplates.defaultBody("greeting")
+        assertTrue(greeting.contains("*Olá!*"))
+        assertTrue(MenuCopy.MAIN_LINES.contains("1️⃣"))
+        assertTrue(MenuCopy.MAIN_LINES.contains("2️⃣"))
+        assertTrue(MenuCopy.MAIN_LINES.contains("3️⃣"))
+
+        val confirmed = MessageTemplates.defaultBody("confirmed")
+        assertEquals("✅ *Horário confirmado*", confirmed)
+        val details = MessageTemplates.defaultBody("confirmed_details")
+        assertTrue(details.contains("📅 *Dia:* {{date}}"))
+        assertTrue(details.contains("⏰ *Hora:* {{time}}"))
+        assertTrue(details.contains("✂️ *Serviço:* {{service}}"))
+        assertTrue(details.contains("💈 *Profissional:* {{professional}}"))
+
+        val rescheduled = MessageTemplates.defaultBody("rescheduled_details")
+        assertTrue(rescheduled.contains("{{date}}"))
+        assertTrue(rescheduled.contains("{{time}}"))
+
+        MessageTemplates.definitions.forEach { def ->
+            assertTrue("${def.key} must fit max template length", def.body.length <= 1000)
+        }
+    }
 }

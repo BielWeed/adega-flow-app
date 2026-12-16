@@ -1,10 +1,17 @@
 package com.barberflow.app.conversation
 
-enum class Step { START, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, CONFIRMING, COMPLETE, HUMAN }
+enum class Step { START, ASK_NAME, SERVICE, PROFESSIONAL, DATE, TIME, REVIEW, CONFIRMING, COMPLETE, HUMAN }
 enum class ConversationMode { BOOK, CANCEL, RESCHEDULE }
 data class Session(val step: Step = Step.START, val service: String? = null, val professional: String? = null, val date: String? = null, val time: String? = null, val paused: Boolean = false,
     val mode: ConversationMode = ConversationMode.BOOK, val targetAppointmentId: String? = null)
-data class Transition(val session: Session, val reply: String, val command: Command? = null, val messageKey: String? = null, val menuPrefix: String? = null)
+data class Transition(
+    val session: Session,
+    val reply: String,
+    val command: Command? = null,
+    val messageKey: String? = null,
+    val menuPrefix: String? = null,
+    val unrecognizedInput: Boolean = false,
+)
 sealed interface Command {
     data class ConfirmBooking(val service: String, val professional: String, val date: String, val time: String): Command
     data class CancelBooking(val appointmentId: String): Command
@@ -23,7 +30,7 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
         if (input == "voltar") return back(current)
         if (input.isBlank()) return invalid(current)
         return when (current.step) {
-            Step.START -> menu(current.copy(step=Step.SERVICE))
+            Step.START, Step.ASK_NAME -> menu(current.copy(step=Step.SERVICE))
             Step.SERVICE -> selected(current.copy(step=Step.PROFESSIONAL, service=raw.trim()), "Escolha o profissional (ou digite qualquer):")
             Step.PROFESSIONAL -> Transition(current.copy(step=Step.DATE, professional=raw.trim()), "Informe a data (DD/MM ou DD/MM/AAAA):", messageKey = "choose_date")
             Step.DATE -> if (validDate(input)) selected(current.copy(step=Step.TIME, date=input), "Informe o horário (HH:mm):") else invalid(current)
@@ -41,7 +48,7 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
                 Transition(current.copy(step=Step.CONFIRMING), "", command)
             } else invalid(current)
             Step.CONFIRMING -> Transition(current, "")
-            Step.COMPLETE -> Transition(current, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.", messageKey = "complete")
+            Step.COMPLETE -> Transition(current, "Esta ação já foi concluída. Responda *menu* para começar novamente ou *agendamentos* para consultar.", messageKey = "complete", unrecognizedInput = true)
             Step.HUMAN -> Transition(current, "Atendimento humano ativo.")
         }
     }
@@ -54,7 +61,8 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
     }
     private fun menu(session: Session) = Transition(session.copy(step=Step.SERVICE), "$greeting $menuQuestion", messageKey = "greeting")
     private fun selected(session: Session, reply: String) = Transition(session, reply)
-    fun invalid(session: Session, instructions: String = "Tente novamente, digite voltar ou atendente.") = Transition(session, "$invalidInput $instructions", messageKey = "invalid")
+    fun invalid(session: Session, instructions: String = "Tente novamente, digite *voltar* ou *atendente*.") =
+        Transition(session, "$invalidInput $instructions", messageKey = "invalid", unrecognizedInput = true)
     private fun back(session: Session): Transition {
         if (session.step == Step.COMPLETE) return Transition(session, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.")
         if (session.mode == ConversationMode.CANCEL) return menu(Session())

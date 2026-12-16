@@ -1,0 +1,196 @@
+package com.barberflow.app.instalacao
+
+import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
+import com.barberflow.app.messaging.RobotStatus
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val PRESENTATION_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+private val REPLY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", PRESENTATION_LOCALE)
+private val BACKUP_DATE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm", PRESENTATION_LOCALE)
+
+/** Cor semântica da bolinha de status na tela Funcionamento. */
+enum class FuncionamentoStatusTone { OK, ATTENTION, ERROR, CHECKING }
+
+/** Uma linha do cartão "Como está o robô". */
+data class FuncionamentoStatusLine(
+    val id: String,
+    val text: String,
+    val tone: FuncionamentoStatusTone,
+)
+
+/** Uma opção de horário da agenda exibida como escolha de rádio. */
+data class TimezoneOption(
+    val id: String,
+    val label: String,
+)
+
+/** Fusos do Brasil apresentados em linguagem simples para o dono. */
+val BRAZIL_TIMEZONE_OPTIONS: List<TimezoneOption> = listOf(
+    TimezoneOption("America/Sao_Paulo", "Horário de Brasília"),
+    TimezoneOption("America/Cuiaba", "Mato Grosso e Mato Grosso do Sul"),
+    TimezoneOption("America/Manaus", "Amazonas, Rondônia e Roraima"),
+    TimezoneOption("America/Rio_Branco", "Acre"),
+    TimezoneOption("America/Noronha", "Fernando de Noronha"),
+)
+
+/** Converte um identificador IANA (ex.: "America/Sao_Paulo") no rótulo simples para a tela. */
+fun timezoneLabel(zoneId: String): String {
+    val clean = zoneId.trim()
+    return BRAZIL_TIMEZONE_OPTIONS.firstOrNull { it.id == clean }?.label ?: "Outro: $clean"
+}
+
+/**
+ * Monta a lista de opções para o cartão "Horário da agenda".
+ * Se o fuso salvo não estiver entre os 5 do Brasil, inclui "Outro: {id}" ao fim.
+ */
+fun timezoneOptionsFor(savedZoneId: String): List<TimezoneOption> {
+    val clean = savedZoneId.trim()
+    if (clean.isEmpty() || BRAZIL_TIMEZONE_OPTIONS.any { it.id == clean }) {
+        return BRAZIL_TIMEZONE_OPTIONS
+    }
+    return BRAZIL_TIMEZONE_OPTIONS + TimezoneOption(id = clean, label = "Outro: $clean")
+}
+
+/**
+ * Monta as linhas do cartão "Como está o robô" usando apenas dados reais vindos do
+ * [RobotStatus] e do diagnóstico local ([DiagnosticOutboxCounts] + restrição de bateria).
+ *
+ * `lastReplySentAtEpochMs` só entra quando a fonte trouxer um instante real (> 0); nunca inventa horário.
+ */
+fun buildFuncionamentoStatusLines(
+    robot: RobotStatus?,
+    outbox: DiagnosticOutboxCounts?,
+    batteryRestricted: Boolean?,
+    diagnosticFailed: Boolean = false,
+    lastReplySentAtEpochMs: Long? = null,
+    zone: ZoneId = ZoneId.of("America/Sao_Paulo"),
+): List<FuncionamentoStatusLine> {
+    val lines = ArrayList<FuncionamentoStatusLine>(6)
+
+    lines += when {
+        robot == null -> FuncionamentoStatusLine(
+            id = "robot",
+            text = "Conferindo se o robô está ligado…",
+            tone = FuncionamentoStatusTone.CHECKING,
+        )
+        robot.isActive -> FuncionamentoStatusLine(
+            id = "robot",
+            text = "Robô ligado",
+            tone = FuncionamentoStatusTone.OK,
+        )
+        robot.paused -> FuncionamentoStatusLine(
+            id = "robot",
+            text = "Robô pausado",
+            tone = FuncionamentoStatusTone.ATTENTION,
+        )
+        else -> FuncionamentoStatusLine(
+            id = "robot",
+            text = "Robô pausado",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+    }
+
+    lines += when {
+        robot == null -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Conferindo mensagens do WhatsApp…",
+            tone = FuncionamentoStatusTone.CHECKING,
+        )
+        robot.operationalConsent && robot.notificationPermission && robot.listenerConnected -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Recebendo mensagens do WhatsApp",
+            tone = FuncionamentoStatusTone.OK,
+        )
+        else -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Não está recebendo — abra Ligar o robô",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+    }
+
+    lines += when {
+        batteryRestricted == false -> FuncionamentoStatusLine(
+            id = "battery",
+            text = "Bateria liberada",
+            tone = FuncionamentoStatusTone.OK,
+        )
+        batteryRestricted == true -> FuncionamentoStatusLine(
+            id = "battery",
+            text = "Bateria pode pausar o robô",
+            tone = FuncionamentoStatusTone.ATTENTION,
+        )
+        diagnosticFailed || outbox != null -> FuncionamentoStatusLine(
+            id = "battery",
+            text = "Não foi possível conferir a bateria",
+            tone = FuncionamentoStatusTone.ATTENTION,
+        )
+        else -> FuncionamentoStatusLine(
+            id = "battery",
+            text = "Conferindo a bateria…",
+            tone = FuncionamentoStatusTone.CHECKING,
+        )
+    }
+
+    lines += when {
+        diagnosticFailed -> FuncionamentoStatusLine(
+            id = "pending_replies",
+            text = "Não foi possível conferir as respostas",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+        outbox == null -> FuncionamentoStatusLine(
+            id = "pending_replies",
+            text = "Conferindo respostas…",
+            tone = FuncionamentoStatusTone.CHECKING,
+        )
+        outbox.pending <= 0L -> FuncionamentoStatusLine(
+            id = "pending_replies",
+            text = "Nenhuma resposta esperando para sair",
+            tone = FuncionamentoStatusTone.OK,
+        )
+        outbox.pending == 1L -> FuncionamentoStatusLine(
+            id = "pending_replies",
+            text = "1 resposta esperando para sair",
+            tone = FuncionamentoStatusTone.ATTENTION,
+        )
+        else -> FuncionamentoStatusLine(
+            id = "pending_replies",
+            text = "${outbox.pending} respostas esperando para sair",
+            tone = FuncionamentoStatusTone.ATTENTION,
+        )
+    }
+
+    if (!diagnosticFailed && outbox != null && outbox.uncertain > 0L) {
+        lines += FuncionamentoStatusLine(
+            id = "uncertain_replies",
+            text = if (outbox.uncertain == 1L) {
+                "1 resposta precisa de conferência nas conversas"
+            } else {
+                "${outbox.uncertain} respostas precisam de conferência nas conversas"
+            },
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+    }
+
+    if (lastReplySentAtEpochMs != null && lastReplySentAtEpochMs > 0L) {
+        val formattedTime = Instant.ofEpochMilli(lastReplySentAtEpochMs)
+            .atZone(zone)
+            .format(REPLY_TIME_FORMATTER)
+        lines += FuncionamentoStatusLine(
+            id = "last_reply",
+            text = "Última resposta enviada às $formattedTime",
+            tone = FuncionamentoStatusTone.OK,
+        )
+    }
+
+    return lines
+}
+
+/** Formata a data/hora da última cópia ("Última cópia: 16/12 às 14:32") quando houver instante válido. */
+fun formatLastBackupLabel(epochMs: Long?, zone: ZoneId = ZoneId.of("America/Sao_Paulo")): String? {
+    if (epochMs == null || epochMs <= 0L) return null
+    val formatted = Instant.ofEpochMilli(epochMs).atZone(zone).format(BACKUP_DATE_TIME_FORMATTER)
+    return "Última cópia: $formatted"
+}

@@ -65,7 +65,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
             document
         } catch (_: JSONException) { throw IllegalArgumentException("Invalid backup document") }
         require(root.text("application") == "Barber Flow") { "Wrong backup application" }
-        require(root.integer("databaseVersion") in 2L..10L) { "Unsupported backup version" }
+        require(root.integer("databaseVersion") in 2L..11L) { "Unsupported backup version" }
         try { Instant.parse(root.text("exportedAt")) }
         catch (_: java.time.DateTimeException) { throw IllegalArgumentException("Invalid export timestamp") }
         val tables = root.opt("tables") as? JSONObject ?: throw IllegalArgumentException("Missing backup tables")
@@ -85,7 +85,16 @@ class LocalDataTransfer(private val db: AppDatabase) {
         }
         val services = rows("services").map { ServiceEntity(it.text("id"), it.text("name"), it.intValue("durationMinutes"), it.integer("priceCents"), it.flag("active")) }
         val professionals = rows("professionals").map { ProfessionalEntity(it.text("id"), it.text("name"), it.flag("active")) }
-        val clients = rows("clients").map { ClientEntity(it.text("id"), it.text("name"), it.text("phone", allowBlank = true)) }
+        val clients = rows("clients").map {
+            val rawSource = it.opt("source")
+            val source = when {
+                rawSource == null || rawSource == JSONObject.NULL -> null
+                rawSource is String -> rawSource.takeIf { value -> value.isNotBlank() }
+                else -> throw IllegalArgumentException("Invalid text field: source")
+            }
+            val nameConfirmed = if (it.has("nameConfirmed") && !it.isNull("nameConfirmed")) it.flag("nameConfirmed") else true
+            ClientEntity(it.text("id"), it.text("name"), it.text("phone", allowBlank = true), source, nameConfirmed)
+        }
         val hours = rows("working_hours").map { WorkingHoursEntity(it.text("id"), it.text("professionalId"), it.intValue("dayOfWeek"), it.intValue("startMinute"), it.intValue("endMinute")) }
         val blocks = rows("time_blocks").map { TimeBlockEntity(it.text("id"), it.text("professionalId"), it.integer("startsAtEpochMs"), it.integer("endsAtEpochMs"), it.text("reason", allowBlank = true)) }
         val appointments = rows("appointments").map { AppointmentEntity(it.text("id"), it.text("clientId"), it.text("professionalId"), it.text("serviceId"), it.integer("startsAtEpochMs"), it.integer("endsAtEpochMs"), it.text("status")) }

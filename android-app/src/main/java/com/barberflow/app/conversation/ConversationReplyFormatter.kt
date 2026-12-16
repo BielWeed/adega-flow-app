@@ -40,15 +40,14 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             preferences.styleFormal, preferences.styleConcise)
         val intro = MessageTemplates.render(key, edited, values, fallback, styleBody)
         val instructions = when (key) {
-            "greeting" -> transition.reply.removePrefix(preferences.greeting).trimStart()
+            "greeting", "expired" -> transition.reply.removePrefix(preferences.greeting).trimStart()
             "invalid" -> transition.reply.removePrefix(preferences.invalidInput).trimStart()
             else -> transition.reply
         }
         // Cancellation and rescheduling keep a factual summary even if the owner edits out all tags.
         val summary = if (key in setOf("cancelled", "rescheduled") && values.keys.containsAll(setOf("service", "professional", "date", "time"))) {
-            "${values.getValue("service")} com ${values.getValue("professional")}, ${values.getValue("date")} às ${values.getValue("time")}."
+            "*${values.getValue("service")}* com *${values.getValue("professional")}*, ${values.getValue("date")} às ${values.getValue("time")}."
         } else ""
-        val body = listOf(intro, instructions, summary).filter { it.isNotBlank() }.joinToString("\n")
-        return body
+        return joinBlocks(intro, instructions, summary)
     }
 }

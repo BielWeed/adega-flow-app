@@ -37,14 +37,14 @@ class TemplateConversationTest {
         db.templates().save(MessageTemplateEntity("greeting", "Bem-vinda, {{client}}! ✂️"))
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Bem-vinda, Maria! ✂️"))
-        assertTrue(reply.contains("1 — Agendar"))
+        assertTrue(reply.contains("1️⃣ *Agendar"))
         assertFalse(reply.contains("{{"))
     }
     @Test fun `legacy greeting remains literal until owner explicitly replaces it`() = runBlocking {
         LocalConversationSettings(db).save(30, "Olá {amigo} {{client}}!", "Confira {resposta}")
         val reply = send("oi").reply!!
         assertTrue(reply.contains("Olá {amigo} {{client}}!"))
-        assertTrue(reply.contains("1 — Agendar"))
+        assertTrue(reply.contains("1️⃣ *Agendar"))
     }
     @Test fun `review remains explicit and successful reply uses saved customization`() = runBlocking {
         db.templates().save(MessageTemplateEntity("review", "Confira com carinho, {{client}}."))
@@ -65,7 +65,7 @@ class TemplateConversationTest {
         db.templates().save(MessageTemplateEntity("greeting", "Oi {{unsupported}}"))
         val reply = send("oi").reply!!
         assertFalse(reply.contains("{{"))
-        assertTrue(reply.contains("1 — Agendar"))
+        assertTrue(reply.contains("1️⃣ *Agendar"))
     }
     @Test fun `customization never sends while globally paused or after handoff`() = runBlocking {
         db.templates().save(MessageTemplateEntity("greeting", "Olá, {{client}}"))

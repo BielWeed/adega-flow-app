@@ -72,6 +72,14 @@ class MessagingSettings(context: Context) {
 
     internal fun claimOperationalReply(conversationId: String, now: Long): Boolean = synchronized(operationalLock) {
         if (now < 0) return@synchronized false
+        val hourStart = preferences.getLong(KEY_HOUR_WINDOW, -1L)
+        if (hourStart >= 0 && now < hourStart) return@synchronized false
+        val inHourWindow = hourStart >= 0 && now - hourStart < HOUR_WINDOW_MS
+        val hourCount = if (inHourWindow) preferences.getInt(KEY_HOUR_COUNT, 0) else 0
+        if (hourCount >= MAX_HOURLY_REPLIES) {
+            check(preferences.edit().putBoolean("paused", true).putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC).commit())
+            return@synchronized false
+        }
         val key = "op_window_${NotificationParser.digest(conversationId)}"
         val countKey = "op_count_${NotificationParser.digest(conversationId)}"
         val start = preferences.getLong(key, -1)
@@ -84,11 +92,23 @@ class MessagingSettings(context: Context) {
         val expired = windows.filterValues { it is Long && now >= it && now - it >= 600_000 }.keys
         expired.forEach { editor.remove(it).remove(it.replace("op_window_", "op_count_")) }
         if (!preferences.contains(key) && windows.size - expired.size >= 2048) return@synchronized false
-        check(editor.putLong(key, if (inWindow) start else now).putInt(countKey, count + 1).commit())
+        check(
+            editor.putLong(key, if (inWindow) start else now)
+                .putInt(countKey, count + 1)
+                .putLong(KEY_HOUR_WINDOW, if (inHourWindow) hourStart else now)
+                .putInt(KEY_HOUR_COUNT, hourCount + 1)
+                .commit(),
+        )
         true
     }
 
     internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
+        if (result is SendResult.Unavailable &&
+            preferences.getBoolean("paused", false) &&
+            preferences.getString("diagnostic", null) == HOURLY_LIMIT_DIAGNOSTIC
+        ) {
+            return@synchronized
+        }
         val failures = if (result == SendResult.Sent) 0 else (preferences.getInt("op_failures", 0) + 1).coerceAtMost(3)
         val editor = preferences.edit().putInt("op_failures", failures)
         if (failures >= 3) editor.putBoolean("paused", true)
@@ -99,7 +119,15 @@ class MessagingSettings(context: Context) {
         }).commit())
     }
 
-    companion object { @Volatile private var connected = false; private val operationalLock = Any() }
+    companion object {
+        @Volatile private var connected = false
+        private val operationalLock = Any()
+        private const val KEY_HOUR_WINDOW = "op_hour_window"
+        private const val KEY_HOUR_COUNT = "op_hour_count"
+        internal const val MAX_HOURLY_REPLIES = 60
+        internal const val HOUR_WINDOW_MS = 3_600_000L
+        internal const val HOURLY_LIMIT_DIAGNOSTIC = "Muitas respostas em pouco tempo; robô pausado por segurança."
+    }
 }
 
 class TestReplyProcessor(

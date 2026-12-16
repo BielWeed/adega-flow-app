@@ -141,21 +141,14 @@ class TodayPresentationTest {
     }
 
     @Test
-    fun `formatConversationAttention handles zero singular plural and combined counts`() {
+    fun `formatConversationAttention ignores unlinked and formats needs-you counts`() {
         assertNull(formatConversationAttention(0, 0))
         assertNull(formatConversationAttention(-1, 0))
-        assertEquals("1 cliente novo para vincular", formatConversationAttention(1, 0))
-        assertEquals("3 clientes novos para vincular", formatConversationAttention(3, 0))
-        assertEquals("1 conversa pausada", formatConversationAttention(0, 1))
-        assertEquals("4 conversas pausadas", formatConversationAttention(0, 4))
-        assertEquals(
-            "2 clientes novos para vincular · 1 conversa pausada",
-            formatConversationAttention(2, 1),
-        )
-        assertEquals(
-            "1 cliente novo para vincular · 2 conversas pausadas",
-            formatConversationAttention(1, 2),
-        )
+        assertNull(formatConversationAttention(3, 0))
+        assertEquals("1 conversa precisa de você", formatConversationAttention(0, 1))
+        assertEquals("4 conversas precisam de você", formatConversationAttention(0, 4))
+        assertEquals("1 conversa precisa de você", formatConversationAttention(2, 1))
+        assertEquals("2 conversas precisam de você", formatConversationAttention(1, 2))
     }
 
     @Test

@@ -28,7 +28,7 @@ class OperationalMessageProcessorTest {
     private val fake = FakeMessagingAdapter()
     private fun event(id: String, body: String = "oi", own: Boolean = false, time: Long = clock) = OperationalEvent(id, body, time, own)
     private fun batch(vararg events: OperationalEvent) = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", events.toList())
-    private fun processor(gate: suspend () -> Boolean = { true }) = OperationalMessageProcessor(db, fake, gate) { clock }
+    private fun processor(gate: suspend () -> Boolean = { true }) = OperationalMessageProcessor(db, fake, gate, now = { clock })
     private fun open() = Room.databaseBuilder(context, AppDatabase::class.java, "operational-processor-test.db").build()
 
     @Before fun setup() = runBlocking {
@@ -75,14 +75,19 @@ class OperationalMessageProcessorTest {
         assertEquals("SENT", db.dao().outboxMessage("reply:e2")?.state)
     }
 
-    @Test fun `consent missing binding and paused binding never create session or send`() = runBlocking {
+    @Test fun `consent disabled paused unlinked and blocked never create session or send`() = runBlocking {
+        val blockedChat = "wa:" + "b".repeat(64)
+        bindings.observe(blockedChat, "Spam", clock - 10)
+        assertTrue(bindings.block(blockedChat))
         processor { false }.process(batch(event("disabled")))
         bindings.pause(chat)
         processor().process(batch(event("paused")))
         bindings.unlink(chat)
         processor().process(batch(event("unlinked")))
-        processor().process(batch(event("unknown")).copy(identityHash = "wa:" + "b".repeat(64)))
+        processor().process(batch(event("blocked-msg")).copy(identityHash = blockedChat))
         assertNull(db.dao().conversation(chat))
+        assertNull(db.dao().conversation(blockedChat))
+        assertNull(bindings.get(blockedChat)?.clientId)
         assertTrue(db.dao().outboxMessages().isEmpty())
         assertTrue(fake.sent.isEmpty())
     }
@@ -219,5 +224,204 @@ class OperationalMessageProcessorTest {
         processor().process(batch(event("late-own", "manual", own = true, time = clock - 1), event("newer-inbound", time = clock)))
         assertTrue(bindings.get(chat)!!.paused)
         assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `new conversation creates provisional client asks name rejects invalid and greets after valid name`() = runBlocking {
+        val newChat = "wa:" + "c".repeat(64)
+        val longLabel = "Contato Muito Longo Que Passa Facilmente De Quarenta Caracteres"
+        var t = clock
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun send(id: String, body: String) = OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, longLabel, listOf(OperationalEvent(id, body, t, false)))
+
+        assertEquals(SendResult.Sent, proc().process(send("m1", "Oi")))
+        val binding = requireNotNull(bindings.get(newChat))
+        assertFalse(binding.paused)
+        assertFalse(binding.blocked)
+        val clientId = requireNotNull(binding.clientId)
+        val provisional = requireNotNull(db.dao().client(clientId))
+        assertEquals("whatsapp", provisional.source)
+        assertFalse(provisional.nameConfirmed)
+        assertEquals("", provisional.phone)
+        assertEquals(40, provisional.name.length)
+        assertTrue(fake.sent.last().second.contains("nome", ignoreCase = true))
+
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("m2", "12345")))
+        assertFalse(db.dao().client(clientId)!!.nameConfirmed)
+        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertTrue(fake.sent.last().second.contains("nome", ignoreCase = true))
+
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("m3", "😀✂️")))
+        assertFalse(db.dao().client(clientId)!!.nameConfirmed)
+        assertEquals(2, bindings.get(newChat)!!.invalidStreak)
+
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("m4", "  joão   pedro  ")))
+        val confirmed = requireNotNull(db.dao().client(clientId))
+        assertTrue(confirmed.nameConfirmed)
+        assertEquals("João Pedro", confirmed.name)
+        assertEquals("whatsapp", confirmed.source)
+        assertEquals(0, bindings.get(newChat)!!.invalidStreak)
+        val menuReply = fake.sent.last().second
+        assertTrue("Deve cumprimentar com o nome gravado: $menuReply", menuReply.contains("Prazer, *João Pedro*!"))
+        assertTrue(menuReply.contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `manual client never receives name prompt`() = runBlocking {
+        assertEquals(SendResult.Sent, processor().process(batch(event("manual-hi", "oi"))))
+        val reply = fake.sent.single().second
+        assertFalse(reply.contains("qual é o seu *nome*", ignoreCase = true))
+        assertTrue(reply.contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `blocked conversation ignores messages and unblock resumes on next message`() = runBlocking {
+        val blockedChat = "wa:" + "d".repeat(64)
+        var t = clock
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun send(id: String, body: String, at: Long = t) =
+            OperationalBatch(blockedChat, OperationalIdentitySource.SHORTCUT, "Contato", listOf(OperationalEvent(id, body, at, false)))
+
+        bindings.observe(blockedChat, "Contato", t - 10)
+        assertTrue(bindings.block(blockedChat))
+        assertNull(proc().process(send("b1", "Oi")))
+        assertNull(bindings.get(blockedChat)!!.clientId)
+        assertTrue(fake.sent.isEmpty())
+
+        t += 5_000L
+        assertTrue(bindings.unblock(blockedChat, t))
+        // Mensagem de antes do desbloqueio continua ignorada.
+        assertNull(proc().process(send("b-old", "Oi antigo", at = t - 1)))
+        assertTrue(fake.sent.isEmpty())
+
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("b2", "Oi agora")))
+        assertNotNull(bindings.get(blockedChat)!!.clientId)
+        assertEquals(1, fake.sent.size)
+        assertTrue(fake.sent.single().second.contains("nome", ignoreCase = true))
+    }
+
+    @Test fun `two automatic conversations cannot list or cancel each other bookings`() = runBlocking {
+        val chatA = "wa:" + "e".repeat(64)
+        val chatB = "wa:" + "f".repeat(64)
+        var t = clock
+        var seq = 0
+        suspend fun sendTo(target: String, label: String, body: String): SendResult? {
+            t += 1_000L
+            val batch = OperationalBatch(target, OperationalIdentitySource.SHORTCUT, label, listOf(OperationalEvent("ev-${seq++}", body, t, false)))
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+        }
+
+        // Conversa A se apresenta e agenda 10:00.
+        listOf("Oi", "Lucas", "1", "1", "1", "1", "10:00", "confirmar").forEach {
+            assertEquals(SendResult.Sent, sendTo(chatA, "Lucas", it))
+        }
+        val bookingA = db.dao().appointments().first().single()
+
+        // Conversa B se apresenta e tenta listar e cancelar o agendamento de A.
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "Oi"))
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "Rafael"))
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "2"))
+        val listReplyB = fake.sent.last().second
+        assertFalse("Conversa B não pode listar reserva de A", listReplyB.contains("10:00"))
+        assertTrue(listReplyB.contains("não tem próximos horários", ignoreCase = true))
+
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "cancelar ${bookingA.id}"))
+        assertEquals(SendResult.Sent, sendTo(chatB, "Rafael", "confirmar"))
+        assertEquals("CONFIRMED", db.dao().appointment(bookingA.id)!!.status)
+    }
+
+    @Test fun `own message pauses automatic conversation and resume returns it to robot`() = runBlocking {
+        val autoChat = "wa:" + "1".repeat(64)
+        var t = clock
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun send(id: String, body: String, own: Boolean = false) =
+            OperationalBatch(autoChat, OperationalIdentitySource.SHORTCUT, "Pedro", listOf(OperationalEvent(id, body, t, own)))
+
+        assertEquals(SendResult.Sent, proc().process(send("a1", "Oi")))
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("a2", "Pedro")))
+        val repliesBefore = fake.sent.size
+
+        t += 1_000L
+        assertNull(proc().process(send("a3-own", "Fala Pedro, já te atendo", own = true)))
+        assertTrue(bindings.get(autoChat)!!.paused)
+
+        t += 1_000L
+        assertNull(proc().process(send("a4", "Quero cortar")))
+        assertEquals(repliesBefore, fake.sent.size)
+
+        t += 1_000L
+        assertTrue(bindings.resume(autoChat, t))
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(send("a5", "Oi de novo")))
+        assertEquals(repliesBefore + 1, fake.sent.size)
+        assertTrue(fake.sent.last().second.contains("1️⃣ *Agendar horário*"))
+    }
+
+    @Test fun `three consecutive invalid messages pause conversation and valid choice resets streak`() = runBlocking {
+        var t = clock
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun send(id: String, body: String) = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(OperationalEvent(id, body, t, false)))
+
+        assertEquals(SendResult.Sent, proc().process(send("s0", "oi")))
+        t += 1_000L; assertEquals(SendResult.Sent, proc().process(send("inv1", "blablabla")))
+        assertEquals(1, bindings.get(chat)!!.invalidStreak)
+        assertFalse(bindings.get(chat)!!.paused)
+
+        t += 1_000L; assertEquals(SendResult.Sent, proc().process(send("inv2", "outro texto")))
+        assertEquals(2, bindings.get(chat)!!.invalidStreak)
+        assertFalse(bindings.get(chat)!!.paused)
+
+        // Escolha válida zera o contador.
+        t += 1_000L; assertEquals(SendResult.Sent, proc().process(send("ok1", "1")))
+        assertEquals(0, bindings.get(chat)!!.invalidStreak)
+        assertFalse(bindings.get(chat)!!.paused)
+
+        // Agora 3 inválidas seguidas disparam o corta-loop.
+        t += 1_000L; assertEquals(SendResult.Sent, proc().process(send("loop1", "inexistente 1")))
+        assertEquals(1, bindings.get(chat)!!.invalidStreak)
+        t += 1_000L; assertEquals(SendResult.Sent, proc().process(send("loop2", "inexistente 2")))
+        assertEquals(2, bindings.get(chat)!!.invalidStreak)
+        val repliesBeforeThird = fake.sent.size
+
+        t += 1_000L; assertNull(proc().process(send("loop3", "inexistente 3")))
+        assertEquals(3, bindings.get(chat)!!.invalidStreak)
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals(repliesBeforeThird, fake.sent.size)
+
+        t += 1_000L; assertNull(proc().process(send("loop4", "menu")))
+        assertEquals(repliesBeforeThird, fake.sent.size)
+    }
+
+    @Test fun `whatsapp client is limited to two future bookings while manual client has no limit`() = runBlocking {
+        val waChat = "wa:" + "2".repeat(64)
+        var t = clock
+        var seq = 0
+        suspend fun sendTo(target: String, label: String, body: String): SendResult? {
+            t += 1_000L
+            val batch = OperationalBatch(target, OperationalIdentitySource.SHORTCUT, label, listOf(OperationalEvent("lim-${seq++}", body, t, false)))
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+        }
+
+        // Cliente WhatsApp se identifica e marca 2 horários futuros (10:00 e 11:00).
+        listOf("Oi", "Bruno", "1", "1", "1", "1", "10:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
+        listOf("menu", "1", "1", "1", "1", "11:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
+        val waClientId = requireNotNull(bindings.get(waChat)!!.clientId)
+        assertEquals(2, db.dao().upcoming(waClientId, t).size)
+
+        // 3º horário futuro do cliente WhatsApp é recusado com a frase exata.
+        listOf("menu", "1", "1", "1", "1", "12:00", "confirmar").forEach { sendTo(waChat, "Bruno", it) }
+        assertEquals(
+            "Você já tem 2 horários marcados com a gente. Para marcar mais, fale direto com a barbearia.",
+            fake.sent.last().second,
+        )
+        assertEquals(2, db.dao().upcoming(waClientId, t).size)
+
+        // Cliente manual (source == null) não tem limite: marca 3 horários futuros (13:00, 14:00, 15:00).
+        listOf("oi", "1", "1", "1", "1", "13:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
+        listOf("menu", "1", "1", "1", "1", "14:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
+        listOf("menu", "1", "1", "1", "1", "15:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
+        assertEquals(3, db.dao().upcoming("client", t).size)
     }
 }

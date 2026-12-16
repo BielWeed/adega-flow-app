@@ -46,7 +46,7 @@ class BookingActionsConversationTest {
         db.dao().insertAppointment(booking("past", start = now - 120 * minute))
         db.dao().insertAppointment(booking("cancelled", start = now + 240 * minute).copy(status = "CANCELLED"))
         val result = send("agendamentos")
-        assertTrue(result.reply!!.contains("1 — Corte"))
+        assertTrue(result.reply!!.contains("1️⃣ Corte"))
         assertFalse(result.reply.contains("mine"))
         assertFalse(result.reply.contains("foreign"))
         assertFalse(result.reply.contains("past"))

@@ -43,7 +43,7 @@ class LocalConversationConfigurationTest {
         settings.save(30, "Bem-vindo à nossa barbearia!", "Confira sua resposta.")
         val first = send("first")
         assertTrue(first.reply!!.contains("Bem-vindo à nossa barbearia!"))
-        assertTrue(first.reply.contains("1 — Agendar"))
+        assertTrue(first.reply.contains("1️⃣ *Agendar"))
         assertFalse(first.reply.contains("cut"))
         val invalid = send("invalid", "serviço inexistente")
         assertTrue(invalid.reply!!.contains("Confira sua resposta."))

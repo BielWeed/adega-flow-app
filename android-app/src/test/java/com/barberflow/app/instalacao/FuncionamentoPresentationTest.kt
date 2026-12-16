@@ -1,0 +1,192 @@
+package com.barberflow.app.instalacao
+
+import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
+import com.barberflow.app.messaging.RobotStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+class FuncionamentoPresentationTest {
+    private val activeRobot = RobotStatus(
+        licensed = true,
+        notificationPermission = true,
+        listenerConnected = true,
+        operationalConsent = true,
+        paused = false,
+    )
+
+    private val cleanOutbox = DiagnosticOutboxCounts(
+        pending = 0L,
+        sent = 0L,
+        failed = 0L,
+        uncertain = 0L,
+        cancelled = 0L,
+        unknown = 0L,
+    )
+
+    @Test
+    fun `timezoneLabel maps all five Brazilian timezones and falls back to Outro`() {
+        assertEquals("Horário de Brasília", timezoneLabel("America/Sao_Paulo"))
+        assertEquals("Mato Grosso e Mato Grosso do Sul", timezoneLabel("America/Cuiaba"))
+        assertEquals("Amazonas, Rondônia e Roraima", timezoneLabel("America/Manaus"))
+        assertEquals("Acre", timezoneLabel("America/Rio_Branco"))
+        assertEquals("Fernando de Noronha", timezoneLabel("America/Noronha"))
+        assertEquals("Horário de Brasília", timezoneLabel("  America/Sao_Paulo  "))
+        assertEquals("Outro: America/Fortaleza", timezoneLabel("America/Fortaleza"))
+        assertEquals("Outro: UTC", timezoneLabel("UTC"))
+    }
+
+    @Test
+    fun `timezoneOptionsFor returns five options for known zones and appends Outro for custom zone`() {
+        val known = timezoneOptionsFor("America/Manaus")
+        assertEquals(5, known.size)
+        assertEquals(BRAZIL_TIMEZONE_OPTIONS, known)
+
+        val custom = timezoneOptionsFor("America/Fortaleza")
+        assertEquals(6, custom.size)
+        assertEquals(TimezoneOption("America/Fortaleza", "Outro: America/Fortaleza"), custom.last())
+    }
+
+    @Test
+    fun `all active signals produce four green simple status lines`() {
+        val lines = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+        )
+        assertEquals(
+            listOf(
+                FuncionamentoStatusLine("robot", "Robô ligado", FuncionamentoStatusTone.OK),
+                FuncionamentoStatusLine("whatsapp", "Recebendo mensagens do WhatsApp", FuncionamentoStatusTone.OK),
+                FuncionamentoStatusLine("battery", "Bateria liberada", FuncionamentoStatusTone.OK),
+                FuncionamentoStatusLine("pending_replies", "Nenhuma resposta esperando para sair", FuncionamentoStatusTone.OK),
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun `paused robot and restricted battery show attention messages`() {
+        val lines = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(paused = true),
+            outbox = cleanOutbox.copy(pending = 1L),
+            batteryRestricted = true,
+        )
+        assertEquals(
+            listOf(
+                FuncionamentoStatusLine("robot", "Robô pausado", FuncionamentoStatusTone.ATTENTION),
+                FuncionamentoStatusLine("whatsapp", "Recebendo mensagens do WhatsApp", FuncionamentoStatusTone.OK),
+                FuncionamentoStatusLine("battery", "Bateria pode pausar o robô", FuncionamentoStatusTone.ATTENTION),
+                FuncionamentoStatusLine("pending_replies", "1 resposta esperando para sair", FuncionamentoStatusTone.ATTENTION),
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun `missing whatsapp prerequisites never claim robot is on and point to Ligar o robo`() {
+        val lines = buildFuncionamentoStatusLines(
+            robot = activeRobot.copy(listenerConnected = false),
+            outbox = cleanOutbox.copy(pending = 4L),
+            batteryRestricted = false,
+        )
+        assertEquals(FuncionamentoStatusLine("robot", "Robô pausado", FuncionamentoStatusTone.ERROR), lines[0])
+        assertEquals(
+            FuncionamentoStatusLine("whatsapp", "Não está recebendo — abra Ligar o robô", FuncionamentoStatusTone.ERROR),
+            lines[1],
+        )
+        assertEquals(
+            FuncionamentoStatusLine("pending_replies", "4 respostas esperando para sair", FuncionamentoStatusTone.ATTENTION),
+            lines[3],
+        )
+    }
+
+    @Test
+    fun `loading and failed diagnostic states never claim everything is ok`() {
+        val checking = buildFuncionamentoStatusLines(
+            robot = null,
+            outbox = null,
+            batteryRestricted = null,
+        )
+        assertEquals(4, checking.size)
+        assertTrue(checking.all { it.tone == FuncionamentoStatusTone.CHECKING })
+
+        val failed = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = null,
+            batteryRestricted = null,
+            diagnosticFailed = true,
+        )
+        assertEquals(FuncionamentoStatusTone.ATTENTION, failed.first { it.id == "battery" }.tone)
+        assertEquals(FuncionamentoStatusTone.ERROR, failed.first { it.id == "pending_replies" }.tone)
+    }
+
+    @Test
+    fun `uncertain replies append an error line with singular and plural text`() {
+        val one = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = 1L),
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("uncertain_replies", "1 resposta precisa de conferência nas conversas", FuncionamentoStatusTone.ERROR),
+            one.last(),
+        )
+
+        val many = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox.copy(uncertain = 3L),
+            batteryRestricted = false,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("uncertain_replies", "3 respostas precisam de conferência nas conversas", FuncionamentoStatusTone.ERROR),
+            many.last(),
+        )
+    }
+
+    @Test
+    fun `last reply timestamp is appended only when positive and formatted in the agenda timezone`() {
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        val epochMs = LocalDateTime.of(2026, 12, 16, 14, 32)
+            .atZone(saoPaulo)
+            .toInstant()
+            .toEpochMilli()
+
+        val withReply = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+            lastReplySentAtEpochMs = epochMs,
+            zone = saoPaulo,
+        )
+        assertEquals(
+            FuncionamentoStatusLine("last_reply", "Última resposta enviada às 14:32", FuncionamentoStatusTone.OK),
+            withReply.last(),
+        )
+
+        val withoutReply = buildFuncionamentoStatusLines(
+            robot = activeRobot,
+            outbox = cleanOutbox,
+            batteryRestricted = false,
+            lastReplySentAtEpochMs = 0L,
+            zone = saoPaulo,
+        )
+        assertTrue(withoutReply.none { it.id == "last_reply" })
+    }
+
+    @Test
+    fun `formatLastBackupLabel formats day month and time or returns null when absent`() {
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        val epochMs = LocalDateTime.of(2026, 12, 16, 14, 32)
+            .atZone(saoPaulo)
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals("Última cópia: 16/12 às 14:32", formatLastBackupLabel(epochMs, saoPaulo))
+        assertNull(formatLastBackupLabel(null, saoPaulo))
+        assertNull(formatLastBackupLabel(0L, saoPaulo))
+    }
+}

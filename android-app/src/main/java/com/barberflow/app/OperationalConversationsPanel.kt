@@ -1,36 +1,51 @@
 package com.barberflow.app
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.instalacao.NotificationAccessProblem
 import com.barberflow.app.instalacao.notificationAccessProblem
 import com.barberflow.app.instalacao.notificationAccessSteps
 import com.barberflow.app.instalacao.notificationAccessTitle
 import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.messaging.ConversationDisplayState
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.conversationDisplayState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val CONVERSAS_UI_PREFS = "conversas_ui"
+private const val KEY_EVERYONE_BANNER_DISMISSED = "everyone_banner_dismissed"
+private const val SETUP_REQUIRED_MESSAGE = "Termine o passo a passo “Ligar o robô” na Instalação."
+
 @Composable
 fun OperationalConversationsPanel(db: AppDatabase) {
     val context = LocalContext.current
     val settings = remember { MessagingSettings(context) }
+    val uiPrefs = remember { context.applicationContext.getSharedPreferences(CONVERSAS_UI_PREFS, Context.MODE_PRIVATE) }
     val bindings = remember { ConversationBindings(db) }
     val conversations by db.dao().messagingBindings().collectAsState(emptyList())
     val clients by db.dao().clients().collectAsState(emptyList())
@@ -42,18 +57,25 @@ fun OperationalConversationsPanel(db: AppDatabase) {
     // Começa no estado real: com `false` o guia "Como liberar as notificações" piscaria até a primeira leitura.
     var permission by remember { mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)) }
     var serviceBound by remember { mutableStateOf(settings.listenerConnected) }
+    var bannerDismissed by remember { mutableStateOf(uiPrefs.getBoolean(KEY_EVERYONE_BANNER_DISMISSED, false)) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<String?>(null) }
     var chosenClient by remember { mutableStateOf<String?>(null) }
-    var unlink by remember { mutableStateOf<String?>(null) }
     val execute: (suspend () -> String) -> Unit = { block ->
         scope.launch {
             busy = true
-            try { feedback = withContext(Dispatchers.IO) { block() } }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { feedback = "Operação não concluída. Confira o estado antes de tentar novamente." }
-            finally { busy = false }
+            try {
+                feedback = withContext(Dispatchers.IO) { block() }
+                consent = settings.operationalEnabled
+                paused = settings.paused
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback = "Operação não concluída. Tente novamente."
+            } finally {
+                busy = false
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -78,16 +100,66 @@ fun OperationalConversationsPanel(db: AppDatabase) {
     LaunchedEffect(problem) {
         if (problem == NotificationAccessProblem.DISCONNECTED) AppStartup.rebindListener(context)
     }
+
+    val prerequisitesMet = consent && permission && licensed
+    val robotOn = !paused && prerequisitesMet
+    val sessionsByConversation = remember(sessions) { sessions.associateBy { it.conversationId } }
+    val clientsById = remember(clients) { clients.associateBy { it.id } }
+    val activeConversations = remember(conversations) { conversations.filterNot { it.blocked } }
+    val blockedConversations = remember(conversations) { conversations.filter { it.blocked } }
+
     Text("Conversas do WhatsApp Business", style = MaterialTheme.typography.titleLarge)
-    Text("Autorize a observação e confira a conversa original antes de vinculá-la a um cliente. O nome mostrado pela notificação não comprova a identidade da pessoa.")
-    Row {
-        Checkbox(checked = consent, enabled = !busy, onCheckedChange = { value -> execute {
-            settings.operationalEnabled = value
-            "Consentimento atualizado. Automação pausada."
-        } })
-        Text("Autorizo observar conversas e automatizar agendamentos nas conversas que eu vincular e retomar.", Modifier.weight(1f))
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Robô respondendo todo mundo", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = when {
+                        !prerequisitesMet -> SETUP_REQUIRED_MESSAGE
+                        robotOn && serviceBound -> "Respondendo qualquer contato que não estiver bloqueado."
+                        robotOn -> "Serviço de notificações desconectado."
+                        else -> "Pausado. Ligue a chave para voltar a responder."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = robotOn,
+                enabled = !busy && (!paused || prerequisitesMet),
+                onCheckedChange = { turnOn ->
+                    execute {
+                        if (!turnOn || !settings.paused) {
+                            settings.paused = true
+                            "Robô pausado."
+                        } else {
+                            val activation = ActivationRuntime.get(context).also { it.initialize() }
+                            val hasPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+                            if (!settings.operationalEnabled || !hasPermission || !activation.view().automationAllowed) {
+                                SETUP_REQUIRED_MESSAGE
+                            } else {
+                                settings.paused = false
+                                "Robô ligado para todo mundo."
+                            }
+                        }
+                    }
+                },
+            )
+        }
     }
-    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Ativação pendente (Instalação › Ativar o aparelho)"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
+
     if (problem != NotificationAccessProblem.NONE) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -111,56 +183,225 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             }
         }
     }
-    Button(enabled = !busy && (!paused || consent && permission && licensed), onClick = { execute {
-        if (!settings.paused) {
-            settings.paused = true
-            "Automação pausada."
-        } else {
-            val activation = ActivationRuntime.get(context).also { it.initialize() }
-            if (!settings.operationalEnabled || !activation.view().automationAllowed) "Confira consentimento e licença."
-            else { settings.paused = false; "Automação ativada apenas para conversas vinculadas e retomadas." }
-        }
-    } }) { Text(if (paused) "Ativar automação" else "Pausar todas as respostas") }
-    if (problem == NotificationAccessProblem.NONE) {
-        OutlinedButton(onClick = { openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
-            Text("Configurar acesso às notificações")
+
+    if (!bannerDismissed) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Agora o robô responde todo mundo. Bloqueie aqui quem não é cliente.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    uiPrefs.edit().putBoolean(KEY_EVERYONE_BANNER_DISMISSED, true).apply()
+                    bannerDismissed = true
+                }) { Text("Entendi") }
+            }
         }
     }
-    Text("Validação física pendente. Android 9 ou superior e metadados compatíveis são necessários para este modo. Uma resposta própria detectada pausa a conversa para conferência do atendente.")
+
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (feedback.isNotBlank()) Text(feedback)
-    if (conversations.isEmpty()) Text("Nenhuma conversa identificável observada. Após autorizar, receba uma mensagem no WhatsApp Business. Notificações incompletas não serão vinculadas automaticamente.")
-    conversations.forEach { conversation ->
-        val client = clients.firstOrNull { it.id == conversation.clientId }
-        val human = sessions.any { it.conversationId == conversation.conversationId && it.step == "HUMAN" }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${conversation.displayLabel} • ${conversation.conversationId.takeLast(8)}")
-                Text(client?.let { "Cliente vinculado: ${it.name}" } ?: "Sem vínculo com cliente")
-                Text(if (conversation.paused || human) "Atendimento humano / pausada" else "Disponível para automação")
-                if (client == null) OutlinedButton(enabled = !busy && clients.isNotEmpty(), onClick = {
-                    selected = conversation.conversationId; chosenClient = null
-                }) { Text("Conferir e vincular cliente") }
-                else {
-                    OutlinedButton(enabled = !busy, onClick = { execute {
-                        val success = if (conversation.paused || human) bindings.resume(conversation.conversationId) else bindings.pause(conversation.conversationId)
-                        if (success) "Conversa atualizada. Uma nova mensagem inicia o fluxo retomado." else "Vínculo não está mais disponível."
-                    } }) { Text(if (conversation.paused || human) "Retomar conversa do início" else "Assumir atendimento") }
-                    TextButton(enabled = !busy, onClick = { unlink = conversation.conversationId }) { Text("Desvincular cliente") }
+    if (feedback.isNotBlank()) Text(feedback, style = MaterialTheme.typography.bodySmall)
+
+    if (conversations.isEmpty()) {
+        Text(
+            text = "Nenhuma conversa ainda. Assim que alguém mandar mensagem no WhatsApp Business, ela aparece aqui.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    activeConversations.forEach { conversation ->
+        val client = conversation.clientId?.let { clientsById[it] }
+        val state = conversationDisplayState(conversation, sessionsByConversation[conversation.conversationId])
+        ConversationRowCard(
+            name = conversationDisplayName(conversation, client),
+            state = state,
+            busy = busy,
+            canChangeClient = clients.isNotEmpty(),
+            onPrimaryAction = {
+                execute {
+                    if (state == ConversationDisplayState.ROBOT_ACTIVE) {
+                        if (bindings.block(conversation.conversationId)) "Conversa bloqueada."
+                        else "Conversa não encontrada."
+                    } else {
+                        if (bindings.resume(conversation.conversationId)) "Conversa devolvida ao robô."
+                        else "Não foi possível devolver ao robô."
+                    }
+                }
+            },
+            onSecondaryBlock = if (state != ConversationDisplayState.ROBOT_ACTIVE) {
+                {
+                    execute {
+                        if (bindings.block(conversation.conversationId)) "Conversa bloqueada."
+                        else "Conversa não encontrada."
+                    }
+                }
+            } else null,
+            onChangeClient = {
+                selected = conversation.conversationId
+                chosenClient = conversation.clientId
+            },
+        )
+    }
+
+    if (blockedConversations.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text("Bloqueados", style = MaterialTheme.typography.titleMedium)
+        blockedConversations.forEach { conversation ->
+            val client = conversation.clientId?.let { clientsById[it] }
+            ConversationRowCard(
+                name = conversationDisplayName(conversation, client),
+                state = ConversationDisplayState.BLOCKED,
+                busy = busy,
+                canChangeClient = false,
+                onPrimaryAction = {
+                    execute {
+                        if (bindings.unblock(conversation.conversationId)) "Conversa desbloqueada."
+                        else "Conversa não encontrada."
+                    }
+                },
+                onSecondaryBlock = null,
+                onChangeClient = null,
+            )
+        }
+    }
+
+    if (selected != null) AlertDialog(
+        onDismissRequest = { selected = null },
+        title = { Text("Trocar cliente") },
+        text = {
+            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text("Escolha qual cliente cadastrado corresponde a esta conversa.")
+                Spacer(Modifier.height(8.dp))
+                clients.forEach { client ->
+                    val formattedPhone = formatPhone(client.phone)
+                    val label = buildString {
+                        if (chosenClient == client.id) append("✓ ")
+                        append(client.name)
+                        if (formattedPhone.isNotEmpty()) append(" · ").append(formattedPhone)
+                    }
+                    TextButton(onClick = { chosenClient = client.id }) { Text(label) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = chosenClient != null,
+                onClick = {
+                    val id = selected!!
+                    val clientId = chosenClient!!
+                    selected = null
+                    execute {
+                        if (bindings.relink(id, clientId)) "Cliente da conversa atualizado."
+                        else "Não foi possível trocar o cliente."
+                    }
+                },
+            ) { Text("Confirmar") }
+        },
+        dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancelar") } },
+    )
+}
+
+internal fun conversationDisplayName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
+    client != null && client.nameConfirmed -> client.name
+    conversation.displayLabel.isNotBlank() -> conversation.displayLabel
+    client != null -> client.name
+    else -> "Contato"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConversationRowCard(
+    name: String,
+    state: ConversationDisplayState,
+    busy: Boolean,
+    canChangeClient: Boolean,
+    onPrimaryAction: () -> Unit,
+    onSecondaryBlock: (() -> Unit)?,
+    onChangeClient: (() -> Unit)?,
+) {
+    val badgeText = when (state) {
+        ConversationDisplayState.ROBOT_ACTIVE -> "Robô atendendo"
+        ConversationDisplayState.OWNER_TOOK_OVER -> "Você assumiu"
+        ConversationDisplayState.NEEDS_YOU -> "Precisa de você"
+        ConversationDisplayState.BLOCKED -> "Bloqueado"
+    }
+    val badgeContainer = when (state) {
+        ConversationDisplayState.ROBOT_ACTIVE -> MaterialTheme.colorScheme.tertiaryContainer
+        ConversationDisplayState.OWNER_TOOK_OVER -> MaterialTheme.colorScheme.surfaceVariant
+        ConversationDisplayState.NEEDS_YOU -> MaterialTheme.colorScheme.primaryContainer
+        ConversationDisplayState.BLOCKED -> MaterialTheme.colorScheme.errorContainer
+    }
+    val badgeContent = when (state) {
+        ConversationDisplayState.ROBOT_ACTIVE -> MaterialTheme.colorScheme.onTertiaryContainer
+        ConversationDisplayState.OWNER_TOOK_OVER -> MaterialTheme.colorScheme.onSurfaceVariant
+        ConversationDisplayState.NEEDS_YOU -> MaterialTheme.colorScheme.onPrimaryContainer
+        ConversationDisplayState.BLOCKED -> MaterialTheme.colorScheme.onErrorContainer
+    }
+    val primaryLabel = when (state) {
+        ConversationDisplayState.ROBOT_ACTIVE -> "Bloquear"
+        ConversationDisplayState.OWNER_TOOK_OVER, ConversationDisplayState.NEEDS_YOU -> "Devolver ao robô"
+        ConversationDisplayState.BLOCKED -> "Desbloquear"
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(shape = CircleShape, color = badgeContainer) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeContent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(enabled = !busy, onClick = onPrimaryAction) {
+                    Text(primaryLabel)
+                }
+                if (onChangeClient != null && canChangeClient) {
+                    TextButton(enabled = !busy, onClick = onChangeClient) {
+                        Text("Trocar cliente")
+                    }
+                }
+                if (onSecondaryBlock != null) {
+                    TextButton(enabled = !busy, onClick = onSecondaryBlock) {
+                        Text("Bloquear")
+                    }
                 }
             }
         }
     }
-    if (selected != null) AlertDialog(onDismissRequest = { selected = null }, title = { Text("Confirmar cliente da conversa") }, text = {
-        Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            Text("Confira no WhatsApp Business quem enviou a mensagem. Vincular permite consultar, cancelar e reagendar reservas deste cliente. A conversa ficará pausada até você retomá-la.")
-            clients.forEach { client -> TextButton(onClick = { chosenClient = client.id }) { Text("${if (chosenClient == client.id) "✓ " else ""}${client.name} • ${client.phone.ifBlank { client.id.takeLast(8) }}") } }
-        }
-    }, confirmButton = { TextButton(enabled = chosenClient != null, onClick = {
-        val id = selected!!; val clientId = chosenClient!!; selected = null
-        execute { if (bindings.link(id, clientId)) "Cliente vinculado. Confira e retome quando estiver pronto." else "Vínculo recusado; confira cliente e conversa." }
-    }) { Text("Conferi a identidade e confirmo") } }, dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancelar") } })
-    if (unlink != null) AlertDialog(onDismissRequest = { unlink = null }, title = { Text("Desvincular cliente?") }, text = { Text("A conversa será pausada e suas respostas pendentes canceladas. Os agendamentos serão preservados.") }, confirmButton = {
-        TextButton(onClick = { val id = unlink!!; unlink = null; execute { if (bindings.unlink(id)) "Conversa desvinculada." else "Conversa não encontrada." } }) { Text("Desvincular") }
-    }, dismissButton = { TextButton(onClick = { unlink = null }) { Text("Cancelar") } })
 }
