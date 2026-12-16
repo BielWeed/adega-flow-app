@@ -1,0 +1,493 @@
+package com.barberflow.app.agenda
+
+import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.TimeBlockEntity
+import com.barberflow.app.data.WorkingHoursEntity
+import java.text.Normalizer
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+internal val AGENDA_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+internal val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", AGENDA_LOCALE)
+internal val DATE_BR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy", AGENDA_LOCALE)
+private val MONTH_YEAR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM 'de' yyyy", AGENDA_LOCALE)
+
+internal const val STATUS_CONFIRMED = "CONFIRMED"
+internal const val DEFAULT_CLIENT_NAME = "Cliente"
+internal const val DEFAULT_PROFESSIONAL_NAME = "Profissional"
+internal const val DEFAULT_SERVICE_NAME = "Serviço"
+
+private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+internal enum class AgendaViewMode { DAY, WEEK }
+
+internal fun parseAgendaViewMode(raw: String?): AgendaViewMode =
+    AgendaViewMode.entries.firstOrNull { it.name == raw } ?: AgendaViewMode.DAY
+
+internal fun parseIsoDateOrDefault(raw: String?, fallback: LocalDate): LocalDate =
+    raw?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: fallback
+
+internal fun parseIsoTimeOrNull(raw: String?): LocalTime? =
+    raw?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+
+internal fun safeDisplayName(raw: String?, fallback: String): String =
+    raw?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+
+internal data class AgendaDayChip(
+    val date: LocalDate,
+    val weekdayInitial: String,
+    val weekdayShort: String,
+    val dayOfMonth: Int,
+    val isSelected: Boolean,
+    val isToday: Boolean,
+    val isPast: Boolean,
+    val hasAppointments: Boolean,
+)
+
+internal data class BookingDayChip(
+    val date: LocalDate,
+    val label: String,
+    val isSelected: Boolean,
+)
+
+internal data class AgendaAppointmentItem(
+    val id: String,
+    val date: LocalDate,
+    val startsAt: LocalTime,
+    val endsAt: LocalTime,
+    val startsAtEpochMs: Long,
+    val endsAtEpochMs: Long,
+    val durationMinutes: Int,
+    val clientName: String,
+    val serviceName: String,
+    val professionalName: String,
+    val priceCents: Long?,
+    val isCancelled: Boolean,
+    val isPast: Boolean,
+    val isNextUp: Boolean,
+)
+
+internal sealed interface AgendaTimelineRow {
+    val sortTime: LocalTime
+
+    data class Booked(val item: AgendaAppointmentItem) : AgendaTimelineRow {
+        override val sortTime: LocalTime get() = item.startsAt
+    }
+
+    data class FreeSlot(
+        val date: LocalDate,
+        val time: LocalTime,
+        val professionalId: String,
+    ) : AgendaTimelineRow {
+        override val sortTime: LocalTime get() = time
+    }
+}
+
+internal fun agendaHeaderOverline(selectedDate: LocalDate): String =
+    selectedDate.format(MONTH_YEAR_FORMATTER)
+
+internal fun weekdayInitialPtBr(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.MONDAY -> "S"
+    DayOfWeek.TUESDAY -> "T"
+    DayOfWeek.WEDNESDAY -> "Q"
+    DayOfWeek.THURSDAY -> "Q"
+    DayOfWeek.FRIDAY -> "S"
+    DayOfWeek.SATURDAY -> "S"
+    DayOfWeek.SUNDAY -> "D"
+}
+
+internal fun weekdayShortPtBr(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.MONDAY -> "Seg"
+    DayOfWeek.TUESDAY -> "Ter"
+    DayOfWeek.WEDNESDAY -> "Qua"
+    DayOfWeek.THURSDAY -> "Qui"
+    DayOfWeek.FRIDAY -> "Sex"
+    DayOfWeek.SATURDAY -> "Sáb"
+    DayOfWeek.SUNDAY -> "Dom"
+}
+
+internal fun monthShortPtBr(monthValue: Int): String = when (monthValue) {
+    1 -> "jan"
+    2 -> "fev"
+    3 -> "mar"
+    4 -> "abr"
+    5 -> "mai"
+    6 -> "jun"
+    7 -> "jul"
+    8 -> "ago"
+    9 -> "set"
+    10 -> "out"
+    11 -> "nov"
+    12 -> "dez"
+    else -> ""
+}
+
+/**
+ * Monta a faixa horizontal de dias da Agenda começando na segunda-feira da semana de [selectedDate].
+ * O ponto indicador (`hasAppointments`) conta apenas agendamentos `CONFIRMED` (respeitando [professionalFilterId]).
+ */
+internal fun buildAgendaDayStrip(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    appointments: List<AppointmentEntity>,
+    zone: ZoneId,
+    professionalFilterId: String? = null,
+    daysCount: Int = 14,
+): List<AgendaDayChip> {
+    if (daysCount <= 0) return emptyList()
+    val weekStart = selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val endExclusive = weekStart.plusDays(daysCount.toLong())
+    val filter = professionalFilterId?.takeIf { it.isNotBlank() }
+
+    val datesWithConfirmed = appointments.asSequence()
+        .filter { it.status == STATUS_CONFIRMED && (filter == null || it.professionalId == filter) }
+        .map { Instant.ofEpochMilli(it.startsAtEpochMs).atZone(zone).toLocalDate() }
+        .filter { !it.isBefore(weekStart) && it.isBefore(endExclusive) }
+        .toSet()
+
+    return (0 until daysCount).map { offset ->
+        val date = weekStart.plusDays(offset.toLong())
+        AgendaDayChip(
+            date = date,
+            weekdayInitial = weekdayInitialPtBr(date.dayOfWeek),
+            weekdayShort = weekdayShortPtBr(date.dayOfWeek),
+            dayOfMonth = date.dayOfMonth,
+            isSelected = date == selectedDate,
+            isToday = date == today,
+            isPast = date.isBefore(today),
+            hasAppointments = date in datesWithConfirmed,
+        )
+    }
+}
+
+/**
+ * Monta a faixa de dias tocáveis para Novo agendamento e Remarcar.
+ * Garante que [selectedDate] apareça na lista mesmo quando escolhida no DatePicker para uma data distante.
+ */
+internal fun buildBookingDayStrip(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    daysCount: Int = 14,
+): List<BookingDayChip> {
+    if (daysCount <= 0) return emptyList()
+    val dates = sortedSetOf<LocalDate>()
+    for (offset in 0 until daysCount) {
+        dates.add(today.plusDays(offset.toLong()))
+    }
+    dates.add(selectedDate)
+    return dates.map { date ->
+        BookingDayChip(
+            date = date,
+            label = formatBookingDayChipLabel(date, today),
+            isSelected = date == selectedDate,
+        )
+    }
+}
+
+internal fun formatBookingDayChipLabel(date: LocalDate, today: LocalDate): String = when {
+    date == today -> "Hoje"
+    date == today.plusDays(1) -> "Amanhã"
+    date.year == today.year && date.month == today.month ->
+        "${weekdayShortPtBr(date.dayOfWeek)}, ${date.dayOfMonth}"
+    date.year == today.year ->
+        "${weekdayShortPtBr(date.dayOfWeek)}, ${date.dayOfMonth} ${monthShortPtBr(date.monthValue)}"
+    else -> date.format(DATE_BR_FORMATTER)
+}
+
+internal fun formatFriendlyDate(date: LocalDate, today: LocalDate): String = when {
+    date == today -> "Hoje, ${date.dayOfMonth} de ${monthShortPtBr(date.monthValue)}"
+    date == today.plusDays(1) -> "Amanhã, ${date.dayOfMonth} de ${monthShortPtBr(date.monthValue)}"
+    date.year == today.year ->
+        "${weekdayShortPtBr(date.dayOfWeek)}, ${date.dayOfMonth} de ${monthShortPtBr(date.monthValue)}"
+    else ->
+        "${weekdayShortPtBr(date.dayOfWeek)}, ${date.dayOfMonth} de ${monthShortPtBr(date.monthValue)} de ${date.year}"
+}
+
+internal fun formatWeekRangeLabel(selectedDate: LocalDate): String {
+    val start = selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val end = start.plusDays(6)
+    return if (start.month == end.month) {
+        "Semana de ${start.dayOfMonth} a ${end.dayOfMonth} de ${monthShortPtBr(end.monthValue)}"
+    } else {
+        "Semana de ${start.dayOfMonth} ${monthShortPtBr(start.monthValue)} a ${end.dayOfMonth} ${monthShortPtBr(end.monthValue)}"
+    }
+}
+
+/**
+ * Normaliza o filtro de profissional selecionado na Agenda: só vale quando há 2+ profissionais ativos
+ * e o ID ainda pertence à lista ativa; caso contrário volta a `null` ("Todos").
+ */
+internal fun resolveEffectiveProfessionalFilter(
+    activeProfessionals: List<ProfessionalEntity>,
+    selectedFilterId: String?,
+): String? {
+    if (activeProfessionals.size < 2) return null
+    val candidate = selectedFilterId?.takeIf { it.isNotBlank() } ?: return null
+    return candidate.takeIf { id -> activeProfessionals.any { it.id == id } }
+}
+
+/**
+ * Devolve o único profissional em foco na Agenda (único ativo cadastrado, ou filtrado por chip),
+ * ou `null` quando não há exatamente um profissional em foco.
+ */
+internal fun resolveFocusedProfessionalId(
+    activeProfessionals: List<ProfessionalEntity>,
+    selectedFilterId: String?,
+): String? = when (activeProfessionals.size) {
+    0 -> null
+    1 -> activeProfessionals.first().id
+    else -> resolveEffectiveProfessionalFilter(activeProfessionals, selectedFilterId)
+}
+
+/** Duração em ms do serviço ativo mais curto, usada como passo de horários livres na Agenda. */
+internal fun shortestActiveServiceDurationMs(services: List<ServiceEntity>): Long? =
+    services.filter { it.active && it.durationMinutes > 0 }
+        .minOfOrNull { it.durationMinutes * 60_000L }
+
+/**
+ * Filtra os agendamentos do período (Dia ou Semana no fuso [zone]), aplica filtro opcional de profissional,
+ * resolve nomes com fallback seguro e marca cancelados, passados e o próximo atendimento de hoje.
+ */
+internal fun filterAgendaAppointments(
+    appointments: List<AppointmentEntity>,
+    clients: List<ClientEntity>,
+    professionals: List<ProfessionalEntity>,
+    services: List<ServiceEntity>,
+    selectedDate: LocalDate,
+    mode: AgendaViewMode,
+    zone: ZoneId,
+    nowEpochMs: Long,
+    professionalFilterId: String? = null,
+): List<AgendaAppointmentItem> {
+    val startDate = when (mode) {
+        AgendaViewMode.DAY -> selectedDate
+        AgendaViewMode.WEEK -> selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    }
+    val endDate = when (mode) {
+        AgendaViewMode.DAY -> selectedDate
+        AgendaViewMode.WEEK -> startDate.plusDays(6)
+    }
+    val filter = professionalFilterId?.takeIf { it.isNotBlank() }
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+
+    val clientsById = clients.associateBy { it.id }
+    val professionalsById = professionals.associateBy { it.id }
+    val servicesById = services.associateBy { it.id }
+
+    val matching = appointments
+        .filter { filter == null || it.professionalId == filter }
+        .mapNotNull { appointment ->
+            val startZoned = Instant.ofEpochMilli(appointment.startsAtEpochMs).atZone(zone)
+            val date = startZoned.toLocalDate()
+            if (date.isBefore(startDate) || date.isAfter(endDate)) return@mapNotNull null
+            val endZoned = Instant.ofEpochMilli(appointment.endsAtEpochMs).atZone(zone)
+            val service = servicesById[appointment.serviceId]
+            val durationMinutes = ((appointment.endsAtEpochMs - appointment.startsAtEpochMs) / 60_000L)
+                .toInt()
+                .coerceAtLeast(1)
+            val isCancelled = appointment.status != STATUS_CONFIRMED
+            val isPast = !isCancelled && appointment.endsAtEpochMs <= nowEpochMs
+            AgendaAppointmentItem(
+                id = appointment.id,
+                date = date,
+                startsAt = startZoned.toLocalTime(),
+                endsAt = endZoned.toLocalTime(),
+                startsAtEpochMs = appointment.startsAtEpochMs,
+                endsAtEpochMs = appointment.endsAtEpochMs,
+                durationMinutes = durationMinutes,
+                clientName = safeDisplayName(clientsById[appointment.clientId]?.name, DEFAULT_CLIENT_NAME),
+                serviceName = safeDisplayName(service?.name, DEFAULT_SERVICE_NAME),
+                professionalName = safeDisplayName(professionalsById[appointment.professionalId]?.name, DEFAULT_PROFESSIONAL_NAME),
+                priceCents = service?.priceCents,
+                isCancelled = isCancelled,
+                isPast = isPast,
+                isNextUp = false,
+            )
+        }
+        .sortedWith(compareBy<AgendaAppointmentItem>({ it.startsAtEpochMs }, { it.id }))
+
+    val nextUpId = matching.firstOrNull { !it.isCancelled && it.date == today && it.endsAtEpochMs > nowEpochMs }?.id
+    return if (nextUpId == null) {
+        matching
+    } else {
+        matching.map { if (it.id == nextUpId) it.copy(isNextUp = true) else it }
+    }
+}
+
+/**
+ * Combina os agendamentos do dia com os horários livres do único profissional em foco (quando houver).
+ */
+internal fun buildDayTimeline(
+    dayAppointments: List<AgendaAppointmentItem>,
+    date: LocalDate,
+    focusedProfessionalId: String?,
+    shortestDurationMs: Long?,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    workingHours: List<WorkingHoursEntity>,
+    blocks: List<TimeBlockEntity>,
+    allAppointments: List<AppointmentEntity>,
+): List<AgendaTimelineRow> {
+    val bookedRows = dayAppointments.map { AgendaTimelineRow.Booked(it) }
+    val freeRows = if (focusedProfessionalId != null && shortestDurationMs != null && shortestDurationMs > 0L) {
+        freeSlots(
+            date = date,
+            durationMs = shortestDurationMs,
+            nowEpochMs = nowEpochMs,
+            zone = zone,
+            workingHours = workingHours,
+            blocks = blocks,
+            appointments = allAppointments,
+            professionalId = focusedProfessionalId,
+        ).map { AgendaTimelineRow.FreeSlot(date = date, time = it, professionalId = focusedProfessionalId) }
+    } else {
+        emptyList()
+    }
+    return (bookedRows + freeRows).sortedWith(
+        compareBy<AgendaTimelineRow>(
+            { it.sortTime },
+            { if (it is AgendaTimelineRow.Booked) 0 else 1 },
+            { (it as? AgendaTimelineRow.Booked)?.item?.id.orEmpty() },
+        ),
+    )
+}
+
+/** Horários livres para Novo agendamento (recusa serviço ou profissional inativo). */
+internal fun bookingFreeSlots(
+    date: LocalDate,
+    service: ServiceEntity?,
+    professional: ProfessionalEntity?,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    workingHours: List<WorkingHoursEntity>,
+    blocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+): List<LocalTime> {
+    if (service == null || !service.active || service.durationMinutes <= 0) return emptyList()
+    if (professional == null || !professional.active) return emptyList()
+    return freeSlots(
+        date = date,
+        durationMs = service.durationMinutes * 60_000L,
+        nowEpochMs = nowEpochMs,
+        zone = zone,
+        workingHours = workingHours,
+        blocks = blocks,
+        appointments = appointments,
+        professionalId = professional.id,
+    )
+}
+
+/** Mantém o horário selecionado apenas se ainda estiver presente na lista de horários livres. */
+internal fun reconcileSelectedTime(
+    currentSelected: LocalTime?,
+    availableSlots: List<LocalTime>,
+): LocalTime? = currentSelected?.takeIf { it in availableSlots }
+
+/** Verifica se um agendamento atende às pré-condições de remarcação aceitas pelo `BookingStore`. */
+internal fun canRescheduleAppointment(
+    appointment: AppointmentEntity,
+    services: List<ServiceEntity>,
+    professionals: List<ProfessionalEntity>,
+    clients: List<ClientEntity>,
+): Boolean {
+    if (appointment.status != STATUS_CONFIRMED) return false
+    if (appointment.endsAtEpochMs <= appointment.startsAtEpochMs) return false
+    val serviceActive = services.find { it.id == appointment.serviceId }?.active == true
+    val professionalActive = professionals.find { it.id == appointment.professionalId }?.active == true
+    val clientExists = clients.any { it.id == appointment.clientId }
+    return serviceActive && professionalActive && clientExists
+}
+
+/**
+ * Horários livres para remarcar [appointment] em [targetDate]:
+ * usa a duração ORIGINAL (`endsAt - startsAt`), exclui o próprio agendamento da checagem de conflitos
+ * e remove o exato instante original já ocupado por ele.
+ */
+internal fun rescheduleFreeSlots(
+    appointment: AppointmentEntity,
+    targetDate: LocalDate,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    workingHours: List<WorkingHoursEntity>,
+    blocks: List<TimeBlockEntity>,
+    appointments: List<AppointmentEntity>,
+    services: List<ServiceEntity>,
+    professionals: List<ProfessionalEntity>,
+    clients: List<ClientEntity>,
+): List<LocalTime> {
+    if (!canRescheduleAppointment(appointment, services, professionals, clients)) return emptyList()
+    val originalDurationMs = appointment.endsAtEpochMs - appointment.startsAtEpochMs
+    val otherAppointments = appointments.filter { it.id != appointment.id }
+    return freeSlots(
+        date = targetDate,
+        durationMs = originalDurationMs,
+        nowEpochMs = nowEpochMs,
+        zone = zone,
+        workingHours = workingHours,
+        blocks = blocks,
+        appointments = otherAppointments,
+        professionalId = appointment.professionalId,
+    ).filter { slot ->
+        val slotEpochMs = LocalDateTime.of(targetDate, slot).atZone(zone).toInstant().toEpochMilli()
+        slotEpochMs != appointment.startsAtEpochMs
+    }
+}
+
+/** Filtra clientes por nome (ignorando acentos e maiúsculas) ou por telefone (inclusive só dígitos). */
+internal fun filterClients(clients: List<ClientEntity>, query: String): List<ClientEntity> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return clients
+    val normalizedQuery = normalizeForSearch(trimmed)
+    val queryDigits = trimmed.filter { it.isDigit() }
+    return clients.filter { client ->
+        val matchesName = normalizeForSearch(client.name).contains(normalizedQuery)
+        val matchesRawPhone = normalizeForSearch(client.phone).contains(normalizedQuery)
+        val matchesDigits = queryDigits.isNotEmpty() && client.phone.filter { it.isDigit() }.contains(queryDigits)
+        matchesName || matchesRawPhone || matchesDigits
+    }
+}
+
+private fun normalizeForSearch(text: String): String {
+    val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
+    return COMBINING_MARKS_REGEX.replace(decomposed, "").lowercase(AGENDA_LOCALE)
+}
+
+internal fun clientInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "C"
+    return parts.take(2).joinToString("") { it.first().uppercase(AGENDA_LOCALE) }
+}
+
+internal fun formatPriceBrl(priceCents: Long): String {
+    val negative = priceCents < 0L
+    val absCents = kotlin.math.abs(priceCents)
+    val reais = absCents / 100L
+    val cents = absCents % 100L
+    val prefix = if (negative) "-R$ " else "R$ "
+    return if (cents == 0L) {
+        "$prefix$reais"
+    } else {
+        "$prefix$reais,${cents.toString().padStart(2, '0')}"
+    }
+}
+
+internal fun formatBookingSummaryLine(
+    date: LocalDate,
+    today: LocalDate,
+    startTime: LocalTime,
+    durationMinutes: Int,
+    priceCents: Long,
+): String {
+    val endTime = startTime.plusMinutes(durationMinutes.toLong())
+    return "${formatFriendlyDate(date, today)} · ${startTime.format(TIME_FORMATTER)} às ${endTime.format(TIME_FORMATTER)} · ${formatPriceBrl(priceCents)}"
+}

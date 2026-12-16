@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -86,10 +88,11 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `new appointment opens from Agenda and from Hoje, hides the bottom bar and goes back to where it came from`() {
         val fromAgenda = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
         fromAgenda.click("Novo agendamento")
-        fromAgenda.shows("Agendar", "Data (AAAA-MM-DD)", "Horário (HH:mm)")
-        fromAgenda.doesNotShow(*barLabels.toTypedArray())
+        fromAgenda.shows("Agendar", "Cliente".uppercase(), "Quando".uppercase())
+        // "Hoje" também é um dia da tela de novo agendamento: a barra inferior some se as outras abas somem
+        fromAgenda.doesNotShow(*barLabels.filter { it != "Hoje" }.toTypedArray())
         fromAgenda.onBackPressedDispatcher.onBackPressed(); settle()
-        fromAgenda.shows("Visualização", *barLabels.toTypedArray())
+        fromAgenda.shows("Semana", *barLabels.toTypedArray())
 
         controller?.let { runCatching { it.pause().stop().destroy() } }
         val fromHoje = launch(AppNavigationState())
@@ -99,17 +102,38 @@ class ShellInteractionTest : ShellHarness() {
         fromHoje.shows("agendamentos confirmados")
     }
 
+    // Mora aqui (e não no ShellScreensTest) porque lê dados do Room, e só o FreshSandboxRunner recompõe quando eles chegam.
+    @Test fun `new appointment arrives with what the tap already knew`() {
+        // 2031-02-03 é segunda-feira; serviço de 15 min na janela 09:00-18:00 tem um horário às 14:45.
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 5_000L))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60))
+            db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", 1, 9 * 60, 18 * 60))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03", time = "14:45", professionalId = "p2")))
+        // o profissional do toque vem escolhido (com 2 ativos nada o escolheria sozinho) e a data e a hora viram o resumo do rodapé
+        activity.shows("Horários livres de Bruno", "14:45 às 15:00")
+        activity.doesNotShow("Horários livres de Rafael")
+        val summary = texts(activity).first { "14:45 às 15:00" in it }
+        assertTrue("o resumo precisa trazer a data pedida (3 de fev de 2031); veio: $summary", "3 de fev" in summary && "2031" in summary)
+    }
+
     @Test fun `an appointment opens the cancel and reschedule actions from the host`() {
+        // a Agenda abre no dia de hoje: o agendamento é de hoje (meio-dia no fuso padrão do app)
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
         runBlocking {
             db.dao().saveClient(ClientEntity("c1", "Maria", ""))
             db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            val start = System.currentTimeMillis() + 86_400_000L
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
             db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
         }
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
         activity.shows("Maria")
-        activity.click("Remarcar ou cancelar")
-        activity.shows("Reagendar", "Cancelar agendamento", "Fechar")
+        activity.click("Maria") // o cartão inteiro é o botão
+        activity.shows("Confirmado", "Remarcar", "Cancelar agendamento")
         activity.click("Cancelar agendamento")
         activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
     }
@@ -178,7 +202,7 @@ class ShellInteractionTest : ShellHarness() {
             "Configurar serviços" to "Adicionar serviço",
             "Configurar equipe e expediente" to "Adicionar profissional",
             "Abrir clientes" to "Adicionar cliente",
-            "Abrir agenda" to "Visualização",
+            "Abrir agenda" to "Semana",
             "Ver dados de demonstração" to "Adicionar dados de demonstração",
             "Abrir o teste do robô" to "Simulador local",
             "Configurar conversas" to "Conversas do WhatsApp Business",

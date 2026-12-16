@@ -1,59 +1,757 @@
 package com.barberflow.app.agenda
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BookingStore
+import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.screens.AppData
-import com.barberflow.app.screens.Choice
-import com.barberflow.app.screens.Field
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.SubHeader
-import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.util.UUID
 
+private const val INITIAL_VISIBLE_CLIENTS = 6
+
 /**
- * Novo agendamento: por ora o formulário antigo da Agenda (data e hora digitadas), movido para cá sem mudar a
- * regra: grava pela mesma `BookingStore.reserve`. O desenho (03) vem na Task 4. Assinatura congelada.
- * [args] pré-preenche o que o toque de origem já sabia.
+ * Novo agendamento (tela 03 do desenho aprovado): escolhas por toque de cliente (com busca e
+ * cadastro rápido), serviço, barbeiro, dia (faixa + DatePicker) e horário livre (`freeSlots`).
+ * Assinatura congelada. [args] pré-preenche o que o toque de origem já sabia.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun NovoAgendamentoScreen(db: AppDatabase, data: AppData, host: ScreenHost, args: Destination.NovoAgendamento, onBack: () -> Unit) {
+internal fun NovoAgendamentoScreen(
+    db: AppDatabase,
+    data: AppData,
+    host: ScreenHost,
+    args: Destination.NovoAgendamento,
+    onBack: () -> Unit,
+) {
     val zone = data.zone
-    Column(Modifier.fillMaxSize()) {
-        SubHeader("Novo agendamento", onBack)
-        ScreenColumn {
-            var clientId by remember { mutableStateOf("") }
-            var professionalId by remember { mutableStateOf(args.professionalId.orEmpty()) }
-            var serviceId by remember { mutableStateOf("") }
-            var date by remember { mutableStateOf(args.date ?: LocalDate.now(zone).toString()) }
-            var time by remember { mutableStateOf(args.time ?: "09:00") }
-            Choice("Cliente", data.clients.map { it.id to it.name }, clientId) { clientId = it }
-            Choice("Profissional", data.professionals.filter { it.active }.map { it.id to it.name }, professionalId) { professionalId = it }
-            Choice("Serviço", data.services.filter { it.active }.map { it.id to it.name }, serviceId) { serviceId = it }
-            Field("Data (AAAA-MM-DD)", date) { date = it }
-            Field("Horário (HH:mm)", time) { time = it }
-            Button(enabled = !host.busy && clientId.isNotEmpty() && professionalId.isNotEmpty() && serviceId.isNotEmpty(), onClick = {
-                host.execute {
-                    val service = data.services.first { it.id == serviceId }
-                    val start = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time)).atZone(zone).toInstant()
-                    val saved = BookingStore(db).reserve(AppointmentEntity(UUID.randomUUID().toString(), clientId, professionalId, serviceId, start.toEpochMilli(), start.plusSeconds(service.durationMinutes * 60L).toEpochMilli(), "CONFIRMED"))
-                    if (saved) "Agendamento salvo." else "Horário indisponível. Confira expediente e conflitos."
-                }
-            }) { Text("Agendar") }
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowEpochMs = System.currentTimeMillis()
         }
+    }
+    val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+
+    var clientId by rememberSaveable { mutableStateOf("") }
+    var clientSearch by rememberSaveable { mutableStateOf("") }
+    var showAllClients by rememberSaveable { mutableStateOf(false) }
+    var showNewClientDialog by rememberSaveable { mutableStateOf(false) }
+    var newClientName by rememberSaveable { mutableStateOf("") }
+    var newClientPhone by rememberSaveable { mutableStateOf("") }
+
+    var professionalId by rememberSaveable { mutableStateOf(args.professionalId.orEmpty()) }
+    var serviceId by rememberSaveable { mutableStateOf("") }
+    var selectedDateText by rememberSaveable {
+        mutableStateOf(parseIsoDateOrDefault(args.date, today).toString())
+    }
+    var selectedTimeText by rememberSaveable {
+        mutableStateOf(parseIsoTimeOrNull(args.time)?.format(TIME_FORMATTER).orEmpty())
+    }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+
+    val activeProfessionals = remember(data.professionals) { data.professionals.filter { it.active } }
+    val activeServices = remember(data.services) { data.services.filter { it.active } }
+
+    LaunchedEffect(data.professionals) {
+        if (data.professionals.isNotEmpty()) {
+            if (professionalId.isNotEmpty() && activeProfessionals.none { it.id == professionalId }) {
+                professionalId = ""
+            } else if (professionalId.isEmpty() && activeProfessionals.size == 1) {
+                professionalId = activeProfessionals.first().id
+            }
+        }
+    }
+
+    LaunchedEffect(data.services) {
+        if (data.services.isNotEmpty()) {
+            if (serviceId.isNotEmpty() && activeServices.none { it.id == serviceId }) {
+                serviceId = ""
+            } else if (serviceId.isEmpty() && activeServices.size == 1) {
+                serviceId = activeServices.first().id
+            }
+        }
+    }
+
+    val selectedClient = data.clients.find { it.id == clientId }
+    val selectedProfessional = activeProfessionals.find { it.id == professionalId }
+    val selectedService = activeServices.find { it.id == serviceId }
+    val selectedDate = parseIsoDateOrDefault(selectedDateText, today)
+    val selectedLocalTime = parseIsoTimeOrNull(selectedTimeText)
+
+    val availableSlots = remember(
+        selectedDate,
+        selectedService,
+        selectedProfessional,
+        nowEpochMs,
+        zone,
+        data.workingHours,
+        data.timeBlocks,
+        data.appointments,
+    ) {
+        bookingFreeSlots(
+            date = selectedDate,
+            service = selectedService,
+            professional = selectedProfessional,
+            nowEpochMs = nowEpochMs,
+            zone = zone,
+            workingHours = data.workingHours,
+            blocks = data.timeBlocks,
+            appointments = data.appointments,
+        )
+    }
+
+    LaunchedEffect(selectedService?.id, selectedProfessional?.id, selectedDate, availableSlots) {
+        if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
+            if (reconcileSelectedTime(selectedLocalTime, availableSlots) == null) {
+                selectedTimeText = ""
+            }
+        }
+    }
+
+    val dayChips = remember(selectedDate, today) { buildBookingDayStrip(selectedDate, today) }
+    val filteredClients = remember(data.clients, clientSearch) { filterClients(data.clients, clientSearch) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        SubHeader("Novo agendamento", onBack)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // --- Cliente ---
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AgendaSectionLabel("Cliente")
+                if (selectedClient != null) {
+                    SelectedClientCard(
+                        client = selectedClient,
+                        onChangeClient = {
+                            clientId = ""
+                            clientSearch = ""
+                        },
+                    )
+                } else {
+                    ClientPickerSection(
+                        totalClients = data.clients.size,
+                        filteredClients = filteredClients,
+                        searchQuery = clientSearch,
+                        showAll = showAllClients,
+                        enabled = !host.busy,
+                        onSearchChange = { clientSearch = it },
+                        onToggleShowAll = { showAllClients = true },
+                        onSelectClient = { picked ->
+                            clientId = picked.id
+                            clientSearch = ""
+                        },
+                        onRequestNewClient = {
+                            val trimmed = clientSearch.trim()
+                            if (trimmed.isNotEmpty()) {
+                                if (trimmed.all { it.isDigit() || it in " ()-+" }) {
+                                    newClientName = ""
+                                    newClientPhone = trimmed
+                                } else {
+                                    newClientName = trimmed
+                                    newClientPhone = ""
+                                }
+                            } else {
+                                newClientName = ""
+                                newClientPhone = ""
+                            }
+                            showNewClientDialog = true
+                        },
+                    )
+                }
+            }
+
+            // --- Serviço ---
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AgendaSectionLabel("Serviço")
+                if (activeServices.isEmpty()) {
+                    EmptySelectionHint("Nenhum serviço ativo cadastrado. Cadastre em Barbearia.")
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        activeServices.forEach { service ->
+                            SelectableChip(
+                                label = "${service.name} · ${service.durationMinutes} min · ${formatPriceBrl(service.priceCents)}",
+                                selected = service.id == serviceId,
+                                enabled = !host.busy,
+                                onClick = {
+                                    serviceId = service.id
+                                    if (selectedProfessional != null && selectedLocalTime != null) {
+                                        val nextSlots = bookingFreeSlots(
+                                            date = selectedDate,
+                                            service = service,
+                                            professional = selectedProfessional,
+                                            nowEpochMs = nowEpochMs,
+                                            zone = zone,
+                                            workingHours = data.workingHours,
+                                            blocks = data.timeBlocks,
+                                            appointments = data.appointments,
+                                        )
+                                        if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                                            selectedTimeText = ""
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // --- Com quem ---
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AgendaSectionLabel("Com quem")
+                if (activeProfessionals.isEmpty()) {
+                    EmptySelectionHint("Nenhum profissional ativo cadastrado. Cadastre em Barbearia.")
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        activeProfessionals.forEach { professional ->
+                            SelectableChip(
+                                label = professional.name,
+                                selected = professional.id == professionalId,
+                                enabled = !host.busy,
+                                onClick = {
+                                    professionalId = professional.id
+                                    if (selectedService != null && selectedLocalTime != null) {
+                                        val nextSlots = bookingFreeSlots(
+                                            date = selectedDate,
+                                            service = selectedService,
+                                            professional = professional,
+                                            nowEpochMs = nowEpochMs,
+                                            zone = zone,
+                                            workingHours = data.workingHours,
+                                            blocks = data.timeBlocks,
+                                            appointments = data.appointments,
+                                        )
+                                        if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                                            selectedTimeText = ""
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // --- Quando (dia + horários livres) ---
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AgendaSectionLabel("Quando")
+                BookingDaySelectorRow(
+                    days = dayChips,
+                    enabled = !host.busy,
+                    onSelectDate = { picked ->
+                        selectedDateText = picked.toString()
+                        if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
+                            val nextSlots = bookingFreeSlots(
+                                date = picked,
+                                service = selectedService,
+                                professional = selectedProfessional,
+                                nowEpochMs = nowEpochMs,
+                                zone = zone,
+                                workingHours = data.workingHours,
+                                blocks = data.timeBlocks,
+                                appointments = data.appointments,
+                            )
+                            if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                                selectedTimeText = ""
+                            }
+                        }
+                    },
+                    onOpenDatePicker = { showDatePicker = true },
+                )
+
+                if (selectedProfessional != null && selectedService != null) {
+                    Text(
+                        text = "Horários livres de ${safeDisplayName(selectedProfessional.name, DEFAULT_PROFESSIONAL_NAME)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TimeSlotGrid(
+                        slots = availableSlots,
+                        selectedTime = selectedLocalTime,
+                        enabled = !host.busy,
+                        onSelectTime = { slot -> selectedTimeText = slot.format(TIME_FORMATTER) },
+                        emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
+                    )
+                } else {
+                    EmptySelectionHint("Escolha o serviço e o profissional para ver os horários livres.")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // --- Rodapé fixo de confirmação ---
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val readySlot = selectedLocalTime?.takeIf { it in availableSlots }
+                    val summaryText = if (selectedService != null && readySlot != null) {
+                        formatBookingSummaryLine(
+                            date = selectedDate,
+                            today = today,
+                            startTime = readySlot,
+                            durationMinutes = selectedService.durationMinutes,
+                            priceCents = selectedService.priceCents,
+                        )
+                    } else {
+                        "Escolha cliente, serviço, profissional e horário"
+                    }
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (readySlot != null && selectedService != null) FontWeight.Medium else FontWeight.Normal,
+                        color = if (readySlot != null && selectedService != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    val canSave = !host.busy &&
+                        selectedClient != null &&
+                        selectedProfessional != null &&
+                        selectedService != null &&
+                        readySlot != null
+                    Button(
+                        onClick = {
+                            val client = selectedClient ?: return@Button
+                            val professional = selectedProfessional ?: return@Button
+                            val service = selectedService ?: return@Button
+                            val slot = readySlot ?: return@Button
+                            val date = selectedDate
+                            host.execute {
+                                val start = LocalDateTime.of(date, slot).atZone(zone).toInstant()
+                                val saved = BookingStore(db).reserve(
+                                    AppointmentEntity(
+                                        id = UUID.randomUUID().toString(),
+                                        clientId = client.id,
+                                        professionalId = professional.id,
+                                        serviceId = service.id,
+                                        startsAtEpochMs = start.toEpochMilli(),
+                                        endsAtEpochMs = start.plusSeconds(service.durationMinutes * 60L).toEpochMilli(),
+                                        status = STATUS_CONFIRMED,
+                                    ),
+                                )
+                                if (saved) {
+                                    withContext(Dispatchers.Main) { onBack() }
+                                    "Agendamento salvo."
+                                } else {
+                                    "Horário indisponível. Confira expediente e conflitos."
+                                }
+                            }
+                        },
+                        enabled = canSave,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Text("Agendar", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        AgendaDatePickerDialog(
+            initialDate = selectedDate,
+            onDismiss = { showDatePicker = false },
+            onSelect = { picked ->
+                selectedDateText = picked.toString()
+                showDatePicker = false
+                if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
+                    val nextSlots = bookingFreeSlots(
+                        date = picked,
+                        service = selectedService,
+                        professional = selectedProfessional,
+                        nowEpochMs = nowEpochMs,
+                        zone = zone,
+                        workingHours = data.workingHours,
+                        blocks = data.timeBlocks,
+                        appointments = data.appointments,
+                    )
+                    if (reconcileSelectedTime(selectedLocalTime, nextSlots) == null) {
+                        selectedTimeText = ""
+                    }
+                }
+            },
+        )
+    }
+
+    if (showNewClientDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewClientDialog = false },
+            title = { Text("Novo cliente") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = newClientName,
+                        onValueChange = { newClientName = it },
+                        label = { Text("Nome do cliente") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newClientPhone,
+                        onValueChange = { newClientPhone = it },
+                        label = { Text("Telefone") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !host.busy && newClientName.isNotBlank(),
+                    onClick = {
+                        val trimmedName = newClientName.trim()
+                        val trimmedPhone = newClientPhone.trim()
+                        host.execute {
+                            require(trimmedName.isNotBlank())
+                            val createdId = UUID.randomUUID().toString()
+                            db.dao().saveClient(ClientEntity(createdId, trimmedName, trimmedPhone))
+                            withContext(Dispatchers.Main) {
+                                clientId = createdId
+                                clientSearch = ""
+                                showNewClientDialog = false
+                                newClientName = ""
+                                newClientPhone = ""
+                            }
+                            "Cliente salvo."
+                        }
+                    },
+                ) { Text("Salvar cliente") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewClientDialog = false }) { Text("Cancelar") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SelectedClientCard(
+    client: ClientEntity,
+    onChangeClient: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val displayName = safeDisplayName(client.name, DEFAULT_CLIENT_NAME)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = clientInitials(displayName),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (client.phone.isNotBlank()) {
+                    Text(
+                        text = client.phone.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            TextButton(
+                onClick = onChangeClient,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Trocar", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClientPickerSection(
+    totalClients: Int,
+    filteredClients: List<ClientEntity>,
+    searchQuery: String,
+    showAll: Boolean,
+    enabled: Boolean,
+    onSearchChange: (String) -> Unit,
+    onToggleShowAll: () -> Unit,
+    onSelectClient: (ClientEntity) -> Unit,
+    onRequestNewClient: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (totalClients > 0) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                enabled = enabled,
+                placeholder = { Text("Buscar por nome ou telefone") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Limpar busca")
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (filteredClients.isNotEmpty()) {
+            val visibleClients = if (searchQuery.isNotBlank() || showAll) {
+                filteredClients
+            } else {
+                filteredClients.take(INITIAL_VISIBLE_CLIENTS)
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    visibleClients.forEachIndexed { index, client ->
+                        val displayName = safeDisplayName(client.name, DEFAULT_CLIENT_NAME)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable(enabled = enabled, role = Role.Button) { onSelectClient(client) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = clientInitials(displayName),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (client.phone.isNotBlank()) {
+                                    Text(
+                                        text = client.phone.trim(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (index < visibleClients.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(start = 64.dp),
+                            )
+                        }
+                    }
+                    if (visibleClients.size < filteredClients.size) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        TextButton(
+                            onClick = onToggleShowAll,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = "Ver todos (${filteredClients.size})",
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (totalClients > 0) {
+            EmptySelectionHint("Nenhum cliente encontrado para \"$searchQuery\".")
+        } else {
+            EmptySelectionHint("Nenhum cliente cadastrado ainda.")
+        }
+
+        OutlinedButton(
+            onClick = onRequestNewClient,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PersonAdd,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Cadastrar novo cliente",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptySelectionHint(text: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(14.dp),
+        )
     }
 }

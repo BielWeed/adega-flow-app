@@ -80,11 +80,4 @@ class ShellScreensTest : ShellHarness() {
         activity.shows(*InstallItem.entries.map { it.label }.toTypedArray())
         activity.doesNotShow(*barLabels.toTypedArray())
     }
-
-    @Test fun `new appointment arrives with what the tap already knew`() {
-        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03", time = "14:45")))
-        val fields = roots(activity).flatMap { it.walk().toList() }.mapNotNull { it.config.getOrNull(SemanticsProperties.EditableText)?.text }
-        assertTrue("data e hora pré-preenchidas; campos: $fields", "2031-02-03" in fields && "14:45" in fields)
-    }
-
 }

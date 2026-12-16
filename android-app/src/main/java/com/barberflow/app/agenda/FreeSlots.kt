@@ -8,7 +8,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
-private const val STATUS_CONFIRMED = "CONFIRMED"
 
 /**
  * Calcula todos os horários de início livres de [professionalId] na data [date] (no fuso [zone])

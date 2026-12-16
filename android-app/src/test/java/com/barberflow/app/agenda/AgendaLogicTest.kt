@@ -1,0 +1,458 @@
+package com.barberflow.app.agenda
+
+import com.barberflow.app.data.AppointmentEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ProfessionalEntity
+import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.TimeBlockEntity
+import com.barberflow.app.data.WorkingHoursEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+class AgendaLogicTest {
+    private val zone = ZoneId.of("America/Sao_Paulo")
+    private val wednesday = LocalDate.of(2026, 12, 16)
+
+    private val rafael = ProfessionalEntity("pro-rafael", "Rafael", active = true)
+    private val bruno = ProfessionalEntity("pro-bruno", "Bruno", active = true)
+    private val inactiveBarber = ProfessionalEntity("pro-old", "Antigo", active = false)
+
+    private val beard = ServiceEntity("svc-beard", "Barba", 20, 2500L, active = true)
+    private val cut = ServiceEntity("svc-cut", "Corte", 30, 3500L, active = true)
+    private val combo = ServiceEntity("svc-combo", "Corte + barba", 45, 5500L, active = true)
+    private val inactiveShort = ServiceEntity("svc-old", "Express", 10, 1500L, active = false)
+
+    private val joao = ClientEntity("cli-joao", "João Pedro", "(34) 99123-4567")
+    private val marcos = ClientEntity("cli-marcos", "Marcos Silva", "(34) 99633-1290")
+    private val andre = ClientEntity("cli-andre", "André Souza", "")
+
+    private fun epochMs(
+        date: LocalDate,
+        time: LocalTime,
+        targetZone: ZoneId = zone,
+    ): Long = LocalDateTime.of(date, time).atZone(targetZone).toInstant().toEpochMilli()
+
+    private fun appointment(
+        id: String,
+        date: LocalDate = wednesday,
+        start: LocalTime,
+        durationMinutes: Long = 30L,
+        clientId: String = joao.id,
+        professionalId: String = rafael.id,
+        serviceId: String = cut.id,
+        status: String = STATUS_CONFIRMED,
+        targetZone: ZoneId = zone,
+    ): AppointmentEntity {
+        val startMs = epochMs(date, start, targetZone)
+        return AppointmentEntity(
+            id = id,
+            clientId = clientId,
+            professionalId = professionalId,
+            serviceId = serviceId,
+            startsAtEpochMs = startMs,
+            endsAtEpochMs = startMs + durationMinutes * 60_000L,
+            status = status,
+        )
+    }
+
+    private fun hours(
+        id: String,
+        dayOfWeek: Int = wednesday.dayOfWeek.value,
+        startHour: Int = 9,
+        startMinute: Int = 0,
+        endHour: Int = 12,
+        endMinute: Int = 0,
+        professionalId: String = rafael.id,
+    ) = WorkingHoursEntity(
+        id = id,
+        professionalId = professionalId,
+        dayOfWeek = dayOfWeek,
+        startMinute = startHour * 60 + startMinute,
+        endMinute = endHour * 60 + endMinute,
+    )
+
+    @Test
+    fun `agenda day strip starts on Monday marks selected today past and confirmed dots respecting filter`() {
+        val monday = LocalDate.of(2026, 12, 14)
+        val tuesday = LocalDate.of(2026, 12, 15)
+        val thursday = LocalDate.of(2026, 12, 17)
+        val appointments = listOf(
+            appointment("a-mon", date = monday, start = LocalTime.of(10, 0), professionalId = rafael.id),
+            appointment("a-tue-cancel", date = tuesday, start = LocalTime.of(10, 0), professionalId = rafael.id, status = "CANCELLED"),
+            appointment("a-thu-bruno", date = thursday, start = LocalTime.of(11, 0), professionalId = bruno.id),
+        )
+
+        val allStrip = buildAgendaDayStrip(
+            selectedDate = wednesday,
+            today = wednesday,
+            appointments = appointments,
+            zone = zone,
+            professionalFilterId = null,
+            daysCount = 7,
+        )
+        assertEquals(7, allStrip.size)
+        assertEquals(monday, allStrip.first().date)
+        assertEquals(listOf("S", "T", "Q", "Q", "S", "S", "D"), allStrip.map { it.weekdayInitial })
+        assertTrue(allStrip[0].isPast)
+        assertTrue(allStrip[0].hasAppointments)
+        assertFalse(allStrip[1].hasAppointments) // cancelado não acende ponto
+        assertTrue(allStrip[2].isSelected)
+        assertTrue(allStrip[2].isToday)
+        assertFalse(allStrip[2].isPast)
+        assertTrue(allStrip[3].hasAppointments)
+
+        val rafaelStrip = buildAgendaDayStrip(
+            selectedDate = wednesday,
+            today = wednesday,
+            appointments = appointments,
+            zone = zone,
+            professionalFilterId = rafael.id,
+            daysCount = 7,
+        )
+        assertTrue(rafaelStrip[0].hasAppointments)
+        assertFalse(rafaelStrip[3].hasAppointments) // quinta é só do Bruno
+
+        assertTrue(buildAgendaDayStrip(wednesday, wednesday, emptyList(), zone, daysCount = 0).isEmpty())
+    }
+
+    @Test
+    fun `booking day strip labels Hoje Amanha same month and includes distant date without duplicates`() {
+        val distant = LocalDate.of(2031, 2, 3)
+        val withDistant = buildBookingDayStrip(selectedDate = distant, today = wednesday, daysCount = 5)
+        assertEquals(6, withDistant.size)
+        assertEquals("Hoje", withDistant[0].label)
+        assertEquals("Amanhã", withDistant[1].label)
+        assertEquals("Sex, 18", withDistant[2].label)
+        assertEquals("03/02/2031", withDistant.last().label)
+        assertTrue(withDistant.last().isSelected)
+        assertEquals(1, withDistant.count { it.isSelected })
+
+        val nextMonth = LocalDate.of(2027, 1, 2)
+        assertEquals("02/01/2027", formatBookingDayChipLabel(nextMonth, wednesday))
+
+        val sameYearOtherMonth = LocalDate.of(2026, 11, 20)
+        assertEquals("Sex, 20 nov", formatBookingDayChipLabel(sameYearOtherMonth, wednesday))
+
+        val withinWindow = buildBookingDayStrip(selectedDate = wednesday.plusDays(1), today = wednesday, daysCount = 5)
+        assertEquals(5, withinWindow.size)
+        assertTrue(withinWindow[1].isSelected)
+    }
+
+    @Test
+    fun `focused professional resolves single active barber or explicit filter when two or more exist`() {
+        assertNull(resolveFocusedProfessionalId(emptyList(), null))
+        assertNull(resolveEffectiveProfessionalFilter(emptyList(), rafael.id))
+
+        // Único profissional ativo: sem filtro visível, mas automaticamente em foco para horários livres.
+        assertNull(resolveEffectiveProfessionalFilter(listOf(rafael), rafael.id))
+        assertEquals(rafael.id, resolveFocusedProfessionalId(listOf(rafael), null))
+
+        // Dois ativos: "Todos" não tem foco; chip específico tem foco; ID inativo/inválido volta para null.
+        val twoActive = listOf(rafael, bruno)
+        assertNull(resolveFocusedProfessionalId(twoActive, null))
+        assertNull(resolveFocusedProfessionalId(twoActive, ""))
+        assertEquals(bruno.id, resolveFocusedProfessionalId(twoActive, bruno.id))
+        assertNull(resolveFocusedProfessionalId(twoActive, inactiveBarber.id))
+    }
+
+    @Test
+    fun `shortest active service duration ignores inactive services`() {
+        assertEquals(20 * 60_000L, shortestActiveServiceDurationMs(listOf(cut, beard, combo, inactiveShort)))
+        assertNull(shortestActiveServiceDurationMs(listOf(inactiveShort)))
+        assertNull(shortestActiveServiceDurationMs(emptyList()))
+    }
+
+    @Test
+    fun `filter agenda appointments separates day and week keeps cancelled marks past next up and fallbacks`() {
+        val nowMs = epochMs(wednesday, LocalTime.of(9, 10))
+        val monday = LocalDate.of(2026, 12, 14)
+        val nextWeekMonday = LocalDate.of(2026, 12, 21)
+        val entries = listOf(
+            appointment("mon", date = monday, start = LocalTime.of(10, 0), professionalId = bruno.id),
+            appointment("past", date = wednesday, start = LocalTime.of(8, 30), durationMinutes = 30, professionalId = bruno.id),
+            appointment("next", date = wednesday, start = LocalTime.of(9, 30), durationMinutes = 45, serviceId = combo.id, professionalId = rafael.id),
+            appointment("cancelled", date = wednesday, start = LocalTime.of(10, 0), status = "CANCELLED", professionalId = rafael.id),
+            appointment("later", date = wednesday, start = LocalTime.of(10, 30), clientId = "missing-cli", serviceId = "missing-svc", professionalId = "missing-pro"),
+            appointment("next-week", date = nextWeekMonday, start = LocalTime.of(9, 0)),
+        )
+
+        val dayItems = filterAgendaAppointments(
+            appointments = entries,
+            clients = listOf(joao, marcos),
+            professionals = listOf(rafael, bruno),
+            services = listOf(cut, combo),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = nowMs,
+        )
+        assertEquals(listOf("past", "next", "cancelled", "later"), dayItems.map { it.id })
+        assertTrue(dayItems[0].isPast)
+        assertFalse(dayItems[0].isNextUp)
+        assertTrue(dayItems[1].isNextUp)
+        assertEquals(45, dayItems[1].durationMinutes)
+        assertEquals("Corte + barba", dayItems[1].serviceName)
+        assertTrue(dayItems[2].isCancelled)
+        assertFalse(dayItems[2].isPast)
+        assertFalse(dayItems[2].isNextUp)
+        assertEquals("Cliente", dayItems[3].clientName)
+        assertEquals("Serviço", dayItems[3].serviceName)
+        assertEquals("Profissional", dayItems[3].professionalName)
+
+        val weekItems = filterAgendaAppointments(
+            appointments = entries,
+            clients = listOf(joao, marcos),
+            professionals = listOf(rafael, bruno),
+            services = listOf(cut, combo),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.WEEK,
+            zone = zone,
+            nowEpochMs = nowMs,
+        )
+        assertEquals(listOf("mon", "past", "next", "cancelled", "later"), weekItems.map { it.id })
+
+        val onlyRafaelDay = filterAgendaAppointments(
+            appointments = entries,
+            clients = listOf(joao, marcos),
+            professionals = listOf(rafael, bruno),
+            services = listOf(cut, combo),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = nowMs,
+            professionalFilterId = rafael.id,
+        )
+        assertEquals(listOf("next", "cancelled"), onlyRafaelDay.map { it.id })
+    }
+
+    @Test
+    fun `filter agenda respects timezone rollover across midnight`() {
+        // 2026-12-16 23:30 em São Paulo == 2026-12-17 02:30 em UTC.
+        val lateSp = appointment("late", date = wednesday, start = LocalTime.of(23, 30), targetZone = zone)
+        val nowMs = Instant.parse("2026-12-17T01:00:00Z").toEpochMilli()
+
+        val spDay = filterAgendaAppointments(
+            appointments = listOf(lateSp),
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = nowMs,
+        )
+        assertEquals(listOf("late"), spDay.map { it.id })
+        assertEquals(LocalTime.of(23, 30), spDay.first().startsAt)
+
+        val utcDay = filterAgendaAppointments(
+            appointments = listOf(lateSp),
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = ZoneId.of("UTC"),
+            nowEpochMs = nowMs,
+        )
+        assertTrue(utcDay.isEmpty())
+    }
+
+    @Test
+    fun `day timeline interleaves bookings and free slots only when a single barber is focused`() {
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val booked0930 = appointment("b-0930", start = LocalTime.of(9, 30), durationMinutes = 30)
+        val cancelled1000 = appointment("c-1000", start = LocalTime.of(10, 0), durationMinutes = 30, status = "CANCELLED")
+        val allAppointments = listOf(booked0930, cancelled1000)
+        val dayItems = filterAgendaAppointments(
+            appointments = allAppointments,
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.DAY,
+            zone = zone,
+            nowEpochMs = nowMs,
+        )
+        val wh = listOf(hours("wh", startHour = 9, endHour = 11))
+
+        val focusedTimeline = buildDayTimeline(
+            dayAppointments = dayItems,
+            date = wednesday,
+            focusedProfessionalId = rafael.id,
+            shortestDurationMs = 30 * 60_000L,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = allAppointments,
+        )
+        // 09:00 livre, 09:30 booked, 10:00 cancelled, 10:00 livre, 10:30 livre
+        assertEquals(5, focusedTimeline.size)
+        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(9, 0), rafael.id), focusedTimeline[0])
+        assertTrue(focusedTimeline[1] is AgendaTimelineRow.Booked)
+        assertEquals("c-1000", (focusedTimeline[2] as AgendaTimelineRow.Booked).item.id)
+        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 0), rafael.id), focusedTimeline[3])
+        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 30), rafael.id), focusedTimeline[4])
+
+        val unfocusedTimeline = buildDayTimeline(
+            dayAppointments = dayItems,
+            date = wednesday,
+            focusedProfessionalId = null,
+            shortestDurationMs = 30 * 60_000L,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            allAppointments = allAppointments,
+        )
+        assertTrue(unfocusedTimeline.all { it is AgendaTimelineRow.Booked })
+    }
+
+    @Test
+    fun `booking free slots rejects inactive service or barber and reconcile clears prefilled time that no longer fits`() {
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
+        val conflictAt1000 = appointment("busy", start = LocalTime.of(10, 0), durationMinutes = 30)
+
+        assertTrue(bookingFreeSlots(wednesday, inactiveShort, rafael, nowMs, zone, wh, emptyList(), emptyList()).isEmpty())
+        assertTrue(bookingFreeSlots(wednesday, cut, inactiveBarber, nowMs, zone, wh, emptyList(), emptyList()).isEmpty())
+
+        val slotsCut = bookingFreeSlots(wednesday, cut, rafael, nowMs, zone, wh, emptyList(), listOf(conflictAt1000))
+        assertTrue(LocalTime.of(9, 30) in slotsCut)
+        assertEquals(LocalTime.of(9, 30), reconcileSelectedTime(LocalTime.of(9, 30), slotsCut))
+
+        // Trocando para serviço de 45 min: 09:30 não cabe mais (bate no agendamento das 10:00) -> deve limpar.
+        val slotsCombo = bookingFreeSlots(wednesday, combo, rafael, nowMs, zone, wh, emptyList(), listOf(conflictAt1000))
+        assertNull(reconcileSelectedTime(LocalTime.of(9, 30), slotsCombo))
+        assertEquals(LocalTime.of(9, 0), reconcileSelectedTime(LocalTime.of(9, 0), slotsCombo))
+    }
+
+    @Test
+    fun `reschedule free slots uses original duration excludes self and original start and keeps other conflicts`() {
+        val nowMs = epochMs(wednesday, LocalTime.of(8, 0))
+        // Agendamento original de 45 min às 09:45, mesmo que o serviço no catálogo hoje tenha 30 min.
+        val editedCutService = cut.copy(durationMinutes = 30)
+        val selfAppt = appointment("self", start = LocalTime.of(9, 45), durationMinutes = 45, serviceId = editedCutService.id)
+        val otherAppt = appointment("other", start = LocalTime.of(11, 15), durationMinutes = 45)
+        val wh = listOf(hours("wh", startHour = 9, endHour = 12))
+        val blockAt1030 = TimeBlockEntity(
+            id = "blk",
+            professionalId = rafael.id,
+            startsAtEpochMs = epochMs(wednesday, LocalTime.of(10, 30)),
+            endsAtEpochMs = epochMs(wednesday, LocalTime.of(11, 0)),
+            reason = "Pausa",
+        )
+
+        val slots = rescheduleFreeSlots(
+            appointment = selfAppt,
+            targetDate = wednesday,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = listOf(blockAt1030),
+            appointments = listOf(selfAppt, otherAppt),
+            services = listOf(editedCutService),
+            professionals = listOf(rafael),
+            clients = listOf(joao),
+        )
+        // Janela 09:00..12:00 com passo de 45 min -> 09:00, 09:45 (excluído por ser o atual), 10:30 (bloqueado), 11:15 (outro)
+        assertEquals(listOf(LocalTime.of(9, 0)), slots)
+
+        // Sem bloqueio, 10:30 também fica disponível (e 09:45 continua excluído).
+        val slotsWithoutBlock = rescheduleFreeSlots(
+            appointment = selfAppt,
+            targetDate = wednesday,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            appointments = listOf(selfAppt, otherAppt),
+            services = listOf(editedCutService),
+            professionals = listOf(rafael),
+            clients = listOf(joao),
+        )
+        assertEquals(listOf(LocalTime.of(9, 0), LocalTime.of(10, 30)), slotsWithoutBlock)
+
+        // Sobreposição parcial com o próprio agendamento (09:15..10:00) deve ficar livre ao excluí-lo:
+        // tanto 09:00..09:45 quanto 09:45..10:30 sobrepunham 09:15..10:00 e agora ficam livres.
+        val overlappingSelf = appointment("self-overlap", start = LocalTime.of(9, 15), durationMinutes = 45, serviceId = editedCutService.id)
+        val overlapSlots = rescheduleFreeSlots(
+            appointment = overlappingSelf,
+            targetDate = wednesday,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            appointments = listOf(overlappingSelf, otherAppt),
+            services = listOf(editedCutService),
+            professionals = listOf(rafael),
+            clients = listOf(joao),
+        )
+        assertEquals(listOf(LocalTime.of(9, 0), LocalTime.of(9, 45), LocalTime.of(10, 30)), overlapSlots)
+
+        // Serviço ou profissional inativo ou agendamento cancelado recusam remarcação.
+        assertFalse(canRescheduleAppointment(selfAppt.copy(status = "CANCELLED"), listOf(editedCutService), listOf(rafael), listOf(joao)))
+        assertFalse(canRescheduleAppointment(selfAppt, listOf(editedCutService.copy(active = false)), listOf(rafael), listOf(joao)))
+        assertFalse(canRescheduleAppointment(selfAppt, listOf(editedCutService), listOf(rafael.copy(active = false)), listOf(joao)))
+        assertTrue(
+            rescheduleFreeSlots(
+                appointment = selfAppt,
+                targetDate = wednesday,
+                nowEpochMs = nowMs,
+                zone = zone,
+                workingHours = wh,
+                blocks = emptyList(),
+                appointments = listOf(selfAppt),
+                services = listOf(editedCutService.copy(active = false)),
+                professionals = listOf(rafael),
+                clients = listOf(joao),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `filter clients matches accent insensitive names and digit only phone queries`() {
+        val clients = listOf(joao, marcos, andre)
+        assertEquals(clients, filterClients(clients, "   "))
+        assertEquals(listOf(joao), filterClients(clients, "joao"))
+        assertEquals(listOf(andre), filterClients(clients, "ANDRE"))
+        assertEquals(listOf(joao), filterClients(clients, "991234567"))
+        assertEquals(listOf(marcos), filterClients(clients, "99633-1290"))
+        assertTrue(filterClients(clients, "inexistente").isEmpty())
+    }
+
+    @Test
+    fun `formatting and parsing helpers match Brazilian Portuguese design copy`() {
+        assertEquals("R$ 35", formatPriceBrl(3500L))
+        assertEquals("R$ 35,50", formatPriceBrl(3550L))
+        assertEquals("R$ 0,05", formatPriceBrl(5L))
+        assertEquals("JP", clientInitials("João Pedro"))
+        assertEquals("M", clientInitials("Maria"))
+        assertEquals("C", clientInitials("   "))
+
+        assertEquals("Hoje, 16 de dez", formatFriendlyDate(wednesday, wednesday))
+        assertEquals("Amanhã, 17 de dez", formatFriendlyDate(wednesday.plusDays(1), wednesday))
+        assertEquals(
+            "Hoje, 16 de dez · 11:00 às 11:45 · R$ 55",
+            formatBookingSummaryLine(wednesday, wednesday, LocalTime.of(11, 0), 45, 5500L),
+        )
+        assertEquals("Semana de 14 a 20 de dez", formatWeekRangeLabel(wednesday))
+        assertEquals("Semana de 28 dez a 3 jan", formatWeekRangeLabel(LocalDate.of(2026, 12, 30)))
+
+        assertEquals(AgendaViewMode.DAY, parseAgendaViewMode(null))
+        assertEquals(AgendaViewMode.DAY, parseAgendaViewMode("invalid"))
+        assertEquals(AgendaViewMode.WEEK, parseAgendaViewMode("WEEK"))
+        assertEquals(wednesday, parseIsoDateOrDefault("invalida", wednesday))
+        assertEquals(LocalDate.of(2031, 2, 3), parseIsoDateOrDefault("2031-02-03", wednesday))
+        assertEquals(LocalTime.of(14, 45), parseIsoTimeOrNull("14:45"))
+        assertNull(parseIsoTimeOrNull("25:99"))
+    }
+}
