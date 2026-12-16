@@ -253,7 +253,8 @@ class PersistentConversationCoordinator(
                 } else if (menusOnly) null
                 else services.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::serviceChoice)
                 if (selected == null) {
-                    if (services.isEmpty()) servicesMenu(conversationId, now, menusOnly)
+                    // Still counts as unrecognized so the 3-strike loop breaker keeps working with no services.
+                    if (services.isEmpty()) servicesMenu(conversationId, now, menusOnly).copy(unrecognizedInput = true)
                     else {
                         val shown = if (menu?.kind == "SERVICES") menu.lines() else servicesMenu(conversationId, now, menusOnly).reply
                         engine.invalid(current, if (menusOnly) "Escolha um serviço pelo *número*:\n\n$shown" else "Escolha um serviço cadastrado pelo *número* ou nome:\n\n$shown")
@@ -271,7 +272,7 @@ class PersistentConversationCoordinator(
                 else professionals.filter { it.id == text.trim() || normalize(it.name) == input }.singleOrNull()?.let(::professionalChoice)
                 when {
                     selected == null -> if (professionals.isEmpty()) {
-                        professionalsMenu(conversationId, now, current, menu?.service, menusOnly)
+                        professionalsMenu(conversationId, now, current, menu?.service, menusOnly).copy(unrecognizedInput = true)
                     } else {
                         val shown = if (menu?.kind == "PROFESSIONALS") menu.lines() else professionalsMenu(conversationId, now, current, menu?.service, menusOnly).reply
                         engine.invalid(current, if (menusOnly) "Escolha um profissional pelo *número*:\n\n$shown" else "Escolha um profissional pelo *número* ou nome:\n\n$shown")
