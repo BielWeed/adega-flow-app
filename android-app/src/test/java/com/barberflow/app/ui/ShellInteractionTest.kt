@@ -90,7 +90,7 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `new appointment opens from Agenda and from Hoje, hides the bottom bar and goes back to where it came from`() {
         val fromAgenda = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
         fromAgenda.click("Novo agendamento")
-        fromAgenda.shows("Agendar", "Cliente".uppercase(), "Quando".uppercase())
+        fromAgenda.shows("Confirmar agendamento", "Cliente".uppercase(), "Quando".uppercase())
         // "Hoje" também é um dia da tela de novo agendamento: a barra inferior some se as outras abas somem
         fromAgenda.doesNotShow(*barLabels.filter { it != "Hoje" }.toTypedArray())
         fromAgenda.onBackPressedDispatcher.onBackPressed(); settle()
@@ -99,7 +99,7 @@ class ShellInteractionTest : ShellHarness() {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         val fromHoje = launch(AppNavigationState())
         fromHoje.click("Novo agendamento")
-        fromHoje.shows("Agendar")
+        fromHoje.shows("Confirmar agendamento")
         fromHoje.onBackPressedDispatcher.onBackPressed(); settle()
         fromHoje.shows("PREVISTO NO DIA")
     }
@@ -148,9 +148,43 @@ class ShellInteractionTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
         activity.shows("Maria")
         activity.click("Maria") // o cartão inteiro é o botão
-        activity.shows("Confirmado", "Remarcar", "Cancelar agendamento")
+        // folha curta: o resumo, "Remarcar horário" já ligado e "Cancelar agendamento" à vista, sem grade de horários
+        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
+        activity.doesNotShow("Confirmar novo horário", "Novo dia".uppercase(), "Novo horário".uppercase())
+        assertFalse("Remarcar horário nasce desligado", activity.isDisabled("Remarcar horário"))
         activity.click("Cancelar agendamento")
         activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
+    }
+
+    @Test fun `Remarcar horario opens the second step with the grid and a confirm button that waits for a time`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
+        activity.shows("Maria")
+        activity.click("Maria")
+        // o telefone aparece com máscara, nunca cru
+        activity.shows("(11) 90000-0001", "Remarcar horário")
+        activity.doesNotShow("11900000001")
+        activity.click("Remarcar horário")
+        // passo 2: a grade de novo dia/horário e o botão de confirmar (desligado até escolher horário); sai a escolha de cancelar
+        activity.shows("Remarcar", "Novo dia".uppercase(), "Novo horário".uppercase(), "Confirmar novo horário")
+        activity.doesNotShow("Cancelar agendamento", "Remarcar horário")
+        assertTrue("sem horário escolhido o botão de confirmar fica desligado", activity.isDisabled("Confirmar novo horário"))
+    }
+
+    /** O botão com este texto está desligado (a semântica do Compose marca `disabled`)? */
+    private fun ShellTestActivity.isDisabled(label: String): Boolean {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) &&
+                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+        } ?: error("nenhum botão '$label' na tela; tem: ${texts(this)}")
+        return node.config.contains(SemanticsProperties.Disabled)
     }
 
     // --- Hoje ---

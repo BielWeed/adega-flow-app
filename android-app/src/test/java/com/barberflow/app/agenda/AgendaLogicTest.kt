@@ -294,13 +294,18 @@ class AgendaLogicTest {
             blocks = emptyList(),
             allAppointments = allAppointments,
         )
-        // 09:00 livre, 09:30 booked, 10:00 cancelled, 10:00 livre, 10:30 livre
-        assertEquals(5, focusedTimeline.size)
-        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(9, 0), rafael.id), focusedTimeline[0])
+        // 09:00..09:30 livre, 09:30 booked, 10:00 cancelled, 10:00..11:00 livre (10:00 + 10:30 agrupados)
+        assertEquals(4, focusedTimeline.size)
+        assertEquals(
+            AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(9, 0), LocalTime.of(9, 30), rafael.id),
+            focusedTimeline[0],
+        )
         assertTrue(focusedTimeline[1] is AgendaTimelineRow.Booked)
         assertEquals("c-1000", (focusedTimeline[2] as AgendaTimelineRow.Booked).item.id)
-        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 0), rafael.id), focusedTimeline[3])
-        assertEquals(AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 30), rafael.id), focusedTimeline[4])
+        assertEquals(
+            AgendaTimelineRow.FreeSlot(wednesday, LocalTime.of(10, 0), LocalTime.of(11, 0), rafael.id),
+            focusedTimeline[3],
+        )
 
         val unfocusedTimeline = buildDayTimeline(
             dayAppointments = dayItems,
@@ -327,12 +332,26 @@ class AgendaLogicTest {
 
         val slotsCut = bookingFreeSlots(wednesday, cut, rafael, nowMs, zone, wh, emptyList(), listOf(conflictAt1000))
         assertTrue(LocalTime.of(9, 30) in slotsCut)
-        assertEquals(LocalTime.of(9, 30), reconcileSelectedTime(LocalTime.of(9, 30), slotsCut))
+        // A função viva (a que as telas usam), com o encaixe desligado: só vale o que está na grade livre.
+        fun reconcile(selected: LocalTime, slots: List<LocalTime>, service: ServiceEntity) = reconcileSelectedBookingTime(
+            currentSelected = selected,
+            availableSlots = slots,
+            permitirEncaixe = false,
+            date = wednesday,
+            service = service,
+            professional = rafael,
+            nowEpochMs = nowMs,
+            zone = zone,
+            workingHours = wh,
+            blocks = emptyList(),
+            appointments = listOf(conflictAt1000),
+        )
+        assertEquals(LocalTime.of(9, 30), reconcile(LocalTime.of(9, 30), slotsCut, cut))
 
         // Trocando para serviço de 45 min: 09:30 não cabe mais (bate no agendamento das 10:00) -> deve limpar.
         val slotsCombo = bookingFreeSlots(wednesday, combo, rafael, nowMs, zone, wh, emptyList(), listOf(conflictAt1000))
-        assertNull(reconcileSelectedTime(LocalTime.of(9, 30), slotsCombo))
-        assertEquals(LocalTime.of(9, 0), reconcileSelectedTime(LocalTime.of(9, 0), slotsCombo))
+        assertNull(reconcile(LocalTime.of(9, 30), slotsCombo, combo))
+        assertEquals(LocalTime.of(9, 0), reconcile(LocalTime.of(9, 0), slotsCombo, combo))
     }
 
     @Test
@@ -454,5 +473,123 @@ class AgendaLogicTest {
         assertEquals(LocalDate.of(2031, 2, 3), parseIsoDateOrDefault("2031-02-03", wednesday))
         assertEquals(LocalTime.of(14, 45), parseIsoTimeOrNull("14:45"))
         assertNull(parseIsoTimeOrNull("25:99"))
+    }
+
+    @Test
+    fun `weekRange returns Monday to Sunday and matches label day strip and week filter`() {
+        val monday = LocalDate.of(2026, 12, 14)
+        val sunday = LocalDate.of(2026, 12, 20)
+
+        // Quarta 16/12/2026 -> 14/12 a 20/12
+        assertEquals(monday to sunday, weekRange(wednesday))
+        // Domingo 20/12/2026 -> 14/12 a 20/12
+        assertEquals(monday to sunday, weekRange(sunday))
+        // Segunda 14/12/2026 -> 14/12 a 20/12
+        assertEquals(monday to sunday, weekRange(monday))
+
+        // Virada de mês e ano
+        val dec28 = LocalDate.of(2026, 12, 28)
+        val jan03 = LocalDate.of(2027, 1, 3)
+        assertEquals(dec28 to jan03, weekRange(LocalDate.of(2026, 12, 30)))
+        assertEquals(dec28 to jan03, weekRange(jan03))
+
+        // Mesmo intervalo no texto, na faixa padrão (7 dias) e na lista da semana
+        assertEquals("Semana de 14 a 20 de dez", formatWeekRangeLabel(wednesday))
+        assertEquals("Semana de 14 a 20 de dez", formatWeekRangeLabel(sunday))
+
+        val defaultStrip = buildAgendaDayStrip(
+            selectedDate = wednesday,
+            today = wednesday,
+            appointments = emptyList(),
+            zone = zone,
+        )
+        assertEquals(7, defaultStrip.size)
+        assertEquals(monday, defaultStrip.first().date)
+        assertEquals(sunday, defaultStrip.last().date)
+
+        val entries = listOf(
+            appointment("prev-sun", date = LocalDate.of(2026, 12, 13), start = LocalTime.of(10, 0)),
+            appointment("mon", date = monday, start = LocalTime.of(10, 0)),
+            appointment("wed", date = wednesday, start = LocalTime.of(10, 0)),
+            appointment("sun", date = sunday, start = LocalTime.of(10, 0)),
+            appointment("next-mon", date = LocalDate.of(2026, 12, 21), start = LocalTime.of(10, 0)),
+        )
+        val weekItems = filterAgendaAppointments(
+            appointments = entries,
+            clients = listOf(joao),
+            professionals = listOf(rafael),
+            services = listOf(cut),
+            selectedDate = wednesday,
+            mode = AgendaViewMode.WEEK,
+            zone = zone,
+            nowEpochMs = epochMs(wednesday, LocalTime.of(8, 0)),
+        )
+        assertEquals(listOf("mon", "wed", "sun"), weekItems.map { it.id })
+
+        // Paginação semanal do pager
+        val page = weekPageForDate(wednesday)
+        assertEquals(page, weekPageForDate(sunday))
+        assertEquals(monday, weekMondayForPage(page))
+        assertEquals(monday.minusWeeks(1), weekMondayForPage(page - 1))
+        assertEquals(monday.plusWeeks(1), weekMondayForPage(page + 1))
+    }
+
+    @Test
+    fun `groupConsecutiveFreeSlots merges adjacent slots and separates gaps`() {
+        val thirtyMin = 30 * 60_000L
+        val twentyMin = 20 * 60_000L
+
+        assertTrue(groupConsecutiveFreeSlots(emptyList(), thirtyMin).isEmpty())
+        assertTrue(groupConsecutiveFreeSlots(listOf(LocalTime.of(9, 0)), 0L).isEmpty())
+        assertTrue(groupConsecutiveFreeSlots(listOf(LocalTime.of(9, 0)), -thirtyMin).isEmpty())
+
+        // Único horário livre (11:00 com 30 min -> Livre até 11:30)
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(11, 0), LocalTime.of(11, 30))),
+            groupConsecutiveFreeSlots(listOf(LocalTime.of(11, 0)), thirtyMin),
+        )
+
+        // Vários consecutivos viram um bloco só
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(11, 0))),
+            groupConsecutiveFreeSlots(
+                listOf(LocalTime.of(9, 0), LocalTime.of(9, 30), LocalTime.of(10, 0), LocalTime.of(10, 30)),
+                thirtyMin,
+            ),
+        )
+
+        // Intervalos com lacunas (agendamento às 09:30 e almoço 11:00..14:00)
+        assertEquals(
+            listOf(
+                FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(9, 30)),
+                FreeSlotRange(LocalTime.of(10, 0), LocalTime.of(11, 0)),
+                FreeSlotRange(LocalTime.of(14, 0), LocalTime.of(15, 0)),
+            ),
+            groupConsecutiveFreeSlots(
+                listOf(
+                    LocalTime.of(9, 0),
+                    LocalTime.of(10, 0),
+                    LocalTime.of(10, 30),
+                    LocalTime.of(14, 0),
+                    LocalTime.of(14, 30),
+                ),
+                thirtyMin,
+            ),
+        )
+
+        // Passo de 20 min, desordenado e com duplicata
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(9, 0), LocalTime.of(10, 0))),
+            groupConsecutiveFreeSlots(
+                listOf(LocalTime.of(9, 40), LocalTime.of(9, 0), LocalTime.of(9, 20), LocalTime.of(9, 20)),
+                twentyMin,
+            ),
+        )
+
+        // Virada da meia-noite (23:00 e 23:30 com 30 min -> 23:00 até 00:00)
+        assertEquals(
+            listOf(FreeSlotRange(LocalTime.of(23, 0), LocalTime.MIDNIGHT)),
+            groupConsecutiveFreeSlots(listOf(LocalTime.of(23, 0), LocalTime.of(23, 30)), thirtyMin),
+        )
     }
 }

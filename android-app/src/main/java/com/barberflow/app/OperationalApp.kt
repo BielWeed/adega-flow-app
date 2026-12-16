@@ -69,7 +69,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
     }
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
-    var feedbackSeq by rememberSaveable { mutableStateOf(0) }
+    var feedbackSeq by rememberSaveable { mutableIntStateOf(0) }
     val showFeedback: (String, Boolean) -> Unit = { message, isError ->
         feedback = message
         feedbackIsError = isError && message.isNotEmpty()

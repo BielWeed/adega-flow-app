@@ -2,31 +2,33 @@ package com.barberflow.app.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,19 +38,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.agenda.AGENDA_LOCALE
+import com.barberflow.app.agenda.AGENDA_WEEK_PAGE_COUNT
 import com.barberflow.app.agenda.AgendaDatePickerDialog
 import com.barberflow.app.agenda.AgendaDayChip
 import com.barberflow.app.agenda.AgendaFreeSlotBorderColor
@@ -60,7 +73,7 @@ import com.barberflow.app.agenda.AppointmentCard
 import com.barberflow.app.agenda.SelectableChip
 import com.barberflow.app.agenda.TIME_FORMATTER
 import com.barberflow.app.agenda.agendaHeaderOverline
-import com.barberflow.app.agenda.buildAgendaDayStrip
+import com.barberflow.app.agenda.buildAgendaWeekStrip
 import com.barberflow.app.agenda.buildDayTimeline
 import com.barberflow.app.agenda.filterAgendaAppointments
 import com.barberflow.app.agenda.formatFriendlyDate
@@ -70,11 +83,14 @@ import com.barberflow.app.agenda.parseIsoDateOrDefault
 import com.barberflow.app.agenda.resolveEffectiveProfessionalFilter
 import com.barberflow.app.agenda.resolveFocusedProfessionalId
 import com.barberflow.app.agenda.shortestActiveServiceDurationMs
+import com.barberflow.app.agenda.weekMondayForPage
+import com.barberflow.app.agenda.weekPageForDate
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.Instant
 import java.time.LocalTime
 import java.util.Locale
@@ -85,7 +101,6 @@ import java.util.Locale
  * Assinatura congelada.
  */
 @Suppress("UNUSED_PARAMETER")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val zone = data.zone
@@ -116,14 +131,28 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
-    val dayStrip = remember(selectedDate, today, data.appointments, zone, effectiveFilterId) {
-        buildAgendaDayStrip(
-            selectedDate = selectedDate,
-            today = today,
-            appointments = data.appointments,
-            zone = zone,
-            professionalFilterId = effectiveFilterId,
-        )
+    val currentToday by rememberUpdatedState(today)
+    val targetWeekPage = weekPageForDate(selectedDate)
+    val weekPagerState = rememberPagerState(
+        initialPage = targetWeekPage,
+        pageCount = { AGENDA_WEEK_PAGE_COUNT },
+    )
+    LaunchedEffect(targetWeekPage) {
+        if (weekPagerState.currentPage != targetWeekPage) {
+            weekPagerState.scrollToPage(targetWeekPage)
+        }
+    }
+    LaunchedEffect(weekPagerState) {
+        snapshotFlow { weekPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settledPage ->
+                val currentSelected = parseIsoDateOrDefault(selectedDateText, currentToday)
+                if (weekPageForDate(currentSelected) != settledPage) {
+                    val newMonday = weekMondayForPage(settledPage)
+                    val dayOffset = currentSelected.dayOfWeek.value - 1
+                    selectedDateText = newMonday.plusDays(dayOffset.toLong()).toString()
+                }
+            }
     }
 
     val periodAppointments = remember(
@@ -187,14 +216,6 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
-    val dayStripState = rememberLazyListState()
-    val selectedDayIndex = dayStrip.indexOfFirst { it.isSelected }
-    LaunchedEffect(selectedDayIndex, selectedDateText) {
-        if (selectedDayIndex >= 0) {
-            dayStripState.animateScrollToItem(selectedDayIndex)
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -210,66 +231,63 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
 
             item(key = "mode-selector") {
-                val options = listOf(AgendaViewMode.DAY to "Dia", AgendaViewMode.WEEK to "Semana")
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    options.forEachIndexed { index, (mode, label) ->
-                        val isSelected = viewMode == mode
-                        SegmentedButton(
-                            selected = isSelected,
-                            onClick = { viewModeName = mode.name },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            icon = {},
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.surface,
-                                activeContentColor = MaterialTheme.colorScheme.onSurface,
-                                activeBorderColor = MaterialTheme.colorScheme.outline,
-                                inactiveContainerColor = AgendaSegmentedTrackColor,
-                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                inactiveBorderColor = MaterialTheme.colorScheme.outline,
-                            ),
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
+                AgendaModeSelector(
+                    selectedMode = viewMode,
+                    onSelect = { viewModeName = it.name },
+                )
             }
 
             item(key = "day-strip") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    LazyRow(
-                        state = dayStripState,
+                    HorizontalPager(
+                        state = weekPagerState,
                         modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(dayStrip, key = { it.date.toString() }) { chip ->
-                            AgendaDayChipCard(
-                                chip = chip,
-                                onClick = { selectedDateText = chip.date.toString() },
+                    ) { page ->
+                        val weekStart = weekMondayForPage(page)
+                        val weekChips = remember(
+                            weekStart,
+                            selectedDate,
+                            today,
+                            data.appointments,
+                            zone,
+                            effectiveFilterId,
+                        ) {
+                            buildAgendaWeekStrip(
+                                weekStart = weekStart,
+                                selectedDate = selectedDate,
+                                today = today,
+                                appointments = data.appointments,
+                                zone = zone,
+                                professionalFilterId = effectiveFilterId,
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            weekChips.forEach { chip ->
+                                AgendaDayChipCard(
+                                    chip = chip,
+                                    onClick = { selectedDateText = chip.date.toString() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                     Surface(
                         onClick = { showDatePicker = true },
                         modifier = Modifier
-                            .widthIn(min = 48.dp)
+                            .width(48.dp)
                             .height(68.dp),
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.CalendarMonth,
                                 contentDescription = "Escolher outra data",
@@ -295,12 +313,20 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                         TextButton(
                             onClick = { selectedDateText = today.toString() },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text("Ir para hoje", color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Ir para hoje",
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -310,6 +336,8 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         text = formatWeekRangeLabel(selectedDate),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -352,6 +380,8 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 text = "Nenhum agendamento neste dia.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -371,7 +401,8 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 onClick = { host.onOpenAppointment(row.item.id) },
                             )
                             is AgendaTimelineRow.FreeSlot -> FreeSlotRow(
-                                time = row.time,
+                                startTime = row.time,
+                                endTime = row.endTime,
                                 onClick = {
                                     host.navigate(
                                         Destination.NovoAgendamento(
@@ -436,6 +467,49 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 }
 
 @Composable
+private fun AgendaModeSelector(
+    selectedMode: AgendaViewMode,
+    onSelect: (AgendaViewMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = listOf(AgendaViewMode.DAY to "Dia", AgendaViewMode.WEEK to "Semana")
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(AgendaSegmentedTrackColor)
+            .padding(4.dp),
+    ) {
+        options.forEach { (mode, label) ->
+            val isSelected = selectedMode == mode
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .clickable(role = Role.Tab) { onSelect(mode) }
+                    .semantics { selected = isSelected },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AgendaDayChipCard(
     chip: AgendaDayChip,
     onClick: () -> Unit,
@@ -446,18 +520,19 @@ private fun AgendaDayChipCard(
         chip.isToday -> MaterialTheme.colorScheme.surface
         else -> Color.Transparent
     }
-    val border = if (!chip.isSelected && chip.isToday) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val borderColor = if (!chip.isSelected && chip.isToday) {
+        MaterialTheme.colorScheme.outlineVariant
     } else {
         null
     }
-    val weekdayColor = if (chip.isSelected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val weekdayColor = when {
+        chip.isSelected -> MaterialTheme.colorScheme.primaryContainer
+        chip.isToday -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val numberColor = when {
         chip.isSelected -> MaterialTheme.colorScheme.onPrimary
+        chip.isToday -> MaterialTheme.colorScheme.primary
         chip.isPast && !chip.hasAppointments -> BarberColors.DarkCardLabel
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -467,79 +542,120 @@ private fun AgendaDayChipCard(
         chip.isPast -> BarberColors.DarkCardLabel
         else -> MaterialTheme.colorScheme.primary
     }
+    val shape = MaterialTheme.shapes.small
 
-    Surface(
-        onClick = onClick,
+    Column(
         modifier = modifier
-            .widthIn(min = 48.dp)
             .height(68.dp)
+            .clip(shape)
+            .background(containerColor)
+            .then(
+                if (borderColor != null) {
+                    Modifier.border(1.dp, borderColor, shape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(role = Role.Tab, onClick = onClick)
             .semantics {
                 selected = chip.isSelected
                 contentDescription = "${chip.weekdayShort}, dia ${chip.dayOfMonth}"
-            },
-        shape = MaterialTheme.shapes.small,
-        color = containerColor,
-        border = border,
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = chip.weekdayInitial,
-                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
-                color = weekdayColor,
-            )
-            Text(
-                text = chip.dayOfMonth.toString(),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    fontWeight = if (chip.isSelected) FontWeight.Bold else FontWeight.Medium,
-                ),
-                color = numberColor,
-            )
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-        }
+        Text(
+            text = chip.weekdayInitial,
+            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+            color = weekdayColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = chip.dayOfMonth.toString(),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 17.sp,
+                fontWeight = if (chip.isSelected || chip.isToday) FontWeight.Bold else FontWeight.Medium,
+            ),
+            color = numberColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
     }
 }
 
 @Composable
 private fun FreeSlotRow(
-    time: LocalTime,
+    startTime: LocalTime,
+    endTime: LocalTime,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, AgendaFreeSlotBorderColor),
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            text = startTime.format(TIME_FORMATTER),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .width(48.dp)
+                .padding(top = 14.dp),
+        )
+        val shape = RoundedCornerShape(12.dp)
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .drawBehind {
+                    val strokePx = 1.dp.toPx()
+                    val half = strokePx / 2f
+                    val dashPx = 6.dp.toPx()
+                    val gapPx = 4.dp.toPx()
+                    val radiusPx = 12.dp.toPx()
+                    drawRoundRect(
+                        color = AgendaFreeSlotBorderColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(
+                            width = strokePx,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashPx, gapPx), 0f),
+                        ),
+                    )
+                }
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${time.format(TIME_FORMATTER)} livre",
+                text = "Livre até ${endTime.format(TIME_FORMATTER)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = "+ Agendar",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -557,6 +673,8 @@ private fun EmptyAgendaCard(message: String, modifier: Modifier = Modifier) {
             text = message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(16.dp),
         )
     }

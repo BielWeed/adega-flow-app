@@ -2,6 +2,7 @@ package com.barberflow.app.agenda
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,8 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -24,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -41,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BookingStore
 import com.barberflow.app.screens.AppData
@@ -88,6 +93,7 @@ internal fun RemarcarSheet(
     val originalEndZoned = Instant.ofEpochMilli(appointment.endsAtEpochMs).atZone(zone)
     val initialTargetDate = maxOf(today, originalStartZoned.toLocalDate())
 
+    var isPickingNewSlot by rememberSaveable(appointment.id) { mutableStateOf(false) }
     var targetDateText by rememberSaveable(appointment.id) { mutableStateOf(initialTargetDate.toString()) }
     var selectedTimeText by rememberSaveable(appointment.id) { mutableStateOf("") }
     var showDatePicker by rememberSaveable(appointment.id) { mutableStateOf(false) }
@@ -110,7 +116,7 @@ internal fun RemarcarSheet(
     val clientName = safeDisplayName(client?.name, DEFAULT_CLIENT_NAME)
     val professionalName = safeDisplayName(professional?.name, DEFAULT_PROFESSIONAL_NAME)
     val serviceName = safeDisplayName(service?.name, DEFAULT_SERVICE_NAME)
-    val clientPhone = client?.phone?.trim().orEmpty()
+    val clientPhone = formatPhone(client?.phone.orEmpty())
     val isConfirmed = appointment.status == STATUS_CONFIRMED
     val canReschedule = canRescheduleAppointment(appointment, data.services, data.professionals, data.clients)
 
@@ -176,13 +182,16 @@ internal fun RemarcarSheet(
     val readySlot = selectedLocalTime?.takeIf { it in availableSlots || selectedEncaixeValid }
     val selectedEncaixe = readySlot?.takeIf { it !in availableSlots }
 
-    LaunchedEffect(availableSlots, selectedEncaixeValid, permitirEncaixe, canReschedule) {
+    LaunchedEffect(availableSlots, selectedEncaixeValid, permitirEncaixe, canReschedule, isConfirmed) {
         if (selectedLocalTime != null && readySlot == null) {
             selectedTimeText = ""
         }
         if (!permitirEncaixe || !canReschedule) {
             encaixeError = null
             showTimePicker = false
+        }
+        if (!isConfirmed || !canReschedule) {
+            isPickingNewSlot = false
         }
     }
 
@@ -196,143 +205,256 @@ internal fun RemarcarSheet(
         contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle(color = AgendaDragHandleColor) },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Pílula de status
-            Surface(
-                shape = CircleShape,
-                color = if (isConfirmed) MaterialTheme.colorScheme.primaryContainer else AgendaCancelledCardColor,
+        if (!isPickingNewSlot) {
+            // Passo 1: folha curta com resumo, "Remarcar horário" (ligado) e "Cancelar agendamento" visível.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    text = if (isConfirmed) "Confirmado" else "Cancelado",
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
-                    color = if (isConfirmed) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-
-            // Resumo principal
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = clientName,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val detailLine = buildString {
-                    append(serviceName)
-                    append(" · ")
-                    append(professionalName)
-                    if (service != null) {
-                        append(" · ")
-                        append(formatPriceBrl(service.priceCents))
-                    }
-                }
-                Text(
-                    text = detailLine,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Data, horário e telefone
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Schedule,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(12.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = if (isConfirmed) MaterialTheme.colorScheme.primaryContainer else AgendaCancelledCardColor,
+                ) {
                     Text(
-                        text = "${formatFriendlyDate(originalStartZoned.toLocalDate(), today)} · ${originalStartZoned.toLocalTime().format(TIME_FORMATTER)} às ${originalEndZoned.toLocalTime().format(TIME_FORMATTER)}",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = if (isConfirmed) "Confirmado" else "Cancelado",
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+                        color = if (isConfirmed) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
-                if (clientPhone.isNotEmpty()) {
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = clientName,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val detailLine = buildString {
+                        append(serviceName)
+                        append(" · ")
+                        append(professionalName)
+                        if (service != null) {
+                            append(" · ")
+                            append(formatPriceBrl(service.priceCents))
+                        }
+                    }
+                    Text(
+                        text = detailLine,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Outlined.Phone,
+                            imageVector = Icons.Outlined.CalendarMonth,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = clientPhone,
+                            text = "${formatFriendlyDate(originalStartZoned.toLocalDate(), today)} · ${originalStartZoned.toLocalTime().format(TIME_FORMATTER)} às ${originalEndZoned.toLocalTime().format(TIME_FORMATTER)}",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-            }
-
-            if (isConfirmed) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                if (canReschedule) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AgendaSectionLabel("Novo dia")
-                        BookingDaySelectorRow(
-                            days = dayChips,
-                            enabled = !host.busy,
-                            onSelectDate = { picked ->
-                                targetDateText = picked.toString()
-                                selectedTimeText = ""
-                                encaixeError = null
-                            },
-                            onOpenDatePicker = { showDatePicker = true },
-                        )
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AgendaSectionLabel("Novo horário")
-                        TimeSlotGrid(
-                            slots = availableSlots,
-                            selectedTime = selectedLocalTime,
-                            enabled = !host.busy,
-                            onSelectTime = { slot ->
-                                selectedTimeText = slot.format(TIME_FORMATTER)
-                                encaixeError = null
-                            },
-                            emptyMessage = "Sem horários livres neste dia. Escolha outra data.",
-                            hideEmptyState = selectedEncaixe != null,
-                        )
-                        if (permitirEncaixe) {
-                            EncaixeSlotControls(
-                                selectedEncaixe = selectedEncaixe,
-                                errorMessage = encaixeError,
-                                enabled = !host.busy,
-                                onOpenTimePicker = { showTimePicker = true },
+                    if (clientPhone.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Phone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = clientPhone,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
+                }
+
+                if (isConfirmed) {
+                    if (!canReschedule) {
+                        Text(
+                            text = "Serviço ou profissional inativo — não é possível remarcar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Button(
+                        onClick = { isPickingNewSlot = true },
+                        enabled = !host.busy && canReschedule,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Text(
+                            text = "Remarcar horário",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    TextButton(
+                        onClick = { confirmCancel = true },
+                        enabled = !host.busy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Text(
+                            text = "Cancelar agendamento",
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 } else {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text("Fechar", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        } else {
+            // Passo 2: escolha de novo dia e horário livre (ou encaixe) + "Confirmar novo horário".
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            isPickingNewSlot = false
+                            encaixeError = null
+                        },
+                        enabled = !host.busy,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Voltar",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     Text(
-                        text = "Serviço ou profissional inativo — não é possível remarcar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Remarcar",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+
+                Text(
+                    text = "$clientName · $serviceName · $professionalName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AgendaSectionLabel("Novo dia", modifier = Modifier.padding(horizontal = 24.dp))
+                    BookingDaySelectorRow(
+                        days = dayChips,
+                        enabled = !host.busy,
+                        contentPadding = PaddingValues(horizontal = 24.dp),
+                        onSelectDate = { picked ->
+                            targetDateText = picked.toString()
+                            selectedTimeText = ""
+                            encaixeError = null
+                        },
+                        onOpenDatePicker = { showDatePicker = true },
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AgendaSectionLabel("Novo horário")
+                    TimeSlotGrid(
+                        slots = availableSlots,
+                        selectedTime = selectedLocalTime,
+                        enabled = !host.busy,
+                        onSelectTime = { slot ->
+                            selectedTimeText = slot.format(TIME_FORMATTER)
+                            encaixeError = null
+                        },
+                        emptyMessage = "Sem horários livres neste dia. Escolha outra data.",
+                        hideEmptyState = selectedEncaixe != null,
+                    )
+                    if (permitirEncaixe) {
+                        EncaixeSlotControls(
+                            selectedEncaixe = selectedEncaixe,
+                            errorMessage = encaixeError,
+                            enabled = !host.busy,
+                            onOpenTimePicker = { showTimePicker = true },
+                        )
+                    }
                 }
 
                 Button(
@@ -359,6 +481,7 @@ internal fun RemarcarSheet(
                     enabled = !host.busy && canReschedule && readySlot != null,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
                         .height(56.dp),
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
@@ -366,30 +489,12 @@ internal fun RemarcarSheet(
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 ) {
-                    Text("Remarcar", style = MaterialTheme.typography.titleMedium)
-                }
-
-                TextButton(
-                    onClick = { confirmCancel = true },
-                    enabled = !host.busy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
                     Text(
-                        text = "Cancelar agendamento",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp),
+                        text = "Confirmar novo horário",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-            } else {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Text("Fechar")
                 }
             }
         }

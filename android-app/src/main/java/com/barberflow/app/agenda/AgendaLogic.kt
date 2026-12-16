@@ -14,6 +14,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -87,10 +88,67 @@ internal sealed interface AgendaTimelineRow {
     data class FreeSlot(
         val date: LocalDate,
         val time: LocalTime,
+        val endTime: LocalTime,
         val professionalId: String,
     ) : AgendaTimelineRow {
         override val sortTime: LocalTime get() = time
     }
+}
+
+internal data class FreeSlotRange(
+    val start: LocalTime,
+    val end: LocalTime,
+)
+
+/** Segunda-feira de referência usada para indexar páginas semanais na faixa de dias da Agenda. */
+internal val AGENDA_WEEK_ANCHOR: LocalDate = LocalDate.of(1970, 1, 5)
+internal const val AGENDA_WEEK_PAGE_COUNT: Int = 10_400
+
+/** Devolve o intervalo segunda-feira..domingo (inclusive) da semana que contém [date]. */
+internal fun weekRange(date: LocalDate): Pair<LocalDate, LocalDate> {
+    val monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    return monday to monday.plusDays(6)
+}
+
+internal fun weekPageForDate(date: LocalDate): Int {
+    val monday = weekRange(date).first
+    val weeks = ChronoUnit.WEEKS.between(AGENDA_WEEK_ANCHOR, monday).toInt()
+    return weeks.coerceIn(0, AGENDA_WEEK_PAGE_COUNT - 1)
+}
+
+internal fun weekMondayForPage(page: Int): LocalDate =
+    AGENDA_WEEK_ANCHOR.plusWeeks(page.coerceIn(0, AGENDA_WEEK_PAGE_COUNT - 1).toLong())
+
+/**
+ * Agrupa horários livres consecutivos (separados exatamente por [durationMs]) em blocos contínuos
+ * `[start, end)`.
+ */
+internal fun groupConsecutiveFreeSlots(
+    slots: List<LocalTime>,
+    durationMs: Long,
+): List<FreeSlotRange> {
+    if (slots.isEmpty() || durationMs <= 0L) return emptyList()
+    val stepSeconds = durationMs / 1000L
+    if (stepSeconds <= 0L) return emptyList()
+
+    val sorted = slots.distinct().sorted()
+    val ranges = mutableListOf<FreeSlotRange>()
+    var blockStart = sorted.first()
+    var blockEndSeconds = blockStart.toSecondOfDay().toLong() + stepSeconds
+
+    for (index in 1 until sorted.size) {
+        val slot = sorted[index]
+        val slotSeconds = slot.toSecondOfDay().toLong()
+        if (slotSeconds == blockEndSeconds) {
+            blockEndSeconds += stepSeconds
+        } else {
+            ranges.add(FreeSlotRange(blockStart, LocalTime.ofSecondOfDay(blockEndSeconds % 86_400L)))
+            blockStart = slot
+            blockEndSeconds = slotSeconds + stepSeconds
+        }
+    }
+    ranges.add(FreeSlotRange(blockStart, LocalTime.ofSecondOfDay(blockEndSeconds % 86_400L)))
+    return ranges
 }
 
 internal fun agendaHeaderOverline(selectedDate: LocalDate): String =
@@ -133,19 +191,19 @@ internal fun monthShortPtBr(monthValue: Int): String = when (monthValue) {
 }
 
 /**
- * Monta a faixa horizontal de dias da Agenda começando na segunda-feira da semana de [selectedDate].
+ * Monta uma faixa horizontal de dias a partir de [weekStart] (por padrão os 7 dias Seg..Dom).
  * O ponto indicador (`hasAppointments`) conta apenas agendamentos `CONFIRMED` (respeitando [professionalFilterId]).
  */
-internal fun buildAgendaDayStrip(
+internal fun buildAgendaWeekStrip(
+    weekStart: LocalDate,
     selectedDate: LocalDate,
     today: LocalDate,
     appointments: List<AppointmentEntity>,
     zone: ZoneId,
     professionalFilterId: String? = null,
-    daysCount: Int = 14,
+    daysCount: Int = 7,
 ): List<AgendaDayChip> {
     if (daysCount <= 0) return emptyList()
-    val weekStart = selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val endExclusive = weekStart.plusDays(daysCount.toLong())
     val filter = professionalFilterId?.takeIf { it.isNotBlank() }
 
@@ -169,6 +227,27 @@ internal fun buildAgendaDayStrip(
         )
     }
 }
+
+/**
+ * Monta a faixa horizontal de dias da Agenda começando na segunda-feira da semana de [selectedDate].
+ * O ponto indicador (`hasAppointments`) conta apenas agendamentos `CONFIRMED` (respeitando [professionalFilterId]).
+ */
+internal fun buildAgendaDayStrip(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    appointments: List<AppointmentEntity>,
+    zone: ZoneId,
+    professionalFilterId: String? = null,
+    daysCount: Int = 7,
+): List<AgendaDayChip> = buildAgendaWeekStrip(
+    weekStart = weekRange(selectedDate).first,
+    selectedDate = selectedDate,
+    today = today,
+    appointments = appointments,
+    zone = zone,
+    professionalFilterId = professionalFilterId,
+    daysCount = daysCount,
+)
 
 /**
  * Monta a faixa de dias tocáveis para Novo agendamento e Remarcar.
@@ -214,8 +293,7 @@ internal fun formatFriendlyDate(date: LocalDate, today: LocalDate): String = whe
 }
 
 internal fun formatWeekRangeLabel(selectedDate: LocalDate): String {
-    val start = selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val end = start.plusDays(6)
+    val (start, end) = weekRange(selectedDate)
     return if (start.month == end.month) {
         "Semana de ${start.dayOfMonth} a ${end.dayOfMonth} de ${monthShortPtBr(end.monthValue)}"
     } else {
@@ -269,13 +347,9 @@ internal fun filterAgendaAppointments(
     nowEpochMs: Long,
     professionalFilterId: String? = null,
 ): List<AgendaAppointmentItem> {
-    val startDate = when (mode) {
-        AgendaViewMode.DAY -> selectedDate
-        AgendaViewMode.WEEK -> selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    }
-    val endDate = when (mode) {
-        AgendaViewMode.DAY -> selectedDate
-        AgendaViewMode.WEEK -> startDate.plusDays(6)
+    val (startDate, endDate) = when (mode) {
+        AgendaViewMode.DAY -> selectedDate to selectedDate
+        AgendaViewMode.WEEK -> weekRange(selectedDate)
     }
     val filter = professionalFilterId?.takeIf { it.isNotBlank() }
     val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
@@ -340,7 +414,7 @@ internal fun buildDayTimeline(
 ): List<AgendaTimelineRow> {
     val bookedRows = dayAppointments.map { AgendaTimelineRow.Booked(it) }
     val freeRows = if (focusedProfessionalId != null && shortestDurationMs != null && shortestDurationMs > 0L) {
-        freeSlots(
+        val rawSlots = freeSlots(
             date = date,
             durationMs = shortestDurationMs,
             nowEpochMs = nowEpochMs,
@@ -349,7 +423,15 @@ internal fun buildDayTimeline(
             blocks = blocks,
             appointments = allAppointments,
             professionalId = focusedProfessionalId,
-        ).map { AgendaTimelineRow.FreeSlot(date = date, time = it, professionalId = focusedProfessionalId) }
+        )
+        groupConsecutiveFreeSlots(rawSlots, shortestDurationMs).map { range ->
+            AgendaTimelineRow.FreeSlot(
+                date = date,
+                time = range.start,
+                endTime = range.end,
+                professionalId = focusedProfessionalId,
+            )
+        }
     } else {
         emptyList()
     }
@@ -386,12 +468,6 @@ internal fun bookingFreeSlots(
         professionalId = professional.id,
     )
 }
-
-/** Mantém o horário selecionado apenas se ainda estiver presente na lista de horários livres. */
-internal fun reconcileSelectedTime(
-    currentSelected: LocalTime?,
-    availableSlots: List<LocalTime>,
-): LocalTime? = currentSelected?.takeIf { it in availableSlots }
 
 sealed interface EncaixeResultado {
     data object Ok : EncaixeResultado

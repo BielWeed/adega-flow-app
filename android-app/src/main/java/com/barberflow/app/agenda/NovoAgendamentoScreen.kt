@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,9 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,9 +52,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.barberflow.app.barbearia.formatPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.BookingStore
@@ -61,7 +67,6 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.SubHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -234,18 +239,44 @@ internal fun NovoAgendamentoScreen(
             .fillMaxSize()
             .imePadding(),
     ) {
-        SubHeader("Novo agendamento", onBack)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Fechar",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                text = "Novo agendamento",
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
+            )
+        }
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // --- Cliente ---
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 AgendaSectionLabel("Cliente")
                 if (selectedClient != null) {
                     SelectedClientCard(
@@ -289,7 +320,10 @@ internal fun NovoAgendamentoScreen(
             }
 
             // --- Serviço ---
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 AgendaSectionLabel("Serviço")
                 if (activeServices.isEmpty()) {
                     EmptySelectionHint("Nenhum serviço ativo cadastrado. Cadastre em Barbearia.")
@@ -343,7 +377,10 @@ internal fun NovoAgendamentoScreen(
             }
 
             // --- Com quem ---
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 AgendaSectionLabel("Com quem")
                 if (activeProfessionals.isEmpty()) {
                     EmptySelectionHint("Nenhum profissional ativo cadastrado. Cadastre em Barbearia.")
@@ -398,10 +435,11 @@ internal fun NovoAgendamentoScreen(
 
             // --- Quando (dia + horários livres) ---
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AgendaSectionLabel("Quando")
+                AgendaSectionLabel("Quando", modifier = Modifier.padding(horizontal = 24.dp))
                 BookingDaySelectorRow(
                     days = dayChips,
                     enabled = !host.busy,
+                    contentPadding = PaddingValues(horizontal = 24.dp),
                     onSelectDate = { picked ->
                         selectedDateText = picked.toString()
                         encaixeError = null
@@ -437,33 +475,40 @@ internal fun NovoAgendamentoScreen(
                     onOpenDatePicker = { showDatePicker = true },
                 )
 
-                if (selectedProfessional != null && selectedService != null) {
-                    Text(
-                        text = "Horários livres de ${safeDisplayName(selectedProfessional.name, DEFAULT_PROFESSIONAL_NAME)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TimeSlotGrid(
-                        slots = availableSlots,
-                        selectedTime = selectedLocalTime,
-                        enabled = !host.busy,
-                        onSelectTime = { slot ->
-                            selectedTimeText = slot.format(TIME_FORMATTER)
-                            encaixeError = null
-                        },
-                        emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
-                        hideEmptyState = selectedEncaixe != null,
-                    )
-                    if (permitirEncaixe) {
-                        EncaixeSlotControls(
-                            selectedEncaixe = selectedEncaixe,
-                            errorMessage = encaixeError,
-                            enabled = !host.busy,
-                            onOpenTimePicker = { showTimePicker = true },
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (selectedProfessional != null && selectedService != null) {
+                        Text(
+                            text = "Horários livres de ${safeDisplayName(selectedProfessional.name, DEFAULT_PROFESSIONAL_NAME)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        TimeSlotGrid(
+                            slots = availableSlots,
+                            selectedTime = selectedLocalTime,
+                            enabled = !host.busy,
+                            onSelectTime = { slot ->
+                                selectedTimeText = slot.format(TIME_FORMATTER)
+                                encaixeError = null
+                            },
+                            emptyMessage = "Sem horários livres neste dia. Escolha outra data ou outro profissional.",
+                            hideEmptyState = selectedEncaixe != null,
+                        )
+                        if (permitirEncaixe) {
+                            EncaixeSlotControls(
+                                selectedEncaixe = selectedEncaixe,
+                                errorMessage = encaixeError,
+                                enabled = !host.busy,
+                                onOpenTimePicker = { showTimePicker = true },
+                            )
+                        }
+                    } else {
+                        EmptySelectionHint("Escolha o serviço e o profissional para ver os horários livres.")
                     }
-                } else {
-                    EmptySelectionHint("Escolha o serviço e o profissional para ver os horários livres.")
                 }
             }
 
@@ -479,6 +524,7 @@ internal fun NovoAgendamentoScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val summaryText = if (selectedService != null && readySlot != null) {
@@ -501,6 +547,10 @@ internal fun NovoAgendamentoScreen(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     val canSave = !host.busy &&
                         selectedClient != null &&
@@ -545,7 +595,12 @@ internal fun NovoAgendamentoScreen(
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
                     ) {
-                        Text("Agendar", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Confirmar agendamento",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -688,6 +743,7 @@ private fun SelectedClientCard(
     modifier: Modifier = Modifier,
 ) {
     val displayName = safeDisplayName(client.name, DEFAULT_CLIENT_NAME)
+    val formattedPhone = formatPhone(client.phone)
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -727,9 +783,9 @@ private fun SelectedClientCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (client.phone.isNotBlank()) {
+                if (formattedPhone.isNotEmpty()) {
                     Text(
-                        text = client.phone.trim(),
+                        text = formattedPhone,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -741,7 +797,12 @@ private fun SelectedClientCard(
                 onClick = onChangeClient,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Trocar", color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "Trocar",
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
@@ -765,12 +826,18 @@ private fun ClientPickerSection(
                 value = searchQuery,
                 onValueChange = onSearchChange,
                 enabled = enabled,
-                placeholder = { Text("Buscar por nome ou telefone") },
+                placeholder = {
+                    Text(
+                        text = "Buscar por nome ou telefone",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
                         IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Limpar busca")
+                            Icon(Icons.Outlined.Close, contentDescription = "Limpar busca")
                         }
                     }
                 } else {
@@ -803,6 +870,7 @@ private fun ClientPickerSection(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     visibleClients.forEachIndexed { index, client ->
                         val displayName = safeDisplayName(client.name, DEFAULT_CLIENT_NAME)
+                        val formattedPhone = formatPhone(client.phone)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -834,9 +902,9 @@ private fun ClientPickerSection(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (client.phone.isNotBlank()) {
+                                if (formattedPhone.isNotEmpty()) {
                                     Text(
-                                        text = client.phone.trim(),
+                                        text = formattedPhone,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -911,6 +979,8 @@ private fun EmptySelectionHint(text: String) {
             text = text,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(14.dp),
         )
     }

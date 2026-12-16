@@ -2,22 +2,17 @@ package com.barberflow.app.agenda
 
 import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,6 +48,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,10 +59,11 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 
 /** Tons pontuais do desenho aprovado sem token direto no ColorScheme. */
-internal val AgendaSegmentedTrackColor = Color(0xFFEDE9E2)
+internal val AgendaSegmentedTrackColor = Color(0xFFEFEAE2)
 internal val AgendaCancelledCardColor = Color(0xFFF1EDE6)
-internal val AgendaFreeSlotBorderColor = Color(0xFFCFC7BA)
+internal val AgendaFreeSlotBorderColor = Color(0xFFD9D3C9)
 internal val AgendaDragHandleColor = Color(0xFFD9D2C6)
+internal val AgendaMutedTextColor = Color(0xFF9C978F)
 
 @Composable
 internal fun AgendaSectionLabel(text: String, modifier: Modifier = Modifier) {
@@ -74,6 +71,8 @@ internal fun AgendaSectionLabel(text: String, modifier: Modifier = Modifier) {
         text = text.uppercase(AGENDA_LOCALE),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }
@@ -117,7 +116,7 @@ internal fun SelectableChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
             selected = selected,
-            borderColor = MaterialTheme.colorScheme.outline,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
             selectedBorderColor = BarberColors.ChipSelected,
             borderWidth = 1.dp,
             selectedBorderWidth = 1.dp,
@@ -132,6 +131,7 @@ internal fun BookingDaySelectorRow(
     onOpenDatePicker: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
 ) {
     val listState = rememberLazyListState()
     val selectedIndex = days.indexOfFirst { it.isSelected }
@@ -144,7 +144,7 @@ internal fun BookingDaySelectorRow(
         state = listState,
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(end = 4.dp),
+        contentPadding = contentPadding,
     ) {
         items(days, key = { it.date.toString() }) { chip ->
             SelectableChip(
@@ -162,7 +162,7 @@ internal fun BookingDaySelectorRow(
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -179,6 +179,8 @@ internal fun BookingDaySelectorRow(
                         text = "Outra data",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -186,7 +188,6 @@ internal fun BookingDaySelectorRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TimeSlotGrid(
     slots: List<LocalTime>,
@@ -209,41 +210,54 @@ internal fun TimeSlotGrid(
                 text = emptyMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(16.dp),
             )
         }
         return
     }
-    FlowRow(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        slots.forEach { slot ->
-            val isSelected = slot == selectedTime
-            Surface(
-                onClick = { onSelectTime(slot) },
-                enabled = enabled,
-                modifier = Modifier
-                    .widthIn(min = 76.dp)
-                    .heightIn(min = 48.dp)
-                    .semantics { selected = isSelected },
-                shape = MaterialTheme.shapes.small,
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        slots.chunked(4).forEach { rowSlots ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = slot.format(TIME_FORMATTER),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    )
+                rowSlots.forEach { slot ->
+                    val isSelected = slot == selectedTime
+                    Surface(
+                        onClick = { onSelectTime(slot) },
+                        enabled = enabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics { selected = isSelected },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = slot.format(TIME_FORMATTER),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+                repeat(4 - rowSlots.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -263,53 +277,37 @@ internal fun AppointmentCard(
         item.isNextUp -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     }
+    val timeColor = when {
+        item.isCancelled -> AgendaMutedTextColor
+        item.isNextUp -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val timeWeight = when {
+        item.isCancelled -> FontWeight.Normal
+        item.isNextUp -> FontWeight.Bold
+        else -> FontWeight.Medium
+    }
 
     val cardContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .heightIn(min = 60.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.width(58.dp)) {
-                Text(
-                    text = item.startsAt.format(TIME_FORMATTER),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = when {
-                        item.isCancelled || item.isPast -> MaterialTheme.colorScheme.onSurfaceVariant
-                        item.isNextUp -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                )
-                Text(
-                    text = "${item.durationMinutes} min",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        letterSpacing = 0.sp,
-                        fontWeight = FontWeight.Normal,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(36.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
-            )
-            Spacer(Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = item.clientName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (item.isCancelled || item.isPast) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    textDecoration = if (item.isCancelled) TextDecoration.LineThrough else TextDecoration.None,
+                    color = when {
+                        item.isCancelled -> AgendaMutedTextColor
+                        item.isPast -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -338,30 +336,60 @@ internal fun AppointmentCard(
                         text = "Cancelado",
                         style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
+            } else if (!item.isPast) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${item.durationMinutes} min",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        letterSpacing = 0.sp,
+                        fontWeight = FontWeight.Normal,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
 
-    if (item.isCancelled) {
-        Surface(
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = containerColor,
-            content = cardContent,
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = item.startsAt.format(TIME_FORMATTER),
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = timeWeight),
+            color = timeColor,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .width(48.dp)
+                .padding(top = 12.dp),
         )
-    } else {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = containerColor,
-            border = border,
-            content = cardContent,
-        )
+        if (item.isCancelled) {
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = MaterialTheme.shapes.medium,
+                color = containerColor,
+                content = cardContent,
+            )
+        } else {
+            Surface(
+                onClick = onClick,
+                enabled = enabled,
+                modifier = Modifier.weight(1f),
+                shape = MaterialTheme.shapes.medium,
+                color = containerColor,
+                border = border,
+                content = cardContent,
+            )
+        }
     }
 }
 
