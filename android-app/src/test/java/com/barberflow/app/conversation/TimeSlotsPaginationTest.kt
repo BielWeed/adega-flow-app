@@ -13,15 +13,19 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
+import java.util.Locale
 
 /**
- * Paginação, agrupamento por período (Manhã/Tarde/Noite) e digitação direta de horários (T29).
+ * Paginação com emojis 1️⃣…🔟 (máximo 10 opções por tela), "Ver mais horários",
+ * "Horários anteriores", agrupamento por período (Manhã/Tarde/Noite) e digitação direta (T29/T38).
  *
  * Convenções documentadas:
- * - Cada página exibe no máximo 12 horários, com numeração recomeçando em 1️⃣ na página seguinte
- *   para manter os emojis e mapear 1:1 contra os itens salvos no MenuSnapshot da página exibida.
- * - Como `0` já é reservado para `0️⃣ Menu principal` no modo somente menus, a opção "Ver mais horários"
- *   usa a próxima opção numérica livre (`*13.* Ver mais horários`).
+ * - Cada página exibe no máximo 10 opções numeradas (1️⃣…🔟), sem nunca cair para `*11.*`.
+ * - Página 1: até 10 horários sem navegação; se houver mais de 10, mostra 9 horários + `🔟 Ver mais horários`.
+ * - Páginas seguintes: se restarem até 9 horários, mostra todos + `Horários anteriores`; senão mostra
+ *   8 horários + `9️⃣ Ver mais horários` + `🔟 Horários anteriores`.
+ * - Como `0` já é reservado para `0️⃣ Menu principal` no modo somente menus, as opções de navegação
+ *   usam os próximos números livres depois dos horários.
  * - Em `menusOnly = true`, a regra testada em ConversationMenusModeTest de recusar texto livre na
  *   escolha de horário é preservada; no modo híbrido, formatos `HH:mm`, `H:mm`, `HHh` e `HHhMM`
  *   funcionam em qualquer página.
@@ -85,55 +89,154 @@ class TimeSlotsPaginationTest {
         assertNull(parseTypedTime(""))
     }
 
-    @Test fun `day with 20 free slots paginates 12 plus ver mais then shows remaining 8 and books page 2 slot`() = runBlocking {
+    @Test fun `paginateTimeSlots splits 1 9 10 11 18 19 and 25 slots without ever exceeding 10 options`() {
+        fun slots(count: Int): List<String> = (0 until count).map { i ->
+            val totalMinutes = 8 * 60 + i * 30
+            "%02d:%02d".format(Locale.ROOT, totalMinutes / 60, totalMinutes % 60)
+        }
+
+        assertEquals(emptyList<List<String>>(), paginateTimeSlots(emptyList()))
+        assertEquals(listOf(1), paginateTimeSlots(slots(1)).map { it.size })
+        assertEquals(listOf(9), paginateTimeSlots(slots(9)).map { it.size })
+        assertEquals(listOf(10), paginateTimeSlots(slots(10)).map { it.size })
+        assertEquals(listOf(9, 2), paginateTimeSlots(slots(11)).map { it.size })
+        assertEquals(listOf(9, 9), paginateTimeSlots(slots(18)).map { it.size })
+        assertEquals(listOf(9, 8, 2), paginateTimeSlots(slots(19)).map { it.size })
+        assertEquals(listOf(9, 8, 8), paginateTimeSlots(slots(25)).map { it.size })
+
+        // Em todos os tamanhos, preserva a ordem completa, nunca passa de 10 opções e nunca emite "*11.*".
+        for (count in listOf(1, 9, 10, 11, 18, 19, 25)) {
+            val all = slots(count)
+            val pages = paginateTimeSlots(all)
+            assertEquals("count=$count", all, pages.flatten())
+            pages.forEachIndexed { pageIndex, pageSlots ->
+                val hasMore = pageIndex < pages.lastIndex
+                val hasPrevious = pageIndex > 0
+                val snapshot = MenuSnapshot(
+                    kind = "TIME",
+                    items = pageSlots.map { MenuChoice(it, it, "2026-09-16") },
+                    page = pageIndex,
+                    hasMore = hasMore,
+                    hasPrevious = hasPrevious,
+                )
+                val totalOptions = pageSlots.size + (if (hasMore) 1 else 0) + (if (hasPrevious) 1 else 0)
+                assertTrue("count=$count page=$pageIndex excedeu 10 opções: $totalOptions", totalOptions <= 10)
+                val rendered = snapshot.timeLines()
+                assertFalse("count=$count page=$pageIndex gerou *11.*:\n$rendered", rendered.contains("*11.*"))
+                assertFalse(
+                    "count=$count page=$pageIndex gerou numeração fora dos emojis:\n$rendered",
+                    Regex("\\*\\d+\\.\\*").containsMatchIn(rendered),
+                )
+            }
+        }
+    }
+
+    @Test fun `day with 20 free slots paginates 9 plus 8 plus 3 within 1 to 10 and books page 2 slot`() = runBlocking {
         val page1 = reachTimeMenu()
         val reply1 = page1.reply!!
         assertEquals(Step.TIME, page1.session.step)
         assertTrue(reply1.contains("*🌅 Manhã*\n1️⃣ 09:30\n2️⃣ 10:00\n3️⃣ 10:30\n4️⃣ 11:00\n5️⃣ 11:30"))
-        assertTrue(reply1.contains("*☀️ Tarde*\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30\n🔟 14:00\n*11.* 14:30\n*12.* 15:00"))
-        assertTrue(reply1.contains("*13.* Ver mais horários"))
+        assertTrue(reply1.contains("*☀️ Tarde*\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30"))
+        assertTrue(reply1.contains("🔟 Ver mais horários"))
+        assertFalse(reply1.contains("Horários anteriores"))
+        assertFalse(reply1.contains("*11.*"))
         assertFalse(reply1.contains("*🌙 Noite*"))
-        assertFalse(reply1.contains("15:30"))
+        assertFalse(reply1.contains("14:00"))
         assertFalse(reply1.contains("19:00"))
 
-        val page2 = send("13")
+        val page2 = send("10")
         val reply2 = page2.reply!!
         assertEquals(Step.TIME, page2.session.step)
         assertFalse(page2.unrecognizedInput)
-        assertTrue(reply2.contains("*☀️ Tarde*\n1️⃣ 15:30\n2️⃣ 16:00\n3️⃣ 16:30\n4️⃣ 17:00\n5️⃣ 17:30"))
-        assertTrue(reply2.contains("*🌙 Noite*\n6️⃣ 18:00\n7️⃣ 18:30\n8️⃣ 19:00"))
+        assertTrue(reply2.contains("*☀️ Tarde*\n1️⃣ 14:00\n2️⃣ 14:30\n3️⃣ 15:00\n4️⃣ 15:30\n5️⃣ 16:00\n6️⃣ 16:30\n7️⃣ 17:00\n8️⃣ 17:30"))
+        assertTrue(reply2.contains("9️⃣ Ver mais horários\n🔟 Horários anteriores"))
+        assertFalse(reply2.contains("*11.*"))
         assertFalse(reply2.contains("*🌅 Manhã*"))
-        assertFalse(reply2.contains("Ver mais horários"))
+        assertFalse(reply2.contains("*🌙 Noite*"))
         assertFalse(reply2.contains("09:30"))
-        assertFalse(reply2.contains("15:00"))
+        assertFalse(reply2.contains("13:30"))
+        assertFalse(reply2.contains("18:00"))
 
-        // Na página 2, escolher 6 mapeia para 18:00 (não 12:00 da página 1).
-        val review = send("6")
+        val page3 = send("9")
+        val reply3 = page3.reply!!
+        assertEquals(Step.TIME, page3.session.step)
+        assertFalse(page3.unrecognizedInput)
+        assertTrue(reply3.contains("*🌙 Noite*\n1️⃣ 18:00\n2️⃣ 18:30\n3️⃣ 19:00"))
+        assertTrue(reply3.contains("4️⃣ Horários anteriores"))
+        assertFalse(reply3.contains("Ver mais horários"))
+        assertFalse(reply3.contains("*11.*"))
+        assertFalse(reply3.contains("*🌅 Manhã*"))
+        assertFalse(reply3.contains("*☀️ Tarde*"))
+
+        // Volta da página 3 para a página 2 e escolhe 5 (16:00, não 11:30 da página 1).
+        val backToPage2 = send("4")
+        assertEquals(Step.TIME, backToPage2.session.step)
+        assertTrue(backToPage2.reply!!.contains("1️⃣ 14:00"))
+        assertTrue(backToPage2.reply.contains("5️⃣ 16:00"))
+
+        val review = send("5")
         assertEquals(Step.REVIEW, review.session.step)
-        assertTrue(review.reply!!.contains("*Hora:* 18:00"))
+        assertTrue(review.reply!!.contains("*Hora:* 16:00"))
         val confirmed = send("confirmar")
         assertEquals(Step.COMPLETE, confirmed.session.step)
-        assertEquals(now + 9 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
+        assertEquals(now + 7 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
     }
 
-    @Test fun `page snapshot persists across database restart and maps page 2 choice correctly`() = runBlocking {
+    @Test fun `page snapshot persists across database restart and maps page 2 choice and previous navigation correctly`() = runBlocking {
         reachTimeMenu()
-        val page2 = send("13")
-        assertTrue(page2.reply!!.contains("1️⃣ 15:30"))
+        val page2 = send("10")
+        assertTrue(page2.reply!!.contains("1️⃣ 14:00"))
         val storedMenu = MenuSnapshot.read(db.menus().get("chat"))!!
         assertEquals(1, storedMenu.page)
-        assertFalse(storedMenu.hasMore)
+        assertTrue(storedMenu.hasMore)
+        assertTrue(storedMenu.hasPrevious)
+        assertEquals(9, storedMenu.moreOptionNumber())
+        assertEquals(10, storedMenu.previousOptionNumber())
 
-        // Simula reinício do app antes da resposta numérica do cliente.
+        // Simula reinício do app antes da navegação para anteriores.
+        db.close()
+        db = open()
+
+        val backToPage1 = send("10")
+        assertEquals(Step.TIME, backToPage1.session.step)
+        assertTrue(backToPage1.reply!!.contains("1️⃣ 09:30"))
+        assertFalse(backToPage1.reply.contains("Horários anteriores"))
+
+        // Avança de novo para a página 2, reinicia e escolhe o 1º item da página 2 (14:00).
+        send("10")
         db.close()
         db = open()
 
         val review = send("1")
         assertEquals(Step.REVIEW, review.session.step)
-        assertTrue(review.reply!!.contains("*Hora:* 15:30"))
+        assertTrue(review.reply!!.contains("*Hora:* 14:00"))
         val confirmed = send("confirmar")
         assertEquals(Step.COMPLETE, confirmed.session.step)
-        assertEquals(now + 6 * 3_600_000L + 1_800_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
+        assertEquals(now + 5 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
+    }
+
+    @Test fun `legacy saved menu without hasPrevious still loads with hasPrevious false`() = runBlocking {
+        val legacyNoMore = """{"items":[{"id":"15:30","label":"15:30","revision":"2026-09-16"},{"id":"16:00","label":"16:00","revision":"2026-09-16"}],"page":1,"hasMore":false}"""
+        db.menus().save(ConversationMenuEntity("legacy-no-more", "TIME", legacyNoMore, now))
+        val loadedNoMore = MenuSnapshot.read(db.menus().get("legacy-no-more"))!!
+        assertEquals("TIME", loadedNoMore.kind)
+        assertEquals(1, loadedNoMore.page)
+        assertFalse(loadedNoMore.hasMore)
+        assertFalse(loadedNoMore.hasPrevious)
+        assertNull(loadedNoMore.moreOptionNumber())
+        assertNull(loadedNoMore.previousOptionNumber())
+        assertFalse(loadedNoMore.isPreviousChoice("3"))
+        assertEquals("15:30", loadedNoMore.choice("1")?.id)
+        assertEquals("16:00", loadedNoMore.choice("2")?.id)
+
+        val legacyWithMore = """{"items":[{"id":"09:30","label":"09:30","revision":"2026-09-16"},{"id":"10:00","label":"10:00","revision":"2026-09-16"}],"page":0,"hasMore":true}"""
+        db.menus().save(ConversationMenuEntity("legacy-with-more", "TIME", legacyWithMore, now))
+        val loadedWithMore = MenuSnapshot.read(db.menus().get("legacy-with-more"))!!
+        assertEquals(0, loadedWithMore.page)
+        assertTrue(loadedWithMore.hasMore)
+        assertFalse(loadedWithMore.hasPrevious)
+        assertEquals(3, loadedWithMore.moreOptionNumber())
+        assertNull(loadedWithMore.previousOptionNumber())
     }
 
     @Test fun `typing time directly works with HH mm HHh and HHhMM from any page`() = runBlocking {
@@ -143,7 +246,7 @@ class TimeSlotsPaginationTest {
         assertTrue(review15.reply!!.contains("*Hora:* 15:00"))
         assertEquals(Step.COMPLETE, send("confirmar", "chat-hhmm").session.step)
 
-        // Na página 1, digitar "18h" (horário que está na página 2) marca 18:00.
+        // Na página 1, digitar "18h" (horário que está na página 3) marca 18:00.
         reachTimeMenu("chat-h")
         val review18 = send("18h", "chat-h")
         assertEquals(Step.REVIEW, review18.session.step)
@@ -159,7 +262,7 @@ class TimeSlotsPaginationTest {
 
         // Na página 2, digitar "10h" (horário da página 1) marca 10:00.
         reachTimeMenu("chat-p2")
-        send("13", "chat-p2")
+        send("10", "chat-p2")
         val review10 = send("10h", "chat-p2")
         assertEquals(Step.REVIEW, review10.session.step)
         assertTrue(review10.reply!!.contains("*Hora:* 10:00"))
@@ -177,12 +280,14 @@ class TimeSlotsPaginationTest {
         )
     }
 
-    @Test fun `menusOnly mode paginates with option 13 keeps 0 for main menu and preserves free-text refusal`() = runBlocking {
+    @Test fun `menusOnly mode paginates with emoji numbers keeps 0 for main menu and preserves free-text refusal`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
 
         val page1 = reachTimeMenu("chat-menus")
-        assertTrue(page1.reply!!.contains("*13.* Ver mais horários"))
+        assertTrue(page1.reply!!.contains("🔟 Ver mais horários"))
         assertTrue(page1.reply.contains("0️⃣ Menu principal"))
+        assertFalse(page1.reply.contains("Horários anteriores"))
+        assertFalse(page1.reply.contains("*11.*"))
 
         // Regra existente de menusOnly (ConversationMenusModeTest): horário digitado em texto livre é recusado.
         val typedRefused = send("15h", "chat-menus")
@@ -190,14 +295,15 @@ class TimeSlotsPaginationTest {
         assertTrue(typedRefused.unrecognizedInput)
         assertTrue(typedRefused.reply!!.contains("Responda com o *número* do horário."))
 
-        val page2 = send("13", "chat-menus")
+        val page2 = send("10", "chat-menus")
         assertEquals(Step.TIME, page2.session.step)
         assertFalse(page2.unrecognizedInput)
-        assertTrue(page2.reply!!.contains("2️⃣ 16:00"))
-        assertFalse(page2.reply.contains("Ver mais horários"))
+        assertTrue(page2.reply!!.contains("5️⃣ 16:00"))
+        assertTrue(page2.reply.contains("9️⃣ Ver mais horários\n🔟 Horários anteriores"))
         assertTrue(page2.reply.contains("0️⃣ Menu principal"))
+        assertFalse(page2.reply.contains("*11.*"))
 
-        val review = send("2", "chat-menus")
+        val review = send("5", "chat-menus")
         assertEquals(Step.REVIEW, review.session.step)
         assertTrue(review.reply!!.contains("*Hora:* 16:00"))
         val done = send("1", "chat-menus")
@@ -206,13 +312,13 @@ class TimeSlotsPaginationTest {
 
         // Na página 2 em menusOnly, 0 continua voltando ao menu principal sem conflito.
         reachTimeMenu("chat-zero")
-        send("13", "chat-zero")
+        send("10", "chat-zero")
         val backMain = send("0", "chat-zero")
         assertEquals(Step.SERVICE, backMain.session.step)
         assertTrue(backMain.reply!!.contains("1️⃣ *Agendar horário*"))
     }
 
-    @Test fun `day with 5 free slots shows no ver mais option`() = runBlocking {
+    @Test fun `day with 5 free slots shows no ver mais or previous option`() = runBlocking {
         db.dao().deleteWorkingHours("wed")
         // 09:00..12:00 com now=09:00 => 5 horários: 09:30, 10:00, 10:30, 11:00, 11:30.
         db.dao().saveWorkingHours(WorkingHoursEntity("wed-short", "barber", 3, 9 * 60, 12 * 60))
@@ -220,6 +326,8 @@ class TimeSlotsPaginationTest {
         val reply = reachTimeMenu().reply!!
         assertTrue(reply.contains("*🌅 Manhã*\n1️⃣ 09:30\n2️⃣ 10:00\n3️⃣ 10:30\n4️⃣ 11:00\n5️⃣ 11:30"))
         assertFalse(reply.contains("Ver mais horários"))
+        assertFalse(reply.contains("Horários anteriores"))
+        assertFalse(reply.contains("*11.*"))
         assertFalse(reply.contains("*☀️ Tarde*"))
         assertFalse(reply.contains("*🌙 Noite*"))
     }
@@ -237,6 +345,7 @@ class TimeSlotsPaginationTest {
             allThree.contains("*🌅 Manhã*\n1️⃣ 11:30\n\n*☀️ Tarde*\n2️⃣ 12:00\n3️⃣ 17:30\n\n*🌙 Noite*\n4️⃣ 18:00"),
         )
         assertFalse(allThree.contains("Ver mais horários"))
+        assertFalse(allThree.contains("Horários anteriores"))
 
         // Remove os horários da tarde: o grupo *☀️ Tarde* deve desaparecer.
         db.dao().deleteWorkingHours("wed-a1")
@@ -246,40 +355,98 @@ class TimeSlotsPaginationTest {
         assertFalse(noAfternoon.contains("*☀️ Tarde*"))
     }
 
-    @Test fun `day with 12 exact slots has no ver mais and day with 26 slots paginates across 3 pages`() = runBlocking {
+    @Test fun `day with 10 exact slots shows 1 to 10 without navigation and 10 selects the tenth slot`() = runBlocking {
         db.dao().deleteWorkingHours("wed")
-        // 09:00..15:30 com now=09:00 => exatamente 12 horários (09:30..15:00).
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed-12", "barber", 3, 9 * 60, 15 * 60 + 30))
-        val exact12 = reachTimeMenu("chat-12").reply!!
-        assertTrue(exact12.contains("*12.* 15:00"))
-        assertFalse(exact12.contains("Ver mais horários"))
+        // 09:00..14:30 com now=09:00 => exatamente 10 horários (09:30..14:00).
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed-10", "barber", 3, 9 * 60, 14 * 60 + 30))
 
-        db.dao().deleteWorkingHours("wed-12")
-        // 08:00..21:30 com earlyNow=08:00 => 26 horários (08:30..21:00) => páginas 12 + 12 + 2.
+        val reply = reachTimeMenu("chat-10").reply!!
+        assertTrue(reply.contains("*🌅 Manhã*\n1️⃣ 09:30\n2️⃣ 10:00\n3️⃣ 10:30\n4️⃣ 11:00\n5️⃣ 11:30"))
+        assertTrue(reply.contains("*☀️ Tarde*\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30\n🔟 14:00"))
+        assertFalse(reply.contains("Ver mais horários"))
+        assertFalse(reply.contains("Horários anteriores"))
+        assertFalse(reply.contains("*11.*"))
+
+        val review = send("10", "chat-10")
+        assertEquals(Step.REVIEW, review.session.step)
+        assertTrue(review.reply!!.contains("*Hora:* 14:00"))
+        val done = send("confirmar", "chat-10")
+        assertEquals(Step.COMPLETE, done.session.step)
+        assertEquals(now + 5 * 3_600_000L, db.dao().upcoming("client", now).single().startsAtEpochMs)
+    }
+
+    @Test fun `day with 25 slots navigates forward and backward across all 3 pages and books page 2 slot`() = runBlocking {
+        db.dao().deleteWorkingHours("wed")
+        // 08:00..21:00 com earlyNow=08:00 => exatamente 25 horários (08:30..20:30) => páginas 9 + 8 + 8.
         val earlyNow = Instant.parse("2026-09-16T11:00:00Z").toEpochMilli()
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed-26", "barber", 3, 8 * 60, 21 * 60 + 30))
+        db.dao().saveWorkingHours(WorkingHoursEntity("wed-25", "barber", 3, 8 * 60, 21 * 60))
 
-        val p1 = reachTimeMenu("chat-26", earlyNow).reply!!
-        assertTrue(p1.contains("1️⃣ 08:30"))
-        assertTrue(p1.contains("*12.* 14:00"))
-        assertTrue(p1.contains("*13.* Ver mais horários"))
+        val p1 = reachTimeMenu("chat-25", earlyNow).reply!!
+        assertTrue(p1.contains("*🌅 Manhã*\n1️⃣ 08:30\n2️⃣ 09:00\n3️⃣ 09:30\n4️⃣ 10:00\n5️⃣ 10:30\n6️⃣ 11:00\n7️⃣ 11:30"))
+        assertTrue(p1.contains("*☀️ Tarde*\n8️⃣ 12:00\n9️⃣ 12:30"))
+        assertTrue(p1.contains("🔟 Ver mais horários"))
+        assertFalse(p1.contains("Horários anteriores"))
+        assertFalse(p1.contains("*11.*"))
 
-        val p2 = send("13", "chat-26", earlyNow).reply!!
-        assertTrue(p2.contains("1️⃣ 14:30"))
-        assertTrue(p2.contains("*12.* 20:00"))
-        assertTrue(p2.contains("*13.* Ver mais horários"))
+        // pág1 -> 🔟 -> pág2
+        val p2 = send("10", "chat-25", earlyNow).reply!!
+        assertTrue(p2.contains("*☀️ Tarde*\n1️⃣ 13:00\n2️⃣ 13:30\n3️⃣ 14:00\n4️⃣ 14:30\n5️⃣ 15:00\n6️⃣ 15:30\n7️⃣ 16:00\n8️⃣ 16:30"))
+        assertTrue(p2.contains("9️⃣ Ver mais horários\n🔟 Horários anteriores"))
         assertFalse(p2.contains("*🌅 Manhã*"))
+        assertFalse(p2.contains("*🌙 Noite*"))
+        assertFalse(p2.contains("*11.*"))
 
-        val p3 = send("13", "chat-26", earlyNow).reply!!
-        assertTrue(p3.contains("*🌙 Noite*\n1️⃣ 20:30\n2️⃣ 21:00"))
+        // pág2 -> 🔟 Anteriores -> pág1
+        val backToP1 = send("10", "chat-25", earlyNow).reply!!
+        assertEquals(p1, backToP1)
+        assertFalse(backToP1.contains("*11.*"))
+
+        // pág1 -> 🔟 -> pág2
+        val p2Again = send("10", "chat-25", earlyNow).reply!!
+        assertEquals(p2, p2Again)
+
+        // pág2 -> 9️⃣ -> pág3
+        val p3 = send("9", "chat-25", earlyNow).reply!!
+        assertTrue(p3.contains("*☀️ Tarde*\n1️⃣ 17:00\n2️⃣ 17:30"))
+        assertTrue(p3.contains("*🌙 Noite*\n3️⃣ 18:00\n4️⃣ 18:30\n5️⃣ 19:00\n6️⃣ 19:30\n7️⃣ 20:00\n8️⃣ 20:30"))
+        assertTrue(p3.contains("9️⃣ Horários anteriores"))
         assertFalse(p3.contains("Ver mais horários"))
         assertFalse(p3.contains("*🌅 Manhã*"))
-        assertFalse(p3.contains("*☀️ Tarde*"))
+        assertFalse(p3.contains("*11.*"))
 
-        val review = send("2", "chat-26", earlyNow)
-        assertTrue(review.reply!!.contains("*Hora:* 21:00"))
-        val done = send("confirmar", "chat-26", earlyNow)
+        // pág3 -> 9️⃣ Anteriores -> pág2
+        val backToP2 = send("9", "chat-25", earlyNow).reply!!
+        assertEquals(p2, backToP2)
+
+        // Na pág2, escolher 4 grava o horário certo (14:30).
+        val review = send("4", "chat-25", earlyNow)
+        assertEquals(Step.REVIEW, review.session.step)
+        assertTrue(review.reply!!.contains("*Hora:* 14:30"))
+        val done = send("confirmar", "chat-25", earlyNow)
         assertEquals(Step.COMPLETE, done.session.step)
-        assertEquals(earlyNow + 13 * 3_600_000L, db.dao().upcoming("client", earlyNow).single().startsAtEpochMs)
+        assertEquals(
+            earlyNow + 6 * 3_600_000L + 1_800_000L,
+            db.dao().upcoming("client", earlyNow).single().startsAtEpochMs,
+        )
+    }
+
+    @Test fun `previous navigation falls back to page 1 when all earlier slots disappear`() = runBlocking {
+        reachTimeMenu("chat-dynamic")
+        val p2 = send("10", "chat-dynamic")
+        assertTrue(p2.reply!!.contains("1️⃣ 14:00"))
+        assertTrue(p2.reply.contains("🔟 Horários anteriores"))
+
+        // Ocupa/bloqueia todos os horários antes das 14:00 ([09:00, 14:00)).
+        db.dao().saveTimeBlock(TimeBlockEntity("blk-morning", "barber", now, now + 5 * 3_600_000L, "Compromisso"))
+
+        // Ao pedir "Horários anteriores", cai na página 1 recalculada (14:00..18:00 + Ver mais), sem Horários anteriores.
+        val back = send("10", "chat-dynamic")
+        assertEquals(Step.TIME, back.session.step)
+        assertFalse(back.unrecognizedInput)
+        assertTrue(back.reply!!.contains("1️⃣ 14:00"))
+        assertTrue(back.reply.contains("9️⃣ 18:00"))
+        assertTrue(back.reply.contains("🔟 Ver mais horários"))
+        assertFalse(back.reply.contains("Horários anteriores"))
+        assertFalse(back.reply.contains("*11.*"))
     }
 }

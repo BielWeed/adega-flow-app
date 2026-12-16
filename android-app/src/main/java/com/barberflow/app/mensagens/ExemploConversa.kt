@@ -6,6 +6,7 @@ import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.conversation.MenuSnapshot
 import com.barberflow.app.conversation.MessageTemplates
 import com.barberflow.app.conversation.joinBlocks
+import com.barberflow.app.conversation.paginateTimeSlots
 import com.barberflow.app.data.ConversationPreferencesEntity
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -124,9 +125,13 @@ fun exemploConversa(
             MenuChoice(tresDias.toString(), shortDayOptionLabel(tresDias), tresDias.toString()),
         ),
     )
+    val timePages = paginateTimeSlots(SAMPLE_TIME_SLOTS)
     val timeMenu = MenuSnapshot(
         kind = "TIME",
-        items = SAMPLE_TIME_SLOTS.map { slot -> MenuChoice(slot, slot, dateIso) },
+        items = timePages.firstOrNull().orEmpty().map { slot -> MenuChoice(slot, slot, dateIso) },
+        page = 0,
+        hasMore = timePages.size > 1,
+        hasPrevious = false,
     )
 
     val askNameReply = joinBlocks(

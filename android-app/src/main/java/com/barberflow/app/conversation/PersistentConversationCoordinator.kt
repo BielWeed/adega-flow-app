@@ -311,6 +311,20 @@ class PersistentConversationCoordinator(
                         afterSlot = timeSnapshot.items.lastOrNull()?.id,
                     )
                 }
+                val askedPrevious = timeSnapshot != null && timeSnapshot.hasPrevious && (
+                    timeSnapshot.isPreviousChoice(text) ||
+                        (!menusOnly && input in setOf("horarios anteriores", "anteriores", "ver anteriores"))
+                    )
+                if (askedPrevious && timeSnapshot != null) {
+                    return timeMenu(
+                        conversationId,
+                        now,
+                        current,
+                        menusOnly = menusOnly,
+                        page = (timeSnapshot.page - 1).coerceAtLeast(0),
+                        beforeSlot = timeSnapshot.items.firstOrNull()?.id,
+                    )
+                }
                 val chosen = timeSnapshot?.choice(text.trim())
                 // Em menusOnly, a regra existente (ConversationMenusModeTest) recusa texto livre na escolha de horário.
                 val typed = if (chosen == null && !menusOnly) parseTypedTime(text) else null
@@ -535,6 +549,7 @@ class PersistentConversationCoordinator(
         menusOnly: Boolean = false,
         page: Int = 0,
         afterSlot: String? = null,
+        beforeSlot: String? = null,
     ): Transition {
         val zone = businessZone() ?: return Transition(session, "Configure um fuso horário válido no estabelecimento.")
         val date = session.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -548,21 +563,32 @@ class PersistentConversationCoordinator(
             messageKey = "choose_date",
             menuPrefix = joinBlocks(prefix.orEmpty(), text("no_slots_warning")),
         )
-        val safePage = page.coerceAtLeast(0)
-        val remaining = if (afterSlot != null) {
-            allSlots.filter { it > afterSlot }
-        } else {
-            val offset = safePage * MenuCopy.TIME_PAGE_SIZE
-            if (offset < allSlots.size) allSlots.drop(offset) else emptyList()
+        val pages = paginateTimeSlots(allSlots)
+        var noFurtherSlots = false
+        val effectivePage = when {
+            afterSlot != null -> {
+                val firstAfter = allSlots.firstOrNull { it > afterSlot }
+                if (firstAfter != null) {
+                    pages.indexOfFirst { firstAfter in it }.coerceAtLeast(0)
+                } else {
+                    noFurtherSlots = true
+                    pages.lastIndex
+                }
+            }
+            beforeSlot != null -> {
+                val lastBefore = allSlots.lastOrNull { it < beforeSlot }
+                if (lastBefore != null) {
+                    pages.indexOfFirst { lastBefore in it }.coerceAtLeast(0)
+                } else {
+                    0
+                }
+            }
+            else -> page.coerceIn(0, pages.lastIndex)
         }
-        val (effectivePage, pageSlots, hasMore) = if (remaining.isNotEmpty()) {
-            Triple(safePage, remaining.take(MenuCopy.TIME_PAGE_SIZE), remaining.size > MenuCopy.TIME_PAGE_SIZE)
-        } else {
-            val lastPage = (allSlots.size - 1) / MenuCopy.TIME_PAGE_SIZE
-            val lastSlice = allSlots.drop(lastPage * MenuCopy.TIME_PAGE_SIZE)
-            Triple(lastPage, lastSlice.take(MenuCopy.TIME_PAGE_SIZE), lastSlice.size > MenuCopy.TIME_PAGE_SIZE)
-        }
-        val effectivePrefix = if (remaining.isEmpty() && afterSlot != null) prefix ?: text("occupied_time_warning") else prefix
+        val pageSlots = pages[effectivePage]
+        val hasMore = effectivePage < pages.lastIndex
+        val hasPrevious = effectivePage > 0
+        val effectivePrefix = if (noFurtherSlots) prefix ?: text("occupied_time_warning") else prefix
         val expected = MenuSnapshot.read(db.menus().get(id))
         val menu = MenuSnapshot(
             kind = "TIME",
@@ -572,6 +598,7 @@ class PersistentConversationCoordinator(
             target = expected?.target,
             page = effectivePage,
             hasMore = hasMore,
+            hasPrevious = hasPrevious,
         )
         saveMenu(id, now, menu)
         val body = joinBlocks(

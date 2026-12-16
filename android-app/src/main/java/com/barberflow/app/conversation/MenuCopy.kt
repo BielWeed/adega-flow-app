@@ -8,8 +8,12 @@ package com.barberflow.app.conversation
 object MenuCopy {
     const val MAIN_LINES = "1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*"
     const val MAIN_FOOTER = "Responda com o *número* da opção."
-    const val TIME_PAGE_SIZE = 12
+    const val MAX_TIME_OPTIONS = 10
+    const val FIRST_PAGE_TIME_SLOTS = 9
+    const val MIDDLE_PAGE_TIME_SLOTS = 8
+    const val LAST_PAGE_MAX_TIME_SLOTS = 9
     const val MORE_TIMES_LABEL = "Ver mais horários"
+    const val PREVIOUS_TIMES_LABEL = "Horários anteriores"
     const val MORNING_HEADER = "*🌅 Manhã*"
     const val AFTERNOON_HEADER = "*☀️ Tarde*"
     const val EVENING_HEADER = "*🌙 Noite*"
@@ -35,3 +39,27 @@ internal fun joinBands(vararg bands: String): String = bands.filter { it.isNotBl
 
 /** Joins visual WhatsApp message blocks with a blank line between them, skipping blank blocks. */
 internal fun joinBlocks(vararg blocks: String): String = blocks.filter { it.isNotBlank() }.joinToString("\n\n")
+
+/**
+ * Pagina uma lista ordenada de horários livres garantindo no máximo 10 opções numeradas (1️⃣…🔟) por página:
+ * - Página 1: todos se `allSlots.size <= 10`; senão 9 horários (+ 🔟 Ver mais horários).
+ * - Páginas seguintes: todos se restarem `<= 9` (+ Horários anteriores); senão 8 horários (+ 9️⃣ Ver mais + 🔟 Anteriores).
+ */
+internal fun paginateTimeSlots(allSlots: List<String>): List<List<String>> {
+    if (allSlots.isEmpty()) return emptyList()
+    if (allSlots.size <= MenuCopy.MAX_TIME_OPTIONS) return listOf(allSlots.toList())
+    val pages = mutableListOf<List<String>>()
+    pages += allSlots.subList(0, MenuCopy.FIRST_PAGE_TIME_SLOTS).toList()
+    var cursor = MenuCopy.FIRST_PAGE_TIME_SLOTS
+    while (cursor < allSlots.size) {
+        val remaining = allSlots.size - cursor
+        val take = if (remaining <= MenuCopy.LAST_PAGE_MAX_TIME_SLOTS) {
+            remaining
+        } else {
+            MenuCopy.MIDDLE_PAGE_TIME_SLOTS
+        }
+        pages += allSlots.subList(cursor, cursor + take).toList()
+        cursor += take
+    }
+    return pages
+}

@@ -35,11 +35,15 @@ internal data class MenuSnapshot(
     val target: MenuChoice? = null,
     val page: Int = 0,
     val hasMore: Boolean = false,
+    val hasPrevious: Boolean = false,
 ) {
     fun lines(): String = items.mapIndexed { index, item -> "${MenuCopy.numberPrefix(index + 1)} ${item.label}" }.joinToString("\n")
     /** Próxima opção numérica livre para "Ver mais horários" (0 já é reservado para Menu principal). */
     fun moreOptionNumber(): Int? = if (hasMore) items.size + 1 else null
     fun isMoreChoice(text: String): Boolean = moreOptionNumber()?.let { text.trim().toIntOrNull() == it } == true
+    /** Próxima opção numérica livre para "Horários anteriores" (logo depois de "Ver mais horários", se houver). */
+    fun previousOptionNumber(): Int? = if (hasPrevious) items.size + (if (hasMore) 2 else 1) else null
+    fun isPreviousChoice(text: String): Boolean = previousOptionNumber()?.let { text.trim().toIntOrNull() == it } == true
     /** Formata horários agrupados em Manhã (< 12:00), Tarde (12:00–17:59) e Noite (18:00+), omitindo grupos vazios. */
     fun timeLines(): String {
         val morning = mutableListOf<String>()
@@ -54,11 +58,15 @@ internal data class MenuSnapshot(
                 else -> evening += line
             }
         }
+        val navigation = buildList {
+            moreOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.MORE_TIMES_LABEL}") }
+            previousOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.PREVIOUS_TIMES_LABEL}") }
+        }
         val sections = buildList {
             if (morning.isNotEmpty()) add("${MenuCopy.MORNING_HEADER}\n${morning.joinToString("\n")}")
             if (afternoon.isNotEmpty()) add("${MenuCopy.AFTERNOON_HEADER}\n${afternoon.joinToString("\n")}")
             if (evening.isNotEmpty()) add("${MenuCopy.EVENING_HEADER}\n${evening.joinToString("\n")}")
-            moreOptionNumber()?.let { add("${MenuCopy.numberPrefix(it)} ${MenuCopy.MORE_TIMES_LABEL}") }
+            if (navigation.isNotEmpty()) add(navigation.joinToString("\n"))
         }
         return sections.joinToString("\n\n")
     }
@@ -70,6 +78,7 @@ internal data class MenuSnapshot(
         target?.let { json.put("target", it.json()) }
         if (kind == "TIME" || page > 0) json.put("page", page)
         if (hasMore) json.put("hasMore", true)
+        if (hasPrevious) json.put("hasPrevious", true)
         return ConversationMenuEntity(id, kind, json.toString(), now)
     }
     companion object {
@@ -86,6 +95,7 @@ internal data class MenuSnapshot(
                     json.optJSONObject("target")?.let(MenuChoice::read),
                     json.optInt("page", 0).coerceAtLeast(0),
                     json.optBoolean("hasMore", false),
+                    json.optBoolean("hasPrevious", false),
                 )
             } catch (_: JSONException) { null }
         }

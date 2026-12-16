@@ -38,8 +38,8 @@ class ConversationFrozenCopyTest {
     @After fun cleanup() { db.close() }
 
     private val timeLines = "*🌅 Manhã*\n1️⃣ 09:30\n2️⃣ 10:00\n3️⃣ 10:30\n4️⃣ 11:00\n5️⃣ 11:30\n\n" +
-        "*☀️ Tarde*\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30\n🔟 14:00\n*11.* 14:30\n*12.* 15:00\n\n" +
-        "*13.* Ver mais horários"
+        "*☀️ Tarde*\n6️⃣ 12:00\n7️⃣ 12:30\n8️⃣ 13:00\n9️⃣ 13:30\n\n" +
+        "🔟 Ver mais horários"
 
     @Test fun `menus booking replies stay byte identical with no saved templates`() = runBlocking {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(menusOnly = true))
@@ -115,8 +115,8 @@ class ConversationFrozenCopyTest {
         assertEquals(
             "⏰ *Escolha o melhor horário:*\n\nEsse horário acabou de ser ocupado. Escolha outro:\n\n" +
                 "*🌅 Manhã*\n1️⃣ 10:00\n2️⃣ 10:30\n3️⃣ 11:00\n4️⃣ 11:30\n\n" +
-                "*☀️ Tarde*\n5️⃣ 12:00\n6️⃣ 12:30\n7️⃣ 13:00\n8️⃣ 13:30\n9️⃣ 14:00\n🔟 14:30\n*11.* 15:00\n*12.* 15:30\n\n" +
-                "*13.* Ver mais horários\n\n" +
+                "*☀️ Tarde*\n5️⃣ 12:00\n6️⃣ 12:30\n7️⃣ 13:00\n8️⃣ 13:30\n9️⃣ 14:00\n\n" +
+                "🔟 Ver mais horários\n\n" +
                 "Responda com o *número* do horário.\n0️⃣ Menu principal",
             send("1", menusOnly = true).reply)
     }
