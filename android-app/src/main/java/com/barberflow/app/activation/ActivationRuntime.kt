@@ -1,0 +1,90 @@
+package com.barberflow.app.activation
+
+import android.content.Context
+import android.provider.Settings
+import com.barberflow.app.BuildConfig
+import com.barberflow.app.licensing.LicenseVerifier
+import com.barberflow.licensing.DeviceCode
+import java.io.File
+import java.security.KeyFactory
+import java.security.PublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.UUID
+import org.json.JSONObject
+
+/**
+ * Controller único do processo. Construí-lo nunca fala com a rede e `get()` nunca lança: qualquer
+ * falha vira um controller travado com `problem` (E8), e a interface continua abrindo.
+ */
+object ActivationRuntime {
+    private const val FILE_NAME = "activation.v1"
+    private var instance: ActivationController? = null
+
+    @Synchronized fun get(context: Context): ActivationController {
+        instance?.let { return it }
+        return try {
+            val app = context.applicationContext ?: context
+            // Só na primeira criação do processo; melhor esforço, nunca lança.
+            runCatching { LegacyAccountMigration.cleanUp(app) }
+            newController(app, LicenseVerifier(publicKeys())).also { instance = it }
+        } catch (_: Exception) {
+            // Não guarda: a próxima chamada tenta construir de novo.
+            lockedController()
+        }
+    }
+
+    internal fun newController(app: Context, verifier: LicenseVerifier): ActivationController {
+        // O identificador do aparelho não muda durante o processo: lê uma vez só.
+        val deviceId by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { deviceIdOrNull(app) }
+        return ActivationController(
+            LazyActivationStore { FileActivationStore(File(app.noBackupFilesDir, FILE_NAME)) },
+            verifier,
+        ) { deviceId }
+    }
+
+    @Synchronized internal fun resetForTest() {
+        instance = null
+    }
+
+    private fun lockedController() = ActivationController(
+        LazyActivationStore { throw ActivationStorageException() },
+        LicenseVerifier(emptyMap()),
+    ) { null }
+
+    /** `null` para ANDROID_ID ausente/vazio/genérico (E5), ou qualquer falha ao lê-lo. */
+    private fun deviceIdOrNull(app: Context): UUID? = try {
+        val androidId = Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID)
+        if (androidId == null) null else DeviceCode.deviceIdFor(androidId, app.packageName)
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun publicKeys(): Map<String, PublicKey> = try {
+        val raw = BuildConfig.LICENSE_KEYS_JSON
+        require(raw.length <= 16_384)
+        val json = JSONObject(raw)
+        require(json.length() in 1..16)
+        json.keys().asSequence().associateWith { kid ->
+            require(kid.length in 1..128)
+            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(json.getString(kid))))
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+}
+
+/** Monta o arquivo só quando usado e tenta de novo se a montagem falhar (nada de falha "grudada"). */
+private class LazyActivationStore(private val create: () -> ActivationStore) : ActivationStore {
+    @Volatile private var delegate: ActivationStore? = null
+
+    private fun store(): ActivationStore = delegate ?: synchronized(this) {
+        delegate ?: create().also { delegate = it }
+    }
+
+    override fun read(): String? = store().read()
+    override fun write(value: String) = store().write(value)
+    override fun clear() = store().clear()
+}

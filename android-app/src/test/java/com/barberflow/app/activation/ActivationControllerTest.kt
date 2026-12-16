@@ -1,0 +1,406 @@
+package com.barberflow.app.activation
+
+import com.barberflow.licensing.DeviceCode
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Memória no lugar do arquivo; cada falha é ligada por teste. */
+private class FakeStore(var value: String? = null) : ActivationStore {
+    var readFails = false
+    var writeFails = false
+    var clearFails = false
+    var reads = 0
+    var writes = 0
+
+    @Synchronized override fun read(): String? {
+        reads++
+        if (readFails) throw ActivationStorageException()
+        return value
+    }
+
+    @Synchronized override fun write(value: String) {
+        writes++
+        if (writeFails) throw ActivationStorageException()
+        this.value = value
+    }
+
+    @Synchronized override fun clear() {
+        if (clearFails) throw ActivationStorageException()
+        value = null
+    }
+}
+
+// LicenseVerifier usa org.json, que no JVM de teste só existe sob Robolectric.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class ActivationControllerTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private lateinit var keys: TestKeys
+    private val device = DeviceCode.deviceIdFor("0123456789abcdef", "com.barberflow.app")
+    private val otherDevice = DeviceCode.deviceIdFor("fedcba9876543210", "com.barberflow.app")
+
+    @Before fun setUp() {
+        keys = TestKeys(temporary.newFolder("vault"))
+    }
+
+    private fun controller(store: ActivationStore, id: () -> UUID? = { device }) =
+        ActivationController(store, keys.verifier, id)
+
+    private fun validToken(forDevice: UUID = device) = keys.issuer().issue(forDevice)
+
+    // ---- caminho feliz e reinício ----
+
+    @Test fun beforeInitialize_isNotInitializedAndLocked() {
+        val view = controller(FakeStore(validToken())).view()
+        assertFalse(view.initialized)
+        assertFalse(view.automationAllowed)
+    }
+
+    @Test fun noCode_isLocked() = runBlocking {
+        val c = controller(FakeStore())
+        c.initialize()
+        val view = c.view()
+        assertTrue(view.initialized)
+        assertFalse(view.activated)
+        assertFalse(view.automationAllowed)
+        assertNull(view.problem)
+        assertEquals(DeviceCode.format(device), view.deviceCode)
+    }
+
+    @Test fun validLifetime_unlocks_andSurvivesNewController() = runBlocking {
+        val store = FakeStore()
+        val first = controller(store)
+        first.initialize()
+        assertEquals(ActivationResult.ACTIVATED, first.activate(validToken()))
+        assertTrue(first.view().automationAllowed)
+        // "reinício": controller novo, mesmo arquivo
+        val second = controller(store)
+        assertFalse(second.view().automationAllowed)
+        second.initialize()
+        assertTrue(second.view().automationAllowed)
+        assertTrue(second.view().activated)
+        assertNull(second.view().problem)
+    }
+
+    @Test fun crossTool_ownerFlowFromDeviceCodeIsAcceptedByRealVerifier() = runBlocking {
+        // O que o barbeiro copia -> o que o dono digita na ferramenta -> o que volta pelo WhatsApp.
+        val shown = controller(FakeStore()).also { it.initialize() }.view().deviceCode!!
+        val parsedByTool = DeviceCode.parse(shown.lowercase().replace('-', ' '))!!
+        val token = keys.issuer().issue(parsedByTool)
+        val c = controller(FakeStore())
+        c.initialize()
+        assertEquals(ActivationResult.ACTIVATED, c.activate("Seu código:\n*$token*"))
+        assertTrue(c.view().automationAllowed)
+    }
+
+    @Test fun relogioNaoImporta_tokenEmitidoNoFuturoDistanteEAceito() = runBlocking {
+        val c = controller(FakeStore())
+        c.initialize()
+        val token = keys.issuer(issuedAt = Instant.parse("2030-06-01T00:00:00Z")).issue(device)
+        assertEquals(ActivationResult.ACTIVATED, c.activate(token))
+        assertTrue(c.view().automationAllowed)
+        // e o oposto: emitido muito antes também vale (não há "agora" para comparar)
+        val c2 = controller(FakeStore())
+        c2.initialize()
+        assertEquals(ActivationResult.ACTIVATED,
+            c2.activate(keys.issuer(issuedAt = Instant.parse("2020-01-01T00:00:00Z")).issue(device)))
+    }
+
+    // ---- recusas ----
+
+    @Test fun otherDevice_isWrongDevice_andNotStored() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        assertEquals(ActivationResult.WRONG_DEVICE, c.activate(validToken(otherDevice)))
+        assertNull(store.value)
+        assertEquals(0, store.writes)
+        assertFalse(c.view().automationAllowed)
+    }
+
+    @Test fun storedTokenOfAnotherDevice_isLockedWithWrongDeviceProblem() = runBlocking {
+        // cópia de arquivo de outro celular: nunca libera
+        val c = controller(FakeStore(validToken(otherDevice)))
+        c.initialize()
+        assertFalse(c.view().automationAllowed)
+        assertEquals(ActivationProblem.WRONG_DEVICE, c.view().problem)
+    }
+
+    @Test fun unknownKid_isInvalid() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        assertEquals(ActivationResult.INVALID_CODE, c.activate(keys.issuer(kid = "kid-desconhecido").issue(device)))
+        assertNull(store.value)
+        assertFalse(c.view().automationAllowed)
+    }
+
+    @Test fun knownKidSignedByAnotherKey_isInvalid() = runBlocking {
+        val impostor = TestKeys(temporary.newFolder("impostor"), kid = keys.kid)
+        val c = controller(FakeStore())
+        c.initialize()
+        assertEquals(ActivationResult.INVALID_CODE, c.activate(impostor.issuer().issue(device)))
+    }
+
+    @Test fun trialOrMonthlyToken_isInvalid() = runBlocking {
+        val future = "2099-01-01T00:00:00Z"
+        val tokens = listOf(
+            keys.handSigned(keys.claims(device, "trial", "trialing", future)),
+            keys.handSigned(keys.claims(device, "monthly", "active", future)),
+            keys.handSigned(keys.claims(device, "monthly", "past_due", future)),
+            // plano de outro aparelho também não vira WRONG_DEVICE: não é um produto vendável
+            keys.handSigned(keys.claims(otherDevice, "trial", "trialing", future)),
+        )
+        for (token in tokens) {
+            val store = FakeStore()
+            val c = controller(store)
+            c.initialize()
+            assertEquals(ActivationResult.INVALID_CODE, c.activate(token))
+            assertNull(store.value)
+            assertFalse(c.view().automationAllowed)
+        }
+    }
+
+    @Test fun storedTrialToken_neverUnlocks() = runBlocking {
+        val trial = keys.handSigned(keys.claims(device, "trial", "trialing", "2099-01-01T00:00:00Z"))
+        val c = controller(FakeStore(trial))
+        c.initialize()
+        assertFalse(c.view().automationAllowed)
+        assertEquals(ActivationProblem.INVALID_CODE, c.view().problem)
+    }
+
+    @Test fun emptyOrGarbageInput_isInvalid() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        for (input in listOf("", "   ", "\n\n", "\u200B", "isto não é um código", "a.b.c", "x".repeat(70_000))) {
+            assertEquals(input.take(20), ActivationResult.INVALID_CODE, c.activate(input))
+        }
+        assertEquals(0, store.writes)
+    }
+
+    // ---- RF1: colagem do WhatsApp ----
+
+    @Test fun pastedWithNoise_activates() = runBlocking {
+        val token = validToken()
+        val third = token.length / 3
+        val noisy = mapOf(
+            "rotulo e negrito" to "Seu código: *$token*",
+            "tres linhas" to token.substring(0, third) + "\n" + token.substring(third, 2 * third) + "\n" + token.substring(2 * third),
+            "crlf e espacos" to "  " + token.chunked(40).joinToString("\r\n") + "  ",
+            "zwsp" to token.chunked(10).joinToString("\u200B"),
+            "nbsp" to "\u00A0" + token.chunked(25).joinToString("\u00A0") + "\u00A0",
+            "bom e word joiner" to "\uFEFF" + token + "\u2060",
+            "aspas retas" to "\"$token\"",
+            "aspas curvas" to "\u201C$token\u201D",
+            "aspas simples" to "'$token'",
+            "crases" to "```$token```",
+            "til de riscado" to "~$token~",
+            "tabulacao" to "\t$token\t",
+            "separador de linha unicode" to token.take(50) + "\u2028" + token.drop(50),
+            "rotulo colado no token" to "codigo$token",
+            "texto depois do token" to "$token\nObrigado!",
+            "texto depois, colado" to "$token\nObrigado",
+            "rotulo e despedida" to "Seu código de ativação:\n\n*$token*\n\nQualquer dúvida me chama",
+        )
+        for ((name, text) in noisy) {
+            val store = FakeStore()
+            val c = controller(store)
+            c.initialize()
+            assertEquals(name, ActivationResult.ACTIVATED, c.activate(text))
+            assertEquals(name, token, store.value)
+            assertTrue(name, c.view().automationAllowed)
+        }
+    }
+
+    @Test fun normalize_extractsTokenAndKeepsUnderscoreAndHyphen() {
+        val token = "AAAAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
+        assertEquals(token, normalizeActivationInput(token))
+        assertEquals(token, normalizeActivationInput("Seu código: *$token*"))
+        assertEquals(token, normalizeActivationInput(" \u200B$token\u00A0\n"))
+        assertEquals("", normalizeActivationInput(""))
+        assertEquals("", normalizeActivationInput("sem ponto nenhum aqui"))
+        assertEquals("", normalizeActivationInput("curto.curto.curto"))
+        assertEquals("", normalizeActivationInput("x".repeat(70_000)))
+    }
+
+    // ---- RF3: armazenamento corrompido ----
+
+    @Test fun corruptedStore_isLocked_andCanReactivate() = runBlocking {
+        val cases = listOf<Pair<String, FakeStore.() -> Unit>>(
+            "leitura lança" to { readFails = true },
+            "lixo" to { value = "isto-não-é-um-token-\u0000\u0001" },
+            "só espaços" to { value = "   \n  " },
+            "vazio" to { value = "" },
+            "gigante" to { value = "A".repeat(200_000) },
+            "token truncado" to { value = validToken().dropLast(10) },
+        )
+        for ((name, corrupt) in cases) {
+            val store = FakeStore().apply(corrupt)
+            val c = controller(store)
+            c.initialize()
+            assertFalse(name, c.view().automationAllowed)
+            assertTrue(name, c.view().problem in setOf(ActivationProblem.STORAGE, ActivationProblem.INVALID_CODE))
+            // a aba Ativação continua utilizável: cola um código bom e libera
+            store.readFails = false
+            assertEquals(name, ActivationResult.ACTIVATED, c.activate(validToken()))
+            assertTrue(name, c.view().automationAllowed)
+            assertNull(name, c.view().problem)
+            // e sobrevive ao reinício
+            val again = controller(store)
+            again.initialize()
+            assertTrue(name, again.view().automationAllowed)
+        }
+    }
+
+    @Test fun readFailure_marksStorage_andInitializeRetriesWhileStorageProblem() = runBlocking {
+        val store = FakeStore(validToken()).apply { readFails = true }
+        val c = controller(store)
+        c.initialize()
+        assertEquals(ActivationProblem.STORAGE, c.view().problem)
+        assertFalse(c.view().automationAllowed)
+        store.readFails = false
+        c.initialize() // E8: tenta de novo enquanto problem == STORAGE
+        assertTrue(c.view().automationAllowed)
+        assertNull(c.view().problem)
+    }
+
+    @Test fun initialize_isIdempotentWhenHealthy() = runBlocking {
+        val store = FakeStore(validToken())
+        val c = controller(store)
+        c.initialize()
+        c.initialize()
+        c.initialize()
+        assertEquals(1, store.reads)
+    }
+
+    @Test fun writeFailure_isStorage_andStaysLocked() = runBlocking {
+        val store = FakeStore().apply { writeFails = true }
+        val c = controller(store)
+        c.initialize()
+        assertEquals(ActivationResult.STORAGE, c.activate(validToken()))
+        assertFalse(c.view().automationAllowed)
+        store.writeFails = false
+        assertEquals(ActivationResult.ACTIVATED, c.activate(validToken()))
+    }
+
+    @Test fun failedWrite_keepsPreviousActivationIntact() = runBlocking {
+        val store = FakeStore(validToken())
+        val c = controller(store)
+        c.initialize()
+        store.writeFails = true
+        // outro código válido, mas o disco falha: o que já valia continua valendo
+        assertEquals(ActivationResult.STORAGE, c.activate(keys.issuer(issuedAt = Instant.parse("2027-01-01T00:00:00Z")).issue(device)))
+        assertTrue(c.view().automationAllowed)
+    }
+
+    // ---- RF4: sem identificador do aparelho ----
+
+    @Test fun noDeviceId_isLocked() = runBlocking {
+        val store = FakeStore(validToken())
+        val c = controller(store) { null }
+        c.initialize()
+        val view = c.view()
+        assertFalse(view.automationAllowed)
+        assertEquals(ActivationProblem.NO_DEVICE_ID, view.problem)
+        assertNull(view.deviceCode)
+        assertEquals(ActivationResult.NO_DEVICE_ID, c.activate(validToken()))
+        assertEquals(0, store.writes)
+    }
+
+    @Test fun deviceIdLambdaThrows_isLockedNotCrash() = runBlocking {
+        val c = controller(FakeStore(validToken())) { throw IllegalStateException("boom") }
+        c.initialize()
+        assertFalse(c.view().automationAllowed)
+        assertEquals(ActivationProblem.NO_DEVICE_ID, c.view().problem)
+        assertEquals(ActivationResult.NO_DEVICE_ID, c.activate(validToken()))
+    }
+
+    // ---- desativar ----
+
+    @Test fun deactivate_locksAndForgets() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        c.activate(validToken())
+        c.deactivate()
+        assertFalse(c.view().automationAllowed)
+        assertNull(store.value)
+        val again = controller(store)
+        again.initialize()
+        assertFalse(again.view().automationAllowed)
+    }
+
+    @Test fun deactivate_whenClearFails_staysLockedThisSession() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        c.activate(validToken())
+        store.clearFails = true
+        c.deactivate()
+        assertFalse(c.view().automationAllowed)
+        assertEquals(ActivationProblem.STORAGE, c.view().problem)
+    }
+
+    // ---- view() barato ----
+
+    @Test fun view_doesNoIoAndIsCached() = runBlocking {
+        val store = FakeStore(validToken())
+        val c = controller(store)
+        c.initialize()
+        val first = c.view()
+        val readsAfterInit = store.reads
+        repeat(2_000) { assertSame(first, c.view()) }
+        assertEquals(readsAfterInit, store.reads)
+        assertEquals(0, store.writes)
+    }
+
+    @Test fun view_followsDeviceIdChange() = runBlocking {
+        var current: UUID? = device
+        val c = controller(FakeStore(validToken())) { current }
+        c.initialize()
+        assertTrue(c.view().automationAllowed)
+        current = otherDevice
+        assertFalse(c.view().automationAllowed)
+        assertEquals(ActivationProblem.WRONG_DEVICE, c.view().problem)
+        current = device
+        assertTrue(c.view().automationAllowed)
+    }
+
+    // ---- concorrência ----
+
+    @Test fun concurrentActivationsAndViews_neverBreakState() = runBlocking {
+        val store = FakeStore()
+        val c = controller(store)
+        c.initialize()
+        val good = validToken()
+        val wrong = validToken(otherDevice)
+        val results = (0 until 40).map { i ->
+            async(Dispatchers.Default) {
+                val r = c.activate(if (i % 2 == 0) good else wrong)
+                c.view() // nunca lança
+                r
+            }
+        }.awaitAll()
+        assertEquals(20, results.count { it == ActivationResult.ACTIVATED })
+        assertEquals(20, results.count { it == ActivationResult.WRONG_DEVICE })
+        assertEquals(good, store.value)
+        assertTrue(c.view().automationAllowed)
+    }
+}

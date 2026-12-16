@@ -25,8 +25,17 @@ val publicSupabaseKey = publicBuildValue("BARBER_FLOW_PUBLIC_SUPABASE_KEY")
 require(publicSupabaseKey.isEmpty() || (publicSupabaseKey.startsWith("sb_publishable_") && publicSupabaseKey.length in 16..1024 && publicSupabaseKey.none { it.isWhitespace() })) {
     "BARBER_FLOW_PUBLIC_SUPABASE_KEY must be a public sb_publishable_ key."
 }
-val publicLicenseKeys = publicBuildValue("BARBER_FLOW_LICENSE_KEYS_JSON").let { raw ->
-    if (raw.isEmpty()) "" else try {
+// Chaves públicas de venda versionadas em android-app/licensing-keys.json ({"<kid>": "<SPKI base64>"}).
+// Arquivo ausente, vazio ou inválido derruba o build: um APK sem chave nunca liberaria ninguém.
+val licensingKeysText = providers.fileContents(layout.projectDirectory.file("licensing-keys.json")).asText
+val publicLicenseKeys: String = run {
+    val raw = try {
+        licensingKeysText.get().trimStart('\uFEFF').trim()
+    } catch (_: Exception) {
+        throw GradleException("android-app/licensing-keys.json não foi encontrado. Ele guarda as chaves públicas de venda (kid -> SPKI base64).")
+    }
+    if (raw.isEmpty()) throw GradleException("android-app/licensing-keys.json está vazio.")
+    try {
         require(raw.length <= 16_384)
         val values = groovy.json.JsonSlurper().parseText(raw) as Map<*, *>
         require(values.size in 1..16)
@@ -35,6 +44,7 @@ val publicLicenseKeys = publicBuildValue("BARBER_FLOW_LICENSE_KEYS_JSON").let { 
         }.getParameterSpec(ECParameterSpec::class.java)
         val canonical = values.entries.associate { (id, value) ->
             require(id is String && id.length in 1..128 && value is String)
+            require(id != "bf-teste-2026-09-a") // chave de teste antiga: nunca entra num APK
             val key = KeyFactory.getInstance("EC").generatePublic(
                 X509EncodedKeySpec(Base64.getDecoder().decode(value))) as ECPublicKey
             require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
@@ -42,7 +52,7 @@ val publicLicenseKeys = publicBuildValue("BARBER_FLOW_LICENSE_KEYS_JSON").let { 
         }
         groovy.json.JsonOutput.toJson(canonical)
     } catch (_: Exception) {
-        throw GradleException("BARBER_FLOW_LICENSE_KEYS_JSON must contain only kid -> base64 SPKI public EC P-256 keys.")
+        throw GradleException("android-app/licensing-keys.json deve conter só kid -> chave pública EC P-256 em SPKI base64.")
     }
 }
 
@@ -116,6 +126,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":licensing-core"))
     implementation("com.google.dagger:hilt-android:2.52")
     ksp("com.google.dagger:hilt-compiler:2.52")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
@@ -131,6 +142,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
+    testImplementation(project(":license-tool"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
