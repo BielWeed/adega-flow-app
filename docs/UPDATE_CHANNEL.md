@@ -3,7 +3,7 @@
 Sem canal configurado no build, a aba **Instalação → Atualizações** informa que as atualizações automáticas ainda não foram ligadas neste aparelho e nenhuma requisição de rede é feita. O build exige as duas variáveis públicas juntas (ou nenhuma):
 
 ```powershell
-$env:BARBER_FLOW_UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/BielWeed/bgod/main/atualizacao/manifest.json'
+$env:BARBER_FLOW_UPDATE_MANIFEST_URL = 'https://raw.githubusercontent.com/BielWeed/bgod/canal-atualizacao/manifest.json'
 $env:BARBER_FLOW_UPDATE_PUBLIC_KEY = '<chave pública X.509 SPKI em base64 gerada por atualizacao-chaves>'
 .\scripts\barber-flow.ps1 build
 ```
@@ -14,7 +14,7 @@ A chave do manifesto de atualização é independente da chave de ativação (`c
 
 O repositório GitHub `BielWeed/bgod` é público:
 
-- **Manifesto assinado:** `https://raw.githubusercontent.com/BielWeed/bgod/main/atualizacao/manifest.json`
+- **Manifesto assinado:** `https://raw.githubusercontent.com/BielWeed/bgod/canal-atualizacao/manifest.json`
   - Responde HTTP 200 diretamente. `UpdateClient` **não** segue redirecionamentos, limita a resposta a 16 KiB, usa `User-Agent: BarberFlow`, aplica timeouts e não envia identificadores da barbearia nem dos clientes.
 - **APK release:** anexo de um GitHub Release (o GitHub redireciona para o CDN de assets; `UpdateDownloader` segue manualmente até 5 redirecionamentos exclusivamente HTTPS na porta 443).
 

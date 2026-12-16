@@ -38,6 +38,7 @@ data class UpdateManifestRequest(
     val outputFile: File,
     val validityDays: Int = UpdateManifestPublisher.DEFAULT_VALIDITY_DAYS,
     val previousManifestFile: File? = null,
+    val expectedPublicKeyBase64: String? = null,
 )
 
 data class PublishedManifest(
@@ -218,10 +219,17 @@ class UpdateManifestPublisher(
     private val vault: UpdateKeyVault,
     private val clock: () -> Instant = Instant::now,
 ) {
-    fun readOutputMetadata(metadataFile: File, apkFileName: String? = null): ApkMetadata {
+    fun readOutputMetadata(metadataFile: File, apkFile: File): ApkMetadata {
+        require(apkFile.isFile) { "Arquivo APK não encontrado: ${apkFile.path}" }
         require(metadataFile.isFile) {
             "Arquivo output-metadata.json não encontrado: ${metadataFile.path}"
         }
+        val apkParent = apkFile.toPath().toRealPath().parent
+        val metadataParent = metadataFile.toPath().toRealPath().parent
+        require(apkParent != null && metadataParent != null && Files.isSameFile(apkParent, metadataParent)) {
+            "O arquivo output-metadata.json (${metadataFile.path}) precisa estar na mesma pasta do APK (${apkFile.path})."
+        }
+
         val raw = Files.readString(metadataFile.toPath(), Charsets.UTF_8).trimStart('\uFEFF')
         val root = try {
             SimpleJson.parseObject(raw)
@@ -243,11 +251,23 @@ class UpdateManifestPublisher(
         }
 
         val chosen = if (elements.size == 1) {
-            elements.single()
+            val single = elements.single()
+            val declaredOutputFile = single["outputFile"] as? String
+            require(!declaredOutputFile.isNullOrBlank()) {
+                "Campo 'outputFile' ausente ou inválido em output-metadata.json."
+            }
+            require(declaredOutputFile == apkFile.name) {
+                "O arquivo output-metadata.json é do APK '$declaredOutputFile', mas o APK informado é '${apkFile.name}'."
+            }
+            single
         } else {
-            val matches = elements.filter { (it["outputFile"] as? String) == apkFileName }
+            val matches = elements.filter { (it["outputFile"] as? String) == apkFile.name }
             require(matches.size == 1) {
-                "output-metadata.json possui múltiplos APKs e não foi possível identificar '${apkFileName.orEmpty()}'."
+                if (matches.isEmpty()) {
+                    "Nenhum elemento em output-metadata.json corresponde ao APK '${apkFile.name}'."
+                } else {
+                    "output-metadata.json possui mais de um elemento com outputFile '${apkFile.name}'."
+                }
             }
             matches.single()
         }
@@ -293,7 +313,7 @@ class UpdateManifestPublisher(
         }
         UpdateManifestValidator.validateSecureHttpsUri(request.downloadUrl)
 
-        val metadata = readOutputMetadata(request.metadataFile, request.apkFile.name)
+        val metadata = readOutputMetadata(request.metadataFile, request.apkFile)
 
         val previousFile = request.previousManifestFile
         if (previousFile != null) {
@@ -327,7 +347,15 @@ class UpdateManifestPublisher(
         )
 
         val privateKey = vault.loadPrivateKey()
-        val publicKeyBase64 = vault.derivePublicKeyBase64(privateKey)
+        val publicKey = vault.loadPublicKey(privateKey)
+        val publicKeyBase64 = Base64.getEncoder().encodeToString(publicKey.encoded)
+
+        val expectedPublicKey = request.expectedPublicKeyBase64?.trim()
+        if (expectedPublicKey != null) {
+            require(expectedPublicKey == publicKeyBase64) {
+                "A chave pública informada em --chave-publica é diferente da chave pública desta pasta (${UpdateKeyVault.PUBLIC_KEY_FILE})."
+            }
+        }
 
         val payloadJson = serializePayload(expectedPayload)
         val payloadBytes = payloadJson.toByteArray(Charsets.UTF_8)

@@ -59,19 +59,44 @@ val publicLicenseKeys: String = run {
     groovy.json.JsonOutput.toJson(canonical)
 }
 
-val updateManifestUrl = publicBuildValue("BARBER_FLOW_UPDATE_MANIFEST_URL")
-val updatePublicKey = publicBuildValue("BARBER_FLOW_UPDATE_PUBLIC_KEY")
-require(updateManifestUrl.isEmpty() == updatePublicKey.isEmpty()) { "Configure both public update inputs or neither." }
-if (updateManifestUrl.isNotEmpty()) {
+val defaultUpdateManifestUrl = "https://raw.githubusercontent.com/BielWeed/bgod/canal-atualizacao/manifest.json"
+
+fun validateUpdateManifestUrl(url: String) {
     try {
-        val uri = URI(updateManifestUrl)
-        require(updateManifestUrl.length <= 2048 && updateManifestUrl.none { it.isWhitespace() || it.code < 32 })
-        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null && uri.port in listOf(-1, 443))
-        require(updatePublicKey.length <= 1024)
-        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(updatePublicKey))) as ECPublicKey
-        val curve = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
-        require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
-    } catch (_: Exception) { throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.") }
+        val uri = URI(url)
+        require(url.length in 1..2048 && url.none { it.isWhitespace() || it.code < 32 })
+        require(
+            uri.scheme == "https" &&
+                !uri.host.isNullOrBlank() &&
+                uri.userInfo == null &&
+                uri.rawUserInfo == null &&
+                !uri.rawAuthority.orEmpty().contains('@') &&
+                uri.fragment == null &&
+                uri.rawFragment == null &&
+                uri.port in listOf(-1, 443),
+        )
+    } catch (_: Exception) {
+        throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.")
+    }
+}
+
+fun validateUpdatePublicKey(publicKey: String): String = try {
+    require(publicKey.length in 1..1024 && publicKey.none { it.isWhitespace() || it.code < 32 })
+    val key = KeyFactory.getInstance("EC").generatePublic(
+        X509EncodedKeySpec(Base64.getDecoder().decode(publicKey)),
+    ) as ECPublicKey
+    val curve = AlgorithmParameters.getInstance("EC").apply {
+        init(ECGenParameterSpec("secp256r1"))
+    }.getParameterSpec(ECParameterSpec::class.java)
+    require(
+        key.params.curve == curve.curve &&
+            key.params.generator == curve.generator &&
+            key.params.order == curve.order &&
+            key.params.cofactor == curve.cofactor,
+    )
+    Base64.getEncoder().encodeToString(key.encoded)
+} catch (_: Exception) {
+    throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.")
 }
 
 val releaseDir: java.io.File? = providers.environmentVariable("BARBER_FLOW_RELEASE_DIR").orNull
@@ -88,6 +113,47 @@ if (wantsReleaseBuild && !hasReleaseSigning) {
     throw GradleException("Para gerar o APK de venda, defina BARBER_FLOW_RELEASE_DIR com a pasta que tem release.keystore e keystore.properties.")
 }
 
+val envUpdateManifestUrl = publicBuildValue("BARBER_FLOW_UPDATE_MANIFEST_URL")
+val envUpdatePublicKey = publicBuildValue("BARBER_FLOW_UPDATE_PUBLIC_KEY")
+
+// Debug nunca lê chave-atualizacao.pub de BARBER_FLOW_RELEASE_DIR: fica vazio (NotConfigured),
+// salvo quando BARBER_FLOW_UPDATE_PUBLIC_KEY for definida explicitamente.
+val debugUpdatePublicKey: String = if (envUpdatePublicKey.isNotEmpty()) {
+    validateUpdatePublicKey(envUpdatePublicKey)
+} else {
+    ""
+}
+val debugUpdateManifestUrl: String = if (debugUpdatePublicKey.isNotEmpty()) {
+    envUpdateManifestUrl.ifEmpty { defaultUpdateManifestUrl }.also { validateUpdateManifestUrl(it) }
+} else {
+    ""
+}
+
+// Release usa a URL padrão fixa (sobrescrevível por BARBER_FLOW_UPDATE_MANIFEST_URL) e lê somente
+// chave-atualizacao.pub de BARBER_FLOW_RELEASE_DIR (ou cai para BARBER_FLOW_UPDATE_PUBLIC_KEY).
+val releaseUpdateManifestUrl: String = envUpdateManifestUrl.ifEmpty { defaultUpdateManifestUrl }
+validateUpdateManifestUrl(releaseUpdateManifestUrl)
+
+val releaseUpdatePubFile: java.io.File? = releaseDir?.resolve("chave-atualizacao.pub")?.takeIf { it.isFile }
+val releaseUpdatePublicKeyRaw: String = when {
+    releaseUpdatePubFile != null -> {
+        if (releaseUpdatePubFile.length() > 4096L) {
+            throw GradleException("Update inputs require HTTPS and a base64 SPKI public EC P-256 key.")
+        }
+        releaseUpdatePubFile.readText(Charsets.UTF_8).trimStart('\uFEFF').trim()
+    }
+    envUpdatePublicKey.isNotEmpty() -> envUpdatePublicKey
+    else -> ""
+}
+val releaseUpdatePublicKey: String = if (releaseUpdatePublicKeyRaw.isNotEmpty()) {
+    validateUpdatePublicKey(releaseUpdatePublicKeyRaw)
+} else {
+    ""
+}
+if (wantsReleaseBuild && releaseUpdatePublicKey.isEmpty()) {
+    throw GradleException("Para gerar o APK de venda, crie a chave de atualização (atualizacao-chaves) na pasta BARBER_FLOW_RELEASE_DIR.")
+}
+
 android {
     namespace = "com.barberflow.app"
     compileSdk = 35
@@ -95,12 +161,10 @@ android {
         applicationId = "com.barberflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
-        buildConfigField("String", "UPDATE_MANIFEST_URL", javaLiteral(updateManifestUrl))
-        buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(updatePublicKey))
     }
     buildFeatures { compose = true; buildConfig = true }
     if (hasReleaseSigning) {
@@ -115,10 +179,16 @@ android {
         }
     }
     buildTypes {
+        debug {
+            buildConfigField("String", "UPDATE_MANIFEST_URL", javaLiteral(debugUpdateManifestUrl))
+            buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(debugUpdatePublicKey))
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
+            buildConfigField("String", "UPDATE_MANIFEST_URL", javaLiteral(releaseUpdateManifestUrl))
+            buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(releaseUpdatePublicKey))
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

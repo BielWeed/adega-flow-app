@@ -45,6 +45,7 @@ internal fun runCli(
     var diasRaw: String? = null
     var anteriorPath: String? = null
     var saidaPath: String? = null
+    var chavePublica: String? = null
     val positional = mutableListOf<String>()
 
     var index = 0
@@ -81,7 +82,8 @@ internal fun runCli(
                 index += 1
             }
             arg == "--apk" || arg == "--metadata" || arg == "--url" ||
-                arg == "--dias" || arg == "--anterior" || arg == "--saida" -> {
+                arg == "--dias" || arg == "--anterior" || arg == "--saida" ||
+                arg == "--chave-publica" -> {
                 if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar o valor depois de $arg.")
                     return 1
@@ -94,11 +96,13 @@ internal fun runCli(
                     "--dias" -> diasRaw = value
                     "--anterior" -> anteriorPath = value
                     "--saida" -> saidaPath = value
+                    "--chave-publica" -> chavePublica = value
                 }
                 index += 2
             }
             arg.startsWith("--apk=") || arg.startsWith("--metadata=") || arg.startsWith("--url=") ||
-                arg.startsWith("--dias=") || arg.startsWith("--anterior=") || arg.startsWith("--saida=") -> {
+                arg.startsWith("--dias=") || arg.startsWith("--anterior=") || arg.startsWith("--saida=") ||
+                arg.startsWith("--chave-publica=") -> {
                 val eq = arg.indexOf('=')
                 val name = arg.substring(0, eq)
                 val value = arg.substring(eq + 1)
@@ -113,6 +117,7 @@ internal fun runCli(
                     "--dias" -> diasRaw = value
                     "--anterior" -> anteriorPath = value
                     "--saida" -> saidaPath = value
+                    "--chave-publica" -> chavePublica = value
                 }
                 index += 1
             }
@@ -136,7 +141,7 @@ internal fun runCli(
     val vaultDir = customDir ?: defaultDirProvider()
     val vault = KeyVault(vaultDir)
     val hasManifestOptions = apkPath != null || metadataPath != null || downloadUrl != null ||
-        diasRaw != null || anteriorPath != null || saidaPath != null
+        diasRaw != null || anteriorPath != null || saidaPath != null || chavePublica != null
 
     return try {
         when (positional[0]) {
@@ -163,7 +168,7 @@ internal fun runCli(
             }
             "atualizacao-manifesto" -> {
                 if (positional.size != 1 || cliente != null) {
-                    err.println("Uso: atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] --saida <manifest.json> [--pasta <diretorio>]")
+                    err.println("Uso: atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] [--chave-publica <base64>] --saida <manifest.json> [--pasta <diretorio>]")
                     return 1
                 }
                 handleUpdateManifest(
@@ -174,6 +179,7 @@ internal fun runCli(
                     diasRaw = diasRaw,
                     anteriorPath = anteriorPath,
                     saidaPath = saidaPath,
+                    chavePublica = chavePublica,
                     clock = clock,
                     out = out,
                     err = err,
@@ -292,6 +298,7 @@ private fun handleUpdateManifest(
     diasRaw: String?,
     anteriorPath: String?,
     saidaPath: String?,
+    chavePublica: String?,
     clock: () -> Instant,
     out: PrintStream,
     err: PrintStream,
@@ -323,6 +330,7 @@ private fun handleUpdateManifest(
             outputFile = File(saidaPath!!),
             validityDays = validityDays,
             previousManifestFile = anteriorPath?.let(::File),
+            expectedPublicKeyBase64 = chavePublica,
         ),
     )
 
@@ -340,5 +348,5 @@ private fun printUsage(err: PrintStream) {
     err.println("  nova-chave <identificador> [--pasta <diretorio>]")
     err.println("  gerar <codigo-do-aparelho> [--cliente <nome>] [--pasta <diretorio>]")
     err.println("  atualizacao-chaves [--pasta <diretorio>]")
-    err.println("  atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] --saida <manifest.json> [--pasta <diretorio>]")
+    err.println("  atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] [--chave-publica <base64>] --saida <manifest.json> [--pasta <diretorio>]")
 }
