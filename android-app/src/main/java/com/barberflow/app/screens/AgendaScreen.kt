@@ -21,9 +21,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -412,10 +410,7 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
         }
 
-        // FloatingActionButton com o conteúdo à mão, e não ExtendedFloatingActionButton: o Extended do Material
-        // envolve o texto num nó que apaga a semântica (clearAndSetSemantics), e o botão ficava sem nome para o
-        // leitor de tela (TalkBack) e para o teste. Aqui o Row é mesclado ao botão e o texto aparece.
-        FloatingActionButton(
+        NovoAgendamentoFab(
             onClick = {
                 host.navigate(
                     Destination.NovoAgendamento(
@@ -424,23 +419,8 @@ internal fun AgendaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     ),
                 )
             },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = 16.dp)
-                .heightIn(min = 56.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Text("Novo agendamento", style = MaterialTheme.typography.titleMedium)
-            }
-        }
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
     }
 
     if (showDatePicker) {

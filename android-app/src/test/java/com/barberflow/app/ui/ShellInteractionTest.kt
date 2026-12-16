@@ -68,7 +68,7 @@ class ShellInteractionTest : ShellHarness() {
         assertFalse(activity.isFinishing)
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("agendamentos confirmados")
+        activity.shows("PREVISTO NO DIA")
         assertFalse(activity.isFinishing)
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
@@ -80,7 +80,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.click("Clientes")
         activity.shows("Adicionar cliente")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("agendamentos confirmados")
+        activity.shows("PREVISTO NO DIA")
     }
 
     // --- novo agendamento e remarcar/cancelar (contrato para as Tasks 3-5) ---
@@ -99,7 +99,7 @@ class ShellInteractionTest : ShellHarness() {
         fromHoje.click("Novo agendamento")
         fromHoje.shows("Agendar")
         fromHoje.onBackPressedDispatcher.onBackPressed(); settle()
-        fromHoje.shows("agendamentos confirmados")
+        fromHoje.shows("PREVISTO NO DIA")
     }
 
     // Mora aqui (e não no ShellScreensTest) porque lê dados do Room, e só o FreshSandboxRunner recompõe quando eles chegam.
@@ -136,6 +136,39 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Confirmado", "Remarcar", "Cancelar agendamento")
         activity.click("Cancelar agendamento")
         activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
+    }
+
+    // --- Hoje ---
+
+    @Test fun `Hoje never says the robot is on without proof, and Ligar goes to Conversas`() {
+        val activity = launch(AppNavigationState())
+        // num aparelho novo (sem ativação, sem permissão, sem consentimento) o robô não pode aparecer como ligado
+        activity.shows("Robô desligado no WhatsApp", "Ligar")
+        activity.doesNotShow("Robô respondendo no WhatsApp")
+        activity.click("Ligar")
+        activity.shows("Conversas do WhatsApp Business")
+        activity.doesNotShow(*barLabels.toTypedArray())
+    }
+
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp") // tela alta: a lista de Hoje só compõe o que cabe na janela
+    @Test fun `the next appointment of today shows up on Hoje and a tap on it opens cancel and reschedule`() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val now = java.time.ZonedDateTime.now(zone)
+        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
+        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Maria", ""))
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
+            val start = now.plusMinutes(10).toInstant().toEpochMilli()
+            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
+            // cancelado e de outro dia não podem entrar na conta de hoje
+            db.dao().insertAppointment(AppointmentEntity("a2", "c1", "p1", "s1", start + 600_000L, start + 2_400_000L, "CANCELLED"))
+        }
+        val activity = launch(AppNavigationState())
+        activity.shows("Maria", "Corte · Rafael", "R$ 50")
+        activity.click("Maria")
+        activity.shows("Confirmado", "Cancelar agendamento")
     }
 
     // --- rotação ---
@@ -194,7 +227,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.shows("Aparelho ativado", "Cópia de segurança")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("agendamentos confirmados")
+        activity.shows("PREVISTO NO DIA")
     }
 
     @Test fun `orientation buttons for services team clients and agenda land on the right tab`() {
@@ -220,8 +253,18 @@ class ShellInteractionTest : ShellHarness() {
         finishOnboarding(false)
         val activity = launch(null)
         activity.click("Concluir orientação")
-        activity.shows("agendamentos confirmados", *barLabels.toTypedArray())
+        activity.shows(*barLabels.toTypedArray())
+        activity.doesNotShow("Comece pelo seu negócio")
+        // Depois deste toque o Robolectric não refaz o layout, e a lista de Hoje (LazyColumn) só compõe o que cabe;
+        // por isso "estar em Hoje" se prova pela aba selecionada da barra, não pelo texto da tela.
+        assertTrue("Hoje precisa ser a aba selecionada", activity.selectedBarTab() == "Hoje")
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertTrue(context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).getBoolean("completed", false))
     }
+
+    private fun ShellTestActivity.selectedBarTab(): String? = roots(this).flatMap { it.walk().toList() }
+        .filter { it.config.getOrNull(SemanticsProperties.Selected) == true }
+        .flatMap { node -> node.walk().toList() }
+        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+        .firstOrNull { it in barLabels }
 }

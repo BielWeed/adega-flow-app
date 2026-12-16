@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 class ShellScreensTest : ShellHarness() {
     @Test fun `each tab opens its own screen with the bottom bar and the Instalacao pill`() {
         val expected = mapOf(
-            MainTab.HOJE to "agendamentos confirmados",
+            MainTab.HOJE to "PREVISTO NO DIA",
             MainTab.AGENDA to "Novo agendamento",
             MainTab.CLIENTES to "Adicionar cliente",
             MainTab.BARBEARIA to "Adicionar serviço",
