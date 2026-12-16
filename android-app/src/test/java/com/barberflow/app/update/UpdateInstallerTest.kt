@@ -11,10 +11,14 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import java.security.MessageDigest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -95,7 +99,103 @@ class UpdateInstallerTest {
             "EXTRA_INTENT deve receber FLAG_ACTIVITY_NEW_TASK",
             (started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0,
         )
-        assertEquals(listOf(InstallCallbackEvent.PendingUserAction(77)), events)
+        assertEquals(1, events.size)
+        val pending = events.single() as InstallCallbackEvent.PendingUserAction
+        assertEquals(77, pending.sessionId)
+        assertTrue(pending.launchedFromReceiver)
+        assertNotNull(pending.confirmIntent)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", pending.confirmIntent?.action)
+    }
+
+    @Test(timeout = 30_000)
+    fun `background confirmation intent is stored in UpdateRuntime and opened once on resume`() {
+        val sampleUpdate = VerifiedUpdate(
+            versionCode = 6,
+            versionName = "0.5.0",
+            downloadUrl = "https://github.com/BielWeed/bgod/releases/download/v0.5.0/app.apk",
+            sha256 = "a".repeat(64),
+            expiresAt = System.currentTimeMillis() + 86_400_000L,
+        )
+        UpdateRuntime.setAwaitingInstallForTest(sampleUpdate, sessionId = 88)
+
+        val confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL")
+        val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, 88)
+            putExtra(Intent.EXTRA_INTENT, confirmIntent)
+        }
+
+        // App em segundo plano (UpdatePanel não está em ON_RESUME): descarta o startActivity do receiver
+        // simulando o bloqueio silencioso do Android 10+.
+        UpdateInstallReceiver().onReceive(app, broadcast)
+        assertNotNull(shadowOf(app).nextStartedActivity)
+
+        // Ao voltar para o UpdatePanel (ON_RESUME), abre a tela de confirmação do Android uma única vez.
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        val resumedLaunch = shadowOf(app).nextStartedActivity
+        assertNotNull("ON_RESUME deve abrir o confirmIntent guardado", resumedLaunch)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", resumedLaunch.action)
+
+        // Novo ON_RESUME não pode reabrir em loop.
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        assertNull("confirmIntent só deve ser aberto uma vez", shadowOf(app).nextStartedActivity)
+    }
+
+    @Test(timeout = 30_000)
+    fun `button in awaiting confirmation opens stored confirm intent once without looping on resume`() {
+        val sampleUpdate = VerifiedUpdate(
+            versionCode = 6,
+            versionName = "0.5.0",
+            downloadUrl = "https://github.com/BielWeed/bgod/releases/download/v0.5.0/app.apk",
+            sha256 = "a".repeat(64),
+            expiresAt = System.currentTimeMillis() + 86_400_000L,
+        )
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        UpdateRuntime.setAwaitingInstallForTest(sampleUpdate, sessionId = 89)
+
+        val confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL")
+        val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, 89)
+            putExtra(Intent.EXTRA_INTENT, confirmIntent)
+        }
+        UpdateInstallReceiver().onReceive(app, broadcast)
+        assertNotNull(shadowOf(app).nextStartedActivity)
+
+        // Como o painel já estava em primeiro plano, o próximo ON_RESUME não reabre sozinho.
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // Tocar no botão do estado "Toque em Atualizar na tela do Android" abre o confirmIntent guardado.
+        UpdateRuntime.onSecondaryAction(app)
+        val buttonLaunch = shadowOf(app).nextStartedActivity
+        assertNotNull("toque no botão deve abrir o confirmIntent guardado", buttonLaunch)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", buttonLaunch.action)
+    }
+
+    @Test(timeout = 30_000)
+    fun `install abandons previous pending session before creating another`() {
+        val apkFile = File(app.cacheDir, "dummy-update.apk").apply {
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x01, 0x02))
+        }
+        try {
+            val packageInstaller = app.packageManager.packageInstaller
+            val firstSession = UpdateInstaller.install(app, apkFile, expectedVersionCode = 6)
+            assertNotNull("primeira sessão deve existir", packageInstaller.getSessionInfo(firstSession))
+
+            val secondSession = UpdateInstaller.install(
+                context = app,
+                apkFile = apkFile,
+                expectedVersionCode = 6,
+                previousSessionId = firstSession,
+            )
+
+            assertNotEquals(firstSession, secondSession)
+            assertNull("sessão anterior deve ser abandonada", packageInstaller.getSessionInfo(firstSession))
+            assertEquals(listOf(secondSession), packageInstaller.mySessions.map { it.sessionId })
+        } finally {
+            apkFile.delete()
+        }
     }
 
     @Test(timeout = 30_000)
@@ -165,6 +265,44 @@ class UpdateInstallerTest {
         assertEquals(9L, extracted.versionCode)
         assertEquals(1, extracted.signingCertDigests.size)
         assertEquals(64, extracted.signingCertDigests.single().length)
+    }
+
+    @Test(timeout = 30_000)
+    @Config(sdk = [28])
+    fun `apk inspector falls back to GET_SIGNATURES on API 28 when signingInfo is null`() {
+        val certBytes = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55)
+        val expectedDigest = MessageDigest.getInstance("SHA-256").digest(certBytes).toLowerHex()
+        val requestedFlags = mutableListOf<Int>()
+
+        @Suppress("DEPRECATION")
+        val inspector = AndroidApkInspector(app) { _, _, flag ->
+            requestedFlags.add(flag)
+            when (flag) {
+                PackageManager.GET_SIGNING_CERTIFICATES -> PackageInfo().apply {
+                    packageName = "com.barberflow.app"
+                    longVersionCode = 6L
+                    signingInfo = null
+                }
+                PackageManager.GET_SIGNATURES -> PackageInfo().apply {
+                    packageName = "com.barberflow.app"
+                    longVersionCode = 6L
+                    signingInfo = null
+                    signatures = arrayOf(Signature(certBytes))
+                }
+                else -> null
+            }
+        }
+
+        val extracted = inspector.readArchive(File(app.cacheDir, "fake-api28.apk"))
+        assertNotNull(extracted)
+        assertEquals("com.barberflow.app", extracted!!.packageName)
+        assertEquals(6L, extracted.versionCode)
+        assertEquals(setOf(expectedDigest), extracted.signingCertDigests)
+        @Suppress("DEPRECATION")
+        assertEquals(
+            listOf(PackageManager.GET_SIGNING_CERTIFICATES, PackageManager.GET_SIGNATURES),
+            requestedFlags,
+        )
     }
 
     @Test(timeout = 30_000)

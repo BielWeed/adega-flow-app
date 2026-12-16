@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.FileSystemException
+import java.time.Instant
 import java.util.UUID
 import kotlin.system.exitProcess
 
@@ -34,9 +35,16 @@ internal fun runCli(
     out: PrintStream = System.out,
     err: PrintStream = System.err,
     defaultDirProvider: () -> File = ::defaultVaultDir,
+    clock: () -> Instant = Instant::now,
 ): Int {
     var customDir: File? = null
-    var cliente = ""
+    var cliente: String? = null
+    var apkPath: String? = null
+    var metadataPath: String? = null
+    var downloadUrl: String? = null
+    var diasRaw: String? = null
+    var anteriorPath: String? = null
+    var saidaPath: String? = null
     val positional = mutableListOf<String>()
 
     var index = 0
@@ -72,6 +80,47 @@ internal fun runCli(
                 cliente = arg.removePrefix("--cliente=")
                 index += 1
             }
+            arg == "--apk" || arg == "--metadata" || arg == "--url" ||
+                arg == "--dias" || arg == "--anterior" || arg == "--saida" -> {
+                if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
+                    err.println("Faltou informar o valor depois de $arg.")
+                    return 1
+                }
+                val value = args[index + 1]
+                when (arg) {
+                    "--apk" -> apkPath = value
+                    "--metadata" -> metadataPath = value
+                    "--url" -> downloadUrl = value
+                    "--dias" -> diasRaw = value
+                    "--anterior" -> anteriorPath = value
+                    "--saida" -> saidaPath = value
+                }
+                index += 2
+            }
+            arg.startsWith("--apk=") || arg.startsWith("--metadata=") || arg.startsWith("--url=") ||
+                arg.startsWith("--dias=") || arg.startsWith("--anterior=") || arg.startsWith("--saida=") -> {
+                val eq = arg.indexOf('=')
+                val name = arg.substring(0, eq)
+                val value = arg.substring(eq + 1)
+                if (value.isBlank()) {
+                    err.println("Faltou informar o valor depois de $name=.")
+                    return 1
+                }
+                when (name) {
+                    "--apk" -> apkPath = value
+                    "--metadata" -> metadataPath = value
+                    "--url" -> downloadUrl = value
+                    "--dias" -> diasRaw = value
+                    "--anterior" -> anteriorPath = value
+                    "--saida" -> saidaPath = value
+                }
+                index += 1
+            }
+            arg.startsWith("--") -> {
+                err.println("Opção desconhecida: $arg.")
+                printUsage(err)
+                return 1
+            }
             else -> {
                 positional.add(arg)
                 index += 1
@@ -86,11 +135,50 @@ internal fun runCli(
 
     val vaultDir = customDir ?: defaultDirProvider()
     val vault = KeyVault(vaultDir)
+    val hasManifestOptions = apkPath != null || metadataPath != null || downloadUrl != null ||
+        diasRaw != null || anteriorPath != null || saidaPath != null
 
     return try {
         when (positional[0]) {
-            "nova-chave" -> handleNewKey(positional, vaultDir, vault, out, err)
-            "gerar" -> handleGenerate(positional, cliente, vault, out, err)
+            "nova-chave" -> {
+                if (hasManifestOptions) {
+                    err.println("Opções de manifesto não se aplicam ao comando nova-chave.")
+                    return 1
+                }
+                handleNewKey(positional, vaultDir, vault, out, err)
+            }
+            "gerar" -> {
+                if (hasManifestOptions) {
+                    err.println("Opções de manifesto não se aplicam ao comando gerar.")
+                    return 1
+                }
+                handleGenerate(positional, cliente.orEmpty(), vault, out, err)
+            }
+            "atualizacao-chaves" -> {
+                if (positional.size != 1 || cliente != null || hasManifestOptions) {
+                    err.println("Uso: atualizacao-chaves [--pasta <diretorio>]")
+                    return 1
+                }
+                handleUpdateKeys(vaultDir, out)
+            }
+            "atualizacao-manifesto" -> {
+                if (positional.size != 1 || cliente != null) {
+                    err.println("Uso: atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] --saida <manifest.json> [--pasta <diretorio>]")
+                    return 1
+                }
+                handleUpdateManifest(
+                    vaultDir = vaultDir,
+                    apkPath = apkPath,
+                    metadataPath = metadataPath,
+                    downloadUrl = downloadUrl,
+                    diasRaw = diasRaw,
+                    anteriorPath = anteriorPath,
+                    saidaPath = saidaPath,
+                    clock = clock,
+                    out = out,
+                    err = err,
+                )
+            }
             else -> {
                 err.println("Comando desconhecido: ${positional[0]}.")
                 printUsage(err)
@@ -187,8 +275,70 @@ private fun handleGenerate(
     return 0
 }
 
+private fun handleUpdateKeys(
+    vaultDir: File,
+    out: PrintStream,
+): Int {
+    val publicKeyBase64 = UpdateKeyVault(vaultDir).create()
+    out.println(publicKeyBase64)
+    return 0
+}
+
+private fun handleUpdateManifest(
+    vaultDir: File,
+    apkPath: String?,
+    metadataPath: String?,
+    downloadUrl: String?,
+    diasRaw: String?,
+    anteriorPath: String?,
+    saidaPath: String?,
+    clock: () -> Instant,
+    out: PrintStream,
+    err: PrintStream,
+): Int {
+    val missing = buildList {
+        if (apkPath == null) add("--apk")
+        if (metadataPath == null) add("--metadata")
+        if (downloadUrl == null) add("--url")
+        if (saidaPath == null) add("--saida")
+    }
+    if (missing.isNotEmpty()) {
+        err.println("Faltaram opções obrigatórias: ${missing.joinToString(", ")}.")
+        return 1
+    }
+    val validityDays = if (diasRaw == null) {
+        UpdateManifestPublisher.DEFAULT_VALIDITY_DAYS
+    } else {
+        diasRaw.toIntOrNull() ?: run {
+            err.println("Valor inválido para --dias: '$diasRaw'. Informe um número inteiro de dias.")
+            return 1
+        }
+    }
+
+    val published = UpdateManifestPublisher(UpdateKeyVault(vaultDir), clock).publish(
+        UpdateManifestRequest(
+            apkFile = File(apkPath!!),
+            metadataFile = File(metadataPath!!),
+            downloadUrl = downloadUrl!!,
+            outputFile = File(saidaPath!!),
+            validityDays = validityDays,
+            previousManifestFile = anteriorPath?.let(::File),
+        ),
+    )
+
+    out.println("Manifesto gerado e auto-conferido com sucesso:")
+    out.println("  Pacote: ${published.payload.packageName}")
+    out.println("  Versão: ${published.payload.versionName} (${published.payload.versionCode})")
+    out.println("  SHA-256: ${published.payload.sha256}")
+    out.println("  Válido até: ${Instant.ofEpochMilli(published.payload.expiresAt)}")
+    out.println("  Arquivo: ${published.outputFile.absolutePath}")
+    return 0
+}
+
 private fun printUsage(err: PrintStream) {
     err.println("Uso:")
     err.println("  nova-chave <identificador> [--pasta <diretorio>]")
     err.println("  gerar <codigo-do-aparelho> [--cliente <nome>] [--pasta <diretorio>]")
+    err.println("  atualizacao-chaves [--pasta <diretorio>]")
+    err.println("  atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> [--dias 120] [--anterior <manifest.json>] --saida <manifest.json> [--pasta <diretorio>]")
 }

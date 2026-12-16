@@ -64,12 +64,17 @@ fun UpdatePanel() {
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                UpdateRuntime.onResumeInUpdatePanel(context)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> UpdateRuntime.onResumeInUpdatePanel(context)
+                Lifecycle.Event.ON_PAUSE -> UpdateRuntime.onPauseInUpdatePanel()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            UpdateRuntime.onPauseInUpdatePanel()
+        }
     }
 
     val presentation = remember(state) {

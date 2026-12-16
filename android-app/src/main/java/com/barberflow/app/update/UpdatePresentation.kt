@@ -31,6 +31,9 @@ internal const val UPDATE_SECURITY_REJECTED_MESSAGE =
 internal const val UPDATE_EXPIRED_MESSAGE =
     "Essa consulta venceu. Toque em Tentar de novo para procurar outra vez."
 
+internal const val UPDATE_OUT_OF_VALIDITY_MESSAGE =
+    "Não deu para confirmar a atualização agora. Tente mais tarde."
+
 internal const val UPDATE_BUTTON_UPDATE_NOW = "Atualizar agora"
 
 internal const val UPDATE_VERIFYING_MESSAGE = "Conferindo o arquivo…"
@@ -65,6 +68,7 @@ enum class UpdateErrorKind {
     NETWORK,
     SECURITY_REJECTED,
     EXPIRED,
+    OUT_OF_VALIDITY,
 }
 
 /** Motivo de falha durante download, conferência ou instalação dentro do app. */
@@ -196,14 +200,16 @@ internal fun formatInstallFailureMessage(reason: UpdateFailureReason): String {
 
 /**
  * Classifica o erro vindo de [UpdateClient.check] / [UpdateVerifier.verify]:
- * rejeições do verificador viram [UpdateErrorKind.SECURITY_REJECTED]; demais falhas viram [UpdateErrorKind.NETWORK].
+ * manifesto íntegro fora da validade vira [UpdateErrorKind.OUT_OF_VALIDITY];
+ * rejeições de assinatura/estrutura viram [UpdateErrorKind.SECURITY_REJECTED];
+ * demais falhas viram [UpdateErrorKind.NETWORK].
  */
-internal fun classifyUpdateError(error: Throwable): UpdateErrorKind =
-    if (error is IllegalArgumentException && error.message == VERIFIER_REJECTION_MESSAGE) {
+internal fun classifyUpdateError(error: Throwable): UpdateErrorKind = when {
+    error is UpdateManifestValidityException -> UpdateErrorKind.OUT_OF_VALIDITY
+    error is IllegalArgumentException && error.message == VERIFIER_REJECTION_MESSAGE ->
         UpdateErrorKind.SECURITY_REJECTED
-    } else {
-        UpdateErrorKind.NETWORK
-    }
+    else -> UpdateErrorKind.NETWORK
+}
 
 internal fun classifyDownloadFailure(error: Throwable): UpdateFailureReason = when (error) {
     is UpdateDownloadException -> when (error.failure) {
@@ -387,11 +393,16 @@ internal fun presentUpdateState(
                 UpdateErrorKind.NETWORK -> UPDATE_NETWORK_ERROR_MESSAGE
                 UpdateErrorKind.SECURITY_REJECTED -> UPDATE_SECURITY_REJECTED_MESSAGE
                 UpdateErrorKind.EXPIRED -> UPDATE_EXPIRED_MESSAGE
+                UpdateErrorKind.OUT_OF_VALIDITY -> UPDATE_OUT_OF_VALIDITY_MESSAGE
+            }
+            val tone = when (state.kind) {
+                UpdateErrorKind.OUT_OF_VALIDITY -> UpdateStatusTone.GRAY
+                else -> UpdateStatusTone.RED
             }
             UpdatePresentation(
                 versionLabel = version,
                 statusMessage = message,
-                statusTone = UpdateStatusTone.RED,
+                statusTone = tone,
                 isChecking = false,
                 progressFraction = null,
                 installAction = null,

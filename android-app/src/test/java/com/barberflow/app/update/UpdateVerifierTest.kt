@@ -26,6 +26,22 @@ class UpdateVerifierTest {
             .put("signature", Base64.getEncoder().encodeToString(signature)).toString()
     }
     private fun verify(value: JSONObject, version: Int = 1) = UpdateVerifier(config).verify(signed(value), "com.barberflow.app", version, 1500)
+    private fun rejectsSecurity(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected security rejection")
+        } catch (e: IllegalArgumentException) {
+            assertFalse("Esperava rejeição de segurança, não erro de validade", e is UpdateManifestValidityException)
+            assertEquals("Update manifest rejected", e.message)
+        }
+    }
+    private fun rejectsValidity(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected validity exception")
+        } catch (_: UpdateManifestValidityException) {
+        }
+    }
     private fun rejects(block: () -> Unit) { try { block(); fail("Expected rejection") } catch (_: IllegalArgumentException) { } }
     @Test(timeout = 30_000) fun signedNewVersionAcceptedAndCurrentVersionIsNotAnUpdate() {
         assertEquals(2, verify(payload())?.versionCode)
@@ -34,13 +50,27 @@ class UpdateVerifierTest {
     }
     @Test(timeout = 30_000) fun signatureAndPackageMustMatch() {
         val envelope = JSONObject(signed(payload())).put("signature", Base64.getEncoder().encodeToString(ByteArray(70)))
-        rejects { UpdateVerifier(config).verify(envelope.toString(), "com.barberflow.app", 1, 1500) }
-        rejects { verify(payload().put("packageName", "another.app")) }
+        rejectsSecurity { UpdateVerifier(config).verify(envelope.toString(), "com.barberflow.app", 1, 1500) }
+        rejectsSecurity { verify(payload().put("packageName", "another.app")) }
     }
-    @Test(timeout = 30_000) fun expiredFutureAndExcessiveValidityRejected() {
-        rejects { verify(payload().put("expiresAt", 1500)) }
-        rejects { verify(payload().put("issuedAt", 1501)) }
-        rejects { verify(payload().put("expiresAt", 1000L + 32L * 86400000)) }
+    @Test(timeout = 30_000) fun expiredOrFutureValidManifestThrowsValidityException() {
+        rejectsValidity { verify(payload().put("expiresAt", 1500L)) }
+        rejectsValidity { verify(payload().put("expiresAt", 1499L)) }
+        rejectsValidity { verify(payload().put("issuedAt", 1501L).put("expiresAt", 2000L)) }
+    }
+    @Test(timeout = 30_000) fun expiredManifestWithBadSignatureOrInvalidFieldsStillRejectedAsSecurity() {
+        val expiredPayload = payload().put("expiresAt", 1200L)
+        val tampered = JSONObject(signed(expiredPayload)).put("signature", Base64.getEncoder().encodeToString(ByteArray(70)))
+        rejectsSecurity { UpdateVerifier(config).verify(tampered.toString(), "com.barberflow.app", 1, 1500) }
+        rejectsSecurity { verify(expiredPayload.put("packageName", "another.app")) }
+        rejectsSecurity { verify(payload().put("issuedAt", 2000L).put("expiresAt", 2000L)) }
+        rejectsSecurity { verify(payload().put("issuedAt", -1L).put("expiresAt", 2000L)) }
+    }
+    @Test(timeout = 30_000) fun validityUpTo180DaysAcceptedAndOver180DaysRejectedAsSecurity() {
+        val maxWindow = 1000L + 180L * 86_400_000L
+        assertEquals(2, verify(payload().put("expiresAt", maxWindow))?.versionCode)
+        rejectsSecurity { verify(payload().put("expiresAt", maxWindow + 1L)) }
+        rejectsSecurity { verify(payload().put("expiresAt", 1000L + 181L * 86_400_000L)) }
     }
     @Test(timeout = 30_000) fun downloadUrlOnAnotherHttpsHostIsAccepted() {
         val githubUrl = "https://github.com/barberflow/releases/releases/download/v0.2.0/barberflow.apk"

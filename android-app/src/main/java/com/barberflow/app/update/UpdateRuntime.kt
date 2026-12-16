@@ -1,6 +1,7 @@
 package com.barberflow.app.update
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -30,6 +31,7 @@ import kotlin.coroutines.coroutineContext
  */
 object UpdateRuntime {
     private val scopeLock = Any()
+    private val confirmLock = Any()
     private var workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeJob: Job? = null
 
@@ -41,6 +43,10 @@ object UpdateRuntime {
 
     @Volatile
     private var activeInstallUpdate: VerifiedUpdate? = null
+
+    private var isPanelResumed: Boolean = false
+    private var pendingConfirmIntent: Intent? = null
+    private var pendingConfirmForResume: Boolean = false
 
     private val _state = MutableStateFlow(initialStateFromBuildConfig())
     val state: StateFlow<UpdateCheckState> = _state.asStateFlow()
@@ -123,6 +129,7 @@ object UpdateRuntime {
             return
         }
         launchExclusive {
+            clearPendingConfirmation()
             _state.value = UpdateCheckState.Checking
             try {
                 val candidate = UpdateClient(activeConfig).check(
@@ -170,8 +177,30 @@ object UpdateRuntime {
         }
     }
 
-    /** Chamado no `ON_RESUME` do `UpdatePanel` para conferir de novo a permissão ao voltar dos Ajustes. */
+    /**
+     * Chamado no `ON_RESUME` do `UpdatePanel`:
+     * - abre uma única vez o `confirmIntent` guardado se o diálogo de instalação se perdeu em segundo plano;
+     * - ou confere de novo a permissão ao voltar dos Ajustes.
+     */
     fun onResumeInUpdatePanel(context: Context) {
+        val confirmToLaunch = synchronized(confirmLock) {
+            isPanelResumed = true
+            if (_state.value is UpdateCheckState.AwaitingConfirmation &&
+                pendingConfirmForResume &&
+                pendingConfirmIntent != null
+            ) {
+                val intent = pendingConfirmIntent
+                pendingConfirmIntent = null
+                pendingConfirmForResume = false
+                intent
+            } else {
+                null
+            }
+        }
+        if (confirmToLaunch != null) {
+            launchStoredConfirmation(context, confirmToLaunch)
+            return
+        }
         val current = _state.value as? UpdateCheckState.NeedsPermission ?: return
         val appContext = context.applicationContext ?: context
         if (UpdateInstaller.canRequestPackageInstalls(appContext)) {
@@ -184,9 +213,28 @@ object UpdateRuntime {
         }
     }
 
+    /** Chamado no `ON_PAUSE` / `onDispose` do `UpdatePanel` para saber quando o painel saiu de foco. */
+    fun onPauseInUpdatePanel() {
+        synchronized(confirmLock) {
+            isPanelResumed = false
+        }
+    }
+
     fun onSecondaryAction(context: Context) {
         when (val current = _state.value) {
-            is UpdateCheckState.AwaitingConfirmation -> startUpdate(context, current.update)
+            is UpdateCheckState.AwaitingConfirmation -> {
+                val confirmToLaunch = synchronized(confirmLock) {
+                    val intent = pendingConfirmIntent
+                    pendingConfirmIntent = null
+                    pendingConfirmForResume = false
+                    intent
+                }
+                if (confirmToLaunch != null) {
+                    launchStoredConfirmation(context, confirmToLaunch)
+                } else {
+                    startUpdate(context, current.update)
+                }
+            }
             is UpdateCheckState.InstallFailed -> {
                 if (current.reason in refetchReasons || isUpdateExpired(current.update, System.currentTimeMillis())) {
                     checkForUpdates()
@@ -198,10 +246,40 @@ object UpdateRuntime {
         }
     }
 
+    private fun launchStoredConfirmation(context: Context, confirmIntent: Intent) {
+        val failure = UpdateInstaller.launchConfirmationIntent(context, confirmIntent)
+        if (failure != null) {
+            val update = activeInstallUpdate
+                ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+            abandonActiveSession(context)
+            if (update != null) {
+                _state.value = UpdateCheckState.InstallFailed(failure, update)
+            }
+        }
+    }
+
+    private fun clearPendingConfirmation() {
+        synchronized(confirmLock) {
+            pendingConfirmIntent = null
+            pendingConfirmForResume = false
+        }
+    }
+
+    private fun abandonActiveSession(context: Context): Int {
+        clearPendingConfirmation()
+        val previousId = activeSessionId
+        activeSessionId = -1
+        if (previousId != -1) {
+            UpdateInstaller.abandonSession(context, previousId)
+        }
+        return previousId
+    }
+
     private fun beginDownloadVerifyAndInstall(appContext: Context, update: VerifiedUpdate) {
         if (!downloadActive.compareAndSet(false, true)) return
         launchExclusive {
             try {
+                val previousSessionId = abandonActiveSession(appContext)
                 val updatesDir = UpdateCleanup.updatesDir(appContext)
                 val cachedApk = File(updatesDir, "${update.versionCode}.apk")
                 val apkFile = if (cachedApk.isFile && verifyFileSha256(cachedApk, update.sha256)) {
@@ -267,6 +345,7 @@ object UpdateRuntime {
                     context = appContext,
                     apkFile = apkFile,
                     expectedVersionCode = update.versionCode,
+                    previousSessionId = previousSessionId,
                     onSessionCreated = { sessionId ->
                         activeSessionId = sessionId
                     },
@@ -288,7 +367,10 @@ object UpdateRuntime {
 
     private fun handleInstallEvent(event: InstallCallbackEvent) {
         val expectedSession = activeSessionId
-        if (expectedSession != -1 && event.sessionId != -1 && event.sessionId != expectedSession) {
+        if (expectedSession == -1) {
+            return
+        }
+        if (event.sessionId != -1 && event.sessionId != expectedSession) {
             return
         }
         val update = activeInstallUpdate
@@ -297,15 +379,22 @@ object UpdateRuntime {
 
         when (event) {
             is InstallCallbackEvent.PendingUserAction -> {
+                synchronized(confirmLock) {
+                    pendingConfirmIntent = event.confirmIntent?.let { Intent(it) }
+                    pendingConfirmForResume = event.confirmIntent != null &&
+                        (!isPanelResumed || !event.launchedFromReceiver)
+                }
                 _state.value = UpdateCheckState.AwaitingConfirmation(update)
             }
             is InstallCallbackEvent.Succeeded -> {
+                clearPendingConfirmation()
                 activeSessionId = -1
                 activeInstallUpdate = null
                 _availableBannerUpdate.value = null
                 _state.value = UpdateCheckState.Installed(update)
             }
             is InstallCallbackEvent.Failed -> {
+                clearPendingConfirmation()
                 activeSessionId = -1
                 _state.value = UpdateCheckState.InstallFailed(event.reason, update)
             }
@@ -325,6 +414,11 @@ object UpdateRuntime {
             activeJob = null
             workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         }
+        synchronized(confirmLock) {
+            isPanelResumed = false
+            pendingConfirmIntent = null
+            pendingConfirmForResume = false
+        }
         startupCleanupDone.set(false)
         downloadActive.set(false)
         activeSessionId = -1
@@ -332,6 +426,12 @@ object UpdateRuntime {
         _availableBannerUpdate.value = null
         _state.value = initialStateFromBuildConfig()
         UpdateInstaller.setEventListener(::handleInstallEvent)
+    }
+
+    internal fun setAwaitingInstallForTest(update: VerifiedUpdate, sessionId: Int) {
+        activeInstallUpdate = update
+        activeSessionId = sessionId
+        _state.value = UpdateCheckState.AwaitingConfirmation(update)
     }
 
     internal fun setAvailableUpdateForTest(update: VerifiedUpdate?) {

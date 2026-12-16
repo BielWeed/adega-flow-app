@@ -36,6 +36,11 @@ class UpdateConfiguration(val manifestUrl: String, val publicKey: String) {
 
 data class VerifiedUpdate(val versionCode: Int, val versionName: String, val downloadUrl: String, val sha256: String, val expiresAt: Long)
 
+/** Lançada quando o manifesto tem assinatura e campos íntegros, mas está fora da janela de validade para o relógio atual. */
+class UpdateManifestValidityException(
+    message: String = "Update manifest outside validity window",
+) : IllegalArgumentException(message)
+
 class UpdateVerifier(private val config: UpdateConfiguration) {
     fun verify(envelope: String, packageName: String, currentVersion: Int, now: Long): VerifiedUpdate? = try {
         require(envelope.toByteArray(Charsets.UTF_8).size <= MAX_BYTES && currentVersion > 0 && now >= 0)
@@ -52,14 +57,25 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
         val name = data.strictString("versionName").also { require(Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}").matches(it)) }
         val issued = data.strictLong("issuedAt")
         val expires = data.strictLong("expiresAt")
-        require(issued >= 0 && issued <= now && expires > now && expires > issued && expires - issued <= 31L * 86400000)
+        require(issued >= 0 && expires > issued && expires - issued <= MAX_VALIDITY_MS)
         val url = data.strictString("downloadUrl")
         UpdateConfiguration.secureUri(url)
         val sha = data.strictString("sha256").also { require(Regex("[a-f0-9]{64}").matches(it)) }
+        if (issued > now || expires <= now) {
+            throw UpdateManifestValidityException()
+        }
         if (version > currentVersion) VerifiedUpdate(version, name, url, sha, expires) else null
-    } catch (_: Exception) { throw IllegalArgumentException("Update manifest rejected") }
+    } catch (validity: UpdateManifestValidityException) {
+        throw validity
+    } catch (_: Exception) {
+        throw IllegalArgumentException("Update manifest rejected")
+    }
 
-    companion object { const val MAX_BYTES = 16384 }
+    companion object {
+        const val MAX_BYTES = 16384
+        const val MAX_VALIDITY_DAYS = 180L
+        const val MAX_VALIDITY_MS = MAX_VALIDITY_DAYS * 86_400_000L
+    }
 }
 
 private fun JSONObject.strictString(key: String): String = (get(key) as? String) ?: throw IllegalArgumentException("Invalid string")

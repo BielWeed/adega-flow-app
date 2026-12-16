@@ -397,6 +397,7 @@ class BookingStore(private val db: AppDatabase, private val now: () -> Long = Sy
         if (db.dao().client(newClientId) == null) return@withTransaction false
         if (current.clientId == newClientId) return@withTransaction true
         db.dao().updateAppointment(current.copy(clientId = newClientId))
+        db.dao().cancelPendingConfirmationsForClient(current.clientId)
         true
     }
 

@@ -156,4 +156,25 @@ class UpdateAutoCheckerTest {
         assertEquals(1, fetchCalls)
         assertEquals(currentNow, store.lastMs)
     }
+
+    @Test(timeout = 30_000)
+    fun `out of validity and security rejection are swallowed silently during auto check`() {
+        val validityChecker = UpdateAutoChecker(
+            manifestUrl = manifestUrl,
+            publicKey = publicKeyBase64,
+            store = MemoryTimestampStore(),
+            now = { 3_000_000_000L },
+            fetcher = { throw UpdateManifestValidityException() },
+        )
+        assertNull(validityChecker.checkIfDue())
+
+        val securityChecker = UpdateAutoChecker(
+            manifestUrl = manifestUrl,
+            publicKey = publicKeyBase64,
+            store = MemoryTimestampStore(),
+            now = { 3_000_000_000L },
+            fetcher = { throw IllegalArgumentException("Update manifest rejected") },
+        )
+        assertNull(securityChecker.checkIfDue())
+    }
 }

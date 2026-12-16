@@ -110,11 +110,17 @@ object UpdateApkValidator {
     internal fun extractSigningCertDigests(info: PackageInfo): Set<String> {
         val signatures: Array<out Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo
-            when {
+            val modern = when {
                 signingInfo == null -> null
                 signingInfo.hasMultipleSigners() -> signingInfo.apkContentsSigners
                 else -> signingInfo.apkContentsSigners?.takeIf { it.isNotEmpty() }
                     ?: signingInfo.signingCertificateHistory?.lastOrNull()?.let { arrayOf(it) }
+            }
+            if (!modern.isNullOrEmpty()) {
+                modern
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
             }
         } else {
             @Suppress("DEPRECATION")
@@ -147,8 +153,17 @@ object UpdateApkValidator {
     }
 }
 
-/** Adaptador Android real usando PackageManager (API 28+: GET_SIGNING_CERTIFICATES; API 26–27: GET_SIGNATURES). */
-class AndroidApkInspector(private val context: Context) : ApkInspector {
+/**
+ * Adaptador Android real usando PackageManager:
+ * API 28+: `GET_SIGNING_CERTIFICATES` (com fallback para `GET_SIGNATURES` se `signingInfo` vier nulo em API 28);
+ * API 26–27: `GET_SIGNATURES`.
+ */
+class AndroidApkInspector internal constructor(
+    private val context: Context,
+    private val archiveQuery: (PackageManager, String, Int) -> PackageInfo?,
+) : ApkInspector {
+    constructor(context: Context) : this(context, ::queryArchivePackageInfo)
+
     override fun readInstalledApp(): InstalledAppInfo? = try {
         val pm = context.packageManager
         val info = readInstalledPackageInfo(pm, context.packageName) ?: return null
@@ -182,20 +197,27 @@ class AndroidApkInspector(private val context: Context) : ApkInspector {
         }
     }
 
-    private fun readArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            pm.getPackageArchiveInfo(
-                apkPath,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
-            )
-        }
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+    private fun readArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+            return archiveQuery(pm, apkPath, PackageManager.GET_SIGNATURES)
         }
-        else -> {
+        val info = archiveQuery(pm, apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+        if (info != null && info.signingInfo == null) {
             @Suppress("DEPRECATION")
-            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            return archiveQuery(pm, apkPath, PackageManager.GET_SIGNATURES) ?: info
         }
+        return info
     }
 }
+
+private fun queryArchivePackageInfo(pm: PackageManager, apkPath: String, flag: Int): PackageInfo? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getPackageArchiveInfo(
+            apkPath,
+            PackageManager.PackageInfoFlags.of(flag.toLong()),
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        pm.getPackageArchiveInfo(apkPath, flag)
+    }

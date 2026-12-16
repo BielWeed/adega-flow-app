@@ -227,7 +227,29 @@ class UpdatePresentationTest {
     }
 
     @Test(timeout = 30_000)
-    fun `classifyUpdateError distinguishes verifier security rejections from network errors`() {
+    fun `out of validity manifest shows neutral non-alarming message`() {
+        val view = presentUpdateState(
+            UpdateCheckState.Failed(UpdateErrorKind.OUT_OF_VALIDITY),
+            installedVersionName = "0.4.0",
+        )
+        assertEquals(
+            "Não deu para confirmar a atualização agora. Tente mais tarde.",
+            view.statusMessage,
+        )
+        assertEquals(UpdateStatusTone.GRAY, view.statusTone)
+        assertFalse(view.isChecking)
+        assertNull(view.installAction)
+        assertTrue(view.showCheckButton)
+        assertEquals("Tentar de novo", view.checkButtonLabel)
+        assertTrue(view.checkButtonEnabled)
+    }
+
+    @Test(timeout = 30_000)
+    fun `classifyUpdateError distinguishes validity window security rejections and network errors`() {
+        assertEquals(
+            UpdateErrorKind.OUT_OF_VALIDITY,
+            classifyUpdateError(UpdateManifestValidityException()),
+        )
         assertEquals(
             UpdateErrorKind.SECURITY_REJECTED,
             classifyUpdateError(IllegalArgumentException("Update manifest rejected")),
@@ -319,6 +341,7 @@ class UpdatePresentationTest {
             add(UpdateCheckState.Failed(UpdateErrorKind.NETWORK))
             add(UpdateCheckState.Failed(UpdateErrorKind.SECURITY_REJECTED))
             add(UpdateCheckState.Failed(UpdateErrorKind.EXPIRED))
+            add(UpdateCheckState.Failed(UpdateErrorKind.OUT_OF_VALIDITY))
             for (reason in UpdateFailureReason.entries) {
                 add(UpdateCheckState.InstallFailed(reason, sampleUpdate))
             }

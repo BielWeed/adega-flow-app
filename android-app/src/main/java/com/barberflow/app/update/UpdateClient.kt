@@ -17,6 +17,7 @@ class UpdateClient(private val configuration: UpdateConfiguration,
             connection.requestMethod = "GET"
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", UpdateDownloader.USER_AGENT)
             require(connection.responseCode == 200) { "Update endpoint unavailable" }
             require(connection.contentLengthLong <= UpdateVerifier.MAX_BYTES) { "Manifest too large" }
             val bytes = connection.inputStream.use { input ->

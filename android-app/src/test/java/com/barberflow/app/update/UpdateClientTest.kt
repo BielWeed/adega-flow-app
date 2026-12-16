@@ -50,12 +50,19 @@ class UpdateClientTest {
         assertEquals("GET", connection.requestMethod)
         assertEquals(15000, connection.connectTimeout)
         assertEquals(15000, connection.readTimeout)
+        assertEquals("application/json", connection.headers["Accept"])
+        assertEquals(UpdateDownloader.USER_AGENT, connection.headers["User-Agent"])
         assertTrue(connection.disconnected)
     }
 
     private class FakeConnection(private val code: Int, private val body: String, private val length: Long) : HttpsURLConnection(URL("https://updates.example.test/manifest.json")) {
         var disconnected = false
         var bodyRead = false
+        val headers = linkedMapOf<String, String>()
+        override fun setRequestProperty(key: String?, value: String?) {
+            super.setRequestProperty(key, value)
+            if (key != null && value != null) headers[key] = value
+        }
         override fun getResponseCode() = code
         override fun getContentLengthLong() = length
         override fun getInputStream() = ByteArrayInputStream(body.toByteArray()).also { bodyRead = true }

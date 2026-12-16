@@ -19,7 +19,12 @@ import java.io.IOException
 sealed interface InstallCallbackEvent {
     val sessionId: Int
 
-    data class PendingUserAction(override val sessionId: Int) : InstallCallbackEvent
+    data class PendingUserAction(
+        override val sessionId: Int,
+        val confirmIntent: Intent? = null,
+        val launchedFromReceiver: Boolean = false,
+    ) : InstallCallbackEvent
+
     data class Succeeded(override val sessionId: Int) : InstallCallbackEvent
     data class Failed(override val sessionId: Int, val reason: UpdateFailureReason) : InstallCallbackEvent
 }
@@ -44,17 +49,30 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     )
                     return
                 }
-                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val storedIntent = Intent(confirmIntent)
+                val launchIntent = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
-                    context.startActivity(confirmIntent)
-                    UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.PendingUserAction(sessionId))
+                    context.startActivity(launchIntent)
+                    UpdateInstaller.dispatchInstallEvent(
+                        InstallCallbackEvent.PendingUserAction(
+                            sessionId = sessionId,
+                            confirmIntent = storedIntent,
+                            launchedFromReceiver = true,
+                        ),
+                    )
                 } catch (_: ActivityNotFoundException) {
                     UpdateInstaller.dispatchInstallEvent(
                         InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_FAILED),
                     )
                 } catch (_: SecurityException) {
+                    // Em Android 10+ com o app em segundo plano, startActivity de BroadcastReceiver pode ser
+                    // bloqueado; guardamos o confirmIntent no UpdateRuntime para abrir no ON_RESUME do painel.
                     UpdateInstaller.dispatchInstallEvent(
-                        InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_BLOCKED),
+                        InstallCallbackEvent.PendingUserAction(
+                            sessionId = sessionId,
+                            confirmIntent = storedIntent,
+                            launchedFromReceiver = false,
+                        ),
                     )
                 }
             }
@@ -176,15 +194,40 @@ object UpdateInstaller {
         )
     }
 
+    fun abandonSession(context: Context, sessionId: Int) {
+        if (sessionId < 0) return
+        val appContext = context.applicationContext ?: context
+        runCatching {
+            appContext.packageManager.packageInstaller.abandonSession(sessionId)
+        }
+    }
+
+    internal fun launchConfirmationIntent(context: Context, confirmIntent: Intent): UpdateFailureReason? {
+        val intent = Intent(confirmIntent)
+        if (!hasActivityContext(context)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            null
+        } catch (_: ActivityNotFoundException) {
+            UpdateFailureReason.INSTALL_FAILED
+        } catch (_: SecurityException) {
+            UpdateFailureReason.INSTALL_BLOCKED
+        }
+    }
+
     /**
      * Cria sessão `MODE_FULL_INSTALL`, escreve o APK, sincroniza em disco e faz commit
      * com `PendingIntent` explícito para [UpdateInstallReceiver].
+     * Abandona qualquer sessão pendente anterior antes de criar outra.
      */
     @Throws(IOException::class)
     fun install(
         context: Context,
         apkFile: File,
         expectedVersionCode: Int,
+        previousSessionId: Int = -1,
         onSessionCreated: (Int) -> Unit = {},
     ): Int {
         if (!apkFile.isFile || apkFile.length() <= 0L) {
@@ -192,6 +235,7 @@ object UpdateInstaller {
         }
         val appContext = context.applicationContext ?: context
         val packageInstaller = appContext.packageManager.packageInstaller
+        abandonPendingSessions(packageInstaller, previousSessionId)
         val sizeBytes = apkFile.length()
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(appContext.packageName)
@@ -225,6 +269,19 @@ object UpdateInstaller {
         } finally {
             if (!committed) {
                 runCatching { packageInstaller.abandonSession(sessionId) }
+            }
+        }
+    }
+
+    private fun abandonPendingSessions(packageInstaller: PackageInstaller, previousSessionId: Int) {
+        if (previousSessionId >= 0) {
+            runCatching { packageInstaller.abandonSession(previousSessionId) }
+        }
+        runCatching {
+            for (existing in packageInstaller.mySessions) {
+                if (existing.sessionId != previousSessionId) {
+                    runCatching { packageInstaller.abandonSession(existing.sessionId) }
+                }
             }
         }
     }
