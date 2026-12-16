@@ -73,8 +73,7 @@ class MessagingSettings(context: Context) {
     internal fun claimOperationalReply(conversationId: String, now: Long): Boolean = synchronized(operationalLock) {
         if (now < 0) return@synchronized false
         val hourStart = preferences.getLong(KEY_HOUR_WINDOW, -1L)
-        if (hourStart >= 0 && now < hourStart) return@synchronized false
-        val inHourWindow = hourStart >= 0 && now - hourStart < HOUR_WINDOW_MS
+        val inHourWindow = hourStart >= 0 && now >= hourStart && now - hourStart < HOUR_WINDOW_MS
         val hourCount = if (inHourWindow) preferences.getInt(KEY_HOUR_COUNT, 0) else 0
         if (hourCount >= MAX_HOURLY_REPLIES) {
             check(preferences.edit().putBoolean("paused", true).putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC).commit())

@@ -23,14 +23,33 @@ data class ProcessResult(
     val unrecognizedInput: Boolean = false,
 )
 
-/** Validates and formats a customer name replied on first WhatsApp contact (2..40 chars, >= 1 letter). */
+private val REJECTED_NAME_PREFIXES = listOf(
+    "menu", "voltar", "sair", "cancelar", "agendar", "marcar", "remarcar", "horario",
+    "quero", "queria", "gostaria", "preciso",
+    "oi", "ola", "opa", "eai", "e ai",
+    "bom dia", "boa tarde", "boa noite", "tudo bem",
+    "obrigado", "obrigada", "valeu",
+    "sim", "nao", "ok",
+)
+
+/** Validates and formats a customer name replied on first WhatsApp contact (2..40 chars, <= 4 words, no digits, >= 1 letter). */
 internal fun parseClientName(raw: String): String? {
     if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
     val cleaned = raw.trim().replace(Regex("\\s+"), " ")
     if (cleaned.length !in 2..40) return null
-    if (cleaned.none { it.isLetter() }) return null
+    if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
+    val words = cleaned.split(" ")
+    if (words.size > 4) return null
+    val normalized = Normalizer.normalize(cleaned.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .trimStart { !it.isLetter() }
+    if (REJECTED_NAME_PREFIXES.any { prefix ->
+            normalized == prefix ||
+                (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
+        }
+    ) return null
     val locale = Locale.forLanguageTag("pt-BR")
-    return cleaned.split(" ").joinToString(" ") { word ->
+    return words.joinToString(" ") { word ->
         val lower = word.lowercase(locale)
         lower.replaceFirstChar { ch ->
             if (ch.isLowerCase()) ch.titlecase(locale) else ch.toString()
@@ -389,8 +408,10 @@ class PersistentConversationCoordinator(
                 if (menusOnly) "Agendamento não encontrado ou indisponível.${menusFooter(true)}" else "Agendamento não encontrado ou indisponível. Digite agendamentos para consultar.")
         }
         if (session.mode == ConversationMode.CANCEL) {
-            if (BookingStore(db).cancel(target.id)) return Transition(session.copy(step = Step.COMPLETE),
-                text("cancelled_details", mapOf("client" to (db.dao().client(clientId)?.name ?: ""))), messageKey = "cancelled")
+            if (BookingStore(db).cancel(target.id)) {
+                val values = confirmedClientName(clientId)?.let { mapOf("client" to it) } ?: emptyMap()
+                return Transition(session.copy(step = Step.COMPLETE), text("cancelled_details", values), messageKey = "cancelled")
+            }
             return Transition(Session(step = Step.SERVICE), "Não foi possível cancelar. Consulte seus agendamentos.${menusFooter(menusOnly)}")
         }
         val startsAt = slot(session.date, session.time)
@@ -399,8 +420,13 @@ class PersistentConversationCoordinator(
         if (!BookingStore(db).reschedule(target.id, startsAt, endsAt, operationId)) {
             return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = "O agendamento original foi mantido. Esse horário ficou indisponível.")
         }
+        val detailsValues = buildMap {
+            confirmedClientName(clientId)?.let { put("client", it) }
+            put("date", displayDate(session.date))
+            put("time", session.time.orEmpty())
+        }
         return Transition(session.copy(step = Step.COMPLETE),
-            text("rescheduled_details", mapOf("client" to (db.dao().client(clientId)?.name ?: ""), "date" to displayDate(session.date), "time" to session.time.orEmpty())),
+            text("rescheduled_details", detailsValues),
             messageKey = "rescheduled")
     }
 
@@ -436,14 +462,22 @@ class PersistentConversationCoordinator(
         for (professional in professionals) {
             val booking = AppointmentEntity(bookingKey, clientId, professional.id, service.id, startsAt, startsAt + service.durationMinutes * 60_000L, "CONFIRMED")
             if (BookingStore(db).reserve(booking)) {
-                val details = text("confirmed_details", mapOf("client" to (db.dao().client(clientId)?.name ?: ""), "service" to service.name,
-                    "professional" to professional.name, "date" to displayDate(session.date), "time" to session.time.orEmpty()))
+                val detailsValues = buildMap {
+                    confirmedClientName(clientId)?.let { put("client", it) }
+                    put("service", service.name)
+                    put("professional", professional.name)
+                    put("date", displayDate(session.date))
+                    put("time", session.time.orEmpty())
+                }
+                val details = text("confirmed_details", detailsValues)
                 return Transition(session.copy(step = Step.COMPLETE, professional = professional.id), details, messageKey = "confirmed")
             }
         }
         return Transition(session.copy(step = Step.TIME, time = null), "", menuPrefix = text("occupied_time_confirm"))
     }
 
+    private suspend fun confirmedClientName(clientId: String): String? =
+        db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name
     private suspend fun saveMenu(id: String, now: Long, menu: MenuSnapshot) = db.menus().save(menu.entity(id, now))
     private fun menusFooter(menusOnly: Boolean) = MenuCopy.menusFooter(menusOnly)
 

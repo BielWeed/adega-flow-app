@@ -64,6 +64,29 @@ class MessagingSafetyTest {
         settings.paused = false
         assertTrue(settings.claimOperationalReply("chat-extra", base + 3_600_000L))
     }
+    @Test fun `hourly window resets to now when clock moves backwards`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        assertTrue(prefs.edit().putLong("op_hour_window", 500_000L).putInt("op_hour_count", 60).commit())
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+
+        val now = 10_000L
+        assertTrue("Relógio voltando deve abrir janela nova em now", settings.claimOperationalReply("chat-back", now))
+        assertFalse(settings.paused)
+        assertEquals(now, prefs.getLong("op_hour_window", -1L))
+        assertEquals(1, prefs.getInt("op_hour_count", -1))
+
+        repeat(59) { index ->
+            assertTrue("claim ${index + 1} na janela nova deve passar", settings.claimOperationalReply("chat-n-${index / 10}", now + 1 + index))
+        }
+        assertFalse(settings.claimOperationalReply("chat-over", now + 60))
+        assertTrue(settings.paused)
+        settings.paused = false
+        assertTrue(settings.claimOperationalReply("chat-after-hour", now + 3_600_000L))
+        assertEquals(now + 3_600_000L, prefs.getLong("op_hour_window", -1L))
+    }
     @Test fun `operational repeated failures pause and successful send resets failures`() {
         val settings = enabled()
         repeat(2) { settings.recordOperationalResult(SendResult.Failed("internal detail")) }

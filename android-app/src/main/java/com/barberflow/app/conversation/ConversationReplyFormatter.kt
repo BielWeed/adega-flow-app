@@ -22,7 +22,7 @@ class ConversationReplyFormatter(private val db: AppDatabase) {
             catch (_: java.time.DateTimeException) { null }
         } ?: targetTime?.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
         val values = buildMap {
-            db.dao().client(clientId)?.name?.let { put("client", it) }
+            db.dao().client(clientId)?.takeIf { it.nameConfirmed }?.name?.let { put("client", it) }
             db.dao().service(session.service ?: target?.serviceId.orEmpty())?.name?.let { put("service", it) }
             if (session.professional == "qualquer") put("professional", "qualquer profissional disponível")
             else db.dao().professional(session.professional ?: target?.professionalId.orEmpty())?.name?.let { put("professional", it) }

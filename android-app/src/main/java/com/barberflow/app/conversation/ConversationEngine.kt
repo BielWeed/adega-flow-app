@@ -48,7 +48,7 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
                 Transition(current.copy(step=Step.CONFIRMING), "", command)
             } else invalid(current)
             Step.CONFIRMING -> Transition(current, "")
-            Step.COMPLETE -> Transition(current, "Esta ação já foi concluída. Responda *menu* para começar novamente ou *agendamentos* para consultar.", messageKey = "complete", unrecognizedInput = true)
+            Step.COMPLETE -> Transition(current, "Esta ação já foi concluída. Responda *menu* para começar novamente ou *agendamentos* para consultar.", messageKey = "complete")
             Step.HUMAN -> Transition(current, "Atendimento humano ativo.")
         }
     }

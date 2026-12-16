@@ -29,4 +29,12 @@ class ConversationEngineTest {
             assertTrue(result.reply.contains("menu"))
         }
     }
+    @Test fun `messages after completed action are not marked as unrecognized input`() {
+        val session = Session(step = Step.COMPLETE, mode = ConversationMode.BOOK, targetAppointmentId = "booked")
+        for (thanks in listOf("Obrigado", "Valeu", "👍")) {
+            val result = engine.handle(session, thanks)
+            assertEquals(Step.COMPLETE, result.session.step)
+            assertFalse("Agradecimento após conclusão não deve contar como entrada inválida: $thanks", result.unrecognizedInput)
+        }
+    }
 }

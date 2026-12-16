@@ -16,6 +16,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
     companion object {
         const val MAX_RESTORE_BYTES = 5 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 10_000
+        private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
     }
 
     /** Size/record eligibility only; restore still validates row contents before changing any data. */
@@ -125,6 +126,39 @@ class LocalDataTransfer(private val db: AppDatabase) {
             val sorted = bookings.sortedBy { it.startsAtEpochMs }
             require(sorted.zipWithNext().all { (first, second) -> first.endsAtEpochMs <= second.startsAtEpochMs }) { "Overlapping confirmed appointments" }
         }
+        val now = Instant.now().toEpochMilli()
+        val bindingRows = if (tables.has("messaging_bindings")) rows("messaging_bindings") else emptyList()
+        uniqueIds(bindingRows.map { it.text("conversationId") })
+        val bindings = bindingRows.mapNotNull {
+            val conversationId = it.text("conversationId")
+            if (!WA_CONVERSATION_ID.matches(conversationId)) return@mapNotNull null
+            val displayLabel = it.text("displayLabel", allowBlank = true).take(120)
+            val rawClientId = it.opt("clientId")
+            val rawClient = when {
+                rawClientId == null || rawClientId == JSONObject.NULL -> null
+                rawClientId is String -> rawClientId.takeIf { value -> value.isNotBlank() }
+                else -> throw IllegalArgumentException("Invalid text field: clientId")
+            }
+            if (it.has("paused") && !it.isNull("paused")) it.flag("paused")
+            val blocked = if (it.has("blocked") && !it.isNull("blocked")) it.flag("blocked") else false
+            val lastSeenAt = if (it.has("lastSeenAt") && !it.isNull("lastSeenAt")) it.integer("lastSeenAt").coerceAtLeast(0L) else 0L
+            val savedAutomationSince = if (it.has("automationSince") && !it.isNull("automationSince")) it.integer("automationSince").coerceAtLeast(0L) else 0L
+            if (it.has("lastProcessedAt") && !it.isNull("lastProcessedAt")) it.integer("lastProcessedAt")
+            if (it.has("invalidStreak") && !it.isNull("invalidStreak")) it.intValue("invalidStreak")
+            val resolvedClientId = rawClient?.takeIf { id -> id in clientIds }
+            if (!blocked && resolvedClientId == null) return@mapNotNull null
+            MessagingBindingEntity(
+                conversationId = conversationId,
+                displayLabel = displayLabel,
+                clientId = resolvedClientId,
+                paused = true,
+                lastSeenAt = lastSeenAt,
+                automationSince = maxOf(savedAutomationSince, now),
+                lastProcessedAt = 0L,
+                blocked = blocked,
+                invalidStreak = 0,
+            )
+        }
 
         db.withTransaction {
             // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
@@ -139,6 +173,7 @@ class LocalDataTransfer(private val db: AppDatabase) {
             blocks.forEach { dao.saveTimeBlock(it) }
             // Historical intervals survive changes to service duration, active flags and working hours.
             appointments.forEach { dao.insertAppointment(it) }
+            bindings.forEach { dao.saveMessagingBinding(it) }
             dao.saveSettings(settings)
         }
     }

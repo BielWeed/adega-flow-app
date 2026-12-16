@@ -146,7 +146,7 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
     @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
     @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)
-    @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
+    @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND paused = 0 AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
     @Query("SELECT COUNT(*) FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0") suspend fun unknownBindingCount(): Int
     @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
     suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int

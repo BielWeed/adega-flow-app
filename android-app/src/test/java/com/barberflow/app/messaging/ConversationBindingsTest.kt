@@ -61,9 +61,17 @@ class ConversationBindingsTest {
     @Test fun `restore never reactivates confirmed conversation bindings`() = runBlocking {
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        assertFalse(bindings.get(id)!!.paused)
         val backup = LocalDataTransfer(db).exportJson()
         LocalDataTransfer(db).restoreJson(backup)
-        assertNull(bindings.get(id))
+        val restored = requireNotNull(bindings.get(id))
+        assertEquals("c1", restored.clientId)
+        assertEquals("Maria", restored.displayLabel)
+        assertTrue(restored.paused)
+        assertFalse(restored.blocked)
+        assertEquals(0L, restored.lastProcessedAt)
+        assertEquals(0, restored.invalidStreak)
         assertNotNull(db.dao().client("c1"))
     }
     @Test fun `resume discards stale selections resets invalid streak and refuses blocked binding`() = runBlocking {
@@ -149,5 +157,18 @@ class ConversationBindingsTest {
         bindings.resume(id, 10)
         assertTrue(bindings.deliverIfCurrent(expected, { true }) { sent++; SendResult.Sent } is SendResult.Unavailable)
         assertEquals(1, sent)
+    }
+    @Test fun `paused unlinked binding survives 7 day prune while active unlinked is pruned`() = runBlocking {
+        val staleActive = "wa:" + "d".repeat(64)
+        bindings.observe(staleActive, "Antigo ativo", 10)
+        bindings.observe(other, "Contato manual", 10)
+        assertTrue(bindings.pause(other))
+        bindings.observe("wa:" + "c".repeat(64), "Novo", 10 + 8 * 86_400_000L)
+        assertNull("Vínculo sem cliente não pausado e antigo continua sendo limpo", bindings.get(staleActive))
+        val preserved = bindings.get(other)
+        assertNotNull("Vínculo sem cliente pausado pelo barbeiro deve sobreviver à limpeza de 7 dias", preserved)
+        assertTrue(preserved!!.paused)
+        assertNull(preserved.clientId)
+        assertFalse(preserved.blocked)
     }
 }

@@ -6,6 +6,11 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
+import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.messaging.OperationalBatch
+import com.barberflow.app.messaging.OperationalEvent
+import com.barberflow.app.messaging.OperationalIdentitySource
+import com.barberflow.app.messaging.OperationalMessageProcessor
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -15,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -218,6 +224,103 @@ class LocalDataTransferTest {
         val clients = JSONObject(report.json).getJSONObject("tables").getJSONArray("clients")
         assertEquals(6, clients.length())
         assertEquals(phone, clients.getJSONObject(5).getString("phone"))
+    }
+
+    @Test fun `restore preserves blocked and linked bindings paused while resetting delivery state`() = withDatabase { db ->
+        seedBackup(db)
+        val blockedId = "wa:" + "1".repeat(64)
+        val linkedId = "wa:" + "2".repeat(64)
+        val blockedLinkedId = "wa:" + "3".repeat(64)
+        val unknownId = "wa:" + "4".repeat(64)
+        val orphanId = "wa:" + "5".repeat(64)
+        val invalidId = "chat-fora-do-padrao"
+        val futureAnchor = Instant.now().toEpochMilli() + 600_000L
+
+        val dao = db.dao()
+        dao.saveMessagingBinding(MessagingBindingEntity(blockedId, "Spam", null, paused = true, lastSeenAt = 1_000L, automationSince = 100L, lastProcessedAt = 900L, blocked = true, invalidStreak = 2))
+        dao.saveMessagingBinding(MessagingBindingEntity(linkedId, "Contato Maria", "client", paused = false, lastSeenAt = 2_000L, automationSince = 200L, lastProcessedAt = 1_800L, blocked = false, invalidStreak = 1))
+        dao.saveMessagingBinding(MessagingBindingEntity(blockedLinkedId, "Bloqueado com cliente", "client", paused = true, lastSeenAt = 3_000L, automationSince = futureAnchor, lastProcessedAt = 2_500L, blocked = true, invalidStreak = 3))
+        dao.saveMessagingBinding(MessagingBindingEntity(unknownId, "Desconhecido", null, paused = false, lastSeenAt = 4_000L))
+        dao.saveMessagingBinding(MessagingBindingEntity(orphanId, "Órfão", "missing-client", paused = true, lastSeenAt = 5_000L))
+        dao.saveMessagingBinding(MessagingBindingEntity(invalidId, "Inválido", "client", paused = true, lastSeenAt = 6_000L, blocked = true))
+
+        val transfer = LocalDataTransfer(db)
+        val backup = transfer.exportJson()
+        transfer.erase()
+
+        val beforeRestore = Instant.now().toEpochMilli()
+        transfer.restoreJson(backup)
+
+        val blocked = requireNotNull(dao.messagingBinding(blockedId))
+        assertTrue(blocked.blocked)
+        assertTrue(blocked.paused)
+        assertNull(blocked.clientId)
+        assertEquals("Spam", blocked.displayLabel)
+        assertTrue(blocked.automationSince >= beforeRestore)
+        assertEquals(0L, blocked.lastProcessedAt)
+        assertEquals(0, blocked.invalidStreak)
+
+        val linked = requireNotNull(dao.messagingBinding(linkedId))
+        assertFalse(linked.blocked)
+        assertTrue(linked.paused)
+        assertEquals("client", linked.clientId)
+        assertEquals("Contato Maria", linked.displayLabel)
+        assertTrue(linked.automationSince >= beforeRestore)
+        assertEquals(0L, linked.lastProcessedAt)
+        assertEquals(0, linked.invalidStreak)
+
+        val blockedLinked = requireNotNull(dao.messagingBinding(blockedLinkedId))
+        assertTrue(blockedLinked.blocked)
+        assertTrue(blockedLinked.paused)
+        assertEquals("client", blockedLinked.clientId)
+        assertEquals(futureAnchor, blockedLinked.automationSince)
+        assertEquals(0L, blockedLinked.lastProcessedAt)
+        assertEquals(0, blockedLinked.invalidStreak)
+
+        assertNull(dao.messagingBinding(unknownId))
+        assertNull(dao.messagingBinding(orphanId))
+        assertNull(dao.messagingBinding(invalidId))
+        assertEquals(listOf("client"), dao.clients().first().map { it.id })
+
+        val fake = FakeMessagingAdapter()
+        val afterRestore = Instant.now().toEpochMilli() + 5_000L
+        val processor = OperationalMessageProcessor(db, fake, { true }, now = { afterRestore })
+        assertNull(processor.process(OperationalBatch(blockedId, OperationalIdentitySource.SHORTCUT, "Spam", listOf(OperationalEvent("ev-b", "oi", afterRestore, false)))))
+        assertNull(processor.process(OperationalBatch(linkedId, OperationalIdentitySource.SHORTCUT, "Contato Maria", listOf(OperationalEvent("ev-l", "oi", afterRestore, false)))))
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(listOf("client"), dao.clients().first().map { it.id })
+    }
+
+    @Test fun `restore accepts legacy bindings without blocked column and rejects invalid blocked value`() = withDatabase { db ->
+        seedBackup(db)
+        val linkedId = "wa:" + "6".repeat(64)
+        val unknownId = "wa:" + "7".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(linkedId, "Maria", "client", paused = false, lastSeenAt = 1_500L, automationSince = 100L, lastProcessedAt = 1_400L))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(unknownId, "Avulso", null, paused = false, lastSeenAt = 1_600L))
+
+        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 10)
+        val rows = legacy.getJSONObject("tables").getJSONArray("messaging_bindings")
+        for (i in 0 until rows.length()) {
+            rows.getJSONObject(i).remove("blocked")
+            rows.getJSONObject(i).remove("invalidStreak")
+        }
+
+        val beforeRestore = Instant.now().toEpochMilli()
+        LocalDataTransfer(db).restoreJson(legacy.toString())
+
+        val linked = requireNotNull(db.dao().messagingBinding(linkedId))
+        assertEquals("client", linked.clientId)
+        assertEquals("Maria", linked.displayLabel)
+        assertTrue(linked.paused)
+        assertFalse(linked.blocked)
+        assertTrue(linked.automationSince >= beforeRestore)
+        assertEquals(0L, linked.lastProcessedAt)
+        assertEquals(0, linked.invalidStreak)
+        assertNull(db.dao().messagingBinding(unknownId))
+
+        val badBlocked = JSONObject(LocalDataTransfer(db).exportJson())
+        badBlocked.getJSONObject("tables").getJSONArray("messaging_bindings").getJSONObject(0).put("blocked", 2)
+        assertRejectedPreservingData(db, badBlocked.toString())
     }
 
     private fun withDatabase(block: suspend (AppDatabase) -> Unit) = runBlocking {

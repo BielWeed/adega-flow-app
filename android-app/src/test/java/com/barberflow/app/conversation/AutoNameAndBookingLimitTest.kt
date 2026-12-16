@@ -122,4 +122,93 @@ class AutoNameAndBookingLimitTest {
         assertEquals(Step.COMPLETE, bookAt("12:00").session.step)
         assertEquals(3, db.dao().upcoming("manual-client", now).size)
     }
+
+    @Test fun `edited greeting with client tag hides unconfirmed provisional alias and shows confirmed name`() = runBlocking {
+        db.templates().save(MessageTemplateEntity("greeting", "Fala, {{client}}!"))
+        db.dao().saveClient(ClientEntity("alias-client", "Zé do Calote", "", source = "whatsapp", nameConfirmed = false))
+
+        val provisionalReply = send("alias-chat", "alias-client", "oi").reply!!
+        assertFalse("Apelido da agenda não pode ir para cliente provisório: $provisionalReply", provisionalReply.contains("Zé do Calote"))
+        assertFalse("Placeholder não pode vazar: $provisionalReply", provisionalReply.contains("{{"))
+        assertTrue(provisionalReply.contains(MessageTemplates.defaultBody("greeting")))
+        assertTrue(provisionalReply.contains("qual é o seu *nome*?"))
+
+        val confirmedReply = send("manual-chat", "manual-client", "oi").reply!!
+        assertTrue("Cliente com nome confirmado deve ver o nome: $confirmedReply", confirmedReply.contains("Fala, Maria!"))
+        assertFalse(confirmedReply.contains("{{"))
+    }
+
+    @Test fun `parseClientName rejects commands intents digits and more than four words while accepting real names`() {
+        assertEquals("Carlos", parseClientName("Carlos"))
+        assertEquals("Ana Paula", parseClientName("Ana Paula"))
+        assertEquals("João Da Silva", parseClientName("João da Silva"))
+        assertEquals("Simone", parseClientName("Simone"))
+        assertEquals("Olavo", parseClientName("Olavo"))
+        assertEquals("Naomi", parseClientName("Naomi"))
+
+        listOf(
+            "Quero marcar um corte",
+            "menu",
+            "Menu!",
+            "agendar",
+            "voltar",
+            "sair",
+            "cancelar",
+            "marcar horario",
+            "remarcar",
+            "horário",
+            "queria cortar",
+            "gostaria de agendar",
+            "preciso cortar",
+            "oi",
+            "Olá!",
+            "opa tudo bem",
+            "eai",
+            "e aí",
+            "Bom dia!",
+            "Boa tarde",
+            "Boa noite",
+            "tudo bem?",
+            "obrigado",
+            "obrigada",
+            "valeu",
+            "sim",
+            "não",
+            "ok",
+            "Carlos 2",
+            "João Pedro da Silva Santos",
+        ).forEach { rejected ->
+            assertNull("Entrada não deve ser aceita como nome: '$rejected'", parseClientName(rejected))
+        }
+    }
+
+    @Test fun `name prompt rejects commands and intents and accepts valid names`() = runBlocking {
+        assertEquals(Step.ASK_NAME, send("wa-chat", "wa-client", "oi").session.step)
+
+        val intent = send("wa-chat", "wa-client", "Quero marcar um corte")
+        assertEquals(Step.ASK_NAME, intent.session.step)
+        assertTrue(intent.unrecognizedInput)
+        assertTrue(intent.reply!!.contains("nome", ignoreCase = true))
+        assertFalse(db.dao().client("wa-client")!!.nameConfirmed)
+
+        val cmd = send("wa-chat", "wa-client", "menu")
+        assertEquals(Step.ASK_NAME, cmd.session.step)
+        assertTrue(cmd.unrecognizedInput)
+        assertTrue(cmd.reply!!.contains("nome", ignoreCase = true))
+        assertFalse(db.dao().client("wa-client")!!.nameConfirmed)
+
+        val accepted = send("wa-chat", "wa-client", "Carlos")
+        assertEquals(Step.SERVICE, accepted.session.step)
+        assertFalse(accepted.unrecognizedInput)
+        assertEquals("Carlos", db.dao().client("wa-client")!!.name)
+        assertTrue(db.dao().client("wa-client")!!.nameConfirmed)
+
+        db.dao().saveClient(ClientEntity("wa-client-2", "Contato 2", "", source = "whatsapp", nameConfirmed = false))
+        assertEquals(Step.ASK_NAME, send("wa-chat-2", "wa-client-2", "oi").session.step)
+        val compound = send("wa-chat-2", "wa-client-2", "Ana Paula")
+        assertEquals(Step.SERVICE, compound.session.step)
+        assertFalse(compound.unrecognizedInput)
+        assertEquals("Ana Paula", db.dao().client("wa-client-2")!!.name)
+        assertTrue(db.dao().client("wa-client-2")!!.nameConfirmed)
+    }
 }

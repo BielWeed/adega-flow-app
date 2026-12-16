@@ -424,4 +424,33 @@ class OperationalMessageProcessorTest {
         listOf("menu", "1", "1", "1", "1", "15:00", "confirmar").forEach { sendTo(chat, "Cliente", it) }
         assertEquals(3, db.dao().upcoming("client", t).size)
     }
+
+    @Test fun `three thanks after booking confirmation do not trigger loop breaker and allow booking again`() = runBlocking {
+        var t = clock
+        var seq = 0
+        suspend fun sendBody(body: String): SendResult? {
+            t += 1_000L
+            val batch = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(OperationalEvent("thanks-${seq++}", body, t, false)))
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+        }
+
+        listOf("oi", "1", "1", "1", "1", "10:00", "confirmar").forEach {
+            assertEquals(SendResult.Sent, sendBody(it))
+        }
+        assertEquals("COMPLETE", db.dao().conversation(chat)!!.step)
+        assertEquals(1, db.dao().upcoming("client", t).size)
+
+        listOf("Obrigado", "Valeu", "👍").forEach { thanks ->
+            assertEquals(SendResult.Sent, sendBody(thanks))
+            val binding = requireNotNull(bindings.get(chat))
+            assertFalse("Agradecimento '$thanks' não pode pausar a conversa", binding.paused)
+            assertEquals(0, binding.invalidStreak)
+        }
+
+        listOf("menu", "1", "1", "1", "1", "11:00", "confirmar").forEach {
+            assertEquals(SendResult.Sent, sendBody(it))
+        }
+        assertEquals(2, db.dao().upcoming("client", t).size)
+        assertFalse(bindings.get(chat)!!.paused)
+    }
 }
