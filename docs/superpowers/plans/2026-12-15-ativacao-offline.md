@@ -25,6 +25,20 @@ como fonte única de `automationAllowed`. O pacote `account/` e o backend `supab
 - Nenhum texto de mensagem do WhatsApp muda (`ConversationFrozenCopyTest` e testes de ouro verdes).
 - Comandos de verificação: PowerShell 5.1, sem `&&`. Gradle sempre com `--no-daemon --max-workers=1` e o init script de `java.io.tmpdir` (`C:/bf-tmp`). APK debug assinado com `C:/Users/Gabriel/.android/debug.keystore`.
 
+## Emendas do crítico (15/12, verificadas no código) — valem POR CIMA do texto das tasks
+
+- **E1 Relógio:** `LicenseVerifier` recusa `issuedAt > now+300s`. Para `lifetime` o relógio não importa: o `ActivationController` chama `verify(token, id, id, ACTIVATION_CLOCK)` com a constante `Instant.parse("9999-01-01T00:00:00Z")` e exige `plan == "lifetime"`. Não há parâmetro `now` no controller. Teste: `phoneClockIn2020_stillUnlocked` (token emitido "hoje", verificado com relógio de 2020 → liberado).
+- **E2 Código do aparelho sem símbolos:** troca o "mod 37" por **2 caracteres de conferência** dentro do próprio alfabeto Crockford = os 10 bits mais altos de `SHA-256(16 bytes)`. Total 28 caracteres, exibidos em **7 grupos de 4** (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`). Nenhum `*~$=U` (quebram no WhatsApp e no `cmd`). Teste dourado: `deviceIdFor("0123456789abcdef","com.barberflow.app")` e o `format` dele ficam congelados em constantes no teste.
+- **E3 Colagem do código de ativação:** `normalizeActivationInput` remove `\p{Cf}`, `\p{Z}`, quebras, `*`, `~` e `` ` `` (nunca `_` nem `-`, que fazem parte do token) e então **extrai** o token com a regex `[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}` sobre o texto já sem invisíveis/espaços; sem casamento → `INVALID_CODE`. Teste RF1 inclui `"Seu código: *eyJ…*"` e o token partido em 3 linhas.
+- **E4 Campo de colar:** `OutlinedTextField` multilinha (minLines 3), `KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Ascii)`, botão **Colar** que lê o `ClipboardManager`. No código do aparelho: **Copiar** e **Enviar pelo WhatsApp** (`Intent.ACTION_SEND`, `text/plain`, chooser).
+- **E5 ANDROID_ID degenerado:** `trim().lowercase(Locale.ROOT)`; recusa vazio, `"9774d56d682e549c"` e qualquer valor com um único caractere repetido → `NO_DEVICE_ID`. Texto na aba Ativação: "Instale o Barber Flow no perfil principal do celular (fora de Apps Duplos ou Segundo Espaço)."
+- **E6 Sem chave de teste versionada:** a cerimônia `nova-chave bf-venda-2026-12` roda **logo após a Task 1** (hub), e a Task 3 já nasce com a chave de venda real em `licensing-keys.json`. O `kid` `bf-dev` não existe.
+- **E7 Ferramenta robusta:** o `.bat` usa `chcp 65001`; acha o Java em `JAVA_HOME` → JBR do Android Studio → `PATH`; instala a ferramenta em `BarberFlow-Licencas\bin\` (imune a `clean`); pergunta "Nome do cliente (opcional)". `registro.csv` = `data,cliente,codigo_aparelho,license_id,codigo_ativacao`. Assinatura com `SHA256withECDSAinP1363Format` (sem conversão DER à mão). A pasta `Documents` do dono foi conferida: **não** é redirecionada ao OneDrive (15/12).
+- **E8 Gate nunca lança:** `ActivationRuntime.get()` nunca lança (falha → controller travado com `problem`); `initialize()` tenta de novo enquanto `problem == STORAGE`.
+- **E9 Build:** `licensing-keys.json` lido com `providers.fileContents(...)`; pedir `assembleRelease`/`bundleRelease` sem `BARBER_FLOW_RELEASE_DIR` **falha** com mensagem clara (debug livre). `versionCode = 5`, `versionName = "0.4.0"`.
+- **E10 Textos que sobram:** `MessagingPanel.kt:52` ("backend") e os textos de "7 dias grátis"/"verificação online" no `OnboardingPanel` entram na Task 4.
+- **Fica como está (decidido):** resposta de teste "teste barber flow" continua sem trava (é o teste antes da compra); sem ofuscação R8 (risco de quebrar Room/Hilt sem defeito medido — limitação conhecida, registrada no README).
+
 ## Review Focus
 
 1. Código de ativação colado com quebras de linha, espaços, aspas ou caracteres invisíveis (ZWSP U+200B, NBSP) vindos do WhatsApp: deve ativar.
