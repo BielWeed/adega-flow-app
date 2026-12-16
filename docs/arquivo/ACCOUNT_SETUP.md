@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Conta no Android
 
 A aba **Conta** usa Supabase Auth por HTTPS, com cadastro, confirmação de email quando exigida pelo servidor, login, renovação e saída. O APK sem configuração continua usando agenda, catálogo, exportação e simulador locais. Nenhum teste automatizado desta entrega cria conta, envia email ou efetua pagamento real.

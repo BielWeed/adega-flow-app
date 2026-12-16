@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Checkout — contrato local, validação sandbox pendente
 
 POST `/functions/v1/checkout`, Bearer de usuário Supabase com email confirmado.

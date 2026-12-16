@@ -1,18 +1,19 @@
 # Barber Flow
 
-**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda, catálogo, expediente, bloqueios, backup e simulador usam Room. A integração operacional conecta o motor às notificações por vínculo explícito, consentimento e licença; seu funcionamento no WhatsApp continua **PENDING_PHYSICAL_VALIDATION**. Conta, trial, licença assinada, checkout e transferência de aparelho têm implementação e testes locais, ainda sem validação hospedada/sandbox. Consulte `docs/RESUMPTION_PLAN.md` e `docs/VALIDATION_2026-09-16.md`.
+**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda, catálogo, expediente, bloqueios, backup e simulador usam Room. A integração operacional conecta o motor às notificações por vínculo explícito, consentimento e ativação offline válida; seu funcionamento no WhatsApp continua **PENDING_PHYSICAL_VALIDATION**. O produto opera em modelo de venda única sem servidor, com ativação vitalícia por código gerado localmente pelo dono. Consulte `docs/RESUMPTION_PLAN.md`, `docs/VALIDATION_2026-09-16.md` e `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`.
 
-Barber Flow is an offline-first Android application for deterministic barbershop scheduling through WhatsApp Business notification replies. Business scheduling data remains local; the minimal Supabase backend is reserved for authentication, licensing, devices, subscriptions, and payment events.
+Barber Flow is an offline-first Android application for deterministic barbershop scheduling through WhatsApp Business notification replies. All business scheduling data remains local, and licensing uses one-time offline activation codes bound to the device—no backend server is required.
 
-> **Project status:** under active development. Real WhatsApp notification behavior, battery-management scenarios, release signing, and production payment flows require the external validations listed in the project documentation. No production credentials are included.
+> **Project status:** under active development. Real WhatsApp notification behavior, battery-management scenarios, and release signing require the external validations listed in the project documentation. No production credentials or private signing keys are included.
 
 ## Repository map
 
 | Path | Purpose |
 | --- | --- |
 | `android-app/` | Kotlin/Compose application, local persistence, conversation engine, and messaging adapters |
-| `supabase/` | PostgreSQL migrations, RLS policies, Edge Functions, and database tests |
-| `contracts/` | Cross-boundary schemas and fixtures |
+| `licensing-core/` | Shared JVM module for deterministic device IDs and Crockford Base32 device codes |
+| `license-tool/` | Owner-side JVM CLI to generate signing keys and issue offline ES256 activation codes |
+| `contracts/` | Signed license token JSON schema (`license-claims.schema.json`) |
 | `docs/` | Product, architecture, decisions, physical tests, release, and support guidance |
 | `scripts/` | Repeatable Linux/macOS shell commands and a Windows PowerShell entry point |
 | `.github/workflows/` | CI build, tests, lint, APK artifacts, and secret scanning |
@@ -23,7 +24,6 @@ Barber Flow is an offline-first Android application for deterministic barbershop
 - Android SDK matching the compile SDK declared by `android-app`
 - Git; use the checked-in Gradle wrapper when available
 - Optional: ADB and an authorized physical Android device
-- Optional backend development: Docker and the Supabase CLI
 
 On Linux/macOS, inspect the environment with:
 
@@ -45,14 +45,14 @@ On Windows PowerShell:
 
 ```bash
 ./scripts/build.sh                 # assemble debug
-./scripts/test.sh                  # Android unit tests; DB tests when CLI is available
+./scripts/test.sh                  # Android unit tests
 ./scripts/lint.sh                  # Android lint
 ./scripts/check.sh                 # tests + lint + debug build
 ./scripts/generate-debug-apk.sh    # build and print APK path
 ./scripts/clean.sh                 # remove generated build/report outputs only
 ```
 
-PowerShell `.\scripts\barber-flow.ps1 check` runs Android unit tests, lint and debug build. Bash `check.sh` also invokes Supabase database tests when its CLI is installed: it fails when the local stack is unavailable. The isolated PostgreSQL runner below is separate evidence, not a substitute claim that the full Supabase stack passed. CI has separate backend and Android jobs and uploads reports/APKs; remote CI execution has not been demonstrated in this local checkout.
+PowerShell `.\scripts\barber-flow.ps1 check` and Bash `./scripts/check.sh` run Android unit tests, lint, and debug build. CI runs the JVM licensing tests (`:licensing-core:test` and `:license-tool:test`), Android checks (`./scripts/check.sh`), and secret scanning, uploading reports and debug APKs; remote CI execution has not been demonstrated in this local checkout.
 
 ## Install and physically validate
 
@@ -64,23 +64,27 @@ With exactly one authorized device visible in `adb devices`:
 
 Then follow [`docs/PHYSICAL_TEST_PLAN.md`](docs/PHYSICAL_TEST_PLAN.md). Grant notification access explicitly in Android settings. Do not enable hidden permissions or infer that WhatsApp Business behavior passed from emulator/unit results.
 
-## Local backend
+## One-time offline licensing (no server)
 
-Install Docker and the Supabase CLI, then run:
+Barber Flow is distributed as a **one-time purchase with offline activation**. There is no backend server, user login/account, trial period, or payment gateway integration.
 
-```bash
-./scripts/supabase-start.sh
-./scripts/supabase-migrate.sh   # destructive: resets only the local Supabase database
-supabase test db
-```
+1. The barbershop installs the app and opens the **Ativação** tab to copy its **device code** (derived from `ANDROID_ID` and `packageName` in Crockford Base32 plus a check character).
+2. After payment outside the app (for example, via Pix), the owner runs `Gerar-Codigo-de-Ativacao.bat` on Windows, pastes the customer's device code, and gets a signed ES256 lifetime **activation code** (copied automatically to the clipboard and logged in `%USERPROFILE%\Documents\BarberFlow-Licencas\registro.csv`).
+3. The barbershop pastes the activation code in the **Ativação** tab and taps **Ativar**. The app verifies the signature offline against the public key committed in `android-app/licensing-keys.json` and unlocks WhatsApp automation permanently for that device. Reinstalling on the same device keeps the same device code, so the same activation code remains valid.
 
-The reset command is intentionally local. Review `.env.example` for variable names. `SUPABASE_SERVICE_ROLE_KEY`, payment credentials, webhook secrets, and the license private signing key belong only in a protected backend environment—never in Gradle resources or an APK. The app may contain only the public/anonymous Supabase configuration and license verification public key, backed by RLS.
+Without a valid `lifetime` activation code for the current device, WhatsApp automation remains locked (fail-closed) while local scheduling, catalog, simulator, and backup/export remain usable. The **Conversas** tab connects notification events to the scheduling engine only with explicit client binding, consent, and a valid activation. The technical notification test remains separate; neither mode has physical WhatsApp validation yet.
 
-## Mercado Pago and licensing
+The owner's private signing key (`chave-venda.pk8`) and release keystore live exclusively outside the repository in `%USERPROFILE%\Documents\BarberFlow-Licencas\` (backed up offline by the owner) and must never enter the repository, Gradle resources, logs, or an APK.
 
-The Android **Conta** tab implements authentication, signed-cache flows, device transfer and recovery of an existing ready checkout. See [`docs/ACCOUNT_SETUP.md`](docs/ACCOUNT_SETUP.md) for public build configuration and integration limits. Empty configuration preserves local use. The **Conversas** tab connects notification events to the scheduling engine only with explicit client binding, consent and a valid license. The technical notification test remains separate; neither mode has physical WhatsApp validation yet.
+## Environment variables
 
-Production and sandbox integration require externally issued credentials. Configure Edge Function secrets according to the backend documentation rather than committing an `.env`. Webhook processing must validate authenticity, be idempotent, and reconcile out-of-order events. A seven-day trial begins on actual business activation; license expiry pauses automation without deleting local business data or blocking export.
+Review `.env.example` for the remaining optional environment variables (all left empty by default):
+
+- `JAVA_HOME`, `ANDROID_HOME`: local JDK 17 and Android SDK paths.
+- `BARBER_FLOW_UPDATE_MANIFEST_URL`, `BARBER_FLOW_UPDATE_PUBLIC_KEY`: optional manual update channel (`docs/UPDATE_CHANNEL.md`).
+- `BARBER_FLOW_RELEASE_DIR`: optional path to the owner's local release keystore directory (`keystore.properties`) used for signed release builds.
+
+No server URLs, backend secrets, or payment credentials are used by this project.
 
 ## Safety and product scope
 
@@ -92,4 +96,4 @@ Production and sandbox integration require externally issued credentials. Config
 
 ## Release boundary
 
-Debug APKs are generated artifacts and are not committed. A distributable release additionally requires a human-controlled keystore, legal review of privacy/terms, real-device validation, and sandbox/production validation with the relevant Supabase and Mercado Pago accounts. The application never installs updates silently.
+Debug APKs are generated artifacts and are not committed. A distributable release additionally requires a human-controlled keystore (via `BARBER_FLOW_RELEASE_DIR`), the production public licensing key in `android-app/licensing-keys.json`, legal review of privacy/terms, and real-device validation. The application never installs updates silently.

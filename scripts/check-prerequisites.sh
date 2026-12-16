@@ -20,7 +20,7 @@ else
 fi
 
 gradle_cmd >/dev/null || missing=1
-for optional in adb docker supabase; do
+for optional in adb; do
   command -v "$optional" >/dev/null 2>&1 && note "$optional: available" || printf 'optional: %s not found\n' "$optional"
 done
 (( missing == 0 )) || die "required prerequisites are missing"

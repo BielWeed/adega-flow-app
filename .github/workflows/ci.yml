@@ -14,31 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.9.2
-      - name: Edge functions and contracts
-        run: |
-          cd supabase
-          deno task check
-          deno task test
-          deno lint
-          cd ..
-          python3 -B -m unittest discover -s contracts/tests -v
-      - name: Migrations and RLS in isolated PostgreSQL
-        run: bash supabase/tests/run-isolated-postgres.sh
-      - name: SQL test evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-test-results
-          path: supabase/tests/last-pgtap-result.txt
-
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -64,6 +39,10 @@ jobs:
           name: android-debug-artifacts
           if-no-files-found: warn
           path: |
+            licensing-core/build/reports/**
+            licensing-core/build/test-results/**
+            license-tool/build/reports/**
+            license-tool/build/test-results/**
             android-app/**/build/reports/**
             android-app/**/build/test-results/**
             android-app/**/build/outputs/apk/debug/*.apk

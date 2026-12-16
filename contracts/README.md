@@ -1,52 +1,37 @@
-# Contratos comerciais
+# Contrato de licença
 
-Os esquemas JSON definem o cache de licença assinado e o envelope mínimo aceito do
-webhook. As fixtures são dados sintéticos; não são respostas capturadas de clientes.
+Resta neste diretório apenas o esquema JSON do token de ativação assinado
+(`license-claims.schema.json`). O produto opera no modelo de venda única sem
+servidor: não há mais contratos de webhook, checkout ou cadastro remoto.
 
-O cache é um JWS ES256. O aplicativo deve embutir somente a chave pública, validar
-assinatura, `deviceId` e `expiresAt`, e pausar a automação se a validação falhar.
+## Formato do token (`license-claims.schema.json`)
 
-Para `plan=lifetime` e `status=active`, `expiresAt` é `null`: o direito vitalício
-não exige reconexão periódica. Trial e mensal exigem uma data de expiração.
-`null` em outro plano é inválido. O aplicativo deve verificar assinatura,
-estabelecimento, dispositivo e status antes de interpretar essa ausência de prazo.
-Uma consulta online pode detectar revogação; renovar o cache não condiciona o
-uso offline da licença vitalícia. O backend nunca assina licença vitalícia com
-status diferente de `active` ou com `revoked_at` preenchido.
+O código de ativação é um JWS compacto assinado com **ES256** (EC P-256,
+assinatura JOSE `r || s` de 64 bytes) no formato `header.claims.signature`
+(Base64url sem padding):
 
-## Verificação local e limites atuais
+- **Cabeçalho:** `{"alg":"ES256","typ":"JWT","kid":"<id-da-chave>"}`.
+- **Claims obrigatórios (sem campos extras):** `version` (`1`), `licenseId`,
+  `businessId`, `deviceId`, `plan`, `status`, `issuedAt` e `expiresAt`.
+- **Ativação offline (venda única):** a ferramenta do dono (`:license-tool`)
+  emite tokens com `plan="lifetime"`, `status="active"`, `expiresAt=null` e
+  `businessId == deviceId` (UUID v8 derivado de `ANDROID_ID` + `packageName`).
 
-Em `supabase/`, execute `deno task check` e `deno task test`. Na raiz,
-execute `python -m unittest discover -s contracts/tests -v`.
-O teste Deno executa HMAC real com segredo sintético, verifica segundos e
-milissegundos, replay, troca de recurso e expiração de licença. Não valida
-entrega real de notificações do Mercado Pago.
+O esquema preserva os valores de `plan` e `status` do contrato original para
+manter o `LicenseVerifier` inalterado. No modo de venda única, o aplicativo
+embute somente chaves públicas SPKI (`android-app/licensing-keys.json`),
+verifica assinatura, `businessId`/`deviceId` e aceita exclusivamente
+`plan="lifetime"` com `status="active"` e `expiresAt=null`. Qualquer falha de
+leitura ou verificação mantém a automação travada (*fail-closed*).
 
-O webhook exige `data.id` na query, igual ao recurso do corpo, e valida o
-manifesto documentado pelo provedor. Referência:
-https://www.mercadopago.com.br/developers/pt/docs/wallet-connect/notifications
+## Verificação local
 
-A migração `20260916000200_security_hardening.sql` restringe atualizações de
-marcadores de trial, identidade de dispositivo e papéis; serializa trials pelo
-usuário proprietário; e aplica eventos e estados comerciais na mesma transação.
-`supabase test db` verifica privilégios e isolamento entre dois usuários reais
-de teste. Também há execução isolada via PostgreSQL 16 no Ubuntu WSL:
-`bash supabase/tests/run-isolated-postgres.sh`. O script cria cluster temporário,
-sem TCP, aplica migrations, executa pgTAP e encerra o servidor ao sair.
-As verificações atuais estão registradas em
-`supabase/tests/last-pgtap-result.txt`: RLS, privilégios, trial exato de sete dias,
-repetição, duplicata de pagamento, ordenação e recusa de recurso não vinculado.
-A tabela `auth.users` e `auth.uid()` são bootstrap mínimo compatível; o serviço
-HTTP Supabase não foi exercitado. O runner também verifica concorrência com conexões reais para trial/checkout e reconciliação financeira.
+Na raiz do repositório, execute:
 
-O webhook usa o registro de pagamentos da migration 006. Confere a cadeia de
-recursos autenticados, intenção persistida, preço, moeda e recebedor antes de
-aplicar a contribuição paga. A RPC legada perdeu permissão para `service_role`.
-Sem vínculo comprovado, preserva a pendência. Autorização do mandato não concede
-período; a data da fatura determina o intervalo mensal. Detalhes em
-`PAYMENT_RECONCILIATION.md`; operação externa em `docs/BACKEND_SETUP.md`.
+```bash
+python3 -B -m unittest discover -s contracts/tests -v
+```
 
-Revogação impede emissão de novos tokens. Trial e mensal permanecem limitados
-pela expiração assinada. Uma licença vitalícia já assinada não possui prazo:
-revogação só pode ser observada quando o dispositivo se reconecta. Revogação
-instantânea offline não é garantida.
+Os testes validam as restrições do esquema `license-claims.schema.json`
+(campos fechados, versão `1` e regra de `plan="lifetime"` com `expiresAt=null`
+e `status="active"`).

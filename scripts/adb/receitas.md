@@ -81,20 +81,15 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 - Quando usar: ANTES de qualquer ação no celular físico que o Gabriel não tenha pedido explicitamente; decisões de produto (moldura, estilo, mensagens); aviso de teste final.
 - Fallback: TIMEOUT → NÃO agir no celular; relatar no chat e seguir o trabalho no emulador.
 
-## R14 — Build do APK CONFIGURADO (com Supabase/licenças)
-- O `gradlew` no Git Bash exige `export JAVA_HOME="C:/Program Files/Java/jdk-23"` (sem isso falha com "Please set the JAVA_HOME").
-- PROIBIDO `source .env` para injetar as BARBER_FLOW_*: o bash stripa as aspas do JSON de licenças e o build falha ("must contain only kid -> base64 SPKI"). Exportar lendo a LINHA CRUA: `export V="$(grep -E "^${V}=" .env | head -1 | sed "s/^${V}=//")"` para cada BARBER_FLOW_*.
+## R14 — Build do APK debug (ativação offline)
+- O `gradlew` no Git Bash exige `export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"` (ou JDK 17 compatível; sem isso falha com "Please set the JAVA_HOME").
+- Não há variáveis de servidor: a chave pública de licenciamento fica versionada em `android-app/licensing-keys.json`.
 - APK sai em `android-app/build/outputs/apk/debug/android-app-debug.apk` (nome do módulo, NÃO app-debug.apk).
-- Verificação de build configurado: app abre na tela de LOGIN (e não no cartão "Este APK não tem um servidor configurado").
+- Verificação: o app abre direto na área de trabalho (sem login); a aba **Ativação** exibe o código do aparelho e aceita o código gerado por `Gerar-Codigo-de-Ativacao.bat`.
 - Instalar no alvo: `adb -s <serial> install -r <apk>` (install-debug-apk.sh exige 1 dispositivo só — com emulador + celular, usar -s direto).
 
-## R15 — Controle do Supabase (Admin API)
-- A chave service_role fica no `.env` (`SUPABASE_SERVICE_ROLE_KEY=`), gravada via painel do celular (backup `.env.bak`). PROIBIDO imprimi-la em chat/logs. Extrair SEMPRE lendo a linha crua (ver armadilha do R14 sobre `source .env`).
-- Headers: `apikey: $K` e `Authorization: Bearer $K` (mesmo valor). Extrair `$URL` de `BARBER_FLOW_SUPABASE_URL`.
-- Listar usuários: `GET $URL/auth/v1/admin/users?per_page=N` → salvar em `.adb/users.json` (PII: fora do git, mascarar emails no chat).
-- Confirmar email de usuário: `PUT $URL/auth/v1/admin/users/{id}` com `{"email_confirm": true}` → verificar `email_confirmed_at` na resposta.
-- Configurações públicas do projeto (sem chave): `GET $URL/auth/v1/settings` → `mailer_autoconfirm` etc.
-- Primeiro uso em 20/09/2026: usuário `gab***` confirmado (evidência `.adb/confirmado.json`).
+## R15 — (Obsoleta em 15/12/2026)
+- Removida: o produto passou a venda única sem servidor (ver `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`).
 
 ## R16 — Stack Linux+GUI+ZCode no celular (20/09/2026)
 - Arquitetura: Termux (bot Baileys detached, `bash /sdcard/phone-stack/01-start-bot.sh`, pid em ~/.bot-logs/bot.pid) + Debian proot (XFCE + TigerVNC + noVNC). Scripts em /sdcard/phone-stack/ (fonte: projeto/termux/phone-stack/).

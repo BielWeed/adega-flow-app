@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory=$true)]
-  [ValidateSet('prerequisites','setup','build','test','lint','apk','install','check','clean','supabase-start','supabase-migrate')]
+  [ValidateSet('prerequisites','setup','build','test','lint','apk','install','check','clean')]
   [string]$Task
 )
 $ErrorActionPreference = 'Stop'
@@ -19,11 +19,11 @@ switch ($Task) {
   'prerequisites' { java --version; git --version; Invoke-Gradle @('--version') }
   'setup' { if (!(Test-Path (Join-Path $Root '.env'))) { Copy-Item (Join-Path $Root '.env.example') (Join-Path $Root '.env') } }
   'build' { Invoke-Gradle @(':android-app:assembleDebug') }
-  'test' { Invoke-Gradle @('testDebugUnitTest') }
+  'test' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest') }
   'lint' { Invoke-Gradle @('lintDebug') }
   'apk' { Invoke-Gradle @(':android-app:assembleDebug'); Get-ChildItem $Android -Recurse -Filter '*.apk' | Select-Object -Expand FullName }
   'install' { Invoke-Gradle @(':android-app:installDebug') }
-  'check' { Invoke-Gradle @('testDebugUnitTest','lintDebug',':android-app:assembleDebug') }
+  'check' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest','lintDebug',':android-app:assembleDebug') }
   'clean' {
     Invoke-Gradle @('clean')
     foreach ($folder in @('reports','coverage')) {
@@ -33,6 +33,4 @@ switch ($Task) {
       if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
     }
   }
-  'supabase-start' { Push-Location $Root; try { supabase start; if ($LASTEXITCODE -ne 0) { throw 'Local Supabase startup failed' } } finally { Pop-Location } }
-  'supabase-migrate' { Push-Location $Root; try { supabase db reset --local; if ($LASTEXITCODE -ne 0) { throw 'Local migrations failed' } } finally { Pop-Location } }
 }

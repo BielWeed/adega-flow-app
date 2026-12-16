@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Reconciliação de pagamento — contrato normalizado
 
 `reconcilePaymentEvent({ type, resourceId }, deps)` recebe apenas tópico e ID

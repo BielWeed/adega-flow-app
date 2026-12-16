@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Provisionamento idempotente de estabelecimento
 
 RPC autenticada `register_business`, via POST

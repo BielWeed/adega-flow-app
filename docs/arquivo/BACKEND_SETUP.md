@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Configuração externa e validação sandbox
 
 Estes comandos são instruções para o responsável pelo ambiente. **Não foram executados contra projeto hospedado nesta entrega.** Escolha primeiro um projeto de teste, sem clientes reais. Backend e aplicativo usam configurações distintas; nunca copiar secrets de Edge para Gradle.
