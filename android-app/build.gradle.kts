@@ -1,3 +1,5 @@
+import java.util.Properties
+
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.spec.ECGenParameterSpec
@@ -63,7 +65,7 @@ val releaseDir: java.io.File? = providers.environmentVariable("BARBER_FLOW_RELEA
     ?.takeIf { it.isNotBlank() }?.let { file(it) }
 val releaseProps: java.io.File? = releaseDir?.resolve("keystore.properties")?.takeIf { it.isFile }
 val hasReleaseSigning = releaseProps != null && releaseDir!!.resolve(
-    java.util.Properties().apply { releaseProps.inputStream().use { load(it) } }.getProperty("storeFile", "release.keystore")
+    Properties().apply { releaseProps.inputStream().use { load(it) } }.getProperty("storeFile", "release.keystore")
 ).isFile
 val wantsReleaseBuild = gradle.startParameter.taskNames.any { task ->
     val name = task.substringAfterLast(':').lowercase()
@@ -91,7 +93,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     if (hasReleaseSigning) {
-        val props = java.util.Properties().apply { releaseProps!!.inputStream().use { load(it) } }
+        val props = Properties().apply { releaseProps!!.inputStream().use { load(it) } }
         signingConfigs {
             create("release") {
                 storeFile = releaseDir!!.resolve(props.getProperty("storeFile", "release.keystore"))
