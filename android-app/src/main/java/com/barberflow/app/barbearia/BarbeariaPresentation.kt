@@ -2,7 +2,8 @@ package com.barberflow.app.barbearia
 
 import com.barberflow.app.data.WorkingHoursEntity
 
-private val SHORT_WEEKDAYS_PT_BR = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+private val SHORT_WEEKDAYS_UPPER = listOf("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+private val SHORT_WEEKDAYS_LOWER = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 private val PRICE_WITH_COMMA = Regex("^(\\d+|\\d{1,3}(\\.\\d{3})+),(\\d{1,2})$")
 private val PRICE_WITH_DOT = Regex("^(\\d+)\\.(\\d{1,2})$")
 private val PRICE_INTEGER = Regex("^\\d+$")
@@ -60,15 +61,18 @@ internal fun parseDurationMinutes(raw: String): Int? =
 /** Formata a duração em minutos para exibição nos cartões ("30 min"). */
 internal fun formatDuration(durationMinutes: Int): String = "$durationMinutes min"
 
-/** Formata um minuto do dia (0..1440) em "HH:mm" ("09:00", "19:00", "24:00"). */
-internal fun formatClockMinute(minute: Int): String {
+/** Formata um minuto do dia (0..1440) no padrão do desenho ("9h", "9h30", "18h", "24h"). */
+internal fun formatShortHour(minute: Int): String {
     val clamped = minute.coerceIn(0, 1440)
-    val hours = (clamped / 60).toString().padStart(2, '0')
-    val mins = (clamped % 60).toString().padStart(2, '0')
-    return "$hours:$mins"
+    val hours = clamped / 60
+    val mins = clamped % 60
+    return if (mins == 0) "${hours}h" else "${hours}h${mins.toString().padStart(2, '0')}"
 }
 
-/** Compacta dias ISO (1=Seg..7=Dom) em forma legível: "Seg a Sáb", "Sex e Sáb", "Seg, Qua, Sex". */
+/**
+ * Compacta dias ISO (1=Seg..7=Dom) em forma legível com minúscula após o primeiro dia:
+ * "Ter a sex", "Sex e sáb", "Seg, qua e sex", "Sáb".
+ */
 internal fun formatDaysCompact(days: Collection<Int>): String {
     val sorted = days.filter { it in 1..7 }.distinct().sorted()
     if (sorted.isEmpty()) return ""
@@ -86,28 +90,40 @@ internal fun formatDaysCompact(days: Collection<Int>): String {
         }
     }
     runs += runStart..runEnd
-    return runs.joinToString(", ") { range ->
+
+    val parts = mutableListOf<String>()
+    fun dayLabel(day: Int, isFirst: Boolean): String =
+        if (isFirst) SHORT_WEEKDAYS_UPPER[day - 1] else SHORT_WEEKDAYS_LOWER[day - 1]
+
+    for (range in runs) {
         val size = range.last - range.first + 1
-        when {
-            size >= 3 -> "${SHORT_WEEKDAYS_PT_BR[range.first - 1]} a ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
-            size == 2 && runs.size == 1 ->
-                "${SHORT_WEEKDAYS_PT_BR[range.first - 1]} e ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
-            size == 2 ->
-                "${SHORT_WEEKDAYS_PT_BR[range.first - 1]}, ${SHORT_WEEKDAYS_PT_BR[range.last - 1]}"
-            else -> SHORT_WEEKDAYS_PT_BR[range.first - 1]
+        if (size >= 3) {
+            val first = dayLabel(range.first, parts.isEmpty())
+            val last = dayLabel(range.last, isFirst = false)
+            parts += "$first a $last"
+        } else {
+            for (day in range) {
+                parts += dayLabel(day, parts.isEmpty())
+            }
         }
+    }
+
+    return when (parts.size) {
+        1 -> parts[0]
+        2 -> "${parts[0]} e ${parts[1]}"
+        else -> "${parts.dropLast(1).joinToString(", ")} e ${parts.last()}"
     }
 }
 
 /**
  * Resume o expediente semanal de um profissional para o cartão da Equipe
- * (ex.: "Seg a Sáb · 09:00–19:00", "Sem expediente configurado").
+ * (ex.: "Ter a sex · 9h às 18h", "Horários variados", "Sem expediente configurado").
  */
 internal fun formatWorkingHoursSummary(
     professionalId: String,
     workingHours: List<WorkingHoursEntity>,
 ): String {
-    val own = workingHours.filter { it.professionalId == professionalId }
+    val own = workingHours.filter { it.professionalId == professionalId && it.dayOfWeek in 1..7 }
     if (own.isEmpty()) return "Sem expediente configurado"
 
     val byDay = own
@@ -131,7 +147,7 @@ internal fun formatWorkingHoursSummary(
         }
     }
 
-    return "${formatDaysCompact(byDay.keys)} · horários variados"
+    return "Horários variados"
 }
 
 private fun mergeContiguousRanges(rows: List<WorkingHoursEntity>): List<Pair<Int, Int>> {
@@ -150,7 +166,7 @@ private fun mergeContiguousRanges(rows: List<WorkingHoursEntity>): List<Pair<Int
 
 private fun formatRanges(ranges: List<Pair<Int, Int>>): String =
     ranges.joinToString(", ") { (start, end) ->
-        "${formatClockMinute(start)}–${formatClockMinute(end)}"
+        "${formatShortHour(start)} às ${formatShortHour(end)}"
     }
 
 private fun formatThousandsPtBr(value: Long): String {

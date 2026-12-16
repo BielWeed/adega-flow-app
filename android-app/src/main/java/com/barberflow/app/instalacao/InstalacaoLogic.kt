@@ -204,6 +204,7 @@ fun summarizeInstallation(
 
 /**
  * Monta os 5 itens reais do checklist "Para o robô funcionar".
+ * Cada título mostra a ação quando pendente, o fato quando ok e um rótulo neutro enquanto confere.
  * O texto do consentimento permanece exclusivo da tela Conversas; aqui aparece apenas o estado.
  */
 fun buildChecklistItems(
@@ -213,11 +214,15 @@ fun buildChecklistItems(
 ): List<ChecklistItem> = listOf(
     ChecklistItem(
         id = "licensed",
-        title = "Aparelho ativado",
+        title = when {
+            robot == null -> "Ativação do aparelho"
+            robot.licensed -> "Aparelho ativado"
+            else -> "Ativar o aparelho"
+        },
         subtitle = when {
             robot == null -> "Conferindo ativação…"
             robot.licensed -> "Código de ativação aceito"
-            else -> "Falta ativar este aparelho com o código"
+            else -> "Informe o código de ativação"
         },
         state = when {
             robot == null -> CheckState.CHECKING
@@ -228,11 +233,15 @@ fun buildChecklistItems(
     ),
     ChecklistItem(
         id = "notifications",
-        title = "Permissão de notificações",
+        title = when {
+            robot == null -> "Permissão de notificações"
+            robot.notificationPermission -> "Notificações liberadas"
+            else -> "Permitir ler notificações"
+        },
         subtitle = when {
             robot == null -> "Conferindo permissão do Android…"
             robot.notificationPermission -> "O robô consegue ver o WhatsApp"
-            else -> "Libere o acesso às notificações do Android"
+            else -> "Libere o acesso às notificações"
         },
         state = when {
             robot == null -> CheckState.CHECKING
@@ -243,11 +252,15 @@ fun buildChecklistItems(
     ),
     ChecklistItem(
         id = "listener",
-        title = "Serviço conectado",
+        title = when {
+            robot == null -> "Conexão do serviço"
+            robot.listenerConnected -> "Serviço conectado"
+            else -> "Conectar o serviço"
+        },
         subtitle = when {
             robot == null -> "Conferindo conexão do serviço…"
             robot.listenerConnected -> "Escutando mensagens do WhatsApp"
-            robot.notificationPermission -> "Desconectado · feche e abra o app ou religue o acesso"
+            robot.notificationPermission -> "Desconectado · feche e abra o app"
             else -> "Aguardando a permissão de notificações"
         },
         state = when {
@@ -259,10 +272,14 @@ fun buildChecklistItems(
     ),
     ChecklistItem(
         id = "consent",
-        title = "Autorização do robô",
+        title = when {
+            robot == null -> "Termo do robô"
+            robot.operationalConsent -> "Termo aceito"
+            else -> "Aceitar o termo do robô"
+        },
         subtitle = when {
             robot == null -> "Conferindo autorização…"
-            robot.operationalConsent -> "Consentimento registrado em Conversas"
+            robot.operationalConsent -> "Consentimento em Conversas"
             else -> "Autorize o robô na tela Conversas"
         },
         state = when {
@@ -274,11 +291,15 @@ fun buildChecklistItems(
     ),
     ChecklistItem(
         id = CHECKLIST_BATTERY_ID,
-        title = "Bateria sem restrição",
+        title = when {
+            batteryRestricted == false -> "Bateria sem restrição"
+            batteryRestricted == true || diagnosticFailed -> "Liberar a bateria"
+            else -> "Bateria do aparelho"
+        },
         subtitle = when {
-            batteryRestricted == false -> "Livre para funcionar em segundo plano"
-            batteryRestricted == true -> "Otimização ativa · pode pausar o robô"
-            diagnosticFailed -> "Não foi possível conferir · toque para ver"
+            batteryRestricted == false -> "Livre em segundo plano"
+            batteryRestricted == true -> "Otimização ativa · pode pausar"
+            diagnosticFailed -> "Não foi possível conferir"
             else -> "Conferindo otimização de bateria…"
         },
         state = when {

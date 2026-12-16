@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PriorityHigh
+import androidx.compose.material.icons.outlined.QuestionMark
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.HorizontalDivider
@@ -104,7 +105,7 @@ internal fun InstalacaoSectionHeader(title: String, modifier: Modifier = Modifie
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
-            .padding(top = 8.dp)
+            .padding(top = 12.dp)
             .semantics { heading() },
     )
 }
@@ -243,41 +244,46 @@ internal fun InstalacaoSummaryCard(
     }
 }
 
-/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + subtítulo + seta. */
+/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + detalhe em 1 linha + seta opcional. */
 @Composable
 internal fun ChecklistItemRow(
     item: ChecklistItem,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val circleColor = when (item.state) {
         CheckState.OK -> BarberColors.Ok
-        CheckState.PENDING -> MaterialTheme.colorScheme.primaryContainer
+        CheckState.PENDING -> MaterialTheme.colorScheme.primary
         CheckState.CHECKING -> MaterialTheme.colorScheme.surfaceVariant
     }
     val icon = when (item.state) {
         CheckState.OK -> Icons.Rounded.Check
         CheckState.PENDING -> Icons.Outlined.PriorityHigh
-        CheckState.CHECKING -> Icons.Outlined.Schedule
+        CheckState.CHECKING -> Icons.Outlined.QuestionMark
     }
     val iconTint = when (item.state) {
         CheckState.OK -> MaterialTheme.colorScheme.onTertiary
-        CheckState.PENDING -> MaterialTheme.colorScheme.onPrimaryContainer
+        CheckState.PENDING -> MaterialTheme.colorScheme.onPrimary
         CheckState.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val titleWeight = if (item.state == CheckState.PENDING) FontWeight.Bold else FontWeight.Medium
     val accessibilityState = when (item.state) {
         CheckState.OK -> "Concluído"
         CheckState.PENDING -> "Pendente"
         CheckState.CHECKING -> "Conferindo"
     }
 
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .let { base ->
+            if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
+        }
+        .semantics { stateDescription = accessibilityState }
+        .padding(horizontal = 16.dp, vertical = 12.dp)
+
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { stateDescription = accessibilityState }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -301,21 +307,31 @@ internal fun ChecklistItemRow(
         ) {
             Text(
                 text = item.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = titleWeight,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = item.subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

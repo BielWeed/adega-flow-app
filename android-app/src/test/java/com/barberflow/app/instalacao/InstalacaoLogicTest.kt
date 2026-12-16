@@ -256,14 +256,34 @@ class InstalacaoLogicTest {
     }
 
     @Test
-    fun `checklist maps every requirement state and destination item`() {
+    fun `checklist maps every requirement state title and destination item`() {
         val checking = buildChecklistItems(robot = null, batteryRestricted = null)
         assertEquals(5, checking.size)
         assertTrue(checking.all { it.state == CheckState.CHECKING })
+        assertEquals(
+            listOf(
+                "Ativação do aparelho",
+                "Permissão de notificações",
+                "Conexão do serviço",
+                "Termo do robô",
+                "Bateria do aparelho",
+            ),
+            checking.map { it.title },
+        )
 
         val allOk = buildChecklistItems(robot = activeRobot, batteryRestricted = false)
         assertEquals(listOf("licensed", "notifications", "listener", "consent", "battery"), allOk.map { it.id })
         assertTrue(allOk.all { it.state == CheckState.OK })
+        assertEquals(
+            listOf(
+                "Aparelho ativado",
+                "Notificações liberadas",
+                "Serviço conectado",
+                "Termo aceito",
+                "Bateria sem restrição",
+            ),
+            allOk.map { it.title },
+        )
         assertEquals(
             listOf(
                 InstallItem.ATIVACAO,
@@ -286,6 +306,16 @@ class InstalacaoLogicTest {
             batteryRestricted = true,
         )
         assertTrue(allPending.all { it.state == CheckState.PENDING })
+        assertEquals(
+            listOf(
+                "Ativar o aparelho",
+                "Permitir ler notificações",
+                "Conectar o serviço",
+                "Aceitar o termo do robô",
+                "Liberar a bateria",
+            ),
+            allPending.map { it.title },
+        )
         assertTrue(allPending[2].subtitle.contains("permissão"))
 
         val disconnectedWithPermission = buildChecklistItems(
@@ -294,8 +324,10 @@ class InstalacaoLogicTest {
             diagnosticFailed = true,
         )
         assertEquals(CheckState.PENDING, disconnectedWithPermission[2].state)
+        assertEquals("Conectar o serviço", disconnectedWithPermission[2].title)
         assertTrue(disconnectedWithPermission[2].subtitle.contains("Desconectado"))
         assertEquals(CheckState.PENDING, disconnectedWithPermission[4].state)
+        assertEquals("Liberar a bateria", disconnectedWithPermission[4].title)
     }
 
     @Test

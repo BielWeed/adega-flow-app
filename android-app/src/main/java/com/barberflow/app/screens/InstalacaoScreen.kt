@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,6 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -71,7 +74,6 @@ import com.barberflow.app.instalacao.InstalacaoSectionHeader
 import com.barberflow.app.instalacao.InstalacaoSummaryCard
 import com.barberflow.app.instalacao.InstallationHealth
 import com.barberflow.app.instalacao.RobotToggleRow
-import com.barberflow.app.instalacao.activationStatusSubtitle
 import com.barberflow.app.instalacao.buildChecklistItems
 import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.instalacao.formatConversationCounts
@@ -85,7 +87,6 @@ import com.barberflow.app.messaging.readRobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.InstalacaoPill
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.SubHeader
@@ -216,11 +217,17 @@ internal fun InstalacaoScreen(
 
     Column(Modifier.fillMaxSize()) {
         SubHeader("Instalação", onBack) {
-            InstalacaoPill(
+            // SubHeader termina com Spacer(16.dp); end = 8.dp alinha o texto à margem de 24.dp dos cartões.
+            TextButton(
                 onClick = { onOpen(InstallItem.AJUDA) },
-                label = InstallItem.AJUDA.label,
-                icon = false,
-            )
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(start = 12.dp, top = 0.dp, end = 8.dp, bottom = 0.dp),
+            ) {
+                Text(
+                    text = InstallItem.AJUDA.label,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
         ScreenColumn {
             Text(
@@ -231,8 +238,15 @@ internal fun InstalacaoScreen(
 
             InstalacaoSummaryCard(summary = summary, onOpen = onOpen)
 
-            InstalacaoSectionHeader("Para o robô funcionar")
             InstalacaoCard {
+                Text(
+                    text = "Para o robô funcionar",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+                        .semantics { heading() },
+                )
                 checklist.forEachIndexed { index, item ->
                     if (index > 0) InstalacaoDivider()
                     ChecklistItemRow(
@@ -241,6 +255,7 @@ internal fun InstalacaoScreen(
                         onClick = { if (item.id == CHECKLIST_BATTERY_ID) host.navigate(Destination.Bateria) else onOpen(item.target) },
                     )
                 }
+                Spacer(Modifier.height(4.dp))
             }
 
             InstalacaoSectionHeader("Robô do WhatsApp")
@@ -305,13 +320,6 @@ internal fun InstalacaoScreen(
                     title = InstallItem.ATUALIZACOES.label,
                     subtitle = "Versão ${BuildConfig.VERSION_NAME} instalada",
                     onClick = { onOpen(InstallItem.ATUALIZACOES) },
-                )
-                InstalacaoDivider()
-                InstalacaoActionRow(
-                    icon = Icons.Outlined.VerifiedUser,
-                    title = InstallItem.ATIVACAO.label,
-                    subtitle = activationStatusSubtitle(robot),
-                    onClick = { onOpen(InstallItem.ATIVACAO) },
                 )
             }
 

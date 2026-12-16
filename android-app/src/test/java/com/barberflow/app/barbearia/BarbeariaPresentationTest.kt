@@ -88,28 +88,65 @@ class BarbeariaPresentationTest {
     }
 
     @Test
-    fun `formatDaysCompact groups consecutive days and formats singles pairs and ranges`() {
+    fun `formatShortHour formats whole hours and hours with minutes cleanly`() {
+        assertEquals("0h", formatShortHour(0))
+        assertEquals("0h30", formatShortHour(30))
+        assertEquals("9h", formatShortHour(9 * 60))
+        assertEquals("9h05", formatShortHour(9 * 60 + 5))
+        assertEquals("9h30", formatShortHour(9 * 60 + 30))
+        assertEquals("18h", formatShortHour(18 * 60))
+        assertEquals("18h45", formatShortHour(18 * 60 + 45))
+        assertEquals("24h", formatShortHour(24 * 60))
+        assertEquals("0h", formatShortHour(-15))
+        assertEquals("24h", formatShortHour(1500))
+    }
+
+    @Test
+    fun `formatDaysCompact groups consecutive days with lowercase after first and joins non-consecutive with e`() {
         assertEquals("Sáb", formatDaysCompact(listOf(6)))
-        assertEquals("Sex e Sáb", formatDaysCompact(listOf(5, 6)))
-        assertEquals("Seg a Sáb", formatDaysCompact(listOf(1, 2, 3, 4, 5, 6)))
-        assertEquals("Ter a Sáb", formatDaysCompact(listOf(6, 4, 2, 5, 3, 2)))
-        assertEquals("Seg a Dom", formatDaysCompact(listOf(1, 2, 3, 4, 5, 6, 7)))
-        assertEquals("Seg, Qua, Sex", formatDaysCompact(listOf(1, 3, 5)))
-        assertEquals("Seg a Qua, Sex", formatDaysCompact(listOf(1, 2, 3, 5)))
+        assertEquals("Sex e sáb", formatDaysCompact(listOf(5, 6)))
+        assertEquals("Seg e qua", formatDaysCompact(listOf(1, 3)))
+        assertEquals("Ter a sex", formatDaysCompact(listOf(2, 3, 4, 5)))
+        assertEquals("Seg a sáb", formatDaysCompact(listOf(1, 2, 3, 4, 5, 6)))
+        assertEquals("Ter a sáb", formatDaysCompact(listOf(6, 4, 2, 5, 3, 2)))
+        assertEquals("Seg a dom", formatDaysCompact(listOf(1, 2, 3, 4, 5, 6, 7)))
+        assertEquals("Seg, qua e sex", formatDaysCompact(listOf(1, 3, 5)))
+        assertEquals("Seg a qua e sex", formatDaysCompact(listOf(1, 2, 3, 5)))
+        assertEquals("Seg a qua, sex e sáb", formatDaysCompact(listOf(1, 2, 3, 5, 6)))
         assertEquals("", formatDaysCompact(emptyList()))
     }
 
     @Test
-    fun `formatWorkingHoursSummary handles empty uniform split two-pattern and varied schedules`() {
+    fun `formatWorkingHoursSummary handles empty uniform minutes non-consecutive single split two-pattern and varied schedules`() {
         assertEquals(
             "Sem expediente configurado",
             formatWorkingHoursSummary("pro-1", emptyList()),
         )
 
-        val segASab = (1..6).map { day -> hours("d-$day", day, startHour = 9, endHour = 19) }
+        val terASex = (2..5).map { day -> hours("d-$day", day, startHour = 9, endHour = 18) }
         assertEquals(
-            "Seg a Sáb · 09:00–19:00",
-            formatWorkingHoursSummary("pro-1", segASab),
+            "Ter a sex · 9h às 18h",
+            formatWorkingHoursSummary("pro-1", terASex),
+        )
+
+        val withMinutes = (2..5).map { day ->
+            hours("m-$day", day, startHour = 9, startMinute = 30, endHour = 18, endMinute = 30)
+        }
+        assertEquals(
+            "Ter a sex · 9h30 às 18h30",
+            formatWorkingHoursSummary("pro-1", withMinutes),
+        )
+
+        val nonConsecutive = listOf(1, 3, 5).map { day -> hours("nc-$day", day, startHour = 9, endHour = 18) }
+        assertEquals(
+            "Seg, qua e sex · 9h às 18h",
+            formatWorkingHoursSummary("pro-1", nonConsecutive),
+        )
+
+        val singleDay = listOf(hours("sat", dayOfWeek = 6, startHour = 9, endHour = 14))
+        assertEquals(
+            "Sáb · 9h às 14h",
+            formatWorkingHoursSummary("pro-1", singleDay),
         )
 
         val withLunch = (1..5).flatMap { day ->
@@ -119,7 +156,7 @@ class BarbeariaPresentationTest {
             )
         }
         assertEquals(
-            "Seg a Sex · 09:00–12:00, 13:00–19:00",
+            "Seg a sex · 9h às 12h, 13h às 19h",
             formatWorkingHoursSummary("pro-1", withLunch),
         )
 
@@ -128,14 +165,14 @@ class BarbeariaPresentationTest {
             hours("b", dayOfWeek = 1, startHour = 12, endHour = 18),
         )
         assertEquals(
-            "Seg · 09:00–18:00",
+            "Seg · 9h às 18h",
             formatWorkingHoursSummary("pro-1", contiguous),
         )
 
         val twoPatterns = (2..5).map { day -> hours("w-$day", day, startHour = 9, endHour = 19) } +
             hours("sat", dayOfWeek = 6, startHour = 9, endHour = 16)
         assertEquals(
-            "Ter a Sex 09:00–19:00 · Sáb 09:00–16:00",
+            "Ter a sex 9h às 19h · Sáb 9h às 16h",
             formatWorkingHoursSummary("pro-1", twoPatterns),
         )
 
@@ -145,7 +182,7 @@ class BarbeariaPresentationTest {
             hours("d3", dayOfWeek = 3, startHour = 10, endHour = 19),
         )
         assertEquals(
-            "Seg a Qua · horários variados",
+            "Horários variados",
             formatWorkingHoursSummary("pro-1", varied),
         )
 
@@ -154,7 +191,7 @@ class BarbeariaPresentationTest {
             hours("other", dayOfWeek = 1, startHour = 8, endHour = 12, professionalId = "pro-2"),
         )
         assertEquals(
-            "Sex · 18:00–24:00",
+            "Sex · 18h às 24h",
             formatWorkingHoursSummary("pro-1", endOfDay),
         )
     }

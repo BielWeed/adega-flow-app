@@ -36,7 +36,7 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `the pill opens Instalacao and a row opens its item`() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         activity.click("Instalação")
-        activity.shows("Para o robô funcionar".uppercase(), "Cópia de segurança")
+        activity.shows("Para o robô funcionar", "Cópia de segurança")
         activity.click("Cópia de segurança")
         activity.shows("Exportar dados locais")
     }
@@ -214,14 +214,15 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `the battery row opens the guide, only the current step has a button, nothing is marked alone, and back returns to Instalacao`() {
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
-        activity.shows("Bateria sem restrição")
-        activity.click("Bateria sem restrição")
+        // no Robolectric a bateria começa com restrição: a linha diz a ação ("Liberar a bateria"), não o fato
+        activity.shows("Liberar a bateria")
+        activity.click("Liberar a bateria")
         activity.shows("Deixar o robô", "Passo 1 de 3", "Liberar a bateria", "Liberar", "Seu celular:")
         activity.doesNotShow(*barLabels.toTypedArray())
         // no Robolectric o Android não libera a bateria: o passo 1 segue atual, os passos 2 e 3 não têm botão e nada vira "Feito"
         activity.doesNotShow("Abrir ajuste", "Já fiz", "Feito", "Tudo certo.")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Robô do WhatsApp".uppercase(), "Bateria sem restrição")
+        activity.shows("Robô do WhatsApp".uppercase(), "Liberar a bateria")
         assertFalse(activity.isFinishing)
     }
 
@@ -364,7 +365,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.doesNotShow("Comece pelo seu negócio")
         // do item aberto pela orientação o voltar passa pela Instalação e volta à aba de origem
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Aparelho ativado", "Cópia de segurança")
+        activity.shows("Para o robô funcionar", "Cópia de segurança")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
         activity.shows("PREVISTO NO DIA")
     }

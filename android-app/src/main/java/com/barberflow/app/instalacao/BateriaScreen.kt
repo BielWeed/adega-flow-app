@@ -156,11 +156,12 @@ fun BateriaScreen(onBack: () -> Unit) {
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // Seta sozinha na primeira linha; margem 12dp + 12dp internos do IconButton (48dp) = 24dp visuais.
+            // Mesmo offset do SubHeader (ui/shell/ScreenParts.kt): IconButton direto na borda, sem start extra.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, top = 8.dp, end = 24.dp),
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {
                     Icon(
@@ -176,27 +177,26 @@ fun BateriaScreen(onBack: () -> Unit) {
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
             ) {
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Deixar o robô\nsempre ligado",
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.semantics { heading() },
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = "3 passos rápidos. Leva 1 minuto.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
                 ProgressHeader(
                     states = listOf(estadoPasso1, estadoPasso2, estadoPasso3),
                     currentStep = atual,
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (tudoFeito) {
                         AllDoneBannerCard()
@@ -300,7 +300,7 @@ fun BateriaScreen(onBack: () -> Unit) {
                 }
 
                 if (!tudoFeito) {
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(24.dp))
                     DeviceBrandChip(brandName = nomeMarca)
                     Spacer(Modifier.height(24.dp))
                     Spacer(Modifier.navigationBarsPadding())
@@ -464,7 +464,7 @@ private fun StepCard(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.Top) {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
@@ -480,20 +480,26 @@ private fun StepCard(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = title,
-                            fontSize = 17.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 17.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = explanation,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    Text(
-                        text = explanation,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     if (illustration != null) {
                         illustration(true)
                     }
@@ -522,10 +528,10 @@ private fun StepCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.Top) {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
@@ -540,20 +546,26 @@ private fun StepCard(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = title,
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = FutureTitleColor,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = FutureTitleColor,
+                            )
+                            Text(
+                                text = explanation,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = FutureBodyColor,
+                            )
+                        }
                     }
-                    Text(
-                        text = explanation,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FutureBodyColor,
-                    )
                     if (illustration != null) {
                         illustration(false)
                     }
@@ -714,7 +726,7 @@ private fun DeviceBrandChip(brandName: String) {
             shadowElevation = 0.dp,
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -726,7 +738,7 @@ private fun DeviceBrandChip(brandName: String) {
                 )
                 Text(
                     text = "Seu celular: $brandName",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

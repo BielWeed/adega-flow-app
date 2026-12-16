@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -178,13 +179,20 @@ internal fun BarbeariaScreen(
             onBack = { selectedProfessionalId = null },
         )
     } else {
-        ScreenColumn(scrollState = scroll) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(scroll)
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+        ) {
             TabHeader(
                 overline = "Serviços e equipe",
                 title = "Barbearia",
                 onOpenInstalacao = host::openInstalacao,
             )
 
+            // TabHeader tem bottom = 8.dp e SectionHeader tem top = 16.dp (total 24.dp) e bottom = 8.dp até o cartão.
             SectionHeader(
                 title = "Serviços",
                 actionLabel = "+ Adicionar",
@@ -237,6 +245,7 @@ internal fun BarbeariaScreen(
                 }
             }
 
+            // 8.dp + 16.dp de top interno do SectionHeader = 24.dp entre seções.
             Spacer(Modifier.height(8.dp))
 
             SectionHeader(
@@ -286,8 +295,11 @@ internal fun BarbeariaScreen(
                 }
             }
 
+            // 24.dp entre o cartão Equipe e a caixa de dica (telas-medidas.md: 584 - 560).
+            Spacer(Modifier.height(24.dp))
+
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
@@ -299,7 +311,7 @@ internal fun BarbeariaScreen(
                 )
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(24.dp))
 
             Text(
                 text = "Agenda",
@@ -307,6 +319,8 @@ internal fun BarbeariaScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() },
             )
+
+            Spacer(Modifier.height(8.dp))
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -353,7 +367,7 @@ internal fun BarbeariaScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -716,20 +730,26 @@ private fun SectionHeader(
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 16.dp acima + 24.dp do texto + 8.dp abaixo = 48.dp de alvo de toque, deixando exatamente 8.dp até o cartão.
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Bottom,
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
+            modifier = Modifier
+                .padding(top = 16.dp, bottom = 8.dp)
+                .semantics { heading() },
         )
         TextButton(
             onClick = onAction,
             modifier = Modifier.heightIn(min = 48.dp),
+            contentPadding = PaddingValues(start = 12.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
         ) {
             Text(
                 text = actionLabel,
