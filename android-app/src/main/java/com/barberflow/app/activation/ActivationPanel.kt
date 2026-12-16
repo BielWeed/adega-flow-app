@@ -1,0 +1,150 @@
+package com.barberflow.app.activation
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Texto mostrado depois de tentar ativar. Função pura: os textos são congelados em teste. */
+internal fun activationMessage(result: ActivationResult): String = when (result) {
+    ActivationResult.ACTIVATED -> "Pronto! Barber Flow ativado neste aparelho."
+    ActivationResult.INVALID_CODE -> "Código inválido. Confira se copiou o código inteiro."
+    ActivationResult.WRONG_DEVICE -> "Este código é de outro aparelho. Mande o código deste aparelho para quem te vendeu."
+    ActivationResult.NO_DEVICE_ID -> "Não foi possível ler o código deste aparelho."
+    ActivationResult.STORAGE -> "Não foi possível salvar. Tente de novo."
+}
+
+/** Aviso quando o que já estava guardado no aparelho não vale (arquivo ilegível, corrompido, de outro aparelho). */
+internal fun activationProblemMessage(problem: ActivationProblem): String = when (problem) {
+    ActivationProblem.NO_DEVICE_ID -> activationMessage(ActivationResult.NO_DEVICE_ID)
+    ActivationProblem.WRONG_DEVICE -> activationMessage(ActivationResult.WRONG_DEVICE)
+    ActivationProblem.INVALID_CODE -> "O código guardado neste aparelho não vale. Cole o código de ativação de novo."
+    ActivationProblem.STORAGE -> "Não foi possível ler o código guardado neste aparelho. Cole o código de ativação de novo."
+}
+
+/** Mensagem enviada pelo WhatsApp: só o código do aparelho (nunca o código de ativação). */
+internal fun deviceShareText(deviceCode: String): String = "Código do meu aparelho (Barber Flow): $deviceCode"
+
+@Composable
+fun ActivationPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var controller by remember { mutableStateOf<ActivationController?>(null) }
+    var view by remember { mutableStateOf<ActivationView?>(null) }
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        val active = withContext(Dispatchers.IO) { ActivationRuntime.get(context).also { it.initialize() } }
+        controller = active
+        while (true) { view = active.view(); delay(1000) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Ativação", style = MaterialTheme.typography.titleLarge)
+        val state = view
+        if (state == null || !state.initialized) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Lendo a ativação deste aparelho…")
+            return@Column
+        }
+        Text(if (state.activated) "Ativado neste aparelho ✓"
+            else "Ainda não ativado: o robô do WhatsApp fica desligado até ativar")
+        state.problem?.let { Text(activationProblemMessage(it), color = MaterialTheme.colorScheme.error) }
+
+        Text("Código deste aparelho", style = MaterialTheme.typography.titleMedium)
+        val deviceCode = state.deviceCode
+        if (deviceCode == null) {
+            Text(activationMessage(ActivationResult.NO_DEVICE_ID), color = MaterialTheme.colorScheme.error)
+        } else {
+            Text(deviceCode, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    clipboard.setText(AnnotatedString(deviceCode))
+                    feedback = "Código do aparelho copiado."
+                }) { Text("Copiar") }
+                OutlinedButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, deviceShareText(deviceCode))
+                    }
+                    try { context.startActivity(Intent.createChooser(send, "Enviar pelo WhatsApp")) }
+                    catch (_: ActivityNotFoundException) { feedback = "Nenhum aplicativo disponível para enviar. Use o botão Copiar." }
+                }) { Text("Enviar pelo WhatsApp") }
+            }
+            Text("Mande este código para quem te vendeu o Barber Flow. Ele devolve o código de ativação.")
+        }
+
+        if (!state.activated) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text("Código de ativação") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.None,
+                    keyboardType = KeyboardType.Ascii,
+                ),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = {
+                    val pasted = clipboard.getText()?.text.orEmpty()
+                    if (pasted.isBlank()) feedback = "Nada para colar. Copie o código de ativação primeiro."
+                    else { input = pasted; feedback = "" }
+                }) { Text("Colar") }
+                Button(enabled = !busy && input.isNotBlank() && deviceCode != null, onClick = {
+                    val active = controller ?: return@Button
+                    scope.launch {
+                        busy = true
+                        try {
+                            // Normalizar o texto e conferir a assinatura (ECDSA) não pertencem à thread principal.
+                            val result = withContext(Dispatchers.Default) { active.activate(input) }
+                            feedback = activationMessage(result)
+                            if (result == ActivationResult.ACTIVATED) input = ""
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { feedback = activationMessage(ActivationResult.STORAGE) }
+                        finally { view = active.view(); busy = false }
+                    }
+                }) { Text("Ativar") }
+            }
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (feedback.isNotBlank()) Text(feedback)
+
+        Text("Instale o Barber Flow no perfil principal do celular (fora de Apps Duplos ou Segundo Espaço).")
+        Text("Guarde o código de ativação: se reinstalar o app neste celular, ele vale de novo.")
+    }
+}

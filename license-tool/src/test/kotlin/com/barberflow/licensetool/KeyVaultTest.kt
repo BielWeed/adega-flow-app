@@ -4,7 +4,9 @@ import com.barberflow.licensing.DeviceCode
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import com.sun.nio.file.ExtendedOpenOption
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
@@ -18,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -287,6 +290,71 @@ class KeyVaultTest {
         )
         assertEquals(1, code)
         assertFalse("nenhum registro gravado", File(dir, KeyVault.REGISTER_FILE).exists())
+    }
+
+    private val registerLockedMessage =
+        "O arquivo registro.csv está aberto em outro programa (ex.: Excel). Feche-o e tente de novo."
+
+    @Test
+    fun cli_gerar_registerLockedByExcelEmitsNoCode() {
+        // Excel abre o .csv sem permitir outra gravação (NOSHARE_WRITE). Só dá para reproduzir no Windows.
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val dir = File(tempFolder.root, "cofre-cli-excel")
+        KeyVault(dir).create("bf-venda-cli")
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+        val register = File(dir, KeyVault.REGISTER_FILE)
+        Files.writeString(register.toPath(), "\uFEFF${KeyVault.CSV_HEADER}\n", Charsets.UTF_8)
+        val before = register.readBytes()
+
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val code = Files.newByteChannel(
+            register.toPath(),
+            StandardOpenOption.READ,
+            ExtendedOpenOption.NOSHARE_WRITE,
+        ).use {
+            runCli(
+                args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+                out = PrintStream(out, true, Charsets.UTF_8),
+                err = PrintStream(err, true, Charsets.UTF_8),
+            )
+        }
+
+        assertEquals(1, code)
+        assertEquals("nenhum código pode sair se o registro não foi gravado", "", out.toString(Charsets.UTF_8))
+        assertEquals(registerLockedMessage, err.toString(Charsets.UTF_8).trim())
+        assertArrayEquals("o registro existente não muda", before, register.readBytes())
+
+        // Fechado o Excel, a mesma chamada funciona e registra.
+        val outAgain = ByteArrayOutputStream()
+        val codeAgain = runCli(
+            args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+            out = PrintStream(outAgain, true, Charsets.UTF_8),
+            err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+        )
+        assertEquals(0, codeAgain)
+        assertEquals(2, readCsv(register).size)
+    }
+
+    @Test
+    fun cli_gerar_registerNotWritableEmitsNoCode() {
+        // Qualquer plataforma: registro.csv que não dá para abrir para gravação (aqui, uma pasta no lugar do arquivo).
+        val dir = File(tempFolder.root, "cofre-cli-registro-pasta")
+        KeyVault(dir).create("bf-venda-cli")
+        File(dir, KeyVault.REGISTER_FILE).mkdirs()
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val code = runCli(
+            args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+            out = PrintStream(out, true, Charsets.UTF_8),
+            err = PrintStream(err, true, Charsets.UTF_8),
+        )
+
+        assertEquals(1, code)
+        assertEquals("", out.toString(Charsets.UTF_8))
+        assertEquals(registerLockedMessage, err.toString(Charsets.UTF_8).trim())
     }
 
     /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */

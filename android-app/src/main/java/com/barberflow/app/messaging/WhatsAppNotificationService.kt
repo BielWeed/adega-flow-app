@@ -13,7 +13,7 @@ import android.util.Log
 import android.os.UserManager
 import android.os.UserHandle
 import com.barberflow.app.data.AppDatabase
-import com.barberflow.app.account.AccountRuntime
+import com.barberflow.app.activation.ActivationRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -28,9 +28,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
     } catch (_: RuntimeException) { -1 }
     private suspend fun authorized(): Boolean {
         if (settings.paused || !settings.operationalEnabled || !settings.listenerConnected) return false
-        val account = AccountRuntime.get(this)
-        account.initialize()
-        return account.view().automationAllowed
+        val activation = ActivationRuntime.get(this)
+        activation.initialize()
+        return activation.view().automationAllowed
     }
 
     override fun onCreate() {
@@ -55,10 +55,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
                             if (expectedBinding == null) SendResult.Unavailable("Conversa não vinculada")
                             else bindings.deliverIfCurrent(expectedBinding, permitted = {
                                 settings.operationalEnabled && !settings.paused && settings.listenerConnected &&
-                                    AccountRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches() &&
+                                    ActivationRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches() &&
                                     settings.claimOperationalReply(batch.identityHash, System.currentTimeMillis()) &&
                                     settings.operationalEnabled && !settings.paused && settings.listenerConnected &&
-                                    AccountRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches()
+                                    ActivationRuntime.get(this@WhatsAppNotificationService).view().automationAllowed && currentMatches()
                             }, effect = effect)
                         })
                     val processor = OperationalMessageProcessor(db, adapter, allowed)

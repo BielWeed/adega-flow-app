@@ -47,9 +47,24 @@ exit /b 1
 
 :java_ok
 
-rem ---- 2. Instalar a ferramenta uma unica vez em BarberFlow-Licencas\bin ----
-if exist "%TOOL_LIB%\license-tool.jar" goto :tool_ok
+rem ---- 2. Instalar a ferramenta em BarberFlow-Licencas\bin; se o projeto tiver uma versao diferente, atualizar ----
+set "REPO_TOOL=%ROOT%license-tool\build\install\license-tool"
+if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
+rem Sem build no projeto: usa a que ja esta instalada.
+if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_ok
+fc /b "%REPO_TOOL%\lib\license-tool.jar" "%TOOL_LIB%\license-tool.jar" >nul 2>&1
+if errorlevel 1 goto :tool_update
+fc /b "%REPO_TOOL%\lib\licensing-core.jar" "%TOOL_LIB%\licensing-core.jar" >nul 2>&1
+if errorlevel 1 goto :tool_update
+goto :tool_ok
 
+:tool_update
+echo Atualizando a ferramenta para a versao do projeto...
+xcopy "%REPO_TOOL%" "%TOOL_HOME%" /E /I /Y /Q >nul
+if errorlevel 1 goto :tool_fail
+goto :tool_ok
+
+:tool_first
 echo Preparando a ferramenta pela primeira vez. Isso demora um pouco, aguarde...
 if exist "%ROOT%gradlew.bat" goto :tool_build
 echo.

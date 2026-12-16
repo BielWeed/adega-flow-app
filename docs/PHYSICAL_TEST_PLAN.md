@@ -38,14 +38,14 @@ Para cada cenário: `PASS/FAIL/BLOCKED`, horário, passos, captura/log redigido 
 
 ## Modo operacional — pendente em aparelho
 
-1. Configure conta/licença de teste conforme ACCOUNT_SETUP.md; sem backend/chave pública configurados, a automação operacional deve permanecer bloqueada. O SPIKE acima continua disponível separadamente.
+1. Na aba Ativação, copie o código do aparelho, gere o código de ativação com `Gerar-Codigo-de-Ativacao.bat` e ative. Antes disso, e com um código gerado para outro aparelho ("Este código é de outro aparelho"), a automação operacional deve permanecer bloqueada. O SPIKE acima continua disponível separadamente.
 2. Na aba Conversas, autorize observação. Receba uma mensagem individual de teste; confirme que aparece sem vínculo e pausada. Grupos, remetentes sem chave/URI, perfis sem serial e Android anterior ao 9 não devem provocar envio operacional.
-3. Confira a conversa original, vincule cliente fictício cadastrado e confirme que vincular sozinho não ativa respostas. Retome explicitamente e ative a automação com licença válida. Envie mensagens novas para serviço, profissional, data, horário, revisão e confirmação; confira a agenda local e o recebimento real, separadamente.
+3. Confira a conversa original, vincule cliente fictício cadastrado e confirme que vincular sozinho não ativa respostas. Retome explicitamente e ative a automação com ativação válida. Envie mensagens novas para serviço, profissional, data, horário, revisão e confirmação; confira a agenda local e o recebimento real, separadamente.
 4. Repita com duas pessoas de mesmo nome e com mudança de nome. Nenhuma troca automática de cliente deve acontecer. Mudança do identificador deve exigir novo vínculo.
 5. Teste mensagem própria/manual e eco de resposta. A política atual pausa diante de mensagem própria inédita, podendo exigir retomada após eco; registre a compatibilidade observada. Pedido de atendente seguido de outra mensagem rápida deve permanecer em atendimento humano.
 6. Pause globalmente e receba uma confirmação. Reative e receba outra mensagem: a confirmação antiga não pode ser executada. Repita após pausa por conversa, desvinculação, troca de cliente e restauração.
 7. Atualize/remova a notificação enquanto um lote aguarda; nenhuma resposta pode usar a ação anterior. Verifique ausência de alteração de agenda por snapshot já superado e de envio para vínculo alterado.
-8. Desative a licença/consentimento entre processamento e envio. Confira pausa sem apagar agenda ou bloquear exportação. Após reinício, licença finita exige atualização online conforme a política de cache.
+8. Retire o consentimento entre processamento e envio. Confira pausa sem apagar agenda ou bloquear exportação. Após reiniciar o aparelho, a ativação continua válida sem internet (código vitalício, conferido localmente); um aparelho sem ativação mantém o robô travado.
 9. Exceda 12 tentativas por minuto numa conversa de teste; confira bloqueio e independência de outra conversa. Três falhas consecutivas devem pausar globalmente. Não repetir automaticamente estado UNCERTAIN.
 
 10. Retire temporariamente a ação de resposta quando reproduzível e restaure-a no mesmo snapshot. Verifique até três claims totais, esperas de 1 e 5 segundos, frescor de cinco minutos e ausência de transições/reservas repetidas. Remoção ou alteração do snapshot deve impedir a recuperação. Mate o processo com PENDING e com UNCERTAIN separadamente: somente PENDING com nova notificação compatível pode ser retomado.

@@ -153,6 +153,22 @@ class ActivationRuntimeTest {
         assertFalse(BuildConfig.LICENSE_KEYS_JSON.contains("bf-dev"))
     }
 
+    @Test fun publicKeys_carriesTheBundledSaleKeyAsP256() {
+        // A chave de venda embutida no APK chega ao verificador como chave EC P-256 carregada.
+        val loaded = ActivationRuntime.publicKeys()
+        assertEquals(setOf("bf-venda-2026-12"), loaded.keys)
+        val key = loaded.getValue("bf-venda-2026-12") as java.security.interfaces.ECPublicKey
+        assertEquals(256, key.params.order.bitLength())
+        assertEquals(256, key.params.curve.field.fieldSize)
+    }
+
+    @Test fun publicKeys_brokenInputIsEmptyNeverThrows() {
+        assertTrue(ActivationRuntime.publicKeys("").isEmpty())
+        assertTrue(ActivationRuntime.publicKeys("{}").isEmpty())
+        assertTrue(ActivationRuntime.publicKeys("nao e json").isEmpty())
+        assertTrue(ActivationRuntime.publicKeys("""{"kid":"AAAA"}""").isEmpty())
+    }
+
     // ---- ponta a ponta com o arquivo real ----
 
     @Test fun fileBacked_activationSurvivesRestart() = runBlocking {

@@ -1,6 +1,6 @@
 # Tutorial de configuração da barbearia
 
-**Versão atual de desenvolvimento:** conta, cache, checkout, transferência de aparelho e reconciliação financeira têm testes locais. A integração operacional usa licença, consentimento e vínculo explícito ao cliente. O comportamento real do WhatsApp permanece pendente; configure o build e valide serviços externos conforme `ACCOUNT_SETUP.md`.
+**Versão atual de desenvolvimento:** a ativação por código (vitalícia, offline e presa ao aparelho) tem testes locais. A integração operacional usa ativação, consentimento e vínculo explícito ao cliente. O comportamento real do WhatsApp permanece pendente de validação em aparelho físico. Não há servidor, conta nem pagamento dentro do app; o dono gera os códigos no PC (`Gerar-Codigo-de-Ativacao.bat`).
 
 ## Testar agora, sem fornecedor externo
 
@@ -11,11 +11,11 @@
 5. Digite `atendente` para suspender a conversa; use o controle explícito de retomada na tela. Pausa do simulador e consentimento do teste de WhatsApp são controles separados e identificados.
 6. Exportação JSON, restauração e exclusão confirmada ficam no Painel. O arquivo inclui dados pessoais e respostas; guarde-o em local privado. Restaurar substitui catálogo e agenda, limpa sessões/respostas e mantém automação pausada. Limites:5MiB e10milregistros; versões aceitas em `OPERATIONS.md`. A exportação permanece completa acima desses limites e avisa que não poderá ser restaurada nesta versão. Exporte os dados atuais antes de substituir.
 7. Em Configurações, ajuste saudação, entrada inválida e timeout. Métricas exigem consentimento separado e distinguem simulador de operação. Em Saúde, salve diagnóstico sem dados pessoais; ele é diferente do backup completo.
-8. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O teste técnico responde à frase de teste; o modo operacional separado fica em Conversas e exige vínculo explícito, licença e consentimento. Nunca deduza a identidade somente pelo nome exibido.
+8. Somente para teste físico autorizado, siga `PHYSICAL_TEST_PLAN.md`. O teste técnico responde à frase de teste; o modo operacional separado fica em Conversas e exige vínculo explícito, ativação e consentimento. Nunca deduza a identidade somente pelo nome exibido.
 
 ## Roteiro de piloto — validações externas obrigatórias
 
-1. **Conta e licença:** entre/cadastre-se, ative o estabelecimento e confira os sete dias sem inserir credenciais diretamente no app.
+1. **Ativação:** na aba Ativação, copie o código do aparelho e envie a quem vendeu o Barber Flow (botão "Enviar pelo WhatsApp"). Cole o código de ativação recebido e toque em Ativar; a aba deve mostrar "Ativado neste aparelho". Não precisa de internet nem de conta. Instale no perfil principal do celular, fora de Apps Duplos ou Segundo Espaço.
 2. **Negócio:** informe nome, fuso (`America/Sao_Paulo` por padrão) e dados públicos usados nas respostas.
 3. **Profissionais:** crie cada barbeiro, jornada, intervalos, folgas e bloqueios.
 4. **Serviços:** informe nome, duração inteira e preço em reais; revise combinações com profissionais.

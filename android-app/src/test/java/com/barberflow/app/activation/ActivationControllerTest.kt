@@ -218,6 +218,12 @@ class ActivationControllerTest {
             "texto depois do token" to "$token\nObrigado!",
             "texto depois, colado" to "$token\nObrigado",
             "rotulo e despedida" to "Seu código de ativação:\n\n*$token*\n\nQualquer dúvida me chama",
+            // Frase terminada em ponto antes do código: o ponto não pode virar parte do token.
+            "frase com ponto" to "Pronto, ta liberado. $token",
+            "frase com ponto 2" to "Obrigado pela compra. $token",
+            "falso eyJ antes" to "Hey Joao, $token",
+            "ponto depois do token" to "$token. Obrigado",
+            "frase e ponto colados" to "Pronto.\n$token.\nObrigado.",
         )
         for ((name, text) in noisy) {
             val store = FakeStore()
@@ -230,7 +236,7 @@ class ActivationControllerTest {
     }
 
     @Test fun normalize_extractsTokenAndKeepsUnderscoreAndHyphen() {
-        val token = "AAAAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
+        val token = "eyJAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
         assertEquals(token, normalizeActivationInput(token))
         assertEquals(token, normalizeActivationInput("Seu código: *$token*"))
         assertEquals(token, normalizeActivationInput(" \u200B$token\u00A0\n"))
@@ -238,6 +244,33 @@ class ActivationControllerTest {
         assertEquals("", normalizeActivationInput("sem ponto nenhum aqui"))
         assertEquals("", normalizeActivationInput("curto.curto.curto"))
         assertEquals("", normalizeActivationInput("x".repeat(70_000)))
+    }
+
+    @Test fun normalize_phraseBeforeTokenIsNotPartOfIt() {
+        val token = "eyJAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
+        assertEquals(token, normalizeActivationInput("Pronto, ta liberado. $token"))
+        assertEquals(token, normalizeActivationInput("Hey Joao, $token"))
+        // Só falsos "eyJ", sem token completo: nada a extrair.
+        assertEquals("", normalizeActivationInput("Hey Joao. Obrigado. Pronto."))
+    }
+
+    @Test fun normalize_hugeInputsWithoutTokenFinishQuickly() {
+        val limit = 65_536
+        val hostile = listOf(
+            "sem ponto" to "a".repeat(limit),
+            "so eyJ" to "eyJ".repeat(limit / 3),
+            "so pontos" to ".".repeat(limit),
+            "partes curtas" to "a.".repeat(limit / 2),
+            "eyJ e ponto" to "eyJaaaaaaaaaa.".repeat(limit / 14),
+        )
+        for ((name, text) in hostile) {
+            val started = System.nanoTime()
+            val result = normalizeActivationInput(text)
+            val millis = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$name levou ${millis}ms", millis < 1_000)
+            assertTrue("$name: resultado inesperado", result.length <= 400)
+        }
+        assertEquals("", normalizeActivationInput("a".repeat(limit + 1)))
     }
 
     // ---- RF3: armazenamento corrompido ----
@@ -347,7 +380,7 @@ class ActivationControllerTest {
         assertFalse(again.view().automationAllowed)
     }
 
-    @Test fun deactivate_whenClearFails_staysLockedThisSession() = runBlocking {
+    @Test fun deactivate_whenClearFails_isLockedOnlyUntilNextInitialize() = runBlocking {
         val store = FakeStore()
         val c = controller(store)
         c.initialize()
@@ -356,6 +389,9 @@ class ActivationControllerTest {
         c.deactivate()
         assertFalse(c.view().automationAllowed)
         assertEquals(ActivationProblem.STORAGE, c.view().problem)
+        // O arquivo continua lá: a próxima initialize() (todo consumidor chama) relê e a ativação volta.
+        c.initialize()
+        assertTrue(c.view().automationAllowed)
     }
 
     // ---- view() barato ----

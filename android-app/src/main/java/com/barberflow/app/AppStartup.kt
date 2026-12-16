@@ -6,23 +6,14 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
-import com.barberflow.app.account.AccountRuntime
-import com.barberflow.app.account.AccountView
 import com.barberflow.app.messaging.WhatsAppNotificationService
 
 /**
  * Post-boot and post-force-stop recovery, run once per app entry.
- * MIUI unbinds the notification listener silently and finite licenses require an online
- * refresh after the boot anchor changes; without this the automation stays mute with no
- * visible reason. Network/refresh failures are intentionally silent here: the Conta tab
- * keeps the manual "Atualizar licença" path and shows the pending state.
+ * MIUI unbinds the notification listener silently; without a rebind the automation stays mute
+ * with no visible reason. The activation code is local and offline: nothing here touches the network.
  */
 internal object AppStartup {
-    fun shouldAutoRefreshLicense(view: AccountView): Boolean =
-        view.configured && view.initialized && !view.storageProblem &&
-            view.signedIn && view.hasBusiness && view.requiresOnline &&
-            view.pendingTransferBusiness == null
-
     /** Remove-then-readd values: two distinct writes force the system to observe a change. */
     fun listenerToggleValues(current: String, component: String): Pair<String, String> {
         val others = current.split(':').filter { it.isNotBlank() && it != component }.distinct()
@@ -47,11 +38,8 @@ internal object AppStartup {
         } catch (_: RuntimeException) { }
     }
 
-    suspend fun recover(context: Context) {
+    /** Only rebinds the listener; whether the robot may run is decided by the activation gate. */
+    fun recover(context: Context) {
         rebindListener(context)
-        try {
-            val controller = AccountRuntime.get(context).also { it.initialize() }
-            if (shouldAutoRefreshLicense(controller.view())) controller.refreshLicense()
-        } catch (_: Exception) { }
     }
 }

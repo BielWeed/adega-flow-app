@@ -42,13 +42,23 @@ private const val MAX_RAW_INPUT_CHARS = 65_536
 /** Uma assinatura ES256 (64 bytes) em base64url sem padding tem sempre 86 caracteres. */
 private const val SIGNATURE_CHARS = 86
 private const val HEADER_START = "eyJ" // base64url de `{"`
-private val TOKEN_REGEX = Regex("[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{20,}")
+private const val HEADER_MIN = 10
+private const val PAYLOAD_MIN = 10
+private const val SIGNATURE_MIN = 20
+
+private fun isTokenChar(ch: Char): Boolean =
+    ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '_' || ch == '-'
 
 /**
  * Tira de um texto colado (WhatsApp, e-mail, bloco de notas) só o token de ativação: remove invisíveis
  * (`\p{Cf}`: espaço de largura zero, BOM...), espaços de qualquer tipo (inclusive NBSP), quebras de linha e
  * a marcação `*`, `~` e crase; depois extrai o token `a.b.c`. Nunca remove `_` nem `-`, que fazem parte do
  * token. Sem token reconhecível devolve texto vazio.
+ *
+ * A extração é linear no tamanho do texto: nada de expressão regular com retrocesso (um texto de 64 K sem
+ * ponto chegou a levar 17 s). O texto é cortado em blocos de caracteres de token e pontos; em cada bloco, da
+ * esquerda para a direita, vale o primeiro "eyJ" que fecha as três partes, de modo que uma frase terminada
+ * em ponto antes do código ("Pronto, ta liberado. eyJ...") não vira parte do token.
  */
 fun normalizeActivationInput(raw: String): String {
     if (raw.length > MAX_RAW_INPUT_CHARS) return ""
@@ -59,13 +69,31 @@ fun normalizeActivationInput(raw: String): String {
         ) continue
         cleaned.append(ch)
     }
-    val match = TOKEN_REGEX.find(cleaned)?.value ?: return ""
-    // Rótulo colado no token ("codigoeyJ...", sem espaço): o cabeçalho sempre começa em "eyJ".
-    val start = match.indexOf(HEADER_START).coerceAtLeast(0)
-    val parts = match.substring(start).split('.')
-    if (parts.size != 3) return ""
-    // Texto colado logo depois ("...assinaturaObrigado"): a assinatura tem tamanho fixo.
-    return "${parts[0]}.${parts[1]}.${parts[2].take(SIGNATURE_CHARS)}"
+    var start = 0
+    while (start < cleaned.length) {
+        var end = start
+        while (end < cleaned.length && (isTokenChar(cleaned[end]) || cleaned[end] == '.')) end++
+        if (end > start) tokenIn(cleaned.substring(start, end))?.let { return it }
+        start = end + 1
+    }
+    return ""
+}
+
+/** Primeiro token `eyJ...` . `payload` . `assinatura` dentro de um bloco só de caracteres de token e pontos. */
+private fun tokenIn(block: String): String? {
+    val parts = block.split('.')
+    for (index in 0..parts.size - 3) {
+        val header = parts[index]
+        // O primeiro "eyJ" é o único que precisa ser testado: se ele não deixa 10 caracteres, os seguintes também não.
+        val at = header.indexOf(HEADER_START)
+        if (at < 0 || header.length - at < HEADER_MIN) continue
+        val payload = parts[index + 1]
+        val signature = parts[index + 2]
+        if (payload.length < PAYLOAD_MIN || signature.length < SIGNATURE_MIN) continue
+        // Texto colado logo depois ("...assinaturaObrigado"): a assinatura tem tamanho fixo.
+        return "${header.substring(at)}.$payload.${signature.take(SIGNATURE_CHARS)}"
+    }
+    return null
 }
 
 /**
@@ -145,8 +173,8 @@ class ActivationController(
     }
 
     /**
-     * Esquece o código. Se o arquivo não puder ser apagado, esta sessão fica travada com `STORAGE`
-     * (a próxima abertura relê o arquivo).
+     * Esquece o código. Se o arquivo não puder ser apagado, `view()` mostra `STORAGE` (travado) só até a
+     * próxima `initialize()`, que relê o arquivo e, com o código ainda lá, volta a liberar.
      */
     suspend fun deactivate() {
         mutex.withLock {

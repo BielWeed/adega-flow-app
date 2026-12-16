@@ -1,26 +1,38 @@
 # Assinatura controlada pelo proprietário
 
-O APK entregue nesta execução é **debug**, não release comercial. Nenhuma chave de produção foi criada, solicitada ao backend ou incluída no projeto. Não distribua debug como versão1.0.0vendável; complete RELEASE_CHECKLIST.md, testes físicos/sandbox e revisão jurídica primeiro.
+A chave que assina o app de venda fica **só com o dono**, na pasta `%USERPROFILE%\Documents\BarberFlow-Licencas` (a mesma da chave que assina os códigos de ativação). Nada disso entra no repositório, no chat, no Gradle ou no `.env`. O APK debug usa outra chave (`~/.android/debug.keystore`) e não é a versão de venda.
 
-O proprietário deve fornecer um keystore de assinatura e alias, guardar cópia protegida fora do repositório e controlar suas senhas. Se ainda não existir, crie-o interativamente em ambiente próprio com `keytool`, seguindo a [orientação oficial de assinatura](https://developer.android.com/studio/publish/app-signing). Não colar senhas ou chaves privadas no chat, no Gradle ou no `.env` versionado.
-
-Antes de preparar o release, revise `versionCode`/`versionName` em `android-app/build.gradle.kts`; o código deve ser maior que o da versão já instalada. Configure somente campos públicos de conta/licença e atualização, conforme ACCOUNT_SETUP.md e UPDATE_CHANNEL.md. A configuração comercial vazia produz aplicativo local sem automação licenciada.
-
-Na raiz do projeto, PowerShell, com JDK e SDK configurados:
+**1. Criar a chave de assinatura (uma única vez).** Na raiz do projeto, PowerShell:
 
 ```powershell
-./gradlew.bat :android-app:testDebugUnitTest :android-app:lintDebug :android-app:assembleRelease
-$sdkTools = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0'
-$ownerKeystore = 'C:/CAMINHO-PROTEGIDO/barber-flow-release.jks'
-$ownerAlias = 'ALIAS-DO-PROPRIETARIO'
-& "$sdkTools/zipalign.exe" -p -f 4 android-app/build/outputs/apk/release/android-app-release-unsigned.apk android-app/build/outputs/apk/release/barber-flow-aligned.apk
-& "$sdkTools/apksigner.bat" sign --ks $ownerKeystore --ks-key-alias $ownerAlias --out android-app/build/outputs/apk/release/barber-flow-release.apk android-app/build/outputs/apk/release/barber-flow-aligned.apk
-& "$sdkTools/apksigner.bat" verify --verbose --print-certs android-app/build/outputs/apk/release/barber-flow-release.apk
-Get-FileHash android-app/build/outputs/apk/release/barber-flow-release.apk -Algorithm SHA256
+.\scripts\criar-keystore-release.ps1
 ```
 
-Substitua os caminhos/alias; `apksigner` solicita a senha interativamente. Use a versão de Build Tools instalada caso diferente. **Estes comandos de assinatura não foram executados com chave de produção.** A saída `verify` e o hash devem ser arquivados pelo responsável antes de publicar.
+O script usa o `keytool` do Android Studio (ou do `JAVA_HOME`), cria `release.keystore` (RSA 4096, validade de 10000 dias, alias `barberflow`) e `keystore.properties` com uma senha aleatória, que fica só nesse arquivo e nunca é impressa. Ele **recusa sobrescrever**: se a pasta já tiver chave, nada muda. `-Pasta <diretório>` escolhe outra pasta (útil em teste).
+
+**2. Guardar cópia.** Copie a pasta inteira para um pen drive guardado fora do computador. Sem a `release.keystore` não dá para atualizar apps já instalados com essa assinatura; sem a `chave-venda.pk8` não dá para gerar códigos de ativação.
+
+**3. Gerar o APK de venda.** Antes, revise `versionCode`/`versionName` em `android-app/build.gradle.kts`; o código deve ser maior que o da versão já instalada. Configure só campos públicos de atualização (`UPDATE_CHANNEL.md`). O Gradle assina o release sozinho quando a variável `BARBER_FLOW_RELEASE_DIR` aponta para a pasta das chaves:
+
+```powershell
+$env:BARBER_FLOW_RELEASE_DIR = "$env:USERPROFILE\Documents\BarberFlow-Licencas"
+.\gradlew.bat --no-daemon --max-workers=1 :android-app:testDebugUnitTest :android-app:lintDebug :android-app:assembleRelease
+```
+
+Sem `BARBER_FLOW_RELEASE_DIR`, pedir `assembleRelease` ou `bundleRelease` **falha** com uma mensagem clara; `assembleDebug` não depende da variável.
+
+**4. Conferir a assinatura e registrar o hash.**
+
+```powershell
+$sdkTools = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0'
+& "$sdkTools/apksigner.bat" verify --verbose --print-certs android-app/build/outputs/apk/release/android-app-release.apk
+Get-FileHash android-app/build/outputs/apk/release/android-app-release.apk -Algorithm SHA256
+```
+
+Use a versão de Build Tools instalada caso diferente. A saída `verify` e o hash devem ser arquivados pelo responsável antes de publicar.
+
+**Atenção ao código do aparelho.** O Android 8 ou superior deriva o identificador do aparelho também da chave que assinou o app. Por isso o código do aparelho (e o código de ativação gerado para ele) de um APK debug **não vale** no APK de venda: gere o código de ativação com o app já na versão final, assinado com a chave de venda.
 
 Teste atualização de release anterior assinado pela mesma identidade, preservando dados e migrações. Debug usa outra chave; não se deve apagar uma instalação com dados sem exportar e testar restauração. Android pode rejeitar troca de certificado ou downgrade. Migração de dados não é revertida ao instalar APK antigo; suporte deve conservar backup exportado e orientar recuperação, sem apagar banco automaticamente.
 
-Publicação, canal de atualização e cobrança continuam exigindo autorização do proprietário e validações externas; nenhum desses passos foi executado aqui.
+Publicação e canal de atualização continuam exigindo autorização do proprietário e validações externas; nenhum desses passos é executado pelos scripts do projeto.

@@ -24,8 +24,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import com.barberflow.app.account.AccountRuntime
-import com.barberflow.app.account.AccountView
+import com.barberflow.app.activation.ActivationProblem
+import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.ActivationView
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.MessagingSettings
 import kotlinx.coroutines.CancellationException
@@ -59,10 +60,10 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
         status = null
         try {
             status = withContext(Dispatchers.IO) {
-                val account = AccountRuntime.get(context)
-                account.initialize() // Local protected cache only; no login, activation or HTTP.
+                val activation = ActivationRuntime.get(context)
+                activation.initialize() // Só lê o código guardado neste aparelho; sem rede.
                 val settings = MessagingSettings(context)
-                OnboardingRuntimeStatus(account.view(),
+                OnboardingRuntimeStatus(activation.view(),
                     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
                     settings.listenerConnected, settings.operationalEnabled, settings.paused)
             }
@@ -72,7 +73,7 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Comece pelo seu negócio", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-        Text("Cadastre sua equipe e use a agenda neste aparelho. Conta, licença e acesso às notificações não são necessários para os agendamentos manuais.")
+        Text("Cadastre sua equipe e use a agenda neste aparelho. Ativação e acesso às notificações não são necessários para os agendamentos manuais.")
         Button(onClick = onFinish, modifier = Modifier.fillMaxWidth()) { Text("Usar agenda local") }
         Text("Você pode rever esta orientação pelo Painel. Sair do tutorial não ativa respostas automáticas.")
         if (progress == null && !catalogError) {
@@ -106,10 +107,10 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
             OutlinedButton(onClick = { onNavigate(0) }) { Text("Ver demonstração no Painel") }
             OutlinedButton(onClick = { onNavigate(5) }) { Text("Abrir simulador") }
         }
-        OnboardingStep("5. Conta e licença", accountSummary(status?.account, runtimeError)) {
-            Text("A automação exige uma licença válida. Os 7 dias grátis começam na ativação real do estabelecimento, quando elegível; abrir o tutorial não inicia nem renova o teste.")
-            Text("A agenda local e a exportação continuam disponíveis sem uma licença de automação.")
-            OutlinedButton(onClick = { onNavigate(6) }) { Text("Abrir conta e licença") }
+        OnboardingStep("5. Ativação", activationSummary(status?.activation, runtimeError)) {
+            Text("A automação do WhatsApp exige a ativação deste aparelho com o código que você recebe na compra. Não precisa de conta nem de internet.")
+            Text("A agenda local e a exportação continuam disponíveis sem ativação.")
+            OutlinedButton(onClick = { onNavigate(6) }) { Text("Abrir ativação") }
         }
         OnboardingStep("6. Conversas com consentimento", when {
             runtimeError -> "Não foi possível consultar o estado das mensagens"
@@ -128,7 +129,7 @@ fun OnboardingPanel(db: AppDatabase, onNavigate: (Int) -> Unit, onFinish: () -> 
     }
 }
 
-private data class OnboardingRuntimeStatus(val account: AccountView, val permission: Boolean,
+private data class OnboardingRuntimeStatus(val activation: ActivationView, val permission: Boolean,
     val connected: Boolean, val operationalConsent: Boolean, val paused: Boolean)
 
 private fun readiness(ready: Boolean?, complete: String, pending: String): String = when (ready) {
@@ -137,15 +138,12 @@ private fun readiness(ready: Boolean?, complete: String, pending: String): Strin
     null -> "Estado ainda não consultado"
 }
 
-private fun accountSummary(account: AccountView?, error: Boolean): String = when {
-    error -> "Não foi possível consultar a conta local"
-    account == null -> "Consultando conta local…"
-    account.storageProblem -> "Conta protegida precisa de atenção na aba Conta"
-    !account.configured -> "Conexão comercial não configurada neste APK"
-    !account.signedIn -> "Sem sessão de conta neste aparelho"
-    account.automationAllowed -> "Licença permite automação; consentimento e vínculo continuam necessários"
-    account.requiresOnline -> "Licença precisa de verificação online na aba Conta"
-    else -> "Sem autorização de automação válida no cache local"
+internal fun activationSummary(activation: ActivationView?, error: Boolean): String = when {
+    error -> "Não foi possível consultar a ativação"
+    activation == null || !activation.initialized -> "Consultando ativação…"
+    activation.automationAllowed -> "Ativado neste aparelho"
+    activation.problem == ActivationProblem.NO_DEVICE_ID -> "Não foi possível ler o código deste aparelho"
+    else -> "Falta ativar: abra a aba Ativação"
 }
 
 @Composable

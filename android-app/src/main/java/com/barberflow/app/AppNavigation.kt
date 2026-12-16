@@ -12,7 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-internal val appDestinations = listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Conta", "Conversas", "Saúde", "Atualizações", "Configurações", "Acompanhamento")
+internal val appDestinations = listOf("Painel", "Agenda", "Serviços", "Equipe", "Clientes", "Simulador", "Ativação", "Conversas", "Saúde", "Atualizações", "Configurações", "Acompanhamento")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

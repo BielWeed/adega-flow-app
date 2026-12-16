@@ -2,12 +2,19 @@ package com.barberflow.licensetool
 
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
+import java.nio.file.FileSystemException
 import java.util.UUID
 import kotlin.system.exitProcess
 
 private const val INVALID_DEVICE_CODE_MESSAGE =
     "Código do aparelho inválido. Peça para o barbeiro copiar de novo na aba Ativação."
+
+private const val REGISTER_LOCKED_MESSAGE =
+    "O arquivo registro.csv está aberto em outro programa (ex.: Excel). Feche-o e tente de novo."
+private const val REGISTER_FAILED_MESSAGE =
+    "Não foi possível gravar o registro.csv. Nenhum código foi gerado."
 
 fun main(args: Array<String>) {
     val exitCode = runCli(args)
@@ -158,12 +165,22 @@ private fun handleGenerate(
         ids = { licenseId },
     ).issue(deviceId)
 
-    vault.record(
-        deviceCode = DeviceCode.format(deviceId),
-        licenseId = licenseId.toString(),
-        token = token,
-        cliente = cliente,
-    )
+    // O registro é a memória do que foi vendido: sem gravá-lo, nenhum código sai (o token só existe
+    // em memória até aqui). Excel aberto no registro.csv trava a gravação no Windows.
+    try {
+        vault.record(
+            deviceCode = DeviceCode.format(deviceId),
+            licenseId = licenseId.toString(),
+            token = token,
+            cliente = cliente,
+        )
+    } catch (_: FileSystemException) {
+        err.println(REGISTER_LOCKED_MESSAGE)
+        return 1
+    } catch (_: IOException) {
+        err.println(REGISTER_FAILED_MESSAGE)
+        return 1
+    }
 
     // Imprime apenas o código de ativação para o .bat copiar limpo para a área de transferência.
     out.println(token)

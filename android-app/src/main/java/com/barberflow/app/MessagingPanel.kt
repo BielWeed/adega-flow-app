@@ -49,7 +49,7 @@ fun MessagingPanel() {
             Text(diagnostic)
             if (observedAt > 0) Text("Notificação avaliada em ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(observedAt))}")
             Text(observation)
-            Text("Validação física pendente. Nenhum dado de conversa é enviado ao backend.")
+            Text("Validação física pendente. Nenhum dado de conversa sai deste aparelho.")
         }
     }
 }

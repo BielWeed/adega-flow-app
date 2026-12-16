@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import com.barberflow.app.account.AccountRuntime
+import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
@@ -55,7 +55,7 @@ fun OperationalConversationsPanel(db: AppDatabase) {
             permission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
             serviceBound = settings.listenerConnected
             licensed = withContext(Dispatchers.IO) {
-                try { AccountRuntime.get(context).also { it.initialize() }.view().automationAllowed }
+                try { ActivationRuntime.get(context).also { it.initialize() }.view().automationAllowed }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { false }
             }
@@ -71,15 +71,15 @@ fun OperationalConversationsPanel(db: AppDatabase) {
         } })
         Text("Autorizo observar conversas e automatizar agendamentos nas conversas que eu vincular e retomar.", Modifier.weight(1f))
     }
-    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Licença pendente na aba Conta"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
+    Text("${if (paused) "Automação pausada" else "Automação ativada"} • ${if (licensed) "Licença válida" else "Ativação pendente na aba Ativação"} • serviço de notificações ${if (serviceBound) "conectado" else "desconectado"}")
     if (permission && !serviceBound) Text("O serviço de notificações está desconectado. Feche e abra o app para reconectar; se persistir, religue o acesso nas configurações.", color = MaterialTheme.colorScheme.error)
     Button(enabled = !busy && (!paused || consent && permission && licensed), onClick = { execute {
         if (!settings.paused) {
             settings.paused = true
             "Automação pausada."
         } else {
-            val account = AccountRuntime.get(context).also { it.initialize() }
-            if (!settings.operationalEnabled || !account.view().automationAllowed) "Confira consentimento e licença."
+            val activation = ActivationRuntime.get(context).also { it.initialize() }
+            if (!settings.operationalEnabled || !activation.view().automationAllowed) "Confira consentimento e licença."
             else { settings.paused = false; "Automação ativada apenas para conversas vinculadas e retomadas." }
         }
     } }) { Text(if (paused) "Ativar automação" else "Pausar todas as respostas") }

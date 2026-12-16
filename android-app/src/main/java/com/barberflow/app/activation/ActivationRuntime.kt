@@ -62,8 +62,8 @@ object ActivationRuntime {
         null
     }
 
-    private fun publicKeys(): Map<String, PublicKey> = try {
-        val raw = BuildConfig.LICENSE_KEYS_JSON
+    /** Chaves públicas de venda embutidas no APK (`licensing-keys.json`); vazio se algo estiver errado (fail-closed). */
+    internal fun publicKeys(raw: String = BuildConfig.LICENSE_KEYS_JSON): Map<String, PublicKey> = try {
         require(raw.length <= 16_384)
         val json = JSONObject(raw)
         require(json.length() in 1..16)

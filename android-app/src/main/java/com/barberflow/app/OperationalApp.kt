@@ -82,7 +82,7 @@ fun OperationalApp(db: AppDatabase) {
                         Text("${appointments.count { it.status == "CONFIRMED" }} agendamentos confirmados")
                         Text("Cadastre serviços, profissionais, expediente e clientes para criar agendamentos.")
                         OutlinedButton(enabled = !busy, onClick = { execute { if (DemoData.create(db)) "Dados fictícios de DEMONSTRAÇÃO adicionados. Use o Simulador para agendar." else "Catálogo de demonstração já existe; seus dados foram mantidos." } }) { Text("Adicionar dados de demonstração") }
-                        Text("Consulte conta e licença na aba Conta. O teste técnico de mensagens precisa de validação em aparelho físico.")
+                        Text("Consulte a ativação na aba Ativação. O teste técnico de mensagens precisa de validação em aparelho físico.")
                         Text("Fuso horário da agenda: ${zone.id}")
                         var timezone by remember(zone) { mutableStateOf(zone.id) }
                         Field("Fuso horário (ex.: America/Sao_Paulo)", timezone) { timezone = it }
@@ -230,7 +230,7 @@ fun OperationalApp(db: AppDatabase) {
                         }
                     }
                     5 -> ConversationPanel(db)
-                    6 -> com.barberflow.app.account.AccountPanel()
+                    6 -> com.barberflow.app.activation.ActivationPanel()
                     7 -> OperationalConversationsPanel(db)
                     8 -> HealthPanel(db)
                     9 -> com.barberflow.app.update.UpdatePanel()

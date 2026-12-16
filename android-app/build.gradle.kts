@@ -21,10 +21,6 @@ ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 fun publicBuildValue(name: String): String = providers.environmentVariable(name).orElse("").get()
 fun javaLiteral(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r") + "\""
-val publicSupabaseKey = publicBuildValue("BARBER_FLOW_PUBLIC_SUPABASE_KEY")
-require(publicSupabaseKey.isEmpty() || (publicSupabaseKey.startsWith("sb_publishable_") && publicSupabaseKey.length in 16..1024 && publicSupabaseKey.none { it.isWhitespace() })) {
-    "BARBER_FLOW_PUBLIC_SUPABASE_KEY must be a public sb_publishable_ key."
-}
 // Chaves públicas de venda versionadas em android-app/licensing-keys.json ({"<kid>": "<SPKI base64>"}).
 // Arquivo ausente, vazio ou inválido derruba o build: um APK sem chave nunca liberaria ninguém.
 val licensingKeysText = providers.fileContents(layout.projectDirectory.file("licensing-keys.json")).asText
@@ -35,25 +31,31 @@ val publicLicenseKeys: String = run {
         throw GradleException("android-app/licensing-keys.json não foi encontrado. Ele guarda as chaves públicas de venda (kid -> SPKI base64).")
     }
     if (raw.isEmpty()) throw GradleException("android-app/licensing-keys.json está vazio.")
-    try {
+    // Chave de teste antiga (kid bf-teste-2026-09-a): recusada pelo nome E pelo conteúdo, para que trocar só o
+    // kid no arquivo não a faça passar. É uma chave PÚBLICA (a privada nunca esteve neste repositório).
+    val retiredKid = "bf-teste-2026-09-a"
+    val retiredPublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuJt3+f74n0f6g6/dY6OolWEd+LF0AIbPNuGzNRW0KBilXpnnghviqCflMPxB76MgWqcaxXwseC4WZH/BuYtyjg=="
+    val canonical: Map<String, String> = try {
         require(raw.length <= 16_384)
         val values = groovy.json.JsonSlurper().parseText(raw) as Map<*, *>
         require(values.size in 1..16)
         val curve = AlgorithmParameters.getInstance("EC").apply {
             init(ECGenParameterSpec("secp256r1"))
         }.getParameterSpec(ECParameterSpec::class.java)
-        val canonical = values.entries.associate { (id, value) ->
+        values.entries.associate { (id, value) ->
             require(id is String && id.length in 1..128 && value is String)
-            require(id != "bf-teste-2026-09-a") // chave de teste antiga: nunca entra num APK
             val key = KeyFactory.getInstance("EC").generatePublic(
                 X509EncodedKeySpec(Base64.getDecoder().decode(value))) as ECPublicKey
             require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
             id to Base64.getEncoder().encodeToString(key.encoded)
         }
-        groovy.json.JsonOutput.toJson(canonical)
     } catch (_: Exception) {
         throw GradleException("android-app/licensing-keys.json deve conter só kid -> chave pública EC P-256 em SPKI base64.")
     }
+    if (canonical.containsKey(retiredKid) || canonical.containsValue(retiredPublicKey)) {
+        throw GradleException("android-app/licensing-keys.json contém a chave de teste antiga ($retiredKid). Ela nunca pode entrar num APK; use só a chave de venda.")
+    }
+    groovy.json.JsonOutput.toJson(canonical)
 }
 
 val updateManifestUrl = publicBuildValue("BARBER_FLOW_UPDATE_MANIFEST_URL")
@@ -95,8 +97,6 @@ android {
         versionCode = 5
         versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "SUPABASE_URL", javaLiteral(publicBuildValue("BARBER_FLOW_SUPABASE_URL")))
-        buildConfigField("String", "SUPABASE_PUBLIC_KEY", javaLiteral(publicSupabaseKey))
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
         buildConfigField("String", "UPDATE_MANIFEST_URL", javaLiteral(updateManifestUrl))
         buildConfigField("String", "UPDATE_PUBLIC_KEY", javaLiteral(updatePublicKey))

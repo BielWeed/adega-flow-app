@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
-import com.barberflow.app.account.AccountRuntime
+import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.diagnostics.*
 import com.barberflow.app.messaging.MessagingSettings
@@ -33,11 +33,11 @@ fun HealthPanel(db: AppDatabase) {
     var unrestrictedBattery by remember { mutableStateOf<Boolean?>(null) }
     suspend fun capture(): DiagnosticSnapshot = withContext(Dispatchers.IO) {
         val settings = MessagingSettings(context)
-        val account = AccountRuntime.get(context).also { it.initialize() }
+        val activation = ActivationRuntime.get(context).also { it.initialize() }
         DiagnosticReport.capture(db, DiagnosticSafetySnapshot(settings.paused, settings.operationalEnabled,
             settings.testRepliesEnabled, settings.listenerConnected,
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
-            account.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
+            activation.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
     }
     LaunchedEffect(refresh) {
         loading = true
