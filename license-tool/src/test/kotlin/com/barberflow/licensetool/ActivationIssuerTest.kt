@@ -52,6 +52,9 @@ class ActivationIssuerTest {
 
         val headerText = String(Base64.getUrlDecoder().decode(parts[0]), Charsets.UTF_8)
         assertEquals("""{"alg":"ES256","typ":"JWT","kid":"bf-venda-test"}""", headerText)
+        // O app ancora a extração do texto colado neste prefixo (base64url de `{"alg":"ES256",`):
+        // mudar a ordem dos campos do cabeçalho quebra a ativação de todo código novo.
+        assertTrue(token.startsWith("eyJhbGciOiJFUzI1NiIs"))
         val header = parseFlatJsonObject(headerText)
         assertEquals(listOf("alg", "typ", "kid"), header.keys.toList())
         assertEquals("ES256", header["alg"])

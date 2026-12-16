@@ -222,6 +222,8 @@ class ActivationControllerTest {
             "frase com ponto" to "Pronto, ta liberado. $token",
             "frase com ponto 2" to "Obrigado pela compra. $token",
             "falso eyJ antes" to "Hey Joao, $token",
+            "falso eyJ colado" to "Hey Joao\n$token",
+            "falso eyJ colado 2" to "Valeu Rey Jr\n$token",
             "ponto depois do token" to "$token. Obrigado",
             "frase e ponto colados" to "Pronto.\n$token.\nObrigado.",
         )
@@ -236,7 +238,7 @@ class ActivationControllerTest {
     }
 
     @Test fun normalize_extractsTokenAndKeepsUnderscoreAndHyphen() {
-        val token = "eyJAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
+        val token = "eyJhbGciOiJFUzI1NiIsAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
         assertEquals(token, normalizeActivationInput(token))
         assertEquals(token, normalizeActivationInput("Seu código: *$token*"))
         assertEquals(token, normalizeActivationInput(" \u200B$token\u00A0\n"))
@@ -247,9 +249,11 @@ class ActivationControllerTest {
     }
 
     @Test fun normalize_phraseBeforeTokenIsNotPartOfIt() {
-        val token = "eyJAAAAAAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
+        val token = "eyJhbGciOiJFUzI1NiIsAA-_.BBBBBBBBBB_-.${"C".repeat(40)}-_"
         assertEquals(token, normalizeActivationInput("Pronto, ta liberado. $token"))
         assertEquals(token, normalizeActivationInput("Hey Joao, $token"))
+        assertEquals(token, normalizeActivationInput("Hey Joao\n$token"))
+        assertEquals(token, normalizeActivationInput("Valeu Rey Jr\n$token"))
         // Só falsos "eyJ", sem token completo: nada a extrair.
         assertEquals("", normalizeActivationInput("Hey Joao. Obrigado. Pronto."))
     }

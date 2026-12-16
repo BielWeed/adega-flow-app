@@ -41,7 +41,13 @@ private const val MAX_RAW_INPUT_CHARS = 65_536
 
 /** Uma assinatura ES256 (64 bytes) em base64url sem padding tem sempre 86 caracteres. */
 private const val SIGNATURE_CHARS = 86
-private const val HEADER_START = "eyJ" // base64url de `{"`
+/**
+ * base64url de `{"alg":"ES256",`: todo código emitido pela ferramenta do dono começa assim (a ordem dos
+ * campos é travada por teste em ActivationIssuerTest). Ancorar no prefixo inteiro, e não só em "eyJ",
+ * evita que uma saudação colada antes do código ("Hey Joao" + quebra de linha vira "HeyJoaoeyJ...")
+ * seja tomada pelo começo do token.
+ */
+private const val HEADER_START = "eyJhbGciOiJFUzI1NiIs"
 private const val HEADER_MIN = 10
 private const val PAYLOAD_MIN = 10
 private const val SIGNATURE_MIN = 20
@@ -57,7 +63,7 @@ private fun isTokenChar(ch: Char): Boolean =
  *
  * A extração é linear no tamanho do texto: nada de expressão regular com retrocesso (um texto de 64 K sem
  * ponto chegou a levar 17 s). O texto é cortado em blocos de caracteres de token e pontos; em cada bloco, da
- * esquerda para a direita, vale o primeiro "eyJ" que fecha as três partes, de modo que uma frase terminada
+ * esquerda para a direita, vale o primeiro cabeçalho `eyJhbGciOiJFUzI1NiIs...` que fecha as três partes, de modo que uma frase terminada
  * em ponto antes do código ("Pronto, ta liberado. eyJ...") não vira parte do token.
  */
 fun normalizeActivationInput(raw: String): String {
@@ -84,7 +90,8 @@ private fun tokenIn(block: String): String? {
     val parts = block.split('.')
     for (index in 0..parts.size - 3) {
         val header = parts[index]
-        // O primeiro "eyJ" é o único que precisa ser testado: se ele não deixa 10 caracteres, os seguintes também não.
+        // A primeira ocorrência do prefixo é a única que precisa ser testada: se ela não deixa 10 caracteres,
+        // as seguintes também não.
         val at = header.indexOf(HEADER_START)
         if (at < 0 || header.length - at < HEADER_MIN) continue
         val payload = parts[index + 1]
