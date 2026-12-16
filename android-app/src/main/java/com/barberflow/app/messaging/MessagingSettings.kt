@@ -46,7 +46,12 @@ class MessagingSettings(context: Context) {
     }
 
     internal fun setListenerConnected(value: Boolean) { connected = value }
-    internal fun diagnostic(value: String) { check(preferences.edit().putString("diagnostic", value).commit()) }
+    /**
+     * The last status line shown on the setup screen. Written with apply(): it is informational, may be
+     * called on the main thread, and a blocking commit() here held the processing lock while waiting on
+     * disk (it hung the whole test JVM on CI twice on 16/12/2026). Safety state (claims, pause) still commits.
+     */
+    internal fun diagnostic(value: String) { preferences.edit().putString("diagnostic", value).apply() }
 
     /** Claim before dispatch. An uncertain send is never retried: RemoteInput has no delivery receipt. */
     internal fun claim(message: IncomingMessage, now: Long): Boolean {

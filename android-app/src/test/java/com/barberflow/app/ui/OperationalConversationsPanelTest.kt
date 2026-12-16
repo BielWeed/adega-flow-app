@@ -275,6 +275,9 @@ class OperationalConversationsPanelTest : ShellHarness() {
         val separated = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.clientId == null })
         assertNull(separated?.clientId)
         activity.shows("Conversa separada do cliente.")
+        // Same Room flow: wait until the card no longer carries the old client before opening the next dialog.
+        repeat(40) { if (texts(activity).none { it.contains("Pedro") }) return@repeat; Thread.sleep(25); settle() }
+        activity.doesNotShow("Pedro")
 
         // 3) Toque duplo em "Bloquear" do diálogo de bloqueio
         activity.click("Bloquear")
