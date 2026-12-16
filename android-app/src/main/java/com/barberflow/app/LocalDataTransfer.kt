@@ -399,11 +399,15 @@ class LocalDataTransfer(
                     writable.execSQL("DELETE FROM $name")
                 }
             }
-            // Like Room's clearAllTables: push the deletions into the main file and rebuild it, so deleted
-            // client data does not linger in old pages of the database file.
-            val file = db.openHelper.writableDatabase
-            file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-            if (!file.inTransaction()) file.execSQL("VACUUM")
+            // Rebuild the file and then fold the write-ahead log into it, so deleted client data does not
+            // linger in old pages. The rows are already gone at this point: a failure here (database busy)
+            // must not surface as "your data was preserved", so it is best effort.
+            // Must not be called from inside a caller's transaction (VACUUM would wait on its connection).
+            runCatching {
+                val file = db.openHelper.writableDatabase
+                if (!file.inTransaction()) file.execSQL("VACUUM")
+                file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            }
             val targetContext = context ?: AppDatabase.appContextFor(db)
             if (targetContext != null) {
                 limparPermitirEncaixe(targetContext)
