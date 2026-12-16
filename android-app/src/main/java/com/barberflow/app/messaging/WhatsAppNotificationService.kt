@@ -169,6 +169,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private val settings by lazy { MessagingSettings(this) }
     private lateinit var operationalDispatcher: OperationalEventDispatcher
     private val db by lazy { AppDatabase.open(this) }
+    internal var replyPacing: ReplyPacing = ReplyPacing.Default
     private fun serial(user: UserHandle): Long = try {
         getSystemService(UserManager::class.java).getSerialNumberForUser(user)
     } catch (_: RuntimeException) { -1 }
@@ -193,6 +194,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return parsed?.identityHash == batch.identityHash && parsed.events == batch.events
         }
         val allowed: suspend () -> Boolean = { authorized() && currentMatches() }
+        var pacingElapsedMs = 0L
+        val pacedRunner = ReplyPacing {
+            val started = System.currentTimeMillis()
+            replyPacing.beforeSend()
+            val waited = (System.currentTimeMillis() - started).coerceIn(0L, ReplyPacing.MAX_DELAY_MS + 1_000L)
+            pacingElapsedMs = (pacingElapsedMs + waited).coerceAtMost(OperationalAndroidAdapter.MAX_PACING_EXTENSION_MS)
+        }
         val adapter = OperationalAndroidAdapter(
             applicationContext,
             batch,
@@ -213,6 +221,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     effect = effect,
                 )
             },
+            maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
         )
         val processor = OperationalMessageProcessor(
             db = db,
@@ -220,6 +229,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             enabled = allowed,
             onDispatch = { expectedBinding = it },
             settings = settings,
+            replyPacing = pacedRunner,
         )
         val result = processor.process(batch)
         if (result != null) settings.recordOperationalResult(result)

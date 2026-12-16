@@ -20,6 +20,8 @@ class OperationalMessageProcessor(
     // Pass by name only: a trailing lambda would bind here instead of `now`.
     private val onDispatch: (ConversationBinding) -> Unit = {},
     private val settings: MessagingSettings? = null,
+    // Pass by name only; defaults to ReplyPacing.None so existing tests never sleep. Production injects ReplyPacing.Default.
+    private val replyPacing: ReplyPacing = ReplyPacing.None,
 ) {
     suspend fun process(batch: OperationalBatch): SendResult? = processing.withLock {
         val currentTime = now()
@@ -243,13 +245,46 @@ class OperationalMessageProcessor(
             }
             is TransactionOutcome.Dispatch -> {
                 onDispatch(outcome.binding)
+                val expectedClient = requireNotNull(outcome.binding.clientId)
+                val generation = outcome.binding.automationSince
                 val pauseGate: suspend (String) -> Boolean = { id ->
-                    blocked(id, requireNotNull(outcome.binding.clientId), outcome.binding.automationSince)
+                    blocked(id, expectedClient, generation)
                 }
                 var finalResult: SendResult? = null
                 var anySent = false
                 for ((index, item) in outcome.items.withIndex()) {
                     val isSecondaryAfterSent = anySent && index > 0 && !item.isConfirmation
+                    if (replyPacing !== ReplyPacing.None) {
+                        when (evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
+                            DispatchGate.READY -> Unit
+                            DispatchGate.CANCEL -> {
+                                for (j in index until outcome.items.size) {
+                                    db.dao().cancelOutboxById(outcome.items[j].outboxId)
+                                }
+                                return@withLock finalResult
+                            }
+                            DispatchGate.DEFER -> {
+                                if (!isSecondaryAfterSent) return@withLock finalResult
+                                continue
+                            }
+                        }
+                        // Wait outside any database transaction and before claiming the outbox row so cancellation or
+                        // process death during the delay never leaves an UNCERTAIN send.
+                        replyPacing.beforeSend()
+                        when (evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
+                            DispatchGate.READY -> Unit
+                            DispatchGate.CANCEL -> {
+                                for (j in index until outcome.items.size) {
+                                    db.dao().cancelOutboxById(outcome.items[j].outboxId)
+                                }
+                                return@withLock finalResult
+                            }
+                            DispatchGate.DEFER -> {
+                                if (!isSecondaryAfterSent) return@withLock finalResult
+                                continue
+                            }
+                        }
+                    }
                     val result = OutboxDispatcher(
                         db = db,
                         adapter = adapter,
@@ -312,6 +347,36 @@ class OperationalMessageProcessor(
         val session = dao.conversation(conversationId)
         return session != null && session.clientId != expectedClient
     }
+
+    private suspend fun evaluateDispatchGate(
+        outboxId: String,
+        expectedClient: String,
+        generation: Long,
+    ): DispatchGate {
+        val dao = db.dao()
+        val row = dao.outboxMessage(outboxId) ?: return DispatchGate.DEFER
+        if (row.state != "PENDING" || row.attempts >= 3 || row.nextAttemptAt > now()) return DispatchGate.DEFER
+        val current = dao.messagingBinding(row.conversationId) ?: return DispatchGate.CANCEL
+        if (current.blocked || current.paused || current.clientId != expectedClient ||
+            current.automationSince != generation || dao.client(expectedClient) == null ||
+            dao.bindingsForClient(expectedClient).any { it.conversationId != row.conversationId }
+        ) {
+            return DispatchGate.CANCEL
+        }
+        val session = dao.conversation(row.conversationId)
+        if (session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")) {
+            return DispatchGate.CANCEL
+        }
+        if (settings != null && (settings.paused || !settings.operationalEnabled)) {
+            return DispatchGate.CANCEL
+        }
+        if (!enabled()) {
+            return DispatchGate.DEFER
+        }
+        return DispatchGate.READY
+    }
+
+    private enum class DispatchGate { READY, DEFER, CANCEL }
 
     private data class DispatchItem(val outboxId: String, val isConfirmation: Boolean)
 

@@ -8,6 +8,9 @@
          System-only at install by design; the adb grant is the documented Tasker-style exception. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions"/>
+    <queries>
+        <package android:name="com.whatsapp.w4b"/>
+    </queries>
     <application android:name=".BarberFlowApplication" android:allowBackup="false" android:icon="@drawable/ic_barber_flow" android:label="Barber Flow" android:theme="@style/Theme.BarberFlow" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

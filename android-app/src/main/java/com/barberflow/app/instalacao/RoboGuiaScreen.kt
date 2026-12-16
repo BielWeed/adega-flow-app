@@ -3,6 +3,7 @@ package com.barberflow.app.instalacao
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -25,8 +26,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -65,6 +72,12 @@ private const val POLL_INTERVAL_MS = 1_500L
 private const val REBIND_WAIT_MS = 5_000L
 private const val NOTIFICATION_SETTINGS_FALLBACK =
     "Abra as Configurações do celular e procure “Acesso a notificações”."
+internal const val WHATSAPP_BUSINESS_PACKAGE = "com.whatsapp.w4b"
+internal const val WHATSAPP_BUSINESS_MARKET_URI = "market://details?id=$WHATSAPP_BUSINESS_PACKAGE"
+internal const val WHATSAPP_BUSINESS_PLAY_WEB_URI =
+    "https://play.google.com/store/apps/details?id=$WHATSAPP_BUSINESS_PACKAGE"
+private const val WHATSAPP_STORE_FALLBACK =
+    "Abra a Play Store e procure “WhatsApp Business”."
 
 /**
  * Tela "Ligar o robô do WhatsApp": passo a passo de 3 etapas no mesmo modelo visual de [BateriaScreen]
@@ -88,17 +101,20 @@ fun RoboGuiaScreen(
     var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
     var pausado by remember(context) { mutableStateOf(settings.paused) }
     var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf(isWhatsAppBusinessInstalled(context)) }
     var salvandoTermo by remember { mutableStateOf(false) }
     var ligandoRobo by remember { mutableStateOf(false) }
     var demorandoConectar by remember { mutableStateOf(false) }
     var erroPasso by rememberSaveable { mutableStateOf<String?>(null) }
     var erroLigar by rememberSaveable { mutableStateOf<String?>(null) }
+    var erroLoja by rememberSaveable { mutableStateOf<String?>(null) }
 
     val atualizarEstados = {
         termoAceito = settings.operationalEnabled
         notificacoesLiberadas = lerNotificacoesLiberadas(context)
         servicoConectado = settings.listenerConnected
         pausado = settings.paused
+        whatsappBusinessInstalado = isWhatsAppBusinessInstalled(context)
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -107,6 +123,7 @@ fun RoboGuiaScreen(
                 atualizarEstados()
                 erroPasso = null
                 erroLigar = null
+                erroLoja = null
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -156,6 +173,10 @@ fun RoboGuiaScreen(
         )
         val abriu = abrirConfiguracao(context, intent)
         erroPasso = if (abriu) null else NOTIFICATION_SETTINGS_FALLBACK
+    }
+    val abrirLojaBusiness = {
+        val abriu = abrirLojaWhatsAppBusiness(context)
+        erroLoja = if (abriu) null else WHATSAPP_STORE_FALLBACK
     }
 
     val sdk = Build.VERSION.SDK_INT
@@ -210,6 +231,12 @@ fun RoboGuiaScreen(
                             title = "Pronto! O robô está respondendo seus clientes.",
                         )
                     }
+
+                    NumeroBarbeariaCard(
+                        whatsappBusinessInstalado = whatsappBusinessInstalado,
+                        erroLoja = erroLoja,
+                        onInstalarWhatsAppBusiness = abrirLojaBusiness,
+                    )
 
                     GuiaStepCard(
                         number = 1,
@@ -563,8 +590,115 @@ private fun AjudaDiscretaCard(
     }
 }
 
+@Composable
+private fun NumeroBarbeariaCard(
+    whatsappBusinessInstalado: Boolean,
+    erroLoja: String?,
+    onInstalarWhatsAppBusiness: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = GuiaCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Use um número só da barbearia",
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            Text(
+                text = "O robô responde todo mundo que escrever no WhatsApp Business deste celular. Use um chip só da barbearia, não o seu número pessoal, para a família e os amigos não receberem o menu.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Para o WhatsApp confiar no número: use um chip que já tenha algum tempo de uso, preencha o perfil da barbearia no Business e nunca use este número para mandar propaganda em massa.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!whatsappBusinessInstalado) {
+                Spacer(Modifier.height(2.dp))
+                if (!erroLoja.isNullOrBlank()) {
+                    Text(
+                        text = erroLoja,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onInstalarWhatsAppBusiness,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = GuiaButtonShape,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                ) {
+                    Text(
+                        text = "Instalar WhatsApp Business",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun lerNotificacoesLiberadas(context: Context): Boolean =
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+internal fun isWhatsAppBusinessInstalled(context: Context): Boolean = try {
+    val pm = context.packageManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getPackageInfo(WHATSAPP_BUSINESS_PACKAGE, PackageManager.PackageInfoFlags.of(0))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.getPackageInfo(WHATSAPP_BUSINESS_PACKAGE, 0)
+    }
+    true
+} catch (_: PackageManager.NameNotFoundException) {
+    false
+} catch (_: RuntimeException) {
+    false
+}
+
+internal fun whatsAppBusinessStoreIntents(): List<Intent> = listOf(
+    Intent(Intent.ACTION_VIEW, Uri.parse(WHATSAPP_BUSINESS_MARKET_URI)),
+    Intent(Intent.ACTION_VIEW, Uri.parse(WHATSAPP_BUSINESS_PLAY_WEB_URI)),
+)
+
+internal fun abrirLojaWhatsAppBusiness(context: Context): Boolean {
+    for (intent in whatsAppBusinessStoreIntents()) {
+        if (abrirConfiguracao(context, intent)) return true
+    }
+    return false
+}
 
 private suspend fun lerLicencaAtiva(context: Context): Boolean? = withContext(Dispatchers.IO) {
     try {

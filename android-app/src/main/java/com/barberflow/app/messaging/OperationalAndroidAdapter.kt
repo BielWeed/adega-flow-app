@@ -14,13 +14,15 @@ class OperationalAndroidAdapter(
     private val authorized: suspend () -> Boolean,
     private val deliver: suspend (() -> SendResult) -> SendResult,
     private val now: () -> Long = System::currentTimeMillis,
+    private val maxEventAgeMs: () -> Long = { MAX_EVENT_AGE_MS },
 ) : MessagingAdapter {
     private val applicationContext = context.applicationContext
     override suspend fun send(conversationId: String, body: String): SendResult {
         if (conversationId != expected.identityHash || !authorized()) return SendResult.Unavailable("Automação pausada")
         val latest = expected.events.lastOrNull() ?: return SendResult.Unavailable("Evento indisponível")
         val instant = now()
-        if (latest.own || latest.timestamp > instant || instant - latest.timestamp > 300_000) return SendResult.Unavailable("Evento fora do prazo")
+        val ageLimit = maxEventAgeMs().coerceIn(MAX_EVENT_AGE_MS, MAX_EVENT_AGE_MS + MAX_PACING_EXTENSION_MS)
+        if (latest.own || latest.timestamp > instant || instant - latest.timestamp > ageLimit) return SendResult.Unavailable("Evento fora do prazo")
         val current = currentNotification() ?: return SendResult.Unavailable("Notificação indisponível")
         if (current.key != notificationKey) return SendResult.Unavailable("Notificação substituída")
         val serial = profileSerial(current.user)
@@ -31,5 +33,10 @@ class OperationalAndroidAdapter(
             ?: return SendResult.Unavailable("Sem ação de resposta compatível")
         if (!authorized()) return SendResult.Unavailable("Automação pausada")
         return deliver { NotificationParser.reply(applicationContext, action.first, action.second, body) }
+    }
+
+    companion object {
+        const val MAX_EVENT_AGE_MS: Long = 300_000L
+        internal const val MAX_PACING_EXTENSION_MS: Long = ReplyPacing.MAX_DELAY_MS * 2 + 2_000L
     }
 }
