@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -450,13 +452,17 @@ fun OperationalConversationsPanel(
     if (showRobotGuide) {
         Dialog(
             onDismissRequest = { showRobotGuide = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+            // decorFitsSystemWindows = false: sem isso o Dialog não entrega os insets ao Compose e o
+            // navigationBarsPadding() do guia vale 0 — o botão de baixo ficava sob a barra de gestos.
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                RoboGuiaScreen(onBack = { showRobotGuide = false })
+                Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    RoboGuiaScreen(onBack = { showRobotGuide = false })
+                }
             }
         }
     }
