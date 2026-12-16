@@ -9,6 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -16,6 +17,20 @@ import org.robolectric.annotation.Config
 class NotificationObservationTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val preferences get() = context.getSharedPreferences("messaging_safety", 0)
+
+    /**
+     * O serviço processa o evento numa corrotina de fundo que segura a trava ÚNICA do [TestReplyProcessor].
+     * Destruir o serviço antes de ela gravar deixava a corrotina presa no commit, segurando a trava, e o
+     * próximo teste da mesma JVM (ex.: ReplyContextTest) esperava para sempre: CI estourou 15 min em 16/12/2026.
+     */
+    private fun awaitBackgroundReply() {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (preferences.getString("diagnostic", null) == null) {
+            check(System.currentTimeMillis() < deadline) { "o processamento de fundo do serviço não terminou" }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
     @Test fun `own sender diagnostic agrees with parser normalization`() {
         val value = Notification.Builder(context, "test").setStyle(
             Notification.MessagingStyle("Loja").addMessage("teste barber flow", 1000, " Loja ")
@@ -45,6 +60,7 @@ class NotificationObservationTest {
             controller.get().onNotificationPosted(notification("teste barber flow", pkg = "com.whatsapp"))
             controller.get().onNotificationPosted(notification("teste barber flow", summary = true))
             assertEquals(observed, preferences.getString("notification_observation", ""))
+            awaitBackgroundReply()
         } finally { controller.destroy() }
     }
 
@@ -57,6 +73,7 @@ class NotificationObservationTest {
             val empty = StatusBarNotification("com.whatsapp.w4b", "com.whatsapp.w4b", 2, null, 0, 0, 0, Notification(), Process.myUserHandle(), 1000)
             controller.get().onNotificationPosted(empty)
             assertTrue(preferences.getString("notification_observation", "")!!.contains("Leitura segura: recusada"))
+            awaitBackgroundReply()
         } finally { controller.destroy() }
     }
 }
