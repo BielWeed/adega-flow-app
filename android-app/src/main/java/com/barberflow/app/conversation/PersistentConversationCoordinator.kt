@@ -766,7 +766,7 @@ class PersistentConversationCoordinator(
             menu.timeLines(withEmojis = withEmojis),
             text(if (menusOnly) "time_instruction_menus" else "time_instruction_hybrid") + menusFooter(menusOnly),
         )
-        return Transition(session.copy(step = Step.TIME), body, messageKey = "choose_time", menuRendered = true)
+        return Transition(session.copy(step = Step.TIME, time = null), body, messageKey = "choose_time", menuRendered = true)
     }
     private suspend fun availableSlots(professionalId: String, date: LocalDate, durationMs: Long, now: Long, zone: ZoneId): List<String> {
         val dao = db.dao()

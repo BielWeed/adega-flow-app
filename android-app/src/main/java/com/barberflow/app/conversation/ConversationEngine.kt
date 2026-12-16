@@ -68,10 +68,21 @@ class ConversationEngine(private val greeting: String = "Olá!", private val inv
         if (session.step == Step.COMPLETE) return Transition(session, "Esta ação já foi concluída. Digite menu para começar novamente ou agendamentos para consultar.")
         if (session.mode == ConversationMode.CANCEL) return menu(Session())
         if (session.mode == ConversationMode.RESCHEDULE) {
-            val step = when (session.step) { Step.REVIEW -> Step.TIME; Step.TIME -> Step.DATE; else -> session.step }
-            return Transition(session.copy(step = step), if (step == Step.DATE) "Informe a nova data, ou digite menu para sair." else "Informe o novo horário.")
+            val next = when (session.step) {
+                Step.REVIEW -> session.copy(step = Step.TIME, time = null)
+                Step.TIME -> session.copy(step = Step.DATE, date = null, time = null)
+                else -> session
+            }
+            return Transition(next, if (next.step == Step.DATE) "Informe a nova data, ou digite menu para sair." else "Informe o novo horário.")
         }
-        val step = when(session.step) { Step.SERVICE -> Step.START; Step.PROFESSIONAL -> Step.SERVICE; Step.DATE -> Step.PROFESSIONAL; Step.TIME -> Step.DATE; Step.REVIEW -> Step.TIME; else -> session.step }
-        return Transition(session.copy(step=step), "Voltamos uma etapa. Continue por favor.")
+        val next = when (session.step) {
+            Step.SERVICE -> session.copy(step = Step.START, service = null, professional = null, date = null, time = null)
+            Step.PROFESSIONAL -> session.copy(step = Step.SERVICE, service = null, professional = null, date = null, time = null)
+            Step.DATE -> session.copy(step = Step.PROFESSIONAL, professional = null, date = null, time = null)
+            Step.TIME -> session.copy(step = Step.DATE, date = null, time = null)
+            Step.REVIEW -> session.copy(step = Step.TIME, time = null)
+            else -> session
+        }
+        return Transition(next, "Voltamos uma etapa. Continue por favor.")
     }
 }

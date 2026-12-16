@@ -608,6 +608,85 @@ class ConcurrentClientsTest {
         }
 
     @Test(timeout = 60_000)
+    fun `deterministic one then two at time step clears time on return to time and two then one stays on review`() =
+        runBlocking {
+            withTimeout(30_000) {
+                // Ocupa 10:00 como na Parte A para reproduzir exatamente 1=09:30 e 2=10:30 na etapa TIME.
+                db.dao().saveClient(ClientEntity("t50-blocker", "Cliente Bloqueio", ""))
+                val blockerStart = epochMs(wednesday, "10:00")
+                assertTrue(
+                    BookingStore(db).reserve(
+                        AppointmentEntity(
+                            id = "t50-blocker-1000",
+                            clientId = "t50-blocker",
+                            professionalId = "barber",
+                            serviceId = "cut",
+                            startsAtEpochMs = blockerStart,
+                            endsAtEpochMs = blockerStart + 30 * 60_000L,
+                            status = "CONFIRMED",
+                        ),
+                    ),
+                )
+
+                // Intercalação 1 -> 2 (determinística, sem corrida de threads):
+                // "1" (t1) avança TIME -> REVIEW (09:30); "2" (t2 = t1 + 1) corrige na REVIEW e volta a TIME com time == null.
+                val chat12 = chatId(16, 0)
+                registerLinkedClient(chat12, "t50-client-12", "Cliente 12")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chat12, "Cliente 12", "t50-12-prep-$idx", body))
+                }
+                assertEquals("TIME", db.dao().conversation(chat12)?.step)
+
+                val t1 = nextTimestamp()
+                val t2 = t1 + 1L
+                assertEquals(SendResult.Sent, sendSingle(chat12, "Cliente 12", "t50-12-msg-1", "1", timestamp = t1))
+                val afterOne = requireNotNull(db.dao().conversation(chat12))
+                assertEquals("REVIEW", afterOne.step)
+                assertEquals("09:30", afterOne.time)
+
+                assertEquals(SendResult.Sent, sendSingle(chat12, "Cliente 12", "t50-12-msg-2", "2", timestamp = t2))
+                val afterTwo = requireNotNull(db.dao().conversation(chat12))
+                assertEquals("TIME", afterTwo.step)
+                assertNull("Ao voltar de REVIEW para TIME, o horário escolhido deve ser limpo: $afterTwo", afterTwo.time)
+                assertEquals("2026-09-16", afterTwo.date)
+                assertEquals("cut", afterTwo.service)
+                assertEquals("barber", afterTwo.professional)
+                assertTrue(
+                    "Não pode criar agendamento ao corrigir na revisão",
+                    db.dao().appointments().first().none { it.clientId == "t50-client-12" },
+                )
+                assertEquals("TIME", db.menus().get(chat12)?.kind)
+                val reopenedTimeReply = adapter.repliesFor(chat12).last()
+                assertTrue("Deve reexibir 09:30: $reopenedTimeReply", reopenedTimeReply.contains("1️⃣ 09:30"))
+                assertTrue("Deve reexibir 10:30: $reopenedTimeReply", reopenedTimeReply.contains("2️⃣ 10:30"))
+
+                // Intercalação 2 -> 1 (determinística):
+                // "2" (t4) avança TIME -> REVIEW (10:30) e move o watermark; "1" (t3 = t4 - 1) fica atrás do watermark.
+                val chat21 = chatId(16, 1)
+                registerLinkedClient(chat21, "t50-client-21", "Cliente 21")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chat21, "Cliente 21", "t50-21-prep-$idx", body))
+                }
+                assertEquals("TIME", db.dao().conversation(chat21)?.step)
+
+                val t3 = nextTimestamp()
+                val t4 = t3 + 1L
+                assertEquals(SendResult.Sent, sendSingle(chat21, "Cliente 21", "t50-21-msg-2", "2", timestamp = t4))
+                assertNull(sendSingle(chat21, "Cliente 21", "t50-21-msg-1", "1", timestamp = t3))
+                val afterDelayedOne = requireNotNull(db.dao().conversation(chat21))
+                assertEquals("REVIEW", afterDelayedOne.step)
+                assertEquals("10:30", afterDelayedOne.time)
+                assertTrue(db.dao().appointments().first().none { it.clientId == "t50-client-21" })
+
+                // A partir de TIME limpo em chat12, escolher "2" (10:30) e confirmar "1" reserva 10:30, nunca o 09:30 descartado.
+                assertEquals(SendResult.Sent, sendSingle(chat12, "Cliente 12", "t50-12-reselect", "2"))
+                assertEquals(SendResult.Sent, sendSingle(chat12, "Cliente 12", "t50-12-confirm", "1"))
+                val booked12 = db.dao().appointments().first().single { it.clientId == "t50-client-12" }
+                assertEquals(epochMs(wednesday, "10:30"), booked12.startsAtEpochMs)
+            }
+        }
+
+    @Test(timeout = 60_000)
     fun `ten new phone numbers arriving simultaneously each receive name prompt with no duplicate clients or swapped names`() =
         runBlocking {
             withTimeout(30_000) {
