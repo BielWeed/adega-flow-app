@@ -163,8 +163,12 @@ internal fun NovoAgendamentoScreen(
         )
     }
 
-    LaunchedEffect(selectedService?.id, selectedProfessional?.id, selectedDate, availableSlots) {
-        if (selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
+    // Só reconcilia depois que o expediente do profissional chegou do banco: os Flows de serviços, equipe e
+    // expediente não têm ordem garantida (ex.: o app volta depois de o Android matá-lo), e com o expediente ainda
+    // ausente a lista de livres é vazia e apagaria o horário que o toque de origem já trazia.
+    val hoursLoaded = selectedProfessional != null && data.workingHours.any { it.professionalId == selectedProfessional.id }
+    LaunchedEffect(selectedService?.id, selectedProfessional?.id, selectedDate, availableSlots, hoursLoaded) {
+        if (hoursLoaded && selectedService != null && selectedProfessional != null && selectedLocalTime != null) {
             if (reconcileSelectedTime(selectedLocalTime, availableSlots) == null) {
                 selectedTimeText = ""
             }

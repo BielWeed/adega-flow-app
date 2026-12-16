@@ -121,6 +121,19 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("o resumo precisa trazer a data pedida (3 de fev de 2031); veio: $summary", "3 de fev" in summary && "2031" in summary)
     }
 
+    @Test fun `a prefilled time survives when the working hours arrive after the screen opened`() {
+        runBlocking {
+            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
+            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 5_000L))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03", time = "14:45", professionalId = "p1")))
+        activity.shows("Horários livres de Rafael")
+        Thread.sleep(300); settle() // tempo para o efeito de reconciliar rodar, ainda sem expediente
+        runBlocking { db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60)) }
+        // o expediente chegou: o horário trazido pelo toque (14:45) tem de continuar escolhido
+        activity.shows("14:45 às 15:00")
+    }
+
     @Test fun `an appointment opens the cancel and reschedule actions from the host`() {
         // a Agenda abre no dia de hoje: o agendamento é de hoje (meio-dia no fuso padrão do app)
         val zone = java.time.ZoneId.of("America/Sao_Paulo")
