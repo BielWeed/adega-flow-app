@@ -270,38 +270,35 @@ class InstalacaoLogicTest {
     @Test
     fun `checklist maps every requirement state title and destination item`() {
         val checking = buildChecklistItems(robot = null, batteryRestricted = null)
-        assertEquals(5, checking.size)
+        assertEquals(3, checking.size)
+        assertEquals(listOf("licensed", CHECKLIST_ROBOT_ID, CHECKLIST_BATTERY_ID), checking.map { it.id })
         assertTrue(checking.all { it.state == CheckState.CHECKING })
         assertEquals(
             listOf(
                 "Ativação do aparelho",
-                "Permissão de notificações",
-                "Conexão do serviço",
-                "Termo do robô",
+                "Ligar o robô",
                 "Bateria do aparelho",
             ),
             checking.map { it.title },
         )
+        assertEquals("Conferindo…", checking[1].subtitle)
 
         val allOk = buildChecklistItems(robot = activeRobot, batteryRestricted = false)
-        assertEquals(listOf("licensed", "notifications", "listener", "consent", "battery"), allOk.map { it.id })
+        assertEquals(3, allOk.size)
+        assertEquals(listOf("licensed", "robot", "battery"), allOk.map { it.id })
         assertTrue(allOk.all { it.state == CheckState.OK })
         assertEquals(
             listOf(
                 "Aparelho ativado",
-                "Notificações liberadas",
-                "Serviço conectado",
-                "Termo aceito",
+                "Robô ligado",
                 "Bateria sem restrição",
             ),
             allOk.map { it.title },
         )
-        assertEquals("Aceito no passo a passo", allOk[3].subtitle)
+        assertEquals("Notificações liberadas, serviço conectado e termo aceito", allOk[1].subtitle)
         assertEquals(
             listOf(
                 Destination.InstalacaoItem(InstallItem.ATIVACAO),
-                Destination.RoboGuia,
-                Destination.RoboGuia,
                 Destination.RoboGuia,
                 Destination.Bateria,
             ),
@@ -318,32 +315,98 @@ class InstalacaoLogicTest {
             ),
             batteryRestricted = true,
         )
+        assertEquals(3, allPending.size)
         assertTrue(allPending.all { it.state == CheckState.PENDING })
         assertEquals(
             listOf(
                 "Ativar o aparelho",
-                "Permitir ler notificações",
-                "Conectar o serviço",
-                "Aceitar o termo do robô",
+                "Ligar o robô",
                 "Liberar a bateria",
             ),
             allPending.map { it.title },
         )
-        assertEquals("Toque para ver o passo a passo", allPending[1].subtitle)
-        assertTrue(allPending[2].subtitle.contains("permissão"))
-        assertEquals("Toque para ver o passo a passo", allPending[3].subtitle)
+        assertEquals(
+            "Falta: aceitar o termo, liberar as notificações e conectar o serviço",
+            allPending[1].subtitle,
+        )
 
         val disconnectedWithPermission = buildChecklistItems(
             robot = activeRobot.copy(listenerConnected = false),
             batteryRestricted = null,
             diagnosticFailed = true,
         )
+        assertEquals(CheckState.PENDING, disconnectedWithPermission[1].state)
+        assertEquals("Ligar o robô", disconnectedWithPermission[1].title)
+        assertEquals(
+            "Serviço desconectado · toque para ver o passo a passo",
+            disconnectedWithPermission[1].subtitle,
+        )
+        assertFalse(disconnectedWithPermission[1].subtitle.contains("feche e abra", ignoreCase = true))
         assertEquals(CheckState.PENDING, disconnectedWithPermission[2].state)
-        assertEquals("Conectar o serviço", disconnectedWithPermission[2].title)
-        assertEquals("Desconectado · toque para ver o passo a passo", disconnectedWithPermission[2].subtitle)
-        assertFalse(disconnectedWithPermission[2].subtitle.contains("feche e abra", ignoreCase = true))
-        assertEquals(CheckState.PENDING, disconnectedWithPermission[4].state)
-        assertEquals("Liberar a bateria", disconnectedWithPermission[4].title)
+        assertEquals("Liberar a bateria", disconnectedWithPermission[2].title)
+    }
+
+    @Test
+    fun `robot checklist row formats missing items for one two three pending requirements and disconnected listener`() {
+        fun robotRow(
+            consent: Boolean,
+            permission: Boolean,
+            listener: Boolean,
+            paused: Boolean = false,
+        ): ChecklistItem = buildChecklistItems(
+            robot = activeRobot.copy(
+                operationalConsent = consent,
+                notificationPermission = permission,
+                listenerConnected = listener,
+                paused = paused,
+            ),
+            batteryRestricted = false,
+        )[1]
+
+        // 3 itens faltando
+        val missingThree = robotRow(consent = false, permission = false, listener = false)
+        assertEquals(CHECKLIST_ROBOT_ID, missingThree.id)
+        assertEquals(CheckState.PENDING, missingThree.state)
+        assertEquals("Ligar o robô", missingThree.title)
+        assertEquals(Destination.RoboGuia, missingThree.target)
+        assertEquals(
+            "Falta: aceitar o termo, liberar as notificações e conectar o serviço",
+            missingThree.subtitle,
+        )
+
+        // 2 itens faltando (todas as 3 combinações)
+        val missingPermAndListener = robotRow(consent = true, permission = false, listener = false)
+        assertEquals(CheckState.PENDING, missingPermAndListener.state)
+        assertEquals("Falta: liberar as notificações e conectar o serviço", missingPermAndListener.subtitle)
+
+        val missingConsentAndListener = robotRow(consent = false, permission = true, listener = false)
+        assertEquals(CheckState.PENDING, missingConsentAndListener.state)
+        assertEquals("Falta: aceitar o termo e conectar o serviço", missingConsentAndListener.subtitle)
+
+        val missingConsentAndPerm = robotRow(consent = false, permission = false, listener = true)
+        assertEquals(CheckState.PENDING, missingConsentAndPerm.state)
+        assertEquals("Falta: aceitar o termo e liberar as notificações", missingConsentAndPerm.subtitle)
+
+        // 1 item faltando (termo ou notificações)
+        val missingOnlyConsent = robotRow(consent = false, permission = true, listener = true)
+        assertEquals(CheckState.PENDING, missingOnlyConsent.state)
+        assertEquals("Falta: aceitar o termo", missingOnlyConsent.subtitle)
+
+        val missingOnlyPerm = robotRow(consent = true, permission = false, listener = true)
+        assertEquals(CheckState.PENDING, missingOnlyPerm.state)
+        assertEquals("Falta: liberar as notificações", missingOnlyPerm.subtitle)
+
+        // Só serviço desconectado com permissão existente e termo aceito
+        val onlyDisconnected = robotRow(consent = true, permission = true, listener = false)
+        assertEquals(CheckState.PENDING, onlyDisconnected.state)
+        assertEquals("Ligar o robô", onlyDisconnected.title)
+        assertEquals("Serviço desconectado · toque para ver o passo a passo", onlyDisconnected.subtitle)
+
+        // Todos os 3 requisitos do guia prontos (mesmo pausado) -> OK
+        val readyEvenPaused = robotRow(consent = true, permission = true, listener = true, paused = true)
+        assertEquals(CheckState.OK, readyEvenPaused.state)
+        assertEquals("Robô ligado", readyEvenPaused.title)
+        assertEquals("Notificações liberadas, serviço conectado e termo aceito", readyEvenPaused.subtitle)
     }
 
     @Test

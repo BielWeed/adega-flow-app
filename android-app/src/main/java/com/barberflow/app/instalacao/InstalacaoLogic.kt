@@ -25,10 +25,8 @@ data class InstallSummary(
 
 /** Id da linha "Bateria sem restrição" do checklist: ela abre o passo a passo da bateria. */
 const val CHECKLIST_BATTERY_ID = "battery"
-/** Ids das linhas do checklist que abrem o passo a passo "Ligar o robô do WhatsApp". */
-const val CHECKLIST_NOTIFICATIONS_ID = "notifications"
-const val CHECKLIST_LISTENER_ID = "listener"
-const val CHECKLIST_CONSENT_ID = "consent"
+/** Id da linha "Ligar o robô" do checklist: ela abre o passo a passo "Ligar o robô do WhatsApp". */
+const val CHECKLIST_ROBOT_ID = "robot"
 
 /** Estado visual de cada requisito no checklist "Para o robô funcionar". */
 enum class CheckState { OK, PENDING, CHECKING }
@@ -219,9 +217,8 @@ internal fun shouldShowSummaryCard(summary: InstallSummary): Boolean =
     summary.status == InstallStatus.ATTENTION && summary.actionItem != InstallItem.ATIVACAO
 
 /**
- * Monta os 5 itens reais do checklist "Para o robô funcionar".
+ * Monta os 3 itens reais do checklist "Para o robô funcionar" (um por tela: Ativação, Ligar o robô e Bateria).
  * Cada título mostra a ação quando pendente, o fato quando ok e um rótulo neutro enquanto confere.
- * As linhas de notificações, serviço e termo abrem o passo a passo "Ligar o robô"; aqui aparece apenas o estado.
  */
 fun buildChecklistItems(
     robot: RobotStatus?,
@@ -247,64 +244,7 @@ fun buildChecklistItems(
         },
         target = Destination.InstalacaoItem(InstallItem.ATIVACAO),
     ),
-    ChecklistItem(
-        id = CHECKLIST_NOTIFICATIONS_ID,
-        title = when {
-            robot == null -> "Permissão de notificações"
-            robot.notificationPermission -> "Notificações liberadas"
-            else -> "Permitir ler notificações"
-        },
-        subtitle = when {
-            robot == null -> "Conferindo permissão do Android…"
-            robot.notificationPermission -> "O robô consegue ver o WhatsApp"
-            else -> "Toque para ver o passo a passo"
-        },
-        state = when {
-            robot == null -> CheckState.CHECKING
-            robot.notificationPermission -> CheckState.OK
-            else -> CheckState.PENDING
-        },
-        target = Destination.RoboGuia,
-    ),
-    ChecklistItem(
-        id = CHECKLIST_LISTENER_ID,
-        title = when {
-            robot == null -> "Conexão do serviço"
-            robot.listenerConnected -> "Serviço conectado"
-            else -> "Conectar o serviço"
-        },
-        subtitle = when {
-            robot == null -> "Conferindo conexão do serviço…"
-            robot.listenerConnected -> "Escutando mensagens do WhatsApp"
-            robot.notificationPermission -> "Desconectado · toque para ver o passo a passo"
-            else -> "Aguardando a permissão de notificações"
-        },
-        state = when {
-            robot == null -> CheckState.CHECKING
-            robot.listenerConnected -> CheckState.OK
-            else -> CheckState.PENDING
-        },
-        target = Destination.RoboGuia,
-    ),
-    ChecklistItem(
-        id = CHECKLIST_CONSENT_ID,
-        title = when {
-            robot == null -> "Termo do robô"
-            robot.operationalConsent -> "Termo aceito"
-            else -> "Aceitar o termo do robô"
-        },
-        subtitle = when {
-            robot == null -> "Conferindo autorização…"
-            robot.operationalConsent -> "Aceito no passo a passo"
-            else -> "Toque para ver o passo a passo"
-        },
-        state = when {
-            robot == null -> CheckState.CHECKING
-            robot.operationalConsent -> CheckState.OK
-            else -> CheckState.PENDING
-        },
-        target = Destination.RoboGuia,
-    ),
+    buildRobotChecklistItem(robot),
     ChecklistItem(
         id = CHECKLIST_BATTERY_ID,
         title = when {
@@ -326,6 +266,55 @@ fun buildChecklistItems(
         target = Destination.Bateria,
     ),
 )
+
+private fun buildRobotChecklistItem(robot: RobotStatus?): ChecklistItem {
+    if (robot == null) {
+        return ChecklistItem(
+            id = CHECKLIST_ROBOT_ID,
+            title = "Ligar o robô",
+            subtitle = "Conferindo…",
+            state = CheckState.CHECKING,
+            target = Destination.RoboGuia,
+        )
+    }
+
+    val allOk = robot.notificationPermission && robot.listenerConnected && robot.operationalConsent
+    if (allOk) {
+        return ChecklistItem(
+            id = CHECKLIST_ROBOT_ID,
+            title = "Robô ligado",
+            subtitle = "Notificações liberadas, serviço conectado e termo aceito",
+            state = CheckState.OK,
+            target = Destination.RoboGuia,
+        )
+    }
+
+    val onlyListenerDisconnected = robot.operationalConsent && robot.notificationPermission && !robot.listenerConnected
+    val subtitle = if (onlyListenerDisconnected) {
+        "Serviço desconectado · toque para ver o passo a passo"
+    } else {
+        val missing = buildList(3) {
+            if (!robot.operationalConsent) add("aceitar o termo")
+            if (!robot.notificationPermission) add("liberar as notificações")
+            if (!robot.listenerConnected) add("conectar o serviço")
+        }
+        "Falta: ${formatPendingList(missing)}"
+    }
+
+    return ChecklistItem(
+        id = CHECKLIST_ROBOT_ID,
+        title = "Ligar o robô",
+        subtitle = subtitle,
+        state = CheckState.PENDING,
+        target = Destination.RoboGuia,
+    )
+}
+
+private fun formatPendingList(items: List<String>): String = when (items.size) {
+    0 -> ""
+    1 -> items[0]
+    else -> items.dropLast(1).joinToString(", ") + " e " + items.last()
+}
 
 /**
  * Regras do interruptor "Robô ligado":

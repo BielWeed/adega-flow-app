@@ -321,24 +321,33 @@ class ShellInteractionTest : ShellHarness() {
         assertFalse(activity.isFinishing)
     }
 
-    @Test fun `notifications listener and consent rows open the robot guide, accepting the term persists it, and back returns to Instalacao`() {
+    @Test fun `robot checklist row opens the robot guide, accepting the term updates its subtitle, and back returns to Instalacao`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
-        activity.shows("Permitir ler notificações", "Conectar o serviço", "Aceitar o termo do robô")
+        activity.shows(
+            "Ligar o robô",
+            "Falta: aceitar o termo, liberar as notificações e conectar o serviço",
+        )
+        activity.doesNotShow(
+            "Permitir ler notificações",
+            "Conectar o serviço",
+            "Aceitar o termo do robô",
+            "Notificações liberadas",
+            "Serviço conectado",
+            "Termo aceito",
+        )
 
-        // As três linhas do checklist (notificações, serviço e termo) abrem o mesmo passo a passo.
-        for (rowTitle in listOf("Permitir ler notificações", "Conectar o serviço", "Aceitar o termo do robô")) {
-            activity.click(rowTitle)
-            activity.shows("Ligar o robô do WhatsApp", "Passo 1 de 3", "Aceitar o termo do robô", "Aceito")
-            activity.doesNotShow(*barLabels.toTypedArray())
-            activity.doesNotShow("Abrir acesso a notificações", "Conferindo a conexão…", "Feito")
-            activity.onBackPressedDispatcher.onBackPressed(); settle()
-            activity.shows("Para o robô funcionar", "Aceitar o termo do robô")
-            assertFalse(activity.isFinishing)
-        }
+        // A linha única "Ligar o robô" abre o passo a passo "Ligar o robô do WhatsApp".
+        activity.click("Ligar o robô")
+        activity.shows("Ligar o robô do WhatsApp", "Passo 1 de 3", "Aceitar o termo do robô", "Aceito")
+        activity.doesNotShow(*barLabels.toTypedArray())
+        activity.doesNotShow("Abrir acesso a notificações", "Conferindo a conexão…", "Feito")
+        activity.onBackPressedDispatcher.onBackPressed(); settle()
+        activity.shows("Para o robô funcionar", "Ligar o robô")
+        assertFalse(activity.isFinishing)
 
         // Aceitar o termo grava operationalEnabled = true (mantendo paused = true) e avança para o passo 2.
-        activity.click("Aceitar o termo do robô")
+        activity.click("Ligar o robô")
         activity.click("Aceito")
         activity.shows(
             "Passo 2 de 3",
@@ -351,7 +360,12 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("aceitar o termo deve gravar operationalEnabled = true", settings.operationalEnabled)
         assertTrue("aceitar o termo deve manter paused = true", settings.paused)
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Para o robô funcionar", "Termo aceito", "Aceito no passo a passo")
+        activity.shows(
+            "Para o robô funcionar",
+            "Ligar o robô",
+            "Falta: liberar as notificações e conectar o serviço",
+        )
+        activity.doesNotShow("Notificações liberadas", "Serviço conectado", "Termo aceito")
         assertFalse(activity.isFinishing)
     }
 
@@ -390,13 +404,17 @@ class ShellInteractionTest : ShellHarness() {
             val onlyBattery = relaunch(AppNavigationState().navigate(Destination.Instalacao))
             onlyBattery.shows(
                 "Aparelho ativado",
-                "Notificações liberadas",
-                "Serviço conectado",
-                "Termo aceito",
+                "Robô ligado",
+                "Notificações liberadas, serviço conectado e termo aceito",
                 "Liberar a bateria",
                 "Continuar configuração · faltam 1",
             )
-            onlyBattery.doesNotShow("Configurar tudo")
+            onlyBattery.doesNotShow(
+                "Configurar tudo",
+                "Notificações liberadas",
+                "Serviço conectado",
+                "Termo aceito",
+            )
             onlyBattery.click("Continuar configuração · faltam 1")
             onlyBattery.shows("Deixar o robô", "Passo 1 de 3", "Liberar a bateria")
             onlyBattery.doesNotShow(*barLabels.toTypedArray())
@@ -424,9 +442,8 @@ class ShellInteractionTest : ShellHarness() {
             val allReady = relaunch(AppNavigationState().navigate(Destination.Instalacao))
             allReady.shows(
                 "Aparelho ativado",
-                "Notificações liberadas",
-                "Serviço conectado",
-                "Termo aceito",
+                "Robô ligado",
+                "Notificações liberadas, serviço conectado e termo aceito",
                 "Bateria sem restrição",
             )
             allReady.doesNotShow(
@@ -434,6 +451,9 @@ class ShellInteractionTest : ShellHarness() {
                 "Continuar configuração · faltam 1",
                 "Continuar configuração · faltam 2",
                 "3 passos simples: ativar, ligar o robô e liberar a bateria.",
+                "Notificações liberadas",
+                "Serviço conectado",
+                "Termo aceito",
             )
 
             context.getSharedPreferences(PREFS_BATERIA, Context.MODE_PRIVATE)
