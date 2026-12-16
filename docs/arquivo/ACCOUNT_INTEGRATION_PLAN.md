@@ -1,3 +1,5 @@
+> Arquivado em 15/12/2026: o produto passou a venda única sem servidor (ver docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
+
 # Integração de conta e licença — execução autorizada
 
 Continuação do plano principal. A agenda local permanece acessível sem conta. Nenhum teste desta implementação enviará email, mensagem ou pagamento real.

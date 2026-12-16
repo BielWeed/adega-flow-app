@@ -1,6 +1,6 @@
 # 0008 — Conta protegida e recuperação da identidade
 
-Status: implementado localmente; validação remota e física pendente.
+Status: substituído em 15/12/2026 pela venda única sem servidor (docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
 
 Usamos um cliente REST pequeno com transporte substituível para Supabase Auth e funções privilegiadas. Configuração pública é explícita no build. O Gradle rejeita chaves Supabase que não sejam publishable e incorpora somente SPKI público EC P-256 canonicalizado para licença.
 

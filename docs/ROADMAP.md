@@ -1,5 +1,7 @@
 # Roadmap e estado dos portões
 
+> Atualização 15/12/2026: o produto passou a venda única sem servidor. A fase 5 (Auth, licença, trial e RLS no Supabase) foi substituída pela ativação offline por código (docs/superpowers/specs/2026-12-15-ativacao-offline-design.md). A tabela abaixo é o registro histórico de setembro.
+
 Estados são atualizados apenas com evidência de build/teste. Documentação criada não implica implementação.
 
 Atualização após os testes guiados de 16/09: [continuidade do produto atual](CURRENT_PRODUCT_FOLLOWUP.md) registra o trial exibido no aparelho e os relatos/capturas de agendamento, cancelamento e reagendamento. As pendências físicas abaixo descrevem o checkpoint anterior e não devem apagar essa evidência parcial. O próximo incremento é melhorar menus e mensagens com etiquetas visuais. A pesquisa de [mensageria por QR/enquetes](FUTURE_QR_MESSAGING.md) foi explicitamente adiada; não bloqueia o adaptador atual.

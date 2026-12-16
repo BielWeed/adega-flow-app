@@ -7,7 +7,7 @@ Estado: **ADIADO por decisão do proprietário. Não implementado nem validado n
 
 Concluir o Barber Flow usando o adaptador atual de notificações do WhatsApp Business e resposta por RemoteInput. Não adicionar Evolution, Baileys, dependências, servidores ou vínculo por QR Code nesta etapa. Preservar a interface MessagingAdapter para permitir uma investigação isolada no futuro.
 
-O interesse futuro é oferecer menus clicáveis por enquetes nativas, mantendo, se tecnicamente viável, a sessão de mensageria e o processamento no próprio celular. Processamento local não significa operação sem internet: a conexão com os serviços do WhatsApp permanece necessária. Auth/licenciamento já usam Supabase e não fazem parte desta hipótese de mensageria local.
+O interesse futuro é oferecer menus clicáveis por enquetes nativas, mantendo, se tecnicamente viável, a sessão de mensageria e o processamento no próprio celular. Processamento local não significa operação sem internet: a conexão com os serviços do WhatsApp permanece necessária. O licenciamento é offline (código de ativação, sem servidor) e não faz parte desta hipótese de mensageria local.
 
 ## O que foi pesquisado
 

@@ -1,6 +1,6 @@
 # ADR 0003 — Backend comercial mínimo
 
-**Status:** aceito
+**Status:** substituído em 15/12/2026 pela venda única sem servidor (docs/superpowers/specs/2026-12-15-ativacao-offline-design.md)
 
 ## Decisão
 

@@ -1,6 +1,6 @@
 # Barber Flow — por onde continuar
 
-Escrito em 16/12/2026. O texto antigo deste arquivo (modelo com servidor, login e assinatura
+Escrito em 15/12/2026. O texto antigo deste arquivo (modelo com servidor, login e assinatura
 mensal) foi trocado por este. A versão anterior continua no histórico do git
 (`git log -- PROXIMO-PASSO.md`).
 
@@ -64,7 +64,7 @@ O código do aparelho **muda** conforme a assinatura do APK. O mesmo celular mos
 **APK de teste** (debug, o que sai de `assembleDebug`) e **outro código** no **APK de venda**.
 Portanto, um código de ativação gerado para o APK de teste **não funciona** no APK de venda (e o
 contrário também). Para vender, sempre peça o código **depois** de instalar o APK de venda.
-(Medido em 16/12: no emulador, o debug mostrou `GR9T-...-V8QA` e o de venda mostrou
+(Medido em 15/12: no emulador, o debug mostrou `GR9T-...-V8QA` e o de venda mostrou
 `3JHZ-...-10EY`; o código de um foi recusado no outro.)
 
 ## Receita 3 — backup da pasta de chaves no pen drive (faça hoje)
@@ -117,24 +117,25 @@ WhatsApp, e-mail ou nuvem).
   de venda (`bf-venda-2026-12`) está em `android-app/licensing-keys.json`.
 - A chave pública de teste antiga (`bf-teste-2026-09-a`) está **aposentada**: o build recusa
   qualquer APK que a contenha.
-- Provado no emulador em 16/12: atualização do app antigo (com conta) por cima, sem perder a
+- Provado no emulador em 15/12: atualização do app antigo (com conta) por cima, sem perder a
   agenda; ativação com o `.bat`; recusa de código de outro aparelho; ativação com APK de venda.
 
 ## O que ainda falta
 
-1. **Conferência final do conjunto** (Task 7 do plano
-   `docs/superpowers/plans/2026-12-15-ativacao-offline.md`) e revisão do SHA final.
-2. **Teste num celular de verdade** (o do dono): instalar o APK de venda por cima do app antigo com
-   `adb install -r` (nunca desinstalar nem limpar dados do aparelho de uso), ver o código na aba
-   Ativação, gerar e ativar. Conferir também a atualização: o app antigo tinha conta, e ela some.
+1. **Teste no celular do dono:** o app que está nele é o de TESTE (debug). O APK de venda tem outro
+   selo e o Android NÃO deixa instalá-lo por cima: só desinstalando, o que apaga a agenda do
+   celular. Por isso o celular de teste do dono continua no APK de teste: atualizar com
+   `adb install -r` do debug novo (nunca desinstalar nem limpar dados), abrir a aba Ativação, gerar
+   o código com o `.bat` a partir do código do aparelho que aparece NESSE app, e ativar. Conferir
+   também que o app abre sem login (a conta antiga some sozinha).
+2. **Backup do código do app:** o pen drive salva a pasta `BarberFlow-Licencas` (chave, selo e
+   ferramenta), o que basta para continuar emitindo códigos. Mas o código do app só existe neste
+   PC (o GitHub está 20 commits atrás, de 20/09). Perder o PC impede montar atualizações do app.
 3. Pendências de produto que continuam valendo desde setembro (nenhuma depende de servidor):
    validação física da moldura das mensagens no WhatsApp real (passo 3 do pipeline), matriz de
    mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
    sem ADB (o barbeiro instala e configura tudo sozinho no celular) e revisão jurídica.
-4. Textos para o cliente ainda do modelo antigo: `docs/PRIVACY.md` (fala em "backend" que processa
-   conta e assinatura) e `docs/COMMERCIAL.md` (fala em aba Conta e checkout do Mercado Pago). Precisam
-   refletir "venda única, sem servidor, dados só no aparelho" antes de vender. (`docs/FAQ.md` já está
-   no modelo novo.)
+4. Preço da venda: decisão do dono.
 
 ## Ambiente de trabalho (Windows, PowerShell)
 

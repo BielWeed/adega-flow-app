@@ -1,6 +1,6 @@
 # ADR 0015 — Privilégios explícitos com exposição automática desativada
 
-Data: 2026-09-16. Estado: aceito para o ambiente de teste.
+Data: 2026-09-16. Estado: substituído em 15/12/2026 pela venda única sem servidor (docs/superpowers/specs/2026-12-15-ativacao-offline-design.md).
 
 O projeto Supabase foi criado com exposição automática de novas tabelas e depois
 teve essa opção desativada antes das migrations. A inspeção de `pg_default_acl`

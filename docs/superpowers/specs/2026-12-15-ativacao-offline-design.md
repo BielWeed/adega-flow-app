@@ -1,6 +1,6 @@
 # Ativação offline por código — venda única, sem servidor
 
-Data: 15/12/2026. Status: proposta, aguardando aprovação do dono.
+Data: 15/12/2026. Status: aprovado pelo dono em 15/12/2026 e implementado.
 
 ## Intenção e o porquê
 

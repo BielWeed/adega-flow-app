@@ -8,7 +8,7 @@ Compose UI -> controladores/casos de uso -> Room e interfaces de domínio
                                        |-> MessagingAdapter
 Room/SQLite <- repositórios locais <- outbox/auditoria/deduplicação
 AndroidNotificationMessagingAdapter <- NotificationListenerService/RemoteInput
-Supabase client -> Auth/licença/dispositivo/pagamento (não dados operacionais)
+ActivationController -> código de ativação assinado, conferido offline (sem servidor)
 ```
 
 ## Limites
@@ -17,7 +17,7 @@ Supabase client -> Auth/licença/dispositivo/pagamento (não dados operacionais)
 - **Dados locais:** Room, transações e índices para impedir sobreposição por profissional; repositórios expostos como interfaces; migrations testadas.
 - **Mensageria:** `MessagingAdapter` possui implementação fake e Android. O listener filtra pacotes permitidos, normaliza, deduplica, localiza `RemoteInput` e responde via `PendingIntent`. Accessibility não integra o caminho primário.
 - **Entrega:** outbox persistente com chave idempotente, retry com backoff limitado, limite por conversa e circuit breaker.
-- **Backend:** Supabase Auth/PostgreSQL com RLS e Edge Functions para privilégios/webhooks. Agenda, clientes e conversas não dependem da rede.
+- **Sem servidor:** desde 15/12/2026 não há backend. A licença é um código de ativação ES256 emitido pela ferramenta do dono (`license-tool`) para o código do aparelho e conferido no aparelho, sem rede. Agenda, clientes e conversas não dependem da rede.
 
 ## Modelo operacional
 
