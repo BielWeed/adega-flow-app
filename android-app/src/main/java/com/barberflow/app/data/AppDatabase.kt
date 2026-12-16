@@ -189,6 +189,10 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM outbox ORDER BY rowid") suspend fun outboxMessages(): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id ORDER BY rowid DESC LIMIT MIN(MAX(:limit,0),100)") suspend fun outboxForConversation(id: String, limit: Int): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' ORDER BY rowid LIMIT 100") suspend fun pendingOutboxForConversation(id: String): List<OutboxEntity>
+    @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
+    @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
     @Query("SELECT * FROM outbox WHERE id=:id") suspend fun outboxMessage(id: String): OutboxEntity?

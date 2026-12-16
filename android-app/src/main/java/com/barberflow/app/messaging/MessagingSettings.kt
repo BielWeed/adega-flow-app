@@ -3,8 +3,6 @@ package com.barberflow.app.messaging
 import android.content.Context
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
-import org.json.JSONException
 import java.util.Locale
 
 internal enum class OperationalQuotaResult {
@@ -161,40 +159,6 @@ class MessagingSettings(context: Context) {
         writeConversationPauseReason(conversationId, reason, generation)
     }
 
-    internal fun protectedOutboxIds(conversationId: String): List<String> = synchronized(operationalLock) {
-        readProtectedOutboxIds("$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}")
-    }
-
-    internal fun addProtectedOutboxIds(conversationId: String, outboxIds: Collection<String>) = synchronized(operationalLock) {
-        if (outboxIds.isEmpty()) return@synchronized
-        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
-        val merged = (readProtectedOutboxIds(key) + outboxIds).distinct().takeLast(MAX_PROTECTED_OUTBOX_PER_CHAT)
-        val array = JSONArray()
-        merged.forEach { array.put(it) }
-        check(preferences.edit().putString(key, array.toString()).commit())
-    }
-
-    internal fun removeProtectedOutboxId(conversationId: String, outboxId: String) = synchronized(operationalLock) {
-        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
-        val current = readProtectedOutboxIds(key)
-        if (outboxId !in current) return@synchronized
-        val remaining = current.filterNot { it == outboxId }
-        val editor = preferences.edit()
-        if (remaining.isEmpty()) {
-            editor.remove(key)
-        } else {
-            val array = JSONArray()
-            remaining.forEach { array.put(it) }
-            editor.putString(key, array.toString())
-        }
-        check(editor.commit())
-    }
-
-    internal fun clearProtectedOutboxIds(conversationId: String) = synchronized(operationalLock) {
-        val key = "$KEY_PROTECTED_OUTBOX_PREFIX${NotificationParser.digest(conversationId)}"
-        if (preferences.contains(key)) check(preferences.edit().remove(key).commit())
-    }
-
     internal fun recordOperationalResult(result: SendResult) = synchronized(operationalLock) {
         if (result is SendResult.Unavailable &&
             preferences.getBoolean("paused", false) &&
@@ -316,16 +280,6 @@ class MessagingSettings(context: Context) {
         check(editor.commit())
     }
 
-    private fun readProtectedOutboxIds(key: String): List<String> {
-        val raw = preferences.getString(key, null) ?: return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { idx -> array.optString(idx, "").takeIf { it.isNotBlank() } }
-        } catch (_: JSONException) {
-            emptyList()
-        }
-    }
-
     companion object {
         @Volatile private var connected = false
         private val operationalLock = Any()
@@ -337,8 +291,6 @@ class MessagingSettings(context: Context) {
         private const val KEY_CHAT_HOUR_COUNT_PREFIX = "op_chat_hour_count_"
         private const val KEY_CHAT_GEN_PREFIX = "op_chat_gen_"
         private const val KEY_CHAT_PAUSE_REASON_PREFIX = "op_chat_pause_reason_"
-        private const val KEY_PROTECTED_OUTBOX_PREFIX = "op_protected_outbox_"
-        private const val MAX_PROTECTED_OUTBOX_PER_CHAT = 16
         internal const val MAX_HOURLY_REPLIES = 300
         internal const val MAX_CONVERSATION_MINUTE_REPLIES = 12
         internal const val MAX_CONVERSATION_HOURLY_REPLIES = 30

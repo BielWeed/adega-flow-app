@@ -226,9 +226,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (result !is SendResult.Unavailable || MessagingSettings.isQuotaUnavailable(result)) return null
         if (work.attempt >= OperationalEventDispatcher.MAX_RETRIES || !allowed()) return null
         val batchOutboxIds = batch.events.asSequence().filter { !it.own }.map { "reply:${it.eventKey}" }.toSet()
-        val protectedOutboxIds = settings.protectedOutboxIds(batch.identityHash).toSet()
         val pending = db.dao().pendingOutboxForConversation(batch.identityHash)
-            .firstOrNull { (it.id in batchOutboxIds || it.id in protectedOutboxIds) && it.attempts < 3 }
+            .firstOrNull { it.id in batchOutboxIds && it.attempts < 3 }
             ?: return null
         return RetryDirective(pending.nextAttemptAt)
     }

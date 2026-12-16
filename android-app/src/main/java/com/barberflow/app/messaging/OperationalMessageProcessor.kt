@@ -4,14 +4,13 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.PersistentConversationCoordinator
-import com.barberflow.app.conversation.Step
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 class OperationalMessageProcessor(
     private val db: AppDatabase,
@@ -74,30 +73,26 @@ class OperationalMessageProcessor(
                 val inboundEvents = events.filter { !it.own && it.timestamp > initialBinding.automationSince }
                 val latestInbound = inboundEvents.lastOrNull() ?: return@withTransaction TransactionOutcome.Nothing
                 if (latestInbound.timestamp != initialBinding.lastProcessedAt) return@withTransaction TransactionOutcome.Nothing
-                val protectedIds = currentProtectedPendingIds(batch.identityHash)
-                val pendingIds = buildList {
-                    for (outboxId in protectedIds) {
-                        val pending = dao.outboxMessage(outboxId) ?: continue
-                        if (pending.conversationId == batch.identityHash && pending.state == "PENDING" && pending.attempts < 3) {
-                            add(outboxId)
-                        }
+                val batchOutboxIds = inboundEvents.asSequence().map { "reply:${it.eventKey}" }.toSet()
+                val pendingItems = buildList {
+                    for (confirmation in eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)) {
+                        add(DispatchItem(confirmation.id, isConfirmation = true))
                     }
                     val latestOutboxId = "reply:${latestInbound.eventKey}"
-                    if (latestOutboxId !in this) {
+                    if (none { it.outboxId == latestOutboxId }) {
                         val pending = dao.outboxMessage(latestOutboxId)
                         if (pending != null && pending.conversationId == batch.identityHash && pending.state == "PENDING" && pending.attempts < 3) {
-                            add(latestOutboxId)
+                            add(DispatchItem(latestOutboxId, isConfirmation = false))
                         }
                     }
                 }
-                if (pendingIds.isEmpty()) return@withTransaction TransactionOutcome.Nothing
+                if (pendingItems.isEmpty()) return@withTransaction TransactionOutcome.Nothing
                 val quota = settings?.checkOperationalQuota(batch.identityHash, currentTime, initialBinding.automationSince)
                     ?: OperationalQuotaResult.ALLOWED
                 return@withTransaction when (quota) {
                     OperationalQuotaResult.ALLOWED -> TransactionOutcome.Dispatch(
                         binding = initialBinding.copy(clientId = existingClient),
-                        outboxIds = pendingIds,
-                        newlyProtected = emptyList(),
+                        items = pendingItems,
                     )
                     OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
                     OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
@@ -160,8 +155,6 @@ class OperationalMessageProcessor(
             val clientId = requireNotNull(activeBinding.clientId)
             val generation = activeBinding.automationSince
             val coordinator = PersistentConversationCoordinator(db, operational = true) { id -> blocked(id, clientId, generation) }
-            val protectedPending = currentProtectedPendingIds(batch.identityHash).toMutableList()
-            val newlyProtected = mutableListOf<String>()
             var lastReply: String? = null
             var streak = activeBinding.invalidStreak
             var loopPaused = false
@@ -175,26 +168,7 @@ class OperationalMessageProcessor(
                     lastReply = null
                     continue
                 }
-                val previousStep = session?.step
-                val pendingProtectedBefore = protectedPending.filter { dao.outboxMessage(it)?.state == "PENDING" }
                 val result = coordinator.process(event.eventKey, batch.identityHash, clientId, event.body, currentTime)
-                // PersistentConversationCoordinator cancels all PENDING outbox entries on every inbound event.
-                // Never discard a pending booking, cancellation, or rescheduling confirmation due to a follow-up message.
-                if (result.session.step != Step.HUMAN && !result.session.paused) {
-                    for (protectedId in pendingProtectedBefore) {
-                        restoreProtectedOutbox(protectedId)
-                    }
-                }
-                val isConfirmationReply = !result.duplicate &&
-                    previousStep == "REVIEW" &&
-                    result.session.step == Step.COMPLETE &&
-                    result.bookingId != null &&
-                    result.outboxId != null
-                if (isConfirmationReply) {
-                    val confirmationOutboxId = requireNotNull(result.outboxId)
-                    if (confirmationOutboxId !in protectedPending) protectedPending += confirmationOutboxId
-                    if (confirmationOutboxId !in newlyProtected) newlyProtected += confirmationOutboxId
-                }
                 if (!result.duplicate && result.reply != null) {
                     if (result.unrecognizedInput) {
                         streak += 1
@@ -223,24 +197,37 @@ class OperationalMessageProcessor(
                 paused = currentBinding.paused || loopPaused,
             )
             dao.saveMessagingBinding(savedBinding)
-            if (savedBinding.paused) {
+            val finalSession = dao.conversation(batch.identityHash)
+            if (savedBinding.paused || finalSession?.paused == true || finalSession?.step == "HUMAN") {
                 dao.cancelPendingOutbox(batch.identityHash)
                 return@withTransaction TransactionOutcome.Nothing
             }
-            val dispatchIds = buildList {
-                for (id in protectedPending) {
-                    if (dao.outboxMessage(id)?.state == "PENDING") add(id)
+            val batchOutboxIds = events.asSequence()
+                .filter { !it.own && it.timestamp > generation }
+                .map { "reply:${it.eventKey}" }
+                .toSet()
+            val eligibleConfirmations = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
+            val dispatchItems = buildList {
+                for (confirmation in eligibleConfirmations) {
+                    // A fresh inbound notification replaces any sleeping retry timer; make the still-valid confirmation ready now.
+                    if (confirmation.nextAttemptAt > currentTime) {
+                        dao.resetPendingOutboxBackoff(confirmation.id)
+                    }
+                    add(DispatchItem(confirmation.id, isConfirmation = true))
                 }
-                if (lastReply != null && lastReply !in this && dao.outboxMessage(lastReply)?.state == "PENDING") {
-                    add(lastReply)
+                if (lastReply != null && none { it.outboxId == lastReply }) {
+                    val pending = dao.outboxMessage(lastReply)
+                    if (pending != null && pending.conversationId == batch.identityHash && pending.state == "PENDING" && pending.attempts < 3) {
+                        add(DispatchItem(lastReply, isConfirmation = false))
+                    }
                 }
             }
-            if (dispatchIds.isEmpty()) {
+            if (dispatchItems.isEmpty()) {
                 // Replaying notification history is not authorization to resurrect an older unsent prompt.
                 dao.cancelPendingOutbox(batch.identityHash)
                 TransactionOutcome.Nothing
             } else {
-                TransactionOutcome.Dispatch(savedBinding, dispatchIds, newlyProtected)
+                TransactionOutcome.Dispatch(savedBinding, dispatchItems)
             }
         } } catch (_: StaleBatchException) { TransactionOutcome.Nothing }
 
@@ -252,21 +239,17 @@ class OperationalMessageProcessor(
             }
             is TransactionOutcome.ConversationQuotaPaused -> {
                 settings?.recordConversationQuotaPause(batch.identityHash, outcome.reason, outcome.generation)
-                clearProtectedOutboxIds(batch.identityHash)
                 null
             }
             is TransactionOutcome.Dispatch -> {
-                if (outcome.newlyProtected.isNotEmpty()) {
-                    recordProtectedOutboxIds(batch.identityHash, outcome.newlyProtected)
-                }
                 onDispatch(outcome.binding)
                 val pauseGate: suspend (String) -> Boolean = { id ->
                     blocked(id, requireNotNull(outcome.binding.clientId), outcome.binding.automationSince)
                 }
                 var finalResult: SendResult? = null
                 var anySent = false
-                for ((index, outboxId) in outcome.outboxIds.withIndex()) {
-                    val isSecondaryAfterSent = anySent && index > 0 && !isProtectedOutboxId(batch.identityHash, outboxId)
+                for ((index, item) in outcome.items.withIndex()) {
+                    val isSecondaryAfterSent = anySent && index > 0 && !item.isConfirmation
                     val result = OutboxDispatcher(
                         db = db,
                         adapter = adapter,
@@ -274,27 +257,18 @@ class OperationalMessageProcessor(
                         retryUnavailable = !isSecondaryAfterSent,
                         now = now,
                         cancelOnUnavailable = isSecondaryAfterSent,
-                    ).dispatch(outboxId)
+                    ).dispatch(item.outboxId)
                     if (result == SendResult.Sent) {
                         anySent = true
-                        removeProtectedOutboxId(batch.identityHash, outboxId)
                         finalResult = SendResult.Sent
                     } else if (result != null) {
-                        if (db.dao().outboxMessage(outboxId)?.state != "PENDING") {
-                            removeProtectedOutboxId(batch.identityHash, outboxId)
-                        }
                         if (isSecondaryAfterSent) {
                             // Primary confirmation already succeeded; do not fail or retry a secondary message if the notification closed.
                             break
                         }
                         return@withLock result
-                    } else {
-                        if (db.dao().outboxMessage(outboxId)?.state != "PENDING") {
-                            removeProtectedOutboxId(batch.identityHash, outboxId)
-                        }
-                        if (!isSecondaryAfterSent) {
-                            return@withLock finalResult
-                        }
+                    } else if (!isSecondaryAfterSent) {
+                        return@withLock finalResult
                     }
                 }
                 finalResult
@@ -307,55 +281,21 @@ class OperationalMessageProcessor(
             SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(eventKey)),
         ).use { cursor -> cursor.moveToFirst() }
 
-    private fun restoreProtectedOutbox(outboxId: String) {
-        db.openHelper.writableDatabase.execSQL(
-            "UPDATE outbox SET state = 'PENDING', nextAttemptAt = 0 WHERE id = ? AND state = 'CANCELLED'",
-            arrayOf<Any>(outboxId),
-        )
-    }
-
-    private suspend fun currentProtectedPendingIds(conversationId: String): List<String> {
-        val candidates = (settings?.protectedOutboxIds(conversationId).orEmpty() +
-            protectedOutboxByChat[conversationId].orEmpty()).distinct()
-        if (candidates.isEmpty()) return emptyList()
+    private suspend fun eligiblePendingConfirmations(
+        conversationId: String,
+        batchOutboxIds: Set<String>,
+    ): List<OutboxEntity> {
         val dao = db.dao()
-        val active = mutableListOf<String>()
-        for (id in candidates) {
-            val row = dao.outboxMessage(id)
-            if (row != null && row.conversationId == conversationId && row.state == "PENDING") {
-                active += id
+        val eligible = mutableListOf<OutboxEntity>()
+        for (row in dao.pendingConfirmations(conversationId)) {
+            if (row.id in batchOutboxIds) {
+                if (row.attempts < 3) eligible += row
             } else {
-                removeProtectedOutboxId(conversationId, id)
+                dao.cancelOutboxById(row.id)
             }
         }
-        return active
+        return eligible
     }
-
-    private fun recordProtectedOutboxIds(conversationId: String, outboxIds: Collection<String>) {
-        if (outboxIds.isEmpty()) return
-        val existing = protectedOutboxByChat[conversationId].orEmpty()
-        protectedOutboxByChat[conversationId] = (existing + outboxIds).distinct().takeLast(MAX_PROTECTED_PER_CHAT)
-        settings?.addProtectedOutboxIds(conversationId, outboxIds)
-    }
-
-    private fun removeProtectedOutboxId(conversationId: String, outboxId: String) {
-        val current = protectedOutboxByChat[conversationId]
-        if (current != null) {
-            val remaining = current.filterNot { it == outboxId }
-            if (remaining.isEmpty()) protectedOutboxByChat.remove(conversationId)
-            else protectedOutboxByChat[conversationId] = remaining
-        }
-        settings?.removeProtectedOutboxId(conversationId, outboxId)
-    }
-
-    private fun clearProtectedOutboxIds(conversationId: String) {
-        protectedOutboxByChat.remove(conversationId)
-        settings?.clearProtectedOutboxIds(conversationId)
-    }
-
-    private fun isProtectedOutboxId(conversationId: String, outboxId: String): Boolean =
-        outboxId in protectedOutboxByChat[conversationId].orEmpty() ||
-            outboxId in settings?.protectedOutboxIds(conversationId).orEmpty()
 
     private suspend fun blocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
         if (externallyBlocked(conversationId, expectedClient, generation)) return true
@@ -373,14 +313,15 @@ class OperationalMessageProcessor(
         return session != null && session.clientId != expectedClient
     }
 
+    private data class DispatchItem(val outboxId: String, val isConfirmation: Boolean)
+
     private sealed interface TransactionOutcome {
         data object Nothing : TransactionOutcome
         data object GlobalQuotaPaused : TransactionOutcome
         data class ConversationQuotaPaused(val reason: OperationalQuotaResult, val generation: Long) : TransactionOutcome
         data class Dispatch(
             val binding: ConversationBinding,
-            val outboxIds: List<String>,
-            val newlyProtected: List<String>,
+            val items: List<DispatchItem>,
         ) : TransactionOutcome
     }
     private class StaleBatchException : RuntimeException()
@@ -388,8 +329,6 @@ class OperationalMessageProcessor(
     companion object {
         // The service may be recreated while a callback is finishing. Serialize all instances in this process.
         private val processing = Mutex()
-        private val protectedOutboxByChat = ConcurrentHashMap<String, List<String>>()
-        private const val MAX_PROTECTED_PER_CHAT = 16
         internal const val LOOP_BREAKER_LIMIT = 3
     }
 }

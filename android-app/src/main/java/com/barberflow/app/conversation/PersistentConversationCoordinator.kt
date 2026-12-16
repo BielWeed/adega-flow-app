@@ -87,12 +87,13 @@ class PersistentConversationCoordinator(
             return@withTransaction ProcessResult(current, duplicate = true, bookingId = current.completedAppointmentId(bookingKey))
         }
         if (stored == null) db.menus().delete(conversationId)
-        // A newer inbound event supersedes unsent prompts. Never erase evidence of an attempted send.
-        dao.cancelPendingOutbox(conversationId)
         if (paused || pauseGate(conversationId) || current.paused || current.step == Step.HUMAN) {
+            dao.cancelPendingOutbox(conversationId)
             dao.saveConversation(current.toEntity(conversationId, clientId, now, bookingKey))
             return@withTransaction ProcessResult(current)
         }
+        // A newer inbound event supersedes unsent prompts while preserving pending confirmations. Never erase evidence of an attempted send.
+        dao.cancelSupersededOutbox(conversationId)
         val preferences = dao.conversationPreferences() ?: ConversationPreferencesEntity()
         val withEmojis = ConversationStyles.usesDecorativeEmojis(preferences.stylePresetId)
         val engine = ConversationEngine(menuQuestion = text("menu_question"))
@@ -137,7 +138,10 @@ class PersistentConversationCoordinator(
                 }
             }
             val next = transition.session
-            if (next.step == Step.HUMAN) db.menus().delete(conversationId)
+            if (next.step == Step.HUMAN) {
+                dao.cancelPendingOutbox(conversationId)
+                db.menus().delete(conversationId)
+            }
             dao.saveConversation(next.toEntity(conversationId, clientId, now, bookingKey))
             if (preferences.metricsConsent && current.step != Step.HUMAN && next.step == Step.HUMAN) {
                 val source = if (operational) "operational" else "simulator"
@@ -172,6 +176,9 @@ class PersistentConversationCoordinator(
         var transition = if (expired) mainMenu(conversationId, now, engine).let { it.copy(messageKey = "expired") }
             else action ?: validatedTransition(current, text, now, engine, conversationId, clientId, menusOnly, withEmojis)
         val bookingAttempt = transition.command is Command.ConfirmBooking
+        val confirmationAction = transition.command is Command.ConfirmBooking ||
+            transition.command is Command.CancelBooking ||
+            transition.command is Command.RescheduleBooking
         transition = when (transition.command) {
             is Command.ConfirmBooking -> confirm(transition, clientId, bookingKey, now, conversationId, menusOnly, preferences)
             is Command.CancelBooking, is Command.RescheduleBooking -> confirmExisting(transition, clientId, bookingKey, now, conversationId, menusOnly, preferences)
@@ -185,6 +192,7 @@ class PersistentConversationCoordinator(
             else -> transition
         }
         val next = transition.session
+        if (next.step == Step.HUMAN) dao.cancelPendingOutbox(conversationId)
         if (next.step in setOf(Step.HUMAN, Step.COMPLETE)) db.menus().delete(conversationId)
         dao.saveConversation(next.toEntity(conversationId, clientId, now, bookingKey))
         if (preferences.metricsConsent) {
@@ -203,9 +211,11 @@ class PersistentConversationCoordinator(
         val reply = if (next.step != Step.HUMAN && (transition.reply.isNotBlank() || transition.messageKey != null)) {
             ConversationReplyFormatter(db).format(transition, clientId, preferences).takeIf { it.isNotBlank() }
         } else null
+        val isConfirmation = confirmationAction && next.step == Step.COMPLETE
         val outboxId = reply?.let {
             val id = "reply:$eventId"
-            check(dao.enqueue(OutboxEntity(id, conversationId, it, id)) != -1L) { "Reply key already exists" }
+            val deduplicationKey = if (isConfirmation) "$CONFIRMATION_DEDUP_PREFIX$eventId" else id
+            check(dao.enqueue(OutboxEntity(id, conversationId, it, deduplicationKey)) != -1L) { "Reply key already exists" }
             id
         }
         ProcessResult(
@@ -873,4 +883,8 @@ class PersistentConversationCoordinator(
     private fun ConversationSessionEntity.toSession() = Session(Step.valueOf(step), service, professional, date, time, paused, ConversationMode.valueOf(mode), targetAppointmentId)
     private fun Session.toEntity(conversationId: String, clientId: String, now: Long, bookingKey: String) =
         ConversationSessionEntity(conversationId, clientId, step.name, service, professional, date, time, paused, now, bookingKey, mode.name, targetAppointmentId)
+
+    companion object {
+        internal const val CONFIRMATION_DEDUP_PREFIX = "confirm:"
+    }
 }

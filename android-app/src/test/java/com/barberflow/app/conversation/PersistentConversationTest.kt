@@ -321,4 +321,86 @@ class PersistentConversationTest {
         assertNull(OutboxDispatcher(db, fake).dispatch("reply"))
         assertTrue(fake.sent.isEmpty())
     }
+    @Test fun `simulator direct coordinator marks confirmation rows and dispatches cleanly without breaking`() = runBlocking {
+        review()
+        val booked = coordinator.process("sim-book-confirm", "chat", "client", "1", now)
+        assertEquals(Step.COMPLETE, booked.session.step)
+        val bookRow = requireNotNull(db.dao().outboxMessage("reply:sim-book-confirm"))
+        assertEquals("confirm:sim-book-confirm", bookRow.deduplicationKey)
+        assertEquals("PENDING", bookRow.state)
+
+        // Follow-up message does not cancel pending confirmation; simulator dispatches pending rows in order.
+        val thanks = coordinator.process("sim-thanks", "chat", "client", "obrigado", now)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:sim-book-confirm")?.state)
+        assertEquals("reply:sim-thanks", db.dao().outboxMessage(thanks.outboxId!!)?.deduplicationKey)
+        val fake = FakeMessagingAdapter()
+        val dispatcher = OutboxDispatcher(db, fake)
+        db.dao().pendingOutboxForConversation("chat").forEach { dispatcher.dispatch(it.id) }
+        assertEquals(2, fake.sent.size)
+        assertTrue("Confirmação deve sair primeiro no simulador", fake.sent.first().second.contains("confirmado", ignoreCase = true))
+        assertEquals("SENT", db.dao().outboxMessage("reply:sim-book-confirm")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:sim-thanks")?.state)
+
+        // Reschedule confirmation also gets confirm: deduplicationKey.
+        listOf("menu", "2", "1", "1", "1", "2").forEach { send(it) }
+        val rescheduled = coordinator.process("sim-resched-confirm", "chat", "client", "1", now)
+        assertEquals(Step.COMPLETE, rescheduled.session.step)
+        assertEquals("confirm:sim-resched-confirm", db.dao().outboxMessage("reply:sim-resched-confirm")?.deduplicationKey)
+        db.dao().pendingOutboxForConversation("chat").forEach { dispatcher.dispatch(it.id) }
+
+        // Cancellation confirmation also gets confirm: deduplicationKey.
+        listOf("menu", "2", "1", "2").forEach { send(it) }
+        val cancelled = coordinator.process("sim-cancel-confirm", "chat", "client", "1", now)
+        assertEquals(Step.COMPLETE, cancelled.session.step)
+        assertEquals("confirm:sim-cancel-confirm", db.dao().outboxMessage("reply:sim-cancel-confirm")?.deduplicationKey)
+        db.dao().pendingOutboxForConversation("chat").forEach { dispatcher.dispatch(it.id) }
+
+        // Failed booking attempt (slot conflict) must NOT be marked with confirm:.
+        listOf("menu", "1", "1", "1", "1", "2").forEach { send(it) }
+        assertTrue(BookingStore(db).reserve(AppointmentEntity("busy-slot", "client", "barber", "cut", start, start + 30 * 60_000, "CONFIRMED")))
+        val conflict = coordinator.process("sim-conflict", "chat", "client", "1", now)
+        assertEquals(Step.TIME, conflict.session.step)
+        assertEquals("reply:sim-conflict", db.dao().outboxMessage("reply:sim-conflict")?.deduplicationKey)
+    }
+    @Test fun `pause human handoff resume and cancelOutboxById cancel pending confirmations cleanly`() = runBlocking {
+        // 1) Operator resume cancels pending confirmation.
+        review()
+        val c1 = coordinator.process("c-resume", "chat", "client", "1", now)
+        assertEquals("confirm:c-resume", db.dao().outboxMessage("reply:c-resume")?.deduplicationKey)
+        assertEquals(1, db.dao().pendingConfirmations("chat").size)
+        assertTrue(coordinator.resume("chat", now))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:c-resume")?.state)
+        assertTrue(db.dao().pendingConfirmations("chat").isEmpty())
+        assertTrue(BookingStore(db).cancel(requireNotNull(c1.bookingId)))
+
+        // 2) Global pause cancels pending confirmation on subsequent inbound event.
+        review()
+        val c2 = coordinator.process("c-pause", "chat", "client", "1", now)
+        assertEquals(1, db.dao().pendingConfirmations("chat").size)
+        db.dao().saveSettings(BotSettingsEntity(paused = true))
+        send("oi")
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:c-pause")?.state)
+        assertTrue(db.dao().pendingConfirmations("chat").isEmpty())
+        db.dao().saveSettings(BotSettingsEntity(paused = false))
+        assertTrue(BookingStore(db).cancel(requireNotNull(c2.bookingId)))
+
+        // 3) Human handoff cancels pending confirmation.
+        send("menu")
+        listOf("1", "1", "1", "1", "2").forEach { send(it) }
+        coordinator.process("c-human", "chat", "client", "1", now)
+        assertEquals(1, db.dao().pendingConfirmations("chat").size)
+        assertEquals(Step.HUMAN, send("atendente").session.step)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:c-human")?.state)
+        assertTrue(db.dao().pendingConfirmations("chat").isEmpty())
+
+        // 4) cancelOutboxById cancels only the targeted PENDING row.
+        db.dao().enqueue(OutboxEntity("p1", "other", "A", "confirm:p1", "PENDING"))
+        db.dao().enqueue(OutboxEntity("p2", "other", "B", "reply:p2", "PENDING"))
+        db.dao().enqueue(OutboxEntity("s1", "other", "C", "confirm:s1", "SENT"))
+        assertEquals(1, db.dao().cancelOutboxById("p1"))
+        assertEquals(0, db.dao().cancelOutboxById("s1"))
+        assertEquals("CANCELLED", db.dao().outboxMessage("p1")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("p2")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("s1")?.state)
+    }
 }

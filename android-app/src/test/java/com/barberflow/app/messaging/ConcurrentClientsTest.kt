@@ -1301,13 +1301,14 @@ class ConcurrentClientsTest {
     fun `booking cancellation and reschedule confirmations are never cancelled by follow up messages`() =
         runBlocking {
             withTimeout(30_000) {
-                // Part A: Booking confirmation + "obrigado" in the same batch.
+                // Part A: Booking confirmation + "obrigado" in the same batch -> confirmation sent first.
                 val chatBook = chatId(12, 0)
                 registerLinkedClient(chatBook, "t44-c6-book", "Cliente Confirmacao")
                 listOf("oi", "1", "1", "1", "1", "1").forEachIndexed { idx, body ->
                     assertEquals(SendResult.Sent, sendSingle(chatBook, "Cliente Confirmacao", "t44-c6-b-$idx", body))
                 }
                 assertEquals("REVIEW", db.dao().conversation(chatBook)?.step)
+                val bookRepliesBefore = adapter.repliesFor(chatBook).size
                 val tb1 = nextTimestamp()
                 val tb2 = tb1 + 1L
                 val bookBatch = OperationalBatch(
@@ -1320,11 +1321,18 @@ class ConcurrentClientsTest {
                     ),
                 )
                 assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tb2 }).process(bookBatch))
-                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-book-confirm")?.state)
-                assertTrue(adapter.repliesFor(chatBook).any { it.contains("Horário confirmado") })
+                val bookConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-book-confirm"))
+                assertEquals("SENT", bookConfirmRow.state)
+                assertEquals("confirm:t44-c6-book-confirm", bookConfirmRow.deduplicationKey)
+                val bookThanksRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-book-thanks"))
+                assertEquals("SENT", bookThanksRow.state)
+                assertEquals("reply:t44-c6-book-thanks", bookThanksRow.deduplicationKey)
+                val bookNewReplies = adapter.repliesFor(chatBook).drop(bookRepliesBefore)
+                assertEquals(2, bookNewReplies.size)
+                assertTrue("Confirmação deve ser enviada primeiro: $bookNewReplies", bookNewReplies.first().contains("Horário confirmado"))
                 assertEquals(1, db.dao().appointments().first().count { it.clientId == "t44-c6-book" && it.status == "CONFIRMED" })
 
-                // Part B: Booking confirmation temporarily Unavailable in Batch 1, then "ok" arrives in Batch 2 before retry.
+                // Part B: Booking confirmation temporarily Unavailable in Batch 1, then "ok" arrives in Batch 2 within 5 min with event still in batch.
                 val chatRetry = chatId(12, 1)
                 registerLinkedClient(chatRetry, "t44-c6-retry", "Cliente Retry")
                 listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
@@ -1333,6 +1341,7 @@ class ConcurrentClientsTest {
                 val slot1000 = optionNumberForLabel(adapter.repliesFor(chatRetry).last(), "10:00")
                 assertEquals(SendResult.Sent, sendSingle(chatRetry, "Cliente Retry", "t44-c6-r-slot", slot1000))
                 assertEquals("REVIEW", db.dao().conversation(chatRetry)?.step)
+                val retryRepliesBefore = adapter.repliesFor(chatRetry).size
                 val tr1 = nextTimestamp()
                 val unavailableAdapter = object : MessagingAdapter {
                     override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
@@ -1341,7 +1350,9 @@ class ConcurrentClientsTest {
                     singleBatch(chatRetry, "Cliente Retry", "t44-c6-retry-confirm", "1", tr1),
                 )
                 assertTrue(firstConfirmAttempt is SendResult.Unavailable)
-                assertEquals("PENDING", db.dao().outboxMessage("reply:t44-c6-retry-confirm")?.state)
+                val pendingRetryRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-retry-confirm"))
+                assertEquals("PENDING", pendingRetryRow.state)
+                assertEquals("confirm:t44-c6-retry-confirm", pendingRetryRow.deduplicationKey)
 
                 val tr2 = tr1 + 200L
                 val followUpBatch = OperationalBatch(
@@ -1355,9 +1366,11 @@ class ConcurrentClientsTest {
                 )
                 assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tr2 }).process(followUpBatch))
                 assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-retry-confirm")?.state)
-                assertTrue(adapter.repliesFor(chatRetry).any { it.contains("Horário confirmado") })
+                val retryNewReplies = adapter.repliesFor(chatRetry).drop(retryRepliesBefore)
+                assertEquals(2, retryNewReplies.size)
+                assertTrue("Confirmação pendente deve sobreviver e sair primeiro: $retryNewReplies", retryNewReplies.first().contains("Horário confirmado"))
 
-                // Part C: Cancellation confirmation + "ok" in the same batch.
+                // Part C: Cancellation confirmation + "ok" in the same batch -> confirmation sent first.
                 val chatCancel = chatId(12, 2)
                 registerLinkedClient(chatCancel, "t44-c6-cancel", "Cliente Cancelar")
                 val cancelStart = epochMs(wednesday, "11:00")
@@ -1370,6 +1383,7 @@ class ConcurrentClientsTest {
                     assertEquals(SendResult.Sent, sendSingle(chatCancel, "Cliente Cancelar", "t44-c6-c-$idx", body))
                 }
                 assertEquals("REVIEW", db.dao().conversation(chatCancel)?.step)
+                val cancelRepliesBefore = adapter.repliesFor(chatCancel).size
                 val tc1 = nextTimestamp()
                 val tc2 = tc1 + 1L
                 val cancelBatch = OperationalBatch(
@@ -1383,10 +1397,14 @@ class ConcurrentClientsTest {
                 )
                 assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tc2 }).process(cancelBatch))
                 assertEquals("CANCELLED", db.dao().appointment("t44-c6-cancel-bk")?.status)
-                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-cancel-confirm")?.state)
-                assertTrue(adapter.repliesFor(chatCancel).any { it.contains("cancelado", ignoreCase = true) })
+                val cancelConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-cancel-confirm"))
+                assertEquals("SENT", cancelConfirmRow.state)
+                assertEquals("confirm:t44-c6-cancel-confirm", cancelConfirmRow.deduplicationKey)
+                val cancelNewReplies = adapter.repliesFor(chatCancel).drop(cancelRepliesBefore)
+                assertEquals(2, cancelNewReplies.size)
+                assertTrue("Confirmação de cancelamento deve sair primeiro: $cancelNewReplies", cancelNewReplies.first().contains("cancelado", ignoreCase = true))
 
-                // Part D: Reschedule confirmation + "valeu" in the same batch.
+                // Part D: Reschedule confirmation + "valeu" in the same batch -> confirmation sent first.
                 val chatResched = chatId(12, 3)
                 registerLinkedClient(chatResched, "t44-c6-resched", "Cliente Remarcar")
                 val oldStart = epochMs(wednesday, "11:30")
@@ -1401,6 +1419,7 @@ class ConcurrentClientsTest {
                 val slot1200 = optionNumberForLabel(adapter.repliesFor(chatResched).last(), "12:00")
                 assertEquals(SendResult.Sent, sendSingle(chatResched, "Cliente Remarcar", "t44-c6-rs-slot", slot1200))
                 assertEquals("REVIEW", db.dao().conversation(chatResched)?.step)
+                val reschedRepliesBefore = adapter.repliesFor(chatResched).size
                 val trs1 = nextTimestamp()
                 val trs2 = trs1 + 1L
                 val reschedBatch = OperationalBatch(
@@ -1414,8 +1433,12 @@ class ConcurrentClientsTest {
                 )
                 assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { trs2 }).process(reschedBatch))
                 assertEquals(epochMs(wednesday, "12:00"), db.dao().appointment("t44-c6-resched-bk")?.startsAtEpochMs)
-                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-resched-confirm")?.state)
-                assertTrue(adapter.repliesFor(chatResched).any { it.contains("reagendado", ignoreCase = true) })
+                val reschedConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-resched-confirm"))
+                assertEquals("SENT", reschedConfirmRow.state)
+                assertEquals("confirm:t44-c6-resched-confirm", reschedConfirmRow.deduplicationKey)
+                val reschedNewReplies = adapter.repliesFor(chatResched).drop(reschedRepliesBefore)
+                assertEquals(2, reschedNewReplies.size)
+                assertTrue("Confirmação de remarcação deve sair primeiro: $reschedNewReplies", reschedNewReplies.first().contains("reagendado", ignoreCase = true))
 
                 // Part E: On a real phone where WhatsApp dismisses/updates the notification right after confirmation is sent,
                 // the secondary follow-up message gets cancelled cleanly without retries or device failure count.
@@ -1464,11 +1487,276 @@ class ConcurrentClientsTest {
                 ).process(closeBatch)
                 if (closeResult != null) settings.recordOperationalResult(closeResult)
                 assertEquals(SendResult.Sent, closeResult)
-                assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-close-confirm")?.state)
+                val closeConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-close-confirm"))
+                assertEquals("SENT", closeConfirmRow.state)
+                assertEquals("confirm:t44-c6-close-confirm", closeConfirmRow.deduplicationKey)
                 assertEquals("CANCELLED", db.dao().outboxMessage("reply:t44-c6-close-extra")?.state)
                 assertTrue(adapter.repliesFor(chatClose).any { it.contains("Horário confirmado") })
                 assertEquals(0, prefs.getInt("op_failures", 0))
                 assertFalse(settings.paused)
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `pending confirmation outside current batch or older than five minutes is cancelled and never sent after barber cancels`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val unavailableAdapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação sumiu")
+                }
+
+                // Part A (B1): Confirmation stayed PENDING, barber cancelled booking, days later a new batch with only "oi" arrives.
+                val chatLater = chatId(13, 0)
+                registerLinkedClient(chatLater, "t45-b1-client-a", "Cliente B1 A")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatLater, "Cliente B1 A", "t45-b1-a-$idx", body))
+                }
+                val slot1000 = optionNumberForLabel(adapter.repliesFor(chatLater).last(), "10:00")
+                assertEquals(SendResult.Sent, sendSingle(chatLater, "Cliente B1 A", "t45-b1-a-slot", slot1000))
+                assertEquals("REVIEW", db.dao().conversation(chatLater)?.step)
+
+                val t1 = nextTimestamp()
+                val failedAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }).process(
+                    singleBatch(chatLater, "Cliente B1 A", "t45-b1-a-confirm", "1", t1),
+                )
+                assertTrue(failedAttempt is SendResult.Unavailable)
+                val pendingConfirm = requireNotNull(db.dao().outboxMessage("reply:t45-b1-a-confirm"))
+                assertEquals("PENDING", pendingConfirm.state)
+                assertEquals("confirm:t45-b1-a-confirm", pendingConfirm.deduplicationKey)
+
+                val bookingA = db.dao().appointments().first().single { it.clientId == "t45-b1-client-a" }
+                assertTrue(BookingStore(db).cancel(bookingA.id))
+                assertEquals("CANCELLED", db.dao().appointment(bookingA.id)?.status)
+
+                val repliesBeforeHi = adapter.repliesFor(chatLater).size
+                val tDaysLater = t1 + 2 * 86_400_000L
+                val laterResult = OperationalMessageProcessor(db, adapter, { true }, now = { tDaysLater }).process(
+                    singleBatch(chatLater, "Cliente B1 A", "t45-b1-a-hi", "oi", tDaysLater),
+                )
+                assertEquals(SendResult.Sent, laterResult)
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t45-b1-a-confirm")?.state)
+                assertEquals("SENT", db.dao().outboxMessage("reply:t45-b1-a-hi")?.state)
+                assertTrue(db.dao().pendingConfirmations(chatLater).isEmpty())
+                val sentAfterCancel = adapter.repliesFor(chatLater).drop(repliesBeforeHi)
+                assertEquals("Apenas a resposta ao 'oi' deve ser enviada: $sentAfterCancel", 1, sentAfterCancel.size)
+                assertFalse("Confirmação antiga nunca pode ser enviada: $sentAfterCancel", sentAfterCancel.single().contains("Horário confirmado"))
+                assertTrue("Cliente deve receber o menu normal: $sentAfterCancel", sentAfterCancel.single().contains("1️⃣ *Agendar horário*"))
+
+                // Part B (B1): Even if the old confirmation event is still present in the notification payload, after > 5 min it is cut out and cancelled.
+                val chatStale = chatId(13, 1)
+                registerLinkedClient(chatStale, "t45-b1-client-b", "Cliente B1 B")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatStale, "Cliente B1 B", "t45-b1-b-$idx", body))
+                }
+                val slot1030 = optionNumberForLabel(adapter.repliesFor(chatStale).last(), "10:30")
+                assertEquals(SendResult.Sent, sendSingle(chatStale, "Cliente B1 B", "t45-b1-b-slot", slot1030))
+                assertEquals("REVIEW", db.dao().conversation(chatStale)?.step)
+
+                val t3 = nextTimestamp()
+                assertTrue(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t3 }).process(
+                        singleBatch(chatStale, "Cliente B1 B", "t45-b1-b-confirm", "1", t3),
+                    ) is SendResult.Unavailable,
+                )
+                assertEquals("PENDING", db.dao().outboxMessage("reply:t45-b1-b-confirm")?.state)
+
+                val bookingB = db.dao().appointments().first().single { it.clientId == "t45-b1-client-b" }
+                assertTrue(BookingStore(db).cancel(bookingB.id))
+
+                val repliesBeforeStale = adapter.repliesFor(chatStale).size
+                val tAfter5Min = t3 + 300_001L
+                val staleBatch = OperationalBatch(
+                    chatStale,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente B1 B",
+                    listOf(
+                        OperationalEvent("t45-b1-b-confirm", "1", t3, own = false),
+                        OperationalEvent("t45-b1-b-hi", "oi", tAfter5Min, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tAfter5Min }).process(staleBatch))
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t45-b1-b-confirm")?.state)
+                assertEquals("SENT", db.dao().outboxMessage("reply:t45-b1-b-hi")?.state)
+                assertTrue(db.dao().pendingConfirmations(chatStale).isEmpty())
+                val staleReplies = adapter.repliesFor(chatStale).drop(repliesBeforeStale)
+                assertEquals("Confirmação fora da janela de 5 min não pode sair: $staleReplies", 1, staleReplies.size)
+                assertFalse("Confirmação expirada nunca pode ser enviada: $staleReplies", staleReplies.single().contains("Horário confirmado"))
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `operator relink and resume cancel pending confirmation outbox`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val unavailableAdapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
+                }
+
+                // Part A: resume cancels pending confirmation.
+                val chatResume = chatId(14, 0)
+                registerLinkedClient(chatResume, "t45-resume-client", "Cliente Resume")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatResume, "Cliente Resume", "t45-res-$idx", body))
+                }
+                val slot1000 = optionNumberForLabel(adapter.repliesFor(chatResume).last(), "10:00")
+                assertEquals(SendResult.Sent, sendSingle(chatResume, "Cliente Resume", "t45-res-slot", slot1000))
+                val tResumeConfirm = nextTimestamp()
+                assertTrue(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tResumeConfirm }).process(
+                        singleBatch(chatResume, "Cliente Resume", "t45-res-confirm", "1", tResumeConfirm),
+                    ) is SendResult.Unavailable,
+                )
+                assertEquals("PENDING", db.dao().outboxMessage("reply:t45-res-confirm")?.state)
+                assertEquals(1, db.dao().pendingConfirmations(chatResume).size)
+
+                val resumeAt = tResumeConfirm + 1_000L
+                assertTrue(bindings.resume(chatResume, resumeAt))
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t45-res-confirm")?.state)
+                assertTrue(db.dao().pendingConfirmations(chatResume).isEmpty())
+
+                val repliesBeforePostResume = adapter.repliesFor(chatResume).size
+                val tPostResume = resumeAt + 1_000L
+                assertEquals(
+                    SendResult.Sent,
+                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostResume }).process(
+                        singleBatch(chatResume, "Cliente Resume", "t45-res-hi", "oi", tPostResume),
+                    ),
+                )
+                val postResumeReplies = adapter.repliesFor(chatResume).drop(repliesBeforePostResume)
+                assertEquals(1, postResumeReplies.size)
+                assertFalse(postResumeReplies.single().contains("Horário confirmado"))
+
+                // Part B: relink cancels pending confirmation and isolates new client.
+                val chatRelink = chatId(14, 1)
+                registerLinkedClient(chatRelink, "t45-relink-client-a", "Cliente Antigo")
+                db.dao().saveClient(ClientEntity("t45-relink-client-b", "Cliente Novo", ""))
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(chatRelink, "Cliente Antigo", "t45-rel-$idx", body))
+                }
+                val slot1030 = optionNumberForLabel(adapter.repliesFor(chatRelink).last(), "10:30")
+                assertEquals(SendResult.Sent, sendSingle(chatRelink, "Cliente Antigo", "t45-rel-slot", slot1030))
+                val tRelinkConfirm = nextTimestamp()
+                assertTrue(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tRelinkConfirm }).process(
+                        singleBatch(chatRelink, "Cliente Antigo", "t45-rel-confirm", "1", tRelinkConfirm),
+                    ) is SendResult.Unavailable,
+                )
+                assertEquals("PENDING", db.dao().outboxMessage("reply:t45-rel-confirm")?.state)
+                assertEquals(1, db.dao().pendingConfirmations(chatRelink).size)
+
+                val relinkAt = tRelinkConfirm + 1_000L
+                assertTrue(bindings.relink(chatRelink, "t45-relink-client-b", relinkAt))
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:t45-rel-confirm")?.state)
+                assertTrue(db.dao().pendingConfirmations(chatRelink).isEmpty())
+
+                val repliesBeforePostRelink = adapter.repliesFor(chatRelink).size
+                val tPostRelink = relinkAt + 1_000L
+                assertEquals(
+                    SendResult.Sent,
+                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostRelink }).process(
+                        singleBatch(chatRelink, "Cliente Novo", "t45-rel-hi", "oi", tPostRelink),
+                    ),
+                )
+                val postRelinkReplies = adapter.repliesFor(chatRelink).drop(repliesBeforePostRelink)
+                assertEquals(1, postRelinkReplies.size)
+                assertFalse(postRelinkReplies.single().contains("Horário confirmado"))
+                assertTrue(postRelinkReplies.single().contains("1️⃣ *Agendar horário*"))
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `no static state leaks between independent databases reusing same conversation id and event e1`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val sharedChat = chatId(15, 0)
+                val settings = MessagingSettings(context).apply {
+                    clearLocalData()
+                    operationalEnabled = true
+                    paused = false
+                    setListenerConnected(true)
+                }
+                val unavailableAdapter = object : MessagingAdapter {
+                    override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
+                }
+
+                // Database 1 leaves a pending confirmation with eventKey = "e1" for sharedChat.
+                registerLinkedClient(sharedChat, "t45-iso-c1", "Cliente Isolado 1")
+                listOf("oi", "1", "1", "1", "1").forEachIndexed { idx, body ->
+                    assertEquals(SendResult.Sent, sendSingle(sharedChat, "Cliente Isolado 1", "t45-iso-prep-$idx", body))
+                }
+                val slot1000 = optionNumberForLabel(adapter.repliesFor(sharedChat).last(), "10:00")
+                assertEquals(SendResult.Sent, sendSingle(sharedChat, "Cliente Isolado 1", "t45-iso-slot", slot1000))
+                val t1 = nextTimestamp()
+                assertTrue(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }, settings = settings).process(
+                        singleBatch(sharedChat, "Cliente Isolado 1", "e1", "1", t1),
+                    ) is SendResult.Unavailable,
+                )
+                assertEquals("PENDING", db.dao().outboxMessage("reply:e1")?.state)
+                assertEquals("confirm:e1", db.dao().outboxMessage("reply:e1")?.deduplicationKey)
+
+                // Database 2 reuses the exact same conversationId and eventKey = "e1" (without clearing settings or process state).
+                val db2 = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+                try {
+                    val bindings2 = ConversationBindings(db2)
+                    val adapter2 = RecordingMessagingAdapter()
+                    db2.dao().saveSettings(BotSettingsEntity(paused = true))
+                    db2.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+                    db2.dao().saveProfessional(ProfessionalEntity("barber", "João"))
+                    db2.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
+                    db2.dao().saveClient(ClientEntity("t45-iso-c2", "Cliente Isolado 2", ""))
+                    bindings2.observe(sharedChat, "Cliente Isolado 2", baseClock)
+                    assertTrue(bindings2.link(sharedChat, "t45-iso-c2"))
+                    assertTrue(bindings2.resume(sharedChat, 0))
+
+                    val t2a = t1 + 1_000L
+                    val t2b = t2a + 1L
+                    val batch2 = OperationalBatch(
+                        sharedChat,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Cliente Isolado 2",
+                        listOf(
+                            OperationalEvent("e1", "oi", t2a, own = false),
+                            OperationalEvent("e2", "1", t2b, own = false),
+                        ),
+                    )
+                    assertEquals(
+                        SendResult.Sent,
+                        OperationalMessageProcessor(db2, adapter2, { true }, now = { t2b }, settings = settings).process(batch2),
+                    )
+                    // "e1" in db2 is a normal greeting superseded by "e2"; no leaked state may treat "reply:e1" as protected.
+                    assertEquals("CANCELLED", db2.dao().outboxMessage("reply:e1")?.state)
+                    assertEquals("reply:e1", db2.dao().outboxMessage("reply:e1")?.deduplicationKey)
+                    assertEquals("SENT", db2.dao().outboxMessage("reply:e2")?.state)
+                    assertEquals(1, adapter2.repliesFor(sharedChat).size)
+                    assertTrue(db2.dao().pendingConfirmations(sharedChat).isEmpty())
+                } finally {
+                    db2.close()
+                }
+            }
+        }
+
+    @Test(timeout = 60_000)
+    fun `repeated test with identical conversation id and event e1 stays isolated`() =
+        runBlocking {
+            withTimeout(30_000) {
+                val sharedChat = chatId(15, 0)
+                registerLinkedClient(sharedChat, "t45-iso-repeat", "Cliente Repetido")
+                val t1 = nextTimestamp()
+                val t2 = t1 + 1L
+                val batch = OperationalBatch(
+                    sharedChat,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Cliente Repetido",
+                    listOf(
+                        OperationalEvent("e1", "oi", t1, own = false),
+                        OperationalEvent("e2", "1", t2, own = false),
+                    ),
+                )
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { t2 }).process(batch))
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:e1")?.state)
+                assertEquals("SENT", db.dao().outboxMessage("reply:e2")?.state)
+                assertEquals(1, adapter.repliesFor(sharedChat).size)
             }
         }
 }
