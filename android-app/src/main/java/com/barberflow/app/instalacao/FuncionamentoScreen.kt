@@ -48,7 +48,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.HealthPanel
-import com.barberflow.app.MessagingPanel
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.messaging.rememberRobotStatus
@@ -62,7 +61,7 @@ import java.time.ZoneId
  * Tela Funcionamento no visual aprovado da Bateria:
  * 1) Cartão "Como está o robô" em linguagem simples, lendo as mesmas fontes da Instalação e do HealthPanel;
  * 2) Cartão "Horário da agenda" com escolha por lista de rádio (sem digitar fuso técnico);
- * 3) Cartão recolhido "Ferramentas de suporte" com diagnóstico completo e teste técnico recolhido.
+ * 3) Cartão recolhido "Ferramentas de suporte" com diagnóstico completo.
  */
 @Composable
 internal fun FuncionamentoPanel(
@@ -185,7 +184,6 @@ internal fun FuncionamentoPanel(
     }
 
     var supportToolsOpen by rememberSaveable { mutableStateOf(false) }
-    var technicalTestOpen by rememberSaveable { mutableStateOf(false) }
 
     InstalacaoCard {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -208,7 +206,7 @@ internal fun FuncionamentoPanel(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "Diagnóstico técnico e teste de mensagens",
+                        text = "Diagnóstico técnico do aparelho",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -232,54 +230,6 @@ internal fun FuncionamentoPanel(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     HealthPanel(db)
-
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = GuiaCardFutureBackground,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .clickable(role = Role.Button) { technicalTestOpen = !technicalTestOpen }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = "Teste técnico (pausa o atendimento real)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = "Ativar este teste pausa o atendimento real dos clientes.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (technicalTestOpen) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = if (technicalTestOpen) "Recolher" else "Expandir",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (technicalTestOpen) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                                ) {
-                                    MessagingPanel()
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }

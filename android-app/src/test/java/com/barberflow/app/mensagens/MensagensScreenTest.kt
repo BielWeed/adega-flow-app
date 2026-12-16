@@ -111,4 +111,50 @@ class MensagensScreenTest : ShellHarness() {
         )
         assertEquals(MessageTemplates.defaultBody("greeting"), restored?.body)
     }
+
+    @Test
+    fun `ver exemplo opens whatsapp conversation switches style and usar este estilo saves it`() {
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        activity.shows("Jeito de falar", "Ver exemplo")
+
+        activity.click("Ver exemplo")
+        activity.shows("Seu cliente", "online", "Exemplo de conversa", "Oi", "Usar este estilo", "Fechar")
+        if (texts(activity).any { it == "Mostrar tudo" }) {
+            activity.click("Mostrar tudo")
+        }
+        activity.shows("Carlos", "Agendar horário", "Corte", "Manhã", "Tarde", "Horário confirmado", "João")
+
+        activity.click("Descontraído")
+        activity.shows("Fechou! Horário reservado, te esperamos!")
+
+        activity.click("Formal")
+        activity.shows("Agradecemos a preferência e aguardamos sua visita.")
+
+        activity.click("Usar este estilo")
+        activity.shows("Jeito de falar salvo. Já vale para as próximas mensagens.")
+        activity.doesNotShow("Exemplo de conversa", "Usar este estilo")
+
+        val savedPrefs = awaitDb(
+            read = { db.dao().conversationPreferences() },
+            ok = { it?.stylePresetId == ConversationStyles.FORMAL },
+        )
+        assertEquals(ConversationStyles.FORMAL, savedPrefs?.stylePresetId)
+        assertEquals(true, savedPrefs?.styleFormal)
+        assertEquals(false, savedPrefs?.styleEmojis)
+
+        // Abrir de novo, trocar para outro estilo e fechar não grava alteração no banco.
+        activity.click("Ver exemplo")
+        activity.shows("Seu cliente", "online", "Usar este estilo", "Fechar")
+        if (texts(activity).any { it == "Mostrar tudo" }) {
+            activity.click("Mostrar tudo")
+        }
+        activity.shows("Agradecemos a preferência e aguardamos sua visita.")
+        activity.click("Descontraído")
+        activity.shows("Fechou! Horário reservado, te esperamos!")
+        activity.click("Fechar")
+        activity.doesNotShow("Exemplo de conversa", "Usar este estilo")
+
+        val stillFormal = runBlocking { db.dao().conversationPreferences() }
+        assertEquals(ConversationStyles.FORMAL, stillFormal?.stylePresetId)
+    }
 }

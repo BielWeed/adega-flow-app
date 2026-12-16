@@ -54,6 +54,7 @@ import com.barberflow.app.data.LocalConversationSettings
 import com.barberflow.app.instalacao.GuiaCardFutureBackground
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.instalacao.InstalacaoCard
+import com.barberflow.app.mensagens.ExemploConversaDialog
 import com.barberflow.app.mensagens.MensagensExpandableCard
 import com.barberflow.app.mensagens.MensagensRadioCard
 import com.barberflow.app.mensagens.MensagensSecondaryButton
@@ -95,6 +96,7 @@ fun SettingsPanel(db: AppDatabase) {
     var styleFormal by remember(db) { mutableStateOf(false) }
     var styleConcise by remember(db) { mutableStateOf(false) }
     var customDetailsOpen by rememberSaveable { mutableStateOf(false) }
+    var exampleDialogOpen by rememberSaveable { mutableStateOf(false) }
     var selectedPreviewStage by rememberSaveable { mutableIntStateOf(0) }
 
     var moreOptionsOpen by rememberSaveable { mutableStateOf(false) }
@@ -435,6 +437,12 @@ fun SettingsPanel(db: AppDatabase) {
                         }
                     }
 
+                    MensagensSecondaryButton(
+                        label = "Ver exemplo",
+                        enabled = canEdit,
+                        onClick = { exampleDialogOpen = true },
+                    )
+
                     GuiaPrimaryStepButton(
                         label = "Salvar jeito de falar",
                         enabled = canEdit,
@@ -741,6 +749,40 @@ fun SettingsPanel(db: AppDatabase) {
                     Text("Manter contagens")
                 }
             },
+        )
+    }
+
+    if (exampleDialogOpen) {
+        ExemploConversaDialog(
+            initialStylePresetId = stylePresetId,
+            initialStyleEmojis = styleEmojis,
+            initialStyleFormal = styleFormal,
+            initialStyleConcise = styleConcise,
+            menusOnly = menusOnly,
+            savedTemplates = savedTemplates,
+            legacyGreeting = preferences.greeting,
+            busy = busy,
+            onUseStyle = { chosen ->
+                presetTouched = true
+                stylePresetId = chosen.stylePresetId
+                styleEmojis = chosen.styleEmojis
+                styleFormal = chosen.styleFormal
+                styleConcise = chosen.styleConcise
+                exampleDialogOpen = false
+                execute(
+                    success = "Jeito de falar salvo. Já vale para as próximas mensagens.",
+                    onSuccess = { presetTouched = false },
+                ) {
+                    settings.saveServicePreset(
+                        menusOnly = menusOnly,
+                        stylePresetId = chosen.stylePresetId,
+                        styleEmojis = chosen.styleEmojis,
+                        styleFormal = chosen.styleFormal,
+                        styleConcise = chosen.styleConcise,
+                    )
+                }
+            },
+            onDismiss = { exampleDialogOpen = false },
         )
     }
 }

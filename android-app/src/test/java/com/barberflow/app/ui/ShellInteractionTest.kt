@@ -75,10 +75,16 @@ class ShellInteractionTest : ShellHarness() {
         assertEquals("America/Rio_Branco", saved?.timezone)
 
         activity.click("Ferramentas de suporte")
-        activity.shows("Saúde do sistema", "Teste técnico (pausa o atendimento real)")
-        assertFalse("o teste de mensagens continua recolhido até o dono abrir", texts(activity).any { it == "Teste de mensagens" })
-        activity.click("Teste técnico (pausa o atendimento real)")
-        activity.shows("Teste de mensagens", "Autorizo a resposta automática de teste.")
+        activity.shows("Saúde do sistema")
+        assertFalse(
+            "o acesso ao teste técnico não deve mais aparecer nas ferramentas de suporte",
+            texts(activity).any { it.contains("Teste técnico") },
+        )
+        activity.doesNotShow(
+            "Teste técnico (pausa o atendimento real)",
+            "Teste de mensagens",
+            "Autorizo a resposta automática de teste.",
+        )
     }
 
     // --- o botão voltar do Android (Foco 4) ---
