@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife"/>
     <!-- Only granted via adb (pm grant) where the OEM ignores requestRebind after reboot; inert elsewhere.
          System-only at install by design; the adb grant is the documented Tasker-style exception. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"

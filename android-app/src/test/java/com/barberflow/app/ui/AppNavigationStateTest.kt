@@ -57,6 +57,16 @@ class AppNavigationStateTest {
         assertEquals(tab(MainTab.AGENDA), current.onBack()!!.onBack()!!.destination)
     }
 
+    @Test fun `back from the battery guide goes to Instalacao and then to the tab it came from`() {
+        val open = state().navigate(tab(MainTab.CLIENTES)).navigate(Destination.Instalacao).navigate(Destination.Bateria)
+        assertEquals(Destination.Bateria, open.destination)
+        val inInstalacao = open.onBack()!!
+        assertEquals(Destination.Instalacao, inInstalacao.destination)
+        assertEquals(tab(MainTab.CLIENTES), inInstalacao.onBack()!!.destination)
+        // dado salvo com o destino novo volta como ele mesmo (e lixo continua caindo no início)
+        assertEquals(open, AppNavigationState.decode(open.encode()))
+    }
+
     @Test fun `new appointment goes back to the screen it was opened from`() {
         for (origin in listOf(MainTab.HOJE, MainTab.AGENDA)) {
             val current = state().navigate(tab(origin)).navigate(Destination.NovoAgendamento())
@@ -98,6 +108,7 @@ class AppNavigationStateTest {
             val base = state().navigate(tab(origin))
             all += base
             all += base.navigate(Destination.Instalacao)
+            all += base.navigate(Destination.Instalacao).navigate(Destination.Bateria)
             all += base.navigate(Destination.NovoAgendamento())
             all += base.navigate(Destination.NovoAgendamento("2026-12-16", "09:30", "p-1"))
             InstallItem.entries.forEach { all += base.navigate(Destination.InstalacaoItem(it)) }

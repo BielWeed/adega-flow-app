@@ -18,6 +18,9 @@ data class InstallSummary(
     val actionItem: InstallItem? = null,
 )
 
+/** Id da linha "Bateria sem restrição" do checklist: ela abre o passo a passo da bateria. */
+const val CHECKLIST_BATTERY_ID = "battery"
+
 /** Estado visual de cada requisito no checklist "Para o robô funcionar". */
 enum class CheckState { OK, PENDING, CHECKING }
 
@@ -270,7 +273,7 @@ fun buildChecklistItems(
         target = InstallItem.CONVERSAS,
     ),
     ChecklistItem(
-        id = "battery",
+        id = CHECKLIST_BATTERY_ID,
         title = "Bateria sem restrição",
         subtitle = when {
             batteryRestricted == false -> "Livre para funcionar em segundo plano"

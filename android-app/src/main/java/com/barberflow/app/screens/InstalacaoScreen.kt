@@ -61,6 +61,7 @@ import com.barberflow.app.activation.ActivationPanel
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.instalacao.CHECKLIST_BATTERY_ID
 import com.barberflow.app.instalacao.ChecklistItemRow
 import com.barberflow.app.instalacao.InstallStatus
 import com.barberflow.app.instalacao.InstalacaoActionRow
@@ -234,7 +235,11 @@ internal fun InstalacaoScreen(
             InstalacaoCard {
                 checklist.forEachIndexed { index, item ->
                     if (index > 0) InstalacaoDivider()
-                    ChecklistItemRow(item = item, onClick = { onOpen(item.target) })
+                    ChecklistItemRow(
+                        item = item,
+                        // A linha da bateria abre o passo a passo; o botão antigo do Funcionamento continua lá.
+                        onClick = { if (item.id == CHECKLIST_BATTERY_ID) host.navigate(Destination.Bateria) else onOpen(item.target) },
+                    )
                 }
             }
 

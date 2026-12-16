@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import com.barberflow.app.data.*
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.RemarcarSheet
+import com.barberflow.app.instalacao.BateriaScreen
 import com.barberflow.app.screens.AgendaScreen
 import com.barberflow.app.screens.BarbeariaScreen
 import com.barberflow.app.screens.ClientesScreen
@@ -145,6 +146,7 @@ fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection)
                 }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
+                Destination.Bateria -> BateriaScreen(onBack = { nav.onBack()?.let(go) })
                 Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
                 is Destination.InstalacaoItem -> InstalacaoItemScreen(
                     item = destination.item, db = db, data = data, host = host, copia = copia, onBack = { nav.onBack()?.let(go) },

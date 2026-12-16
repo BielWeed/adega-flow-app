@@ -49,6 +49,8 @@ sealed interface Destination {
     data class Tab(val tab: MainTab) : Destination
     data object Instalacao : Destination
     data class InstalacaoItem(val item: InstallItem) : Destination
+    /** Passo a passo "Deixar o robô sempre ligado"; abre pela linha da bateria no checklist da Instalação. */
+    data object Bateria : Destination
     /** Tela de novo agendamento; os três campos pré-preenchem o que o toque de origem já sabe (ex.: "+ Agendar" num horário livre). */
     data class NovoAgendamento(val date: String? = null, val time: String? = null, val professionalId: String? = null) : Destination
 }

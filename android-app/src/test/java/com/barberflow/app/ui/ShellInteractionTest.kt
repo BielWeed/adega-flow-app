@@ -211,6 +211,19 @@ class ShellInteractionTest : ShellHarness() {
         activity.doesNotShow(*barLabels.toTypedArray())
     }
 
+    @Test fun `the battery row opens the guide, only the current step has a button, nothing is marked alone, and back returns to Instalacao`() {
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Bateria sem restrição")
+        activity.click("Bateria sem restrição")
+        activity.shows("Deixar o robô", "Passo 1 de 3", "Liberar a bateria", "Liberar", "Seu celular:")
+        activity.doesNotShow(*barLabels.toTypedArray())
+        // no Robolectric o Android não libera a bateria: o passo 1 segue atual, os passos 2 e 3 não têm botão e nada vira "Feito"
+        activity.doesNotShow("Abrir ajuste", "Já fiz", "Feito", "Tudo certo.")
+        activity.onBackPressedDispatcher.onBackPressed(); settle()
+        activity.shows("Robô do WhatsApp".uppercase(), "Bateria sem restrição")
+        assertFalse(activity.isFinishing)
+    }
+
     // --- Clientes e Barbearia ---
 
     /** Espera o Room (outra thread) gravar: devolve o primeiro valor que satisfaz [ok], ou o último lido. */
