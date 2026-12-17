@@ -234,7 +234,9 @@ object OperationalNotificationParser {
     private fun detectedPhone(shortcut: String?, peerUri: String?, peerName: String?): String? {
         val trimmedShortcut = shortcut?.trim()
         if (trimmedShortcut != null && trimmedShortcut.endsWith(WHATSAPP_JID_SUFFIX, ignoreCase = true)) {
-            normalizePhone(trimmedShortcut.dropLast(WHATSAPP_JID_SUFFIX.length))?.let { return it }
+            // A JID user part is already the full international number (country code included, no '+').
+            val jidUser = trimmedShortcut.dropLast(WHATSAPP_JID_SUFFIX.length)
+            if (jidUser.length in 8..15 && jidUser.all { it in '0'..'9' }) return jidUser
         }
         val trimmedUri = peerUri?.trim()
         if (trimmedUri != null && trimmedUri.startsWith(TEL_URI_PREFIX, ignoreCase = true)) {

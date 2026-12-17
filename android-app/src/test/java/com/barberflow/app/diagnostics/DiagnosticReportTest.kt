@@ -71,6 +71,15 @@ class DiagnosticReportTest {
         assertEquals(2L, JSONObject(report.toJson()).getJSONObject("outbox").getLong("unknown"))
     }
 
+    @Test fun `manual notify echo is a known outbox state and never raises attention`() = runBlocking {
+        // "Avisar cliente" stores the owner's prepared text so its echo does not pause the robot; it is not an unknown row.
+        com.barberflow.app.messaging.ManualNotifyEcho.record(db, "wa:" + "c".repeat(64), "Seu pedido saiu para entrega!")
+        val report = DiagnosticReport.capture(db, safety)
+        assertEquals(0L, report.outbox.unknown)
+        assertEquals(0L, report.outbox.pending + report.outbox.sent + report.outbox.failed + report.outbox.uncertain + report.outbox.cancelled)
+        assertFalse(report.toJson().contains("Seu pedido"))
+    }
+
     @Test fun `invalid environment metadata is refused`() = runBlocking {
         for (invalid in listOf(safety.copy(androidApi = 25), safety.copy(appVersionCode = 0))) {
             try {

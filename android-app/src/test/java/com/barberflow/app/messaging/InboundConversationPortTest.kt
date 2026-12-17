@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
@@ -14,6 +15,9 @@ import com.barberflow.app.data.WorkingHoursEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,11 +62,49 @@ class InboundConversationPortTest {
         }
     }
 
+    private class RetiringInboundEngine : InboundConversationEngine {
+        val turns = mutableListOf<InboundTurn>()
+        val retired = mutableSetOf<String>()
+
+        override fun handlesMedia(kind: MediaKind): Boolean = false
+
+        override suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean =
+            clientId in retired
+
+        override fun open(
+            db: AppDatabase,
+            isBlocked: suspend (conversationId: String) -> Boolean,
+        ): InboundConversationCoordinator = object : InboundConversationCoordinator {
+            override suspend fun process(
+                turn: InboundTurn,
+                preservePendingPrompt: Boolean,
+            ): InboundTurnResult {
+                // Same claim a real engine makes (contract in InboundConversationCoordinator).
+                if (db.dao().insertEvent(InboundEventEntity(turn.eventId, turn.now)) == -1L) {
+                    return InboundTurnResult(true, null, null, false)
+                }
+                turns += turn
+                // Real engines persist the session with the turn's client on every turn.
+                db.dao().saveConversation(
+                    ConversationSessionEntity(
+                        turn.conversationId, turn.clientId, "ORDER", null, null, null, null, false, turn.now, turn.eventId,
+                    ),
+                )
+                if (turn.body.trim().uppercase() == "APAGAR") {
+                    retired += turn.clientId
+                }
+                return InboundTurnResult(false, null, null, false)
+            }
+        }
+    }
+
     private fun event(id: String, body: String = "oi", own: Boolean = false, time: Long = clock) =
         OperationalEvent(id, body, time, own)
 
-    private fun processor(engine: InboundConversationEngine = AgendaInboundEngine) =
-        OperationalMessageProcessor(db, fake, { true }, now = { clock }, conversationEngine = engine)
+    private fun processor(
+        engine: InboundConversationEngine = AgendaInboundEngine,
+        now: () -> Long = { clock },
+    ) = OperationalMessageProcessor(db, fake, { true }, now = now, conversationEngine = engine)
 
     private fun hasInboundEvent(eventKey: String): Boolean =
         db.openHelper.writableDatabase.query(
@@ -204,5 +246,87 @@ class InboundConversationPortTest {
         assertTrue(engine.turns.isEmpty())
         assertTrue(hasInboundEvent("own-img"))
         assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `apagar keeps the batch and the next batch rebinds the chat to a new client`() = runBlocking<Unit> {
+        val engine = RetiringInboundEngine()
+        // Advance the processor clock with each batch so timestamps stay within `<= now()`.
+        var currentTime = clock
+        val proc = processor(engine, now = { currentTime })
+
+        proc.process(
+            OperationalBatch(
+                chat,
+                OperationalIdentitySource.SHORTCUT,
+                "Cliente",
+                listOf(event("e1", "oi", time = clock)),
+            ),
+        )
+        assertEquals(1, engine.turns.size)
+        assertEquals("client", engine.turns[0].clientId)
+
+        currentTime = clock + 1_000
+        proc.process(
+            OperationalBatch(
+                chat,
+                OperationalIdentitySource.SHORTCUT,
+                "Cliente",
+                listOf(event("e2", "APAGAR", time = clock + 1_000)),
+            ),
+        )
+        // The APAGAR batch must keep the binding on the retired client so stale checks do not roll it back.
+        assertEquals("client", bindings.get(chat)!!.clientId)
+        assertTrue(hasInboundEvent("e2"))
+
+        currentTime = clock + 2_000
+        proc.process(
+            OperationalBatch(
+                chat,
+                OperationalIdentitySource.SHORTCUT,
+                "Cliente",
+                listOf(event("e3", "quero uma cerveja", time = clock + 2_000)),
+            ),
+        )
+        val novo = bindings.get(chat)!!.clientId
+        assertNotNull(novo)
+        assertNotEquals("client", novo)
+        assertEquals(3, engine.turns.size)
+        assertEquals(novo, engine.turns.last().clientId)
+        assertTrue(hasInboundEvent("e3"))
+        // The retired client's session was replaced, not left behind to block every later batch.
+        assertEquals(novo, db.dao().conversation(chat)!!.clientId)
+        assertFalse(db.dao().client(novo!!)!!.nameConfirmed)
+        // The processor rebinds without deleting the anonymized record.
+        assertNotNull(db.dao().client("client"))
+        assertFalse(bindings.get(chat)!!.paused)
+    }
+
+    @Test fun `default engine never retires the client`() = runBlocking<Unit> {
+        val engine = FakeInboundEngine()
+        var currentTime = clock
+        val proc = processor(engine, now = { currentTime })
+
+        proc.process(
+            OperationalBatch(
+                chat,
+                OperationalIdentitySource.SHORTCUT,
+                "Cliente",
+                listOf(event("x1", "oi", time = clock)),
+            ),
+        )
+
+        currentTime = clock + 1_000
+        proc.process(
+            OperationalBatch(
+                chat,
+                OperationalIdentitySource.SHORTCUT,
+                "Cliente",
+                listOf(event("x2", "oi", time = clock + 1_000)),
+            ),
+        )
+
+        assertEquals(2, engine.turns.size)
+        assertEquals("client", engine.turns[0].clientId)
+        assertEquals("client", engine.turns[1].clientId)
     }
 }
