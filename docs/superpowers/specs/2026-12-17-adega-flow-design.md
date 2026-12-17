@@ -2,7 +2,8 @@
 
 > Robô que anota pedido de bebida no WhatsApp Business de uma adega / disque-bebida, construído
 > a partir do Barber Flow copiado nesta pasta. Este documento é a base do plano de construção.
-> Nada de código de produto começa antes de o Gabriel aprovar este documento.
+> **Aprovado pelo Gabriel em 17/12/2026, 13:08 ("Aprovo o desenho").** Os 3 pontos da §9 continuam
+> abertos: a Fase 2 em diante espera a decisão dele sobre mostrar a conversa às adegas antes.
 
 Material de apoio, todos nesta mesma árvore:
 
