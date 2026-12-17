@@ -203,7 +203,8 @@ class OrderConversationCoordinator(
             }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
-        val outcome = runner.run(
+        val outcome = runner.executeWithSession(
+            stored = stored,
             conversationId = turn.conversationId,
             clientId = turn.clientId,
             input = OrderInput(text = turn.body, mediaKind = turn.mediaKind),
@@ -258,16 +259,13 @@ class OrderConversationCoordinator(
         val summaryShown = outcome.step == OrderStep.REVIEW &&
             outcome.state.reviewedTotalCents != null &&
             outcome.state.orderKey != previousOrderKey
-        val withReview = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
-        val updatedState = withReview.takeIf { it != outcome.state }
-        if (updatedState != null) {
-            runner.saveSession(
-                conversationId = turn.conversationId,
-                clientId = turn.clientId,
-                state = updatedState,
-                now = turn.now,
-            )
-        }
+        val finalState = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
+        runner.saveSession(
+            conversationId = turn.conversationId,
+            clientId = turn.clientId,
+            state = finalState,
+            now = turn.now,
+        )
 
         InboundTurnResult(
             duplicate = false,

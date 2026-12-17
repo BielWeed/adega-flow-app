@@ -767,11 +767,12 @@ class OrderProcessorSafetyTest {
         assertTrue(allOrders().isEmpty())
         assertFalse("o aviso de preço não saiu", fake.sent.any { it.second.contains("R$ 74,90") })
 
-        // O "1" seguinte NÃO grava: reenvia o resumo com o preço novo.
+        // O "1" seguinte NÃO grava: reenvia o resumo com o preço novo e mantém o destaque de preço atualizado.
         val t3 = t2 + 1_000L
         processor(now = { t3 }).process(batch(event("stk-1-again", "1", time = t3)))
         assertTrue(allOrders().isEmpty())
         assertTrue(fake.sent.last().second.contains("R$ 74,90"))
+        assertTrue(fake.sent.last().second.contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
 
         // Agora que o resumo com R$ 74,90 saiu, o "1" grava exatamente esse total.

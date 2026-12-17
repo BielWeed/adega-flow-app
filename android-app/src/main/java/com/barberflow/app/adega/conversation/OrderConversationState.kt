@@ -45,6 +45,8 @@ data class CartLine(
     val isAlcoholic: Boolean = false,
     val hasReturnableDeposit: Boolean = false,
     val depositUnitCents: Long = 0L,
+    /** Marca que o preço desta linha mudou desde a montagem do carrinho, para manter o destaque no resumo reaberto. */
+    val priceUpdated: Boolean = false,
 ) {
     init {
         require(productId.isNotBlank()) { "productId vazio" }
@@ -104,6 +106,8 @@ data class OrderConversationState(
     val addressPromptOutboxId: String? = null,
     /** Outbox do último resumo/aviso de preço exibido (chave atual); o "1" só grava se ela saiu. */
     val reviewOutboxId: String? = null,
+    /** Marca que o valor do pedido (ex.: casco ou taxa de entrega) foi atualizado e deve manter o destaque ao reabrir o resumo. */
+    val priceUpdatePending: Boolean = false,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

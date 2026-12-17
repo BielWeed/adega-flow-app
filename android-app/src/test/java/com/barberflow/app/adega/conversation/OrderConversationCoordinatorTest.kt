@@ -96,7 +96,30 @@ class OrderConversationCoordinatorTest {
         db.close()
     }
 
-    private fun newRunner(keyPrefix: String = "ord"): OrderTurnRunner {
+    private class CountingOrderSessionStore(
+        private val delegate: OrderSessionStore,
+    ) : OrderSessionStore {
+        var saveCount: Int = 0
+            private set
+
+        override suspend fun load(conversationId: String): StoredOrderSession? =
+            delegate.load(conversationId)
+
+        override suspend fun save(
+            conversationId: String,
+            clientId: String,
+            state: OrderConversationState,
+            now: Long,
+        ) {
+            saveCount += 1
+            delegate.save(conversationId, clientId, state, now)
+        }
+    }
+
+    private fun newRunner(
+        keyPrefix: String = "ord",
+        sessions: OrderSessionStore = RoomOrderSessionStore(db),
+    ): OrderTurnRunner {
         var counter = 0
         return OrderTurnRunner(
             catalog = adega,
@@ -104,7 +127,7 @@ class OrderConversationCoordinatorTest {
             orders = adega,
             customers = RoomBackedAdegaCustomers(db, adega),
             writes = RoomOrderCustomerWrites(db),
-            sessions = RoomOrderSessionStore(db),
+            sessions = sessions,
             storeStatus = DefaultStoreStatusProvider,
             newOrderKey = { "$keyPrefix-${++counter}" },
         )
@@ -656,5 +679,156 @@ class OrderConversationCoordinatorTest {
         assertEquals(9, MediaKind.entries.size)
         assertEquals(7, MediaKind.entries.count { engine.handlesMedia(it) })
         assertTrue(engine.open(db) { false } is OrderConversationCoordinator)
+    }
+
+    @Test
+    fun `coordinator saves session once per turn across full order and handoff`() = runBlocking<Unit> {
+        seedClient()
+        val countingStore = CountingOrderSessionStore(RoomOrderSessionStore(db))
+        val coord = coordinator(runner = newRunner(keyPrefix = "cnt", sessions = countingStore))
+
+        suspend fun processAndCountSaves(
+            body: String,
+            eventId: String = "cnt-${++seq}",
+            preservePendingPrompt: Boolean = false,
+            now: Long = baseNow + seq * 1_000L,
+        ): Pair<InboundTurnResult, Int> {
+            val before = countingStore.saveCount
+            val result = coord.process(
+                turn(body = body, eventId = eventId, now = now),
+                preservePendingPrompt = preservePendingPrompt,
+            )
+            return result to (countingStore.saveCount - before)
+        }
+
+        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT; 1 -> CART; 1 -> NEIGHBORHOOD; 1 -> ADDRESS_TEXT.
+        for (input in listOf("Oi", "1", "1", "1", "1", "1")) {
+            val (res, saves) = processAndCountSaves(input)
+            assertNotNull(res.reply)
+            assertEquals("Turno '$input' deve salvar a sessão exatamente 1 vez", 1, saves)
+        }
+        assertEquals(OrderStep.ADDRESS_TEXT, RoomOrderSessionStore(db).load(chat)?.state?.step)
+
+        // ADDRESS_TEXT -> PAYMENT grava addressPromptOutboxId no mesmo save (antes gravava 2x).
+        val (addrRes, addrSaves) = processAndCountSaves("Rua B, 45", preservePendingPrompt = true)
+        assertEquals(1, addrSaves)
+        assertEquals(addrRes.outboxId, RoomOrderSessionStore(db).load(chat)?.state?.addressPromptOutboxId)
+
+        // Rajada de endereço anexada antes do envio salva 1 vez.
+        val (burstRes, burstSaves) = processAndCountSaves("portão azul", preservePendingPrompt = true)
+        assertEquals(1, burstSaves)
+        assertNull(burstRes.reply)
+        assertEquals("Rua B, 45, portão azul", RoomOrderSessionStore(db).load(chat)?.state?.address)
+
+        markSent(requireNotNull(addrRes.outboxId))
+
+        // PAYMENT -> REVIEW limpa addressPromptOutboxId e grava reviewOutboxId num único save (antes gravava 2x).
+        val (reviewRes, reviewSaves) = processAndCountSaves("1", preservePendingPrompt = true)
+        assertEquals(1, reviewSaves)
+        val reviewLoaded = requireNotNull(RoomOrderSessionStore(db).load(chat))
+        assertEquals(OrderStep.REVIEW, reviewLoaded.state.step)
+        assertNull(reviewLoaded.state.addressPromptOutboxId)
+        assertEquals(reviewRes.outboxId, reviewLoaded.state.reviewOutboxId)
+
+        markSent(requireNotNull(reviewRes.outboxId))
+
+        // REVIEW -> COMPLETE salva 1 vez e cria o pedido.
+        val (confirmRes, confirmSaves) = processAndCountSaves("1", eventId = "cnt-confirm")
+        assertEquals(1, confirmSaves)
+        assertTrue(confirmRes.reply!!.contains("Pedido #14 recebido"))
+        assertEquals(OrderStep.COMPLETE, RoomOrderSessionStore(db).load(chat)?.state?.step)
+
+        // Evento duplicado não grava nada.
+        val (dupRes, dupSaves) = processAndCountSaves("1", eventId = "cnt-confirm")
+        assertTrue(dupRes.duplicate)
+        assertEquals(0, dupSaves)
+
+        // Pedido de atendimento humano grava handoffOutboxId num único save (antes gravava 2x).
+        val (handoffRes, handoffSaves) = processAndCountSaves("loja", preservePendingPrompt = true)
+        assertEquals(1, handoffSaves)
+        assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertEquals(handoffRes.outboxId, RoomOrderSessionStore(db).load(chat)?.state?.handoffOutboxId)
+
+        // Em HANDOFF não grava novamente.
+        val (_, afterHandoffSaves) = processAndCountSaves("alô?", preservePendingPrompt = true)
+        assertEquals(0, afterHandoffSaves)
+    }
+
+    @Test
+    fun `runner run directly still persists once for robot simulator`() = runBlocking<Unit> {
+        seedClient()
+        val countingStore = CountingOrderSessionStore(RoomOrderSessionStore(db))
+        val runner = newRunner(keyPrefix = "sim", sessions = countingStore)
+
+        val first = runner.run(
+            conversationId = chat,
+            clientId = "c-1",
+            input = OrderInput("Oi"),
+            now = baseNow,
+            withEmojis = true,
+            timeoutMinutes = 30,
+        )
+        assertEquals(OrderStep.MAIN_MENU, first.step)
+        assertEquals(1, countingStore.saveCount)
+
+        val second = runner.run(
+            conversationId = chat,
+            clientId = "c-1",
+            input = OrderInput("1"),
+            now = baseNow + 1_000L,
+            withEmojis = true,
+            timeoutMinutes = 30,
+        )
+        assertEquals(OrderStep.CATEGORY, second.step)
+        assertEquals(2, countingStore.saveCount)
+    }
+
+    @Test
+    fun `reopened review in coordinator keeps price updated notice twice`() = runBlocking<Unit> {
+        seedClient()
+        val countingStore = CountingOrderSessionStore(RoomOrderSessionStore(db))
+        val coord = coordinator(runner = newRunner(keyPrefix = "prc", sessions = countingStore))
+        advanceToAddressText(coord)
+
+        val addrRes = coord.process(turn("Rua B, 45"), preservePendingPrompt = false)
+        markSent(requireNotNull(addrRes.outboxId))
+        val firstReview = coord.process(turn("1"), preservePendingPrompt = false)
+        markSent(requireNotNull(firstReview.outboxId))
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+
+        // Preço da Heineken sobe de R$ 64,90 para R$ 69,90 (total vai a R$ 74,90).
+        val heineken = adega.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
+        assertTrue(adega.saveVariant(heineken.copy(coldPriceCents = 6990L)))
+
+        // 1º aviso de preço atualizado (não marcado como SENT, simulando cancelamento/falha).
+        val savesBeforeNotice = countingStore.saveCount
+        val notice = coord.process(turn("1", now = baseNow + 10_000L), preservePendingPrompt = false)
+        assertEquals(1, countingStore.saveCount - savesBeforeNotice)
+        assertTrue(notice.reply!!.contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+        assertTrue(notice.reply!!.contains("R$ 74,90"))
+        assertTrue(adega.allOrders().isEmpty())
+
+        // 1ª reabertura do resumo (sem envio anterior concluído): destaque mantido e 1 escrita.
+        val savesBeforeReopen1 = countingStore.saveCount
+        val reopen1 = coord.process(turn("1", now = baseNow + 11_000L), preservePendingPrompt = false)
+        assertEquals(1, countingStore.saveCount - savesBeforeReopen1)
+        assertTrue(reopen1.reply!!.contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+        assertTrue(reopen1.reply!!.contains("R$ 74,90"))
+        assertTrue(adega.allOrders().isEmpty())
+
+        // 2ª reabertura do resumo (ainda sem envio concluído): destaque continua mantido e 1 escrita.
+        val savesBeforeReopen2 = countingStore.saveCount
+        val reopen2 = coord.process(turn("1", now = baseNow + 12_000L), preservePendingPrompt = false)
+        assertEquals(1, countingStore.saveCount - savesBeforeReopen2)
+        assertTrue(reopen2.reply!!.contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+        assertTrue(reopen2.reply!!.contains("R$ 74,90"))
+        assertTrue(adega.allOrders().isEmpty())
+
+        // Depois que o resumo atualizado finalmente sai, "1" grava o pedido com o preço novo.
+        markSent(requireNotNull(reopen2.outboxId), now = baseNow + 12_500L)
+        val confirmed = coord.process(turn("1", now = baseNow + 13_000L), preservePendingPrompt = false)
+        assertTrue(confirmed.reply!!.contains("Pedido #14 recebido"))
+        assertEquals(1, adega.allOrders().size)
+        assertEquals(7490L, adega.allOrders().single().order.totalCents)
     }
 }

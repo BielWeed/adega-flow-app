@@ -1028,4 +1028,194 @@ class OrderCheckoutTest {
         assertEquals(fifthKey, placeAfterPriceReject.draft.orderKey)
         assertEquals(8290L, placeAfterPriceReject.draft.expectedTotalCents)
     }
+
+    @Test
+    fun `reopening review twice after price change keeps highlight both times`() {
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "key-reopen-1",
+            cart = listOf(heinekenLine(priceCents = 6490L), geloLine()),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 6990L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+        val formatter = OrderReplyFormatter(withEmojis = true)
+
+        // 1º resumo: detecta alta da Heineken e destaca apenas a linha alterada.
+        val firstReview = machine.handle(inPayment, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, firstReview.next.step)
+        val firstReply = firstReview.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), firstReply.changedItems)
+        assertTrue(formatter.format(firstReply).contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+
+        // 1ª volta ao resumo: cliente sai em "3" (alterar endereço/pagamento) e volta ao resumo.
+        val backToNb = machine.handle(firstReview.next, OrderInput("3"), raisedCtx) as OrderDecision.Reply
+        val backToAddr = machine.handle(backToNb.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        val backToPay = machine.handle(backToAddr.next, OrderInput("Rua Nova, 88, casa"), raisedCtx) as OrderDecision.Reply
+        val secondReview = machine.handle(backToPay.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, secondReview.next.step)
+        val secondReply = secondReview.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), secondReply.changedItems)
+        assertEquals(9690L, secondReply.review.totalCents)
+        assertTrue(formatter.format(secondReply).contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+
+        // 2ª volta ao resumo: cliente sai em "2" (alterar itens), fecha novamente e volta ao resumo.
+        val backToCart = machine.handle(secondReview.next, OrderInput("2"), raisedCtx) as OrderDecision.Reply
+        val cartToNb = machine.handle(backToCart.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        val cartToAddr = machine.handle(cartToNb.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        val cartToPay = machine.handle(cartToAddr.next, OrderInput("Rua Nova, 88, casa"), raisedCtx) as OrderDecision.Reply
+        val thirdReview = machine.handle(cartToPay.next, OrderInput("2"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, thirdReview.next.step)
+        val thirdReply = thirdReview.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), thirdReply.changedItems)
+        assertEquals(9690L, thirdReply.review.totalCents)
+        assertTrue(formatter.format(thirdReply).contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
+
+        // Depois de ver o resumo atualizado, "1" confirma normalmente sem entrar em loop.
+        val place = machine.handle(thirdReview.next, OrderInput("1"), raisedCtx) as OrderDecision.PlaceOrder
+        assertEquals(9690L, place.draft.expectedTotalCents)
+        assertEquals(6990L, place.draft.items[0].expectedUnitPriceCents)
+    }
+
+    @Test
+    fun `undelivered review reopened twice keeps price changed highlight`() {
+        val initialReview = reviewState(orderKey = "key-undeliv-0")
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 6990L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+
+        // Tentativa de confirmar após preço subir gera PriceChangedConfirm.
+        val noticed = machine.handle(initialReview, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, noticed.next.step)
+        assertTrue(noticed.reply is OrderReply.PriceChangedConfirm)
+
+        // 1ª reabertura porque o aviso não chegou ao cliente.
+        val reopen1 = machine.handle(
+            noticed.next,
+            OrderInput("1"),
+            raisedCtx.copy(reviewUndelivered = true),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reopen1.next.step)
+        assertNotEquals(noticed.next.orderKey, reopen1.next.orderKey)
+        val reply1 = reopen1.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), reply1.changedItems)
+        assertEquals(9690L, reply1.review.totalCents)
+
+        // 2ª reabertura porque ainda não chegou ao cliente.
+        val reopen2 = machine.handle(
+            reopen1.next,
+            OrderInput("1"),
+            raisedCtx.copy(reviewUndelivered = true),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reopen2.next.step)
+        assertNotEquals(reopen1.next.orderKey, reopen2.next.orderKey)
+        val reply2 = reopen2.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), reply2.changedItems)
+        assertEquals(9690L, reply2.review.totalCents)
+
+        // Quando finalmente foi entregue (reviewUndelivered = false), "1" emite PlaceOrder.
+        val place = machine.handle(reopen2.next, OrderInput("1"), raisedCtx) as OrderDecision.PlaceOrder
+        assertEquals(reopen2.next.orderKey, place.draft.orderKey)
+        assertEquals(9690L, place.draft.expectedTotalCents)
+    }
+
+    @Test
+    fun `price rise via change step and fee change keep highlight on reopened review`() {
+        // (a) Preço sobe acima do troco (R$ 100 -> total R$ 102): passa por CHANGE e chega em REVIEW com destaque.
+        val reviewWith100 = reviewState(
+            cart = listOf(heinekenLine(priceCents = 6490L), geloLine()),
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+        )
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 7500L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+        val backToChange = machine.handle(reviewWith100, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, backToChange.next.step)
+        assertTrue(backToChange.reply is OrderReply.ChangeTooLow)
+
+        val reviewAfterChange = machine.handle(backToChange.next, OrderInput("200"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reviewAfterChange.next.step)
+        val changeReply = reviewAfterChange.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), changeReply.changedItems)
+        assertEquals(10_200L, changeReply.review.totalCents)
+
+        // (b) Taxa de entrega muda (TotalChanged) -> reabertura mantém aviso "O valor do pedido foi atualizado".
+        val baseCtx = AdegaTestFixture.context()
+        val fee800Ctx = baseCtx.copy(
+            neighborhoods = AdegaTestFixture.neighborhoods.map {
+                if (it.id == AdegaTestFixture.nbCentro.id) it.copy(deliveryFeeCents = 800L) else it
+            },
+        )
+        val feeReview = reviewState(cart = listOf(heinekenLine()), paymentMethod = PaymentMethod.PIX, cashChangeForCents = null)
+        val firstPlace = machine.handle(feeReview, OrderInput("1"), fee800Ctx) as OrderDecision.PlaceOrder
+        val rejectedFee = machine.afterOrder(
+            firstPlace.state,
+            firstPlace.draft,
+            CreateOrderResult.Rejected(OrderRejection.TotalChanged(6990L, 7290L)),
+            fee800Ctx,
+        )
+        assertTrue(rejectedFee.reply is OrderReply.PriceChangedConfirm)
+
+        val feeReopen1 = machine.handle(
+            rejectedFee.next,
+            OrderInput("1"),
+            fee800Ctx.copy(reviewUndelivered = true),
+        ) as OrderDecision.Reply
+        val feeReply1 = feeReopen1.reply as OrderReply.PriceChangedConfirm
+        assertTrue(feeReply1.changedItems.isEmpty())
+        assertTrue(OrderReplyFormatter(true).format(feeReply1).contains("O valor do pedido foi atualizado."))
+
+        val feeReopen2 = machine.handle(
+            feeReopen1.next,
+            OrderInput("1"),
+            fee800Ctx.copy(reviewUndelivered = true),
+        ) as OrderDecision.Reply
+        assertTrue(feeReopen2.reply is OrderReply.PriceChangedConfirm)
+    }
+
+    @Test
+    fun `removing price-updated item clears its highlight on next review`() {
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "key-remove-updated",
+            cart = listOf(geloLine(qty = 2), heinekenLine(priceCents = 6490L)),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 6990L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+
+        val firstReview = machine.handle(inPayment, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertTrue(firstReview.reply is OrderReply.PriceChangedConfirm)
+
+        // Sai para alterar itens, tira o último (Heineken) e fecha só com os 2 gelos (R$ 44,00 >= mínimo R$ 30,00).
+        val inCart = machine.handle(firstReview.next, OrderInput("2"), raisedCtx) as OrderDecision.Reply
+        val afterRemove = machine.handle(inCart.next, OrderInput("3"), raisedCtx) as OrderDecision.Reply
+        assertEquals(1, afterRemove.next.cart.size)
+        val toNb = machine.handle(afterRemove.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        val toAddr = machine.handle(toNb.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        val toPay = machine.handle(toAddr.next, OrderInput("Rua das Flores, 120"), raisedCtx) as OrderDecision.Reply
+        val nextReview = machine.handle(toPay.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+
+        assertEquals(OrderStep.REVIEW, nextReview.next.step)
+        assertTrue("Sem o item que mudou de preço, volta a ser resumo comum", nextReview.reply is OrderReply.Review)
+    }
 }

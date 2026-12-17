@@ -1,31 +1,17 @@
 package com.barberflow.app.conversation
 
 /**
- * Single source for the fixed numbered-menu copy shared by the coordinator and the preview composer.
- * Review/cancel wording lives in MessageTemplates.definitions (owner-editable); navigation
- * footers stay here because they are engine contract, not words.
+ * Constantes e helpers de paginação e formatação para menus numerados (`0️⃣`..`🔟`)
+ * usados pelo motor de conversa da adega.
  */
 object MenuCopy {
-    const val MAIN_LINES = "1️⃣ *Agendar horário*\n2️⃣ *Consultar ou alterar agendamento*\n3️⃣ *Falar com atendente*"
-    const val MAIN_FOOTER = "Responda com o *número* da opção."
-    const val MAX_TIME_OPTIONS = 10
-    const val FIRST_PAGE_TIME_SLOTS = 9
-    const val MIDDLE_PAGE_TIME_SLOTS = 8
-    const val LAST_PAGE_MAX_TIME_SLOTS = 9
-    const val MORE_TIMES_LABEL = "Ver mais horários"
-    const val PREVIOUS_TIMES_LABEL = "Horários anteriores"
+    const val MAX_PAGE_OPTIONS = 10
+    const val FIRST_PAGE_OPTIONS = 9
+    const val MIDDLE_PAGE_OPTIONS = 8
+    const val LAST_PAGE_MAX_OPTIONS = 9
     const val MORE_OPTIONS_LABEL = "Ver mais"
     const val PREVIOUS_OPTIONS_LABEL = "Anteriores"
-    const val MORNING_HEADER = "*🌅 Manhã*"
-    const val AFTERNOON_HEADER = "*☀️ Tarde*"
-    const val EVENING_HEADER = "*🌙 Noite*"
-    const val MORNING_HEADER_PLAIN = "*Manhã*"
-    const val AFTERNOON_HEADER_PLAIN = "*Tarde*"
-    const val EVENING_HEADER_PLAIN = "*Noite*"
-    fun morningHeader(withEmojis: Boolean): String = if (withEmojis) MORNING_HEADER else MORNING_HEADER_PLAIN
-    fun afternoonHeader(withEmojis: Boolean): String = if (withEmojis) AFTERNOON_HEADER else AFTERNOON_HEADER_PLAIN
-    fun eveningHeader(withEmojis: Boolean): String = if (withEmojis) EVENING_HEADER else EVENING_HEADER_PLAIN
-    fun menusFooter(menusOnly: Boolean) = if (menusOnly) "\n0️⃣ Menu principal" else ""
+
     fun numberPrefix(index: Int): String = when (index) {
         0 -> "0️⃣"
         1 -> "1️⃣"
@@ -55,16 +41,16 @@ internal fun joinBlocks(vararg blocks: String): String = blocks.filter { it.isNo
  */
 internal fun <T> paginateMenuItems(items: List<T>): List<List<T>> {
     if (items.isEmpty()) return emptyList()
-    if (items.size <= MenuCopy.MAX_TIME_OPTIONS) return listOf(items.toList())
+    if (items.size <= MenuCopy.MAX_PAGE_OPTIONS) return listOf(items.toList())
     val pages = mutableListOf<List<T>>()
-    pages += items.subList(0, MenuCopy.FIRST_PAGE_TIME_SLOTS).toList()
-    var cursor = MenuCopy.FIRST_PAGE_TIME_SLOTS
+    pages += items.subList(0, MenuCopy.FIRST_PAGE_OPTIONS).toList()
+    var cursor = MenuCopy.FIRST_PAGE_OPTIONS
     while (cursor < items.size) {
         val remaining = items.size - cursor
-        val take = if (remaining <= MenuCopy.LAST_PAGE_MAX_TIME_SLOTS) {
+        val take = if (remaining <= MenuCopy.LAST_PAGE_MAX_OPTIONS) {
             remaining
         } else {
-            MenuCopy.MIDDLE_PAGE_TIME_SLOTS
+            MenuCopy.MIDDLE_PAGE_OPTIONS
         }
         pages += items.subList(cursor, cursor + take).toList()
         cursor += take

@@ -512,6 +512,7 @@ class OrderStateMachine(
                 step = OrderStep.MAIN_MENU,
                 cart = emptyList(),
                 reviewedTotalCents = null,
+                priceUpdatePending = false,
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
@@ -723,6 +724,7 @@ class OrderStateMachine(
                     paymentMethod = null,
                     cashChangeForCents = null,
                     reviewedTotalCents = null,
+                    priceUpdatePending = false,
                     firstContact = false,
                     invalidCount = 0,
                     mediaCount = 0,
@@ -833,7 +835,10 @@ class OrderStateMachine(
                     unrecognizedInput = false,
                 )
             }
-            val updatedLine = addedLine.copy(quantity = newQty)
+            val updatedLine = addedLine.copy(
+                quantity = newQty,
+                priceUpdated = existing.priceUpdated || existing.unitPriceCents != addedLine.unitPriceCents,
+            )
             state.cart.filterIndexed { i, _ -> i != existingIdx } + updatedLine
         } else {
             if (state.cart.size >= OrderConversationState.MAX_CART_LINES) {
@@ -1383,6 +1388,7 @@ internal fun openCartEmptied(
                 page = 0,
                 categoryId = null,
                 reviewedTotalCents = null,
+                priceUpdatePending = false,
                 invalidCount = 0,
                 mediaCount = 0,
                 softErrorCount = 0,
@@ -1403,6 +1409,7 @@ internal fun openCartEmptied(
             step = OrderStep.CATEGORY,
             cart = emptyList(),
             reviewedTotalCents = null,
+            priceUpdatePending = false,
             menu = tokens,
             page = 0,
             categoryId = null,
