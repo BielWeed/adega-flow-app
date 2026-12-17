@@ -71,4 +71,24 @@ interface CustomerRepository {
     suspend fun setDetectedPhone(conversationId: String, phone: String?): Boolean
     suspend fun markAttention(conversationId: String, reason: AttentionReason, at: Long): Boolean
     suspend fun clearAttention(conversationId: String): Boolean
+
+    /**
+     * Comando APAGAR (LGPD), numa transação só (spec §8: "a entrega atual segue e o cadastro é apagado"):
+     * - cliente ANONIMIZADO, não apagado (a resposta "Seus dados foram apagados" precisa dele para sair):
+     *   nome "Cliente removido", telefone "", endereço/referência/bairro salvos, 18+ e aviso LGPD nulos,
+     *   `nameConfirmed = false`, `anonymizedAt = now`;
+     * - pedidos FECHADOS (entregue/cancelado) do cliente: nome "Cliente removido", telefone, endereço e
+     *   referência vazios, `clientId` e `conversationId` nulos — valores intactos (o caixa não muda);
+     * - pedidos EM ANDAMENTO ficam com os dados até a entrega; `moveStatus` os anonimiza ao fechar;
+     * - conversas do cliente: `displayLabel = "Conversa"`, `detectedPhone = null`, sessão e menu apagados;
+     * - evento `CLIENT_ERASED` em `order_events`.
+     * Depois disso o perfil tem `anonymizedAt` e `createOrder` recusa (UnknownClient): a conversa que
+     * voltar a falar nasce com um cliente NOVO (Fase 3 religa o binding).
+     */
+    suspend fun eraseClient(clientId: String, now: Long): EraseResult
+}
+
+sealed interface EraseResult {
+    data class Erased(val anonymizedOrders: Int, val openOrdersKept: Int) : EraseResult
+    data object NotFound : EraseResult
 }

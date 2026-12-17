@@ -47,6 +47,21 @@ class DomainContractTest {
     }
 
     @Test
+    fun `names sort in portuguese order ignoring case and accents`() {
+        val water = Category("c-agua", "Água e refrigerante")
+        val whisky = Category("c-whisky", "Whisky")
+        val lower = Category("c-cerveja", "cervejas")
+        val products = listOf(
+            Product("p1", whisky.id, "Red Label"),
+            Product("p2", water.id, "Água mineral", temperatureApplies = false),
+            Product("p3", lower.id, "Brahma"),
+        )
+        val variants = products.map { ProductVariant("v-${it.id}", it.id, "un", naturalPriceCents = 100, coldPriceCents = null) }
+        val names = CatalogSnapshot(listOf(whisky, lower, water), products, variants).visibleCategories().map { it.name }
+        assertEquals(listOf("Água e refrigerante", "cervejas", "Whisky"), names)
+    }
+
+    @Test
     fun `out of stock per temperature hides only that line`() {
         val coldGone = catalog.copy(variants = listOf(gelo5, litrao, fardo.copy(coldInStock = false)))
         assertNull(coldGone.offer(heineken.id, fardo.id, Temperature.COLD))
