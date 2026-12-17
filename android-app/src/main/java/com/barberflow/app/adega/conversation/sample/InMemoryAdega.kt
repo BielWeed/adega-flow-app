@@ -156,6 +156,9 @@ class InMemoryAdega(
     fun attentionHistory(conversationId: String): List<AttentionReason> =
         attentionLog.filter { it.first == conversationId }.map { it.second }
 
+    /** Telefone detectado na notificação para esta conversa, se salvo via [setDetectedPhone]. */
+    fun detectedPhoneFor(conversationId: String): String? = detectedPhones[conversationId]
+
     /** Todos os pedidos gravados em memória (mais antigos primeiro na ordem de inserção). */
     fun allOrders(): List<OrderWithItems> = ordersById.values.toList()
 

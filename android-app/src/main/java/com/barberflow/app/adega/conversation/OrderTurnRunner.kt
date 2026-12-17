@@ -100,6 +100,7 @@ class OrderTurnRunner(
 
         val ctx = buildContext(
             clientId = clientId,
+            currentStep = currentState.step,
             now = now,
             withEmojis = withEmojis,
             timedOut = timedOut,
@@ -115,6 +116,7 @@ class OrderTurnRunner(
                 val afterCtx = if (result is CreateOrderResult.Rejected) {
                     buildContext(
                         clientId = clientId,
+                        currentStep = decision.state.step,
                         now = now,
                         withEmojis = withEmojis,
                         timedOut = false,
@@ -179,8 +181,25 @@ class OrderTurnRunner(
         return true
     }
 
+    /** Registra o telefone detectado na notificação do WhatsApp no repositório de clientes já injetado. */
+    suspend fun setDetectedPhone(conversationId: String, phone: String?): Boolean =
+        customers.setDetectedPhone(conversationId, phone)
+
+    internal suspend fun loadSession(conversationId: String): StoredOrderSession? =
+        sessions.load(conversationId)
+
+    internal suspend fun saveSession(
+        conversationId: String,
+        clientId: String,
+        state: OrderConversationState,
+        now: Long,
+    ) {
+        sessions.save(conversationId, clientId, state, now)
+    }
+
     private suspend fun buildContext(
         clientId: String,
+        currentStep: OrderStep,
         now: Long,
         withEmojis: Boolean,
         timedOut: Boolean,
@@ -192,10 +211,16 @@ class OrderTurnRunner(
         val neighborhoods = store.neighborhoods()
         val zone = store.timeZone()
         val status = storeStatus.status(settings, hours, now, zone)
-        val customer = customers.profile(clientId) ?: emptyCustomerProfile(clientId, now)
-        val isNewCustomer = customers.isNewCustomer(clientId)
-        val openOrders = orders.openOrdersForClient(clientId)
-        val lastOrder = orders.lastOrderForClient(clientId)
+        val rawCustomer = customers.profile(clientId)
+        val anonymized = rawCustomer?.anonymizedAt != null
+        val customer = when {
+            rawCustomer == null -> emptyCustomerProfile(clientId, now)
+            anonymized -> sanitizeAnonymizedCustomer(rawCustomer, currentStep, timedOut, now)
+            else -> rawCustomer
+        }
+        val isNewCustomer = if (anonymized) true else customers.isNewCustomer(clientId)
+        val openOrders = if (anonymized) emptyList() else orders.openOrdersForClient(clientId)
+        val lastOrder = if (anonymized) null else orders.lastOrderForClient(clientId)
         return OrderTurnContext(
             catalog = catalogSnapshot,
             settings = settings,
@@ -211,6 +236,33 @@ class OrderTurnRunner(
             timedOut = timedOut,
             pendingPromptUnsent = pendingPromptUnsent,
             withEmojis = withEmojis,
+        )
+    }
+
+    private fun sanitizeAnonymizedCustomer(
+        raw: CustomerProfile,
+        currentStep: OrderStep,
+        timedOut: Boolean,
+        now: Long,
+    ): CustomerProfile {
+        val beforeNameConfirmed = timedOut ||
+            currentStep == OrderStep.START ||
+            currentStep == OrderStep.ASK_NAME ||
+            currentStep == OrderStep.COMPLETE
+        val safeName = if (beforeNameConfirmed || !raw.nameConfirmed) "" else raw.name
+        return CustomerProfile(
+            clientId = raw.clientId,
+            name = safeName,
+            phone = "",
+            nameConfirmed = !beforeNameConfirmed && raw.nameConfirmed,
+            savedAddress = null,
+            savedReference = null,
+            savedNeighborhoodId = null,
+            age18ConfirmedAt = if (beforeNameConfirmed) null else raw.age18ConfirmedAt,
+            lgpdNoticeShownAt = null,
+            createdAt = now,
+            lastOrderAt = null,
+            anonymizedAt = raw.anonymizedAt,
         )
     }
 
