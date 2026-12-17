@@ -1,0 +1,761 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.Cents
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.conversation.MenuCopy
+import com.barberflow.app.conversation.joinBands
+import com.barberflow.app.conversation.joinBlocks
+
+/**
+ * Formata cada [OrderReply] nos textos exatos do roteiro da adega, nos dois estilos
+ * suportados (com emojis decorativos ou sem emojis decorativos, sempre preservando `0️⃣..🔟`).
+ * Não acessa banco, relógio ou preferências; entradas de cliente e loja entram literais.
+ */
+class OrderReplyFormatter(private val withEmojis: Boolean) {
+
+    /** Formata a mensagem completa pronta para envio no WhatsApp. */
+    fun format(reply: OrderReply): String = when (reply) {
+        is OrderReply.AskName -> joinBlocks(
+            "*Olá!* Bem-vindo à *${reply.storeName}*.${suffix(" 🍻")}",
+            "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.",
+            "Antes de começarmos, qual é o seu *nome*?",
+        )
+
+        OrderReply.NameInvalid -> joinBlocks(
+            "*Não consegui identificar seu nome.*",
+            "Por favor, me diga apenas o seu *nome* para continuarmos.",
+        )
+
+        is OrderReply.AskAge18 -> joinBlocks(
+            "Prazer, *${reply.name}*!${suffix(" 🍻")}",
+            "Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.",
+            options(reply),
+        )
+
+        is OrderReply.MinorRestricted -> joinBlocks(
+            "A venda de bebidas alcoólicas é proibida para menores de 18 anos.",
+            "Você pode pedir nossos *itens sem álcool*:",
+            options(reply),
+        )
+
+        OrderReply.MinorNoItems -> joinBlocks(
+            "A venda de bebidas alcoólicas é proibida para menores de 18 anos e no momento não temos itens sem álcool disponíveis.",
+            "Se precisar de ajuda, responda *loja*.",
+        )
+
+        is OrderReply.MainMenu -> {
+            val intro = if (reply.expired) {
+                "*Olá de novo, ${reply.name}!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.${suffix(" 🍻")}"
+            } else {
+                "*Olá, ${reply.name}!* Que bom ter você por aqui.${suffix(" 🍻")}"
+            }
+            joinBlocks(intro, "Como podemos ajudar?", options(reply))
+        }
+
+        is OrderReply.ChooseCategory -> {
+            val header = if (reply.firstContactName != null) {
+                "Tudo certo, *${reply.firstContactName}*!${suffix(" 🍻")}"
+            } else {
+                "${prefix("🍻 ")}*Cardápio — ${reply.storeName}*"
+            }
+            val cutoff = reply.alcoholCutoff?.takeIf { it.isNotBlank() }?.let {
+                "${prefix("⚠️ ")}A venda de bebidas alcoólicas encerrou às *$it*. Ainda temos itens sem álcool disponíveis."
+            }.orEmpty()
+            joinBlocks(header, cutoff, "Escolha uma categoria:", options(reply))
+        }
+
+        is OrderReply.ChooseProduct -> {
+            val header = if (reply.outOfStockItem != null) {
+                "*${reply.outOfStockItem}* acabou de ficar em falta. Confira a lista atualizada:"
+            } else {
+                "*${reply.categoryName}*"
+            }
+            joinBlocks(header, options(reply))
+        }
+
+        is OrderReply.CartSummary -> formatCartSummary(reply)
+
+        is OrderReply.CartEmptied -> joinBlocks(
+            "*${reply.removedItem}* foi removido e seu carrinho ficou vazio.",
+            "Escolha uma categoria para continuar:",
+            options(reply),
+        )
+
+        is OrderReply.AskQuantity -> joinBlocks(
+            "Quantas unidades de *${reply.itemLabel}* você quer?",
+            options(reply),
+        )
+
+        OrderReply.QuantityInvalid -> joinBlocks(
+            "*Não entendi a quantidade.*",
+            options(reply),
+        )
+
+        is OrderReply.QuantityTooHigh -> {
+            val unitWord = if (reply.max == 1) "unidade" else "unidades"
+            joinBlocks(
+                "Por aqui o limite é de até *${reply.max} $unitWord* por item. Para quantidades maiores, responda *loja*.",
+                options(reply),
+            )
+        }
+
+        is OrderReply.MinOrderNotMet -> formatMinOrderNotMet(reply)
+
+        is OrderReply.RepeatLastOrder -> {
+            val subtotalCents = Cents.sum(reply.cart.map { it.lineTotalCents })
+            val orderBlock = joinBands(
+                "${prefix("🔄 ")}*Seu último pedido:*",
+                cartLines(reply.cart),
+                "*Subtotal:* ${Brl.format(subtotalCents)}",
+            )
+            val addressBlock = "*Endereço salvo:* ${reply.savedAddress} — ${reply.neighborhood} (entrega ${Brl.format(reply.feeCents)})"
+            joinBlocks(orderBlock, addressBlock, options(reply))
+        }
+
+        is OrderReply.RepeatNoHistory -> joinBlocks(
+            "Você ainda não tem um pedido anterior por aqui. Vamos montar seu pedido agora!",
+            "Escolha uma categoria:",
+            options(reply),
+        )
+
+        is OrderReply.AskBottleReturn -> {
+            val label = if (reply.quantity == 1) "garrafa retornável" else "garrafas retornáveis"
+            val items = reply.items.joinToString(", ")
+            joinBlocks(
+                "${prefix("🔄 ")}*Troca de casco*",
+                "Seu pedido tem *${reply.quantity} $label* ($items). Você tem casco para trocar na entrega?",
+                options(reply),
+            )
+        }
+
+        is OrderReply.AddressChoice -> joinBlocks(
+            "${prefix("📍 ")}*Endereço de entrega*",
+            "*Último endereço:* ${reply.savedAddress} — ${reply.neighborhood} (taxa ${Brl.format(reply.feeCents)})",
+            options(reply),
+        )
+
+        is OrderReply.ChooseNeighborhood -> if (reply.afterLocation) {
+            joinBlocks(
+                "${prefix("📍 ")}*Localização recebida!*",
+                "Antes de seguir, escolha o seu *bairro* para calcular a taxa de entrega:",
+                options(reply),
+            )
+        } else {
+            joinBlocks(
+                "${prefix("📍 ")}*Qual é o seu bairro?*",
+                options(reply),
+            )
+        }
+
+        is OrderReply.AskAddressText -> joinBlocks(
+            "${prefix("📍 ")}*Endereço em ${reply.neighborhood}*",
+            options(reply),
+        )
+
+        OrderReply.AddressInvalid -> joinBlocks(
+            "*Endereço incompleto.*",
+            options(reply),
+        )
+
+        OrderReply.LocationReceivedAskComplement -> joinBlocks(
+            "${prefix("📍 ")}*Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.",
+            options(reply),
+        )
+
+        is OrderReply.LocationNoted -> joinBlocks(
+            "${prefix("📍 ")}*Localização recebida!* Vou usar na hora do endereço.",
+            reply.currentOptions,
+        )
+
+        is OrderReply.ChoosePayment -> if (reply.pixOnlyNewClient) {
+            joinBlocks(
+                "${prefix("💳 ")}*Pagamento — primeiro pedido*",
+                "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco antes de sair).",
+                "*Total com entrega:* ${Brl.format(reply.totalCents)}",
+                options(reply),
+            )
+        } else {
+            joinBlocks(
+                "${prefix("💳 ")}*Como você vai pagar?*",
+                "*Total com entrega:* ${Brl.format(reply.totalCents)}",
+                options(reply),
+            )
+        }
+
+        is OrderReply.AskChange -> joinBlocks(
+            "${prefix("💵 ")}*Troco para quanto?*",
+            options(reply),
+        )
+
+        is OrderReply.ChangeTooLow -> joinBlocks(
+            "O valor informado (*${Brl.format(reply.typedCents)}*) é menor ou igual ao total do pedido (*${Brl.format(reply.totalCents)}*).",
+            options(reply),
+        )
+
+        OrderReply.ChangeInvalid -> joinBlocks(
+            "*Não entendi o valor do troco.*",
+            options(reply),
+        )
+
+        is OrderReply.Review -> joinBlocks(
+            "${prefix("📋 ")}*Confira seu pedido antes de confirmar:*",
+            reviewBody(reply),
+        )
+
+        is OrderReply.PriceChangedConfirm -> {
+            val header = if (reply.changedItems.isNotEmpty()) {
+                "O preço de *${joinInline(reply.changedItems)}* foi atualizado. Confira o novo resumo antes de confirmar:"
+            } else {
+                "O valor do pedido foi atualizado. Confira o novo resumo antes de confirmar:"
+            }
+            joinBlocks(header, reviewBody(reply.review))
+        }
+
+        is OrderReply.OrderConfirmed -> formatOrderConfirmed(reply)
+
+        is OrderReply.StoreClosed -> {
+            val hoursBlock = if (reply.openingHours.isNotBlank()) {
+                "*Horário de funcionamento:* ${reply.openingHours}"
+            } else {
+                ""
+            }
+            joinBlocks(
+                "${prefix("🕒 ")}*No momento estamos fechados.*",
+                hoursBlock,
+                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+            )
+        }
+
+        is OrderReply.AlcoholCutoffMidOrder -> formatAlcoholCutoffMidOrder(reply)
+
+        is OrderReply.OpenOrdersLimit -> {
+            val orderWord = if (reply.max == 1) "pedido" else "pedidos"
+            "Você já tem *${reply.max} $orderWord em andamento* com a gente. Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
+        }
+
+        is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
+
+        OrderReply.OrderStatusNone -> joinBlocks(
+            "Não encontrei nenhum pedido em andamento por aqui.",
+            options(reply),
+        )
+
+        is OrderReply.MediaNotSupported -> joinBlocks(
+            "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
+            "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):",
+            reply.currentOptions,
+        )
+
+        is OrderReply.MediaPixReceipt -> joinBlocks(
+            "Recebi sua imagem!${suffix(" 💸")}",
+            "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#${reply.orderNumber}*. Para acompanhar, responda *STATUS*.",
+        )
+
+        OrderReply.LgpdConfirm -> joinBlocks(
+            "*Apagar seus dados?*",
+            "Vamos excluir seu nome, endereço salvo e histórico de atendimento deste aparelho.",
+            options(reply),
+        )
+
+        is OrderReply.LgpdDeleted -> {
+            val openOrderBlock = reply.openOrderNumber?.let {
+                "O pedido #$it que já está em andamento segue normalmente até a entrega."
+            }.orEmpty()
+            joinBlocks(
+                "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui.",
+                openOrderBlock,
+            )
+        }
+
+        is OrderReply.HandoffHuman ->
+            "Certo! Já avisei a *${reply.storeName}*. Alguém te responde por aqui em instantes.${suffix(" 👋")}"
+
+        is OrderReply.InvalidInput -> joinBlocks(
+            "*Não consegui entender sua resposta.*",
+            reply.currentOptions,
+        )
+
+        is OrderReply.LoopBreakerHandoff ->
+            "Não consegui entender sua escolha. Já avisei a *${reply.storeName}* para continuar seu atendimento por aqui."
+    }
+
+    /**
+     * Retorna apenas o bloco de opções e rodapé do passo (`{{current_prompt_options}}`),
+     * sem cabeçalho, para reapresentar em `InvalidInput`, `MediaNotSupported` e `LocationNoted`.
+     */
+    fun options(reply: OrderReply): String = when (reply) {
+        is OrderReply.AskName -> "Antes de começarmos, qual é o seu *nome*?"
+        OrderReply.NameInvalid -> "Por favor, me diga apenas o seu *nome* para continuarmos."
+        is OrderReply.AskAge18 -> joinBlocks(
+            "1️⃣ *Sim, tenho 18 anos ou mais*\n2️⃣ *Não, tenho menos de 18*",
+            FOOTER_OPTION,
+        )
+
+        is OrderReply.MinorRestricted -> joinBlocks(
+            numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+            FOOTER_CATEGORY_WITH_MENU,
+        )
+
+        OrderReply.MinorNoItems -> "Se precisar de ajuda, responda *loja*."
+        is OrderReply.MainMenu -> MAIN_MENU_OPTIONS
+        is OrderReply.ChooseCategory -> joinBlocks(
+            numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+            FOOTER_CATEGORY_WITH_MENU,
+        )
+
+        is OrderReply.ChooseProduct -> joinBlocks(
+            numberedLines(
+                reply.offers.map(::formatOfferLine),
+                hasMore = reply.hasMore,
+                hasPrevious = reply.hasPrevious,
+            ),
+            FOOTER_ITEM_WITH_MENU,
+        )
+
+        is OrderReply.CartSummary -> {
+            val actions = joinBands(
+                "1️⃣ *Fechar pedido*",
+                changeQuantityOption(reply.cart),
+                "3️⃣ *Tirar último item*",
+            )
+            val categoriesBlock = if (reply.categoriesFrom4.isNotEmpty()) {
+                joinBands(
+                    "*Mais alguma coisa?* Escolha uma categoria:",
+                    numberedLines(reply.categoriesFrom4, startIndex = 4),
+                )
+            } else {
+                ""
+            }
+            joinBlocks(actions, categoriesBlock, FOOTER_OPTION_WITH_MENU)
+        }
+
+        is OrderReply.CartEmptied -> joinBlocks(
+            numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+            FOOTER_CATEGORY_WITH_MENU,
+        )
+
+        is OrderReply.AskQuantity ->
+            "Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+
+        OrderReply.QuantityInvalid ->
+            "Digite apenas um *número* (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+
+        is OrderReply.QuantityTooHigh ->
+            "Digite outra quantidade ou responda *0* para o menu."
+
+        is OrderReply.MinOrderNotMet -> {
+            val actions = joinBands(
+                changeQuantityOption(reply.cart),
+                "3️⃣ *Tirar último item*",
+            )
+            val categoriesBlock = if (reply.categoriesFrom4.isNotEmpty()) {
+                joinBands(
+                    "*Adicione mais um item:*",
+                    numberedLines(reply.categoriesFrom4, startIndex = 4),
+                )
+            } else {
+                ""
+            }
+            joinBlocks(actions, categoriesBlock, FOOTER_OPTION_WITH_MENU)
+        }
+
+        is OrderReply.RepeatLastOrder -> joinBlocks(
+            "1️⃣ *Entregar no mesmo endereço*\n2️⃣ *Informar outro endereço*\n3️⃣ *Alterar itens do pedido*",
+            FOOTER_OPTION_WITH_MENU,
+        )
+
+        is OrderReply.RepeatNoHistory -> joinBlocks(
+            numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+            FOOTER_CATEGORY_WITH_MENU,
+        )
+
+        is OrderReply.AskBottleReturn -> {
+            val word = bottleWord(reply.quantity)
+            joinBlocks(
+                "1️⃣ *Sim, tenho ${reply.quantity} $word para trocar*\n2️⃣ *Não tenho casco* (+ ${Brl.format(reply.totalCents)})",
+                FOOTER_OPTION_WITH_MENU,
+            )
+        }
+
+        is OrderReply.AddressChoice -> joinBlocks(
+            "1️⃣ *Entregar neste endereço*\n2️⃣ *Informar outro endereço*",
+            FOOTER_OPTION_WITH_MENU,
+        )
+
+        is OrderReply.ChooseNeighborhood -> {
+            val lines = reply.neighborhoods.map { "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}" }
+            val footer = if (reply.afterLocation) {
+                "Responda com o *número* do bairro.\n0️⃣ Menu principal"
+            } else {
+                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.\n0️⃣ Menu principal"
+            }
+            joinBlocks(
+                numberedLines(lines, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+                footer,
+            )
+        }
+
+        is OrderReply.AskAddressText -> joinBlocks(
+            "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).",
+            "Se preferir, pode mandar sua *localização* por aqui.\n0️⃣ Menu principal",
+        )
+
+        OrderReply.AddressInvalid ->
+            "Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua localização).\n0️⃣ Menu principal"
+
+        OrderReply.LocationReceivedAskComplement ->
+            "Agora me informe só o *número da casa/prédio* e um *ponto de referência*.\n0️⃣ Menu principal"
+
+        is OrderReply.LocationNoted -> reply.currentOptions
+
+        is OrderReply.ChoosePayment -> if (reply.pixOnlyNewClient) {
+            joinBlocks(
+                "1️⃣ *Continuar com Pix*",
+                "Responda *1* para continuar ou *0* para o menu principal.",
+            )
+        } else {
+            joinBlocks(
+                paymentOptionLines(reply.methods),
+                FOOTER_OPTION_WITH_MENU,
+            )
+        }
+
+        is OrderReply.AskChange ->
+            "O total do pedido é *${Brl.format(reply.totalCents)}*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
+
+        is OrderReply.ChangeTooLow ->
+            "Digite um valor maior (ex.: *${Brl.format(reply.suggestedCents)}*) ou responda *1* para pagar sem troco.\n0️⃣ Menu principal"
+
+        OrderReply.ChangeInvalid ->
+            "Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
+
+        is OrderReply.Review ->
+            "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar endereço ou pagamento*\n0️⃣ Menu principal"
+
+        is OrderReply.PriceChangedConfirm -> options(reply.review)
+        is OrderReply.OrderConfirmed -> "Para acompanhar, responda *STATUS*."
+        is OrderReply.StoreClosed ->
+            "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido."
+
+        is OrderReply.AlcoholCutoffMidOrder -> reply.next?.let(::options).orEmpty()
+        is OrderReply.OpenOrdersLimit ->
+            "Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
+
+        is OrderReply.OrderStatusReply -> if (reply.resumeHint) RESUME_HINT else ""
+        OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
+        is OrderReply.MediaNotSupported -> reply.currentOptions
+        is OrderReply.MediaPixReceipt -> "Para acompanhar, responda *STATUS*."
+        OrderReply.LgpdConfirm -> joinBlocks(
+            "1️⃣ *Sim, apagar meus dados*\n2️⃣ *Cancelar*",
+            FOOTER_OPTION,
+        )
+
+        is OrderReply.LgpdDeleted -> ""
+        is OrderReply.HandoffHuman -> ""
+        is OrderReply.InvalidInput -> reply.currentOptions
+        is OrderReply.LoopBreakerHandoff -> ""
+    }
+
+    private fun formatCartSummary(reply: OrderReply.CartSummary): String {
+        val header = when (reply.variant) {
+            CartVariant.NORMAL, CartVariant.CUTOFF ->
+                if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${reply.feedback}*" else ""
+
+            CartVariant.REPEAT_PARTIAL -> joinBands(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
+                bullets(reply.removedItems),
+            )
+
+            CartVariant.OUT_OF_STOCK_CONFIRM ->
+                "${prefix("⚠️ ")}*${joinInline(reply.removedItems)}* ficou em falta e saiu do seu carrinho."
+        }
+        val cartTitle = when (reply.variant) {
+            CartVariant.NORMAL -> "*Seu carrinho:*"
+            CartVariant.REPEAT_PARTIAL -> "*No seu carrinho agora:*"
+            CartVariant.OUT_OF_STOCK_CONFIRM, CartVariant.CUTOFF -> "*Seu carrinho atualizado:*"
+        }
+        val subtotalCents = Cents.sum(reply.cart.map { it.lineTotalCents })
+        val cartBlock = joinBands(
+            cartTitle,
+            cartLines(reply.cart),
+            "*Subtotal:* ${Brl.format(subtotalCents)}",
+            minOrderNotice(reply.minOrderCents, reply.minOrderMissingCents),
+        )
+        return joinBlocks(header, cartBlock, options(reply))
+    }
+
+    private fun formatMinOrderNotMet(reply: OrderReply.MinOrderNotMet): String {
+        val min = Brl.format(reply.minOrderCents)
+        val missing = Brl.format(reply.missingCents)
+        val header = if (withEmojis) {
+            "⚠️ O pedido mínimo para entrega é *$min*. Faltam *$missing* para fechar."
+        } else {
+            "*Pedido mínimo para entrega: $min.* Faltam *$missing* para fechar."
+        }
+        val subtotalCents = Cents.sum(reply.cart.map { it.lineTotalCents })
+        val cartBlock = joinBands(
+            "*Seu carrinho:*",
+            cartLines(reply.cart),
+            "*Subtotal:* ${Brl.format(subtotalCents)}",
+        )
+        return joinBlocks(header, cartBlock, options(reply))
+    }
+
+    private fun reviewBody(reply: OrderReply.Review): String {
+        val itemsBlock = joinBands(
+            cartLines(reply.cart),
+            "*Subtotal:* ${Brl.format(reply.subtotalCents)}",
+            bottleLine(reply.bottle),
+            "*Entrega (${reply.neighborhood}):* ${Brl.format(reply.deliveryFeeCents)}",
+            "*Total:* ${Brl.format(reply.totalCents)}",
+        )
+        val detailsBlock = joinBands(
+            "*Endereço:* ${reply.addressDisplay}",
+            "*Pagamento:* ${paymentDisplayReview(reply.paymentMethod)}",
+            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
+            "*Previsão:* ${reply.eta}",
+            alcoholNotice(reply.containsAlcohol),
+        )
+        return joinBlocks(itemsBlock, detailsBlock, options(reply))
+    }
+
+    private fun formatOrderConfirmed(reply: OrderReply.OrderConfirmed): String {
+        val header = "${prefix("✅ ")}*Pedido #${reply.orderNumber} recebido, ${reply.name}!*"
+        val summary = joinBands(
+            cartLines(reply.cart),
+            "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
+            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
+            bottleLine(reply.bottle),
+            "*Endereço:* ${reply.addressDisplay}",
+            "*Previsão de entrega:* ${reply.eta}",
+        )
+        val pixBlock = if (reply.paymentMethod == PaymentMethod.PIX && !reply.pixKey.isNullOrBlank()) {
+            "${prefix("💸 ")}*Chave Pix:* ${reply.pixKey}\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
+        } else {
+            ""
+        }
+        val footer = "PEDIDO — NÃO É DOCUMENTO FISCAL.\nPara acompanhar, responda *STATUS*."
+        return joinBlocks(header, summary, pixBlock, alcoholNotice(reply.containsAlcohol), footer)
+    }
+
+    private fun formatAlcoholCutoffMidOrder(reply: OrderReply.AlcoholCutoffMidOrder): String {
+        val header = joinBands(
+            "A venda de bebidas alcoólicas encerrou às *${reply.cutoff}*, então estes itens foram retirados do seu carrinho:",
+            bullets(reply.removed),
+        )
+        val nextBody = when (val next = reply.next) {
+            null -> "Atendimento de bebidas encerrado por hoje."
+            is OrderReply.ChooseCategory -> joinBlocks(
+                "No momento não há outros itens no carrinho. Se quiser ver itens sem álcool, escolha uma categoria abaixo:",
+                options(next),
+            )
+
+            else -> format(next)
+        }
+        return joinBlocks(header, nextBody)
+    }
+
+    private fun formatOrderStatus(reply: OrderReply.OrderStatusReply): String {
+        val (label, detail) = statusLabelAndDetail(reply)
+        val totalBlock = joinBands(
+            "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
+            if (reply.resumeHint) RESUME_HINT else "",
+        )
+        return joinBlocks(
+            "${prefix("📦 ")}*Pedido #${reply.orderNumber}* — *$label*",
+            detail,
+            totalBlock,
+        )
+    }
+
+    private fun statusLabelAndDetail(reply: OrderReply.OrderStatusReply): Pair<String, String> = when (reply.status) {
+        OrderStatus.NEW -> {
+            val detail = if (reply.paymentMethod == PaymentMethod.PIX) {
+                "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar."
+            } else {
+                "Seu pedido chegou na loja e aguarda confirmação."
+            }
+            "Recebido" to detail
+        }
+
+        OrderStatus.ACCEPTED ->
+            "Em preparo" to "Pedido aceito! Estamos separando seus itens. Previsão: ${reply.eta}."
+
+        OrderStatus.OUT_FOR_DELIVERY ->
+            "Saiu para entrega" to "Seu pedido já está a caminho!"
+
+        OrderStatus.DELIVERED -> {
+            val detail = if (!reply.deliveredAt.isNullOrBlank()) {
+                "Pedido entregue às ${reply.deliveredAt}."
+            } else {
+                "Pedido entregue."
+            }
+            "Entregue" to detail
+        }
+
+        OrderStatus.CANCELLED ->
+            "Cancelado" to "Este pedido foi cancelado. Se precisar de ajuda, responda *loja*."
+    }
+
+    private fun prefix(emoji: String): String = if (withEmojis) emoji else ""
+
+    private fun suffix(emoji: String): String = if (withEmojis) emoji else ""
+
+    private fun formatOfferLine(offer: OfferLine): String {
+        val deposit = if (offer.hasReturnableDeposit) " (casco)" else ""
+        return "${offer.label} — ${Brl.format(offer.unitPriceCents)}$deposit"
+    }
+
+    private fun cartLines(cart: List<CartLine>): String = cart.joinToString("\n") { line ->
+        "• ${line.quantity}x ${line.label} — ${Brl.format(line.lineTotalCents)}"
+    }
+
+    private fun changeQuantityOption(cart: List<CartLine>): String {
+        val shortName = cart.lastOrNull()?.productName.orEmpty()
+        return if (shortName.isNotEmpty()) {
+            "2️⃣ *Mudar quantidade* ($shortName)"
+        } else {
+            "2️⃣ *Mudar quantidade*"
+        }
+    }
+
+    private fun minOrderNotice(minOrderCents: Long, missingCents: Long): String =
+        if (missingCents > 0L && minOrderCents > 0L) {
+            "Pedido mínimo: ${Brl.format(minOrderCents)} (faltam ${Brl.format(missingCents)})."
+        } else {
+            ""
+        }
+
+    private fun bottleLine(bottle: BottleLine?): String = when (bottle) {
+        null -> ""
+        is BottleLine.Exchange -> "*Casco:* trocar ${bottle.quantity} ${bottleWord(bottle.quantity)} na entrega"
+        is BottleLine.Charge -> "*Casco (${bottle.quantity}):* ${Brl.format(bottle.totalCents)}"
+    }
+
+    private fun changeLine(method: PaymentMethod, changeForCents: Long?, totalCents: Long): String {
+        if (method != PaymentMethod.CASH || changeForCents == null) return ""
+        val changeDueCents = changeForCents - totalCents
+        return "*Troco para:* ${Brl.format(changeForCents)} (levar ${Brl.format(changeDueCents)})"
+    }
+
+    private fun alcoholNotice(containsAlcohol: Boolean): String = if (containsAlcohol) {
+        "${prefix("⚠️ ")}Pedido com bebida alcoólica: o documento com foto será conferido na entrega."
+    } else {
+        ""
+    }
+
+    private fun paymentDisplayReview(method: PaymentMethod): String = when (method) {
+        PaymentMethod.PIX -> "Pix (a chave vai na confirmação)"
+        PaymentMethod.CARD -> "Cartão na maquininha"
+        PaymentMethod.CASH -> "Dinheiro"
+    }
+
+    private fun paymentDisplayFinal(method: PaymentMethod): String = when (method) {
+        PaymentMethod.PIX -> "Pix"
+        PaymentMethod.CARD -> "Cartão na maquininha"
+        PaymentMethod.CASH -> "Dinheiro"
+    }
+
+    private fun paymentOptionLines(methods: List<PaymentMethod>): String {
+        val labels = buildList {
+            for (method in methods.distinct()) {
+                when (method) {
+                    PaymentMethod.PIX -> add("*Pix*")
+                    PaymentMethod.CARD -> add("*Cartão na maquininha* (débito ou crédito)")
+                    PaymentMethod.CASH -> {
+                        add("*Dinheiro* (sem troco)")
+                        add("*Dinheiro* (preciso de troco)")
+                    }
+                }
+            }
+        }
+        return numberedLines(labels)
+    }
+
+    private fun numberedLines(
+        items: List<String>,
+        startIndex: Int = 1,
+        hasMore: Boolean = false,
+        hasPrevious: Boolean = false,
+    ): String {
+        val optionLines = items.mapIndexed { i, item ->
+            "${MenuCopy.numberPrefix(startIndex + i)} $item"
+        }.joinToString("\n")
+        val navStart = startIndex + items.size
+        val nav = buildList {
+            if (hasMore) add("${MenuCopy.numberPrefix(navStart)} ${MenuCopy.MORE_OPTIONS_LABEL}")
+            if (hasPrevious) {
+                val prevNum = navStart + if (hasMore) 1 else 0
+                add("${MenuCopy.numberPrefix(prevNum)} ${MenuCopy.PREVIOUS_OPTIONS_LABEL}")
+            }
+        }.joinToString("\n")
+        return joinBlocks(optionLines, nav)
+    }
+
+    private fun bullets(items: List<String>): String = items.joinToString("\n") { "• $it" }
+
+    private fun joinInline(items: List<String>): String = when (items.size) {
+        0 -> ""
+        1 -> items[0]
+        2 -> "${items[0]} e ${items[1]}"
+        else -> "${items.dropLast(1).joinToString(", ")} e ${items.last()}"
+    }
+
+    private fun bottleWord(quantity: Int): String = if (quantity == 1) "casco" else "cascos"
+
+    companion object {
+        private const val FOOTER_OPTION = "Responda com o *número* da opção."
+        private const val FOOTER_OPTION_WITH_MENU = "Responda com o *número* da opção.\n0️⃣ Menu principal"
+        private const val FOOTER_CATEGORY_WITH_MENU = "Responda com o *número* da categoria.\n0️⃣ Menu principal"
+        private const val FOOTER_ITEM_WITH_MENU = "Responda com o *número* do item.\n0️⃣ Menu principal"
+        private const val MAIN_MENU_OPTIONS =
+            "1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*\n\nResponda com o *número* da opção."
+        private const val RESUME_HINT =
+            "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu."
+
+        /**
+         * Formata turnos semanais de funcionamento para [OrderReply.StoreClosed].
+         * Retorna vazio sem turnos; resume todos os 7 dias iguais como
+         * `todos os dias, das HH:mm às HH:mm`; caso contrário lista cada turno em ordem ISO.
+         */
+        fun formatOpeningHours(hours: List<StoreHours>): String {
+            if (hours.isEmpty()) return ""
+            val normalized = hours
+                .map { Triple(it.dayOfWeek, it.openMinute, it.closeMinute) }
+                .distinct()
+                .sortedWith(compareBy<Triple<Int, Int, Int>>({ it.first }, { it.second }, { it.third }))
+            val byDay = normalized.groupBy { it.first }
+            if (byDay.size == 7 && byDay.values.all { it.size == 1 }) {
+                val shifts = normalized.map { it.second to it.third }.distinct()
+                if (shifts.size == 1) {
+                    val (open, close) = shifts.first()
+                    return "todos os dias, das ${formatClockMinute(open)} às ${formatClockMinute(close)}"
+                }
+            }
+            return normalized.joinToString(" · ") { (day, open, close) ->
+                "${dayAbbrev(day)} ${formatClockMinute(open)}–${formatClockMinute(close)}"
+            }
+        }
+
+        /** Formata um minuto do dia (`0..1439`) como `HH:mm`. */
+        fun formatClockMinute(minute: Int): String {
+            val clamped = minute.coerceIn(0, 1439)
+            val hour = clamped / 60
+            val min = clamped % 60
+            return "${hour.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}"
+        }
+
+        private fun dayAbbrev(dayOfWeek: Int): String = when (dayOfWeek) {
+            1 -> "seg"
+            2 -> "ter"
+            3 -> "qua"
+            4 -> "qui"
+            5 -> "sex"
+            6 -> "sáb"
+            7 -> "dom"
+            else -> dayOfWeek.toString()
+        }
+    }
+}
