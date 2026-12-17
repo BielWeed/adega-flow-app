@@ -1281,8 +1281,10 @@ class LocalDataTransfer(
             }
         }
         stream.endObject()
+        // Só a linha 1 é lida pelo app (AdegaDaos: WHERE singleton = 1); outra chave é arquivo adulterado.
+        require(requireField(singleton, "singleton") == 1) { "Invalid store settings identity" }
         return StoreSettingsEntity(
-            singleton = requireField(singleton, "singleton"),
+            singleton = 1,
             storeName = requireField(storeName, "storeName"),
             isOpen = requireField(isOpen, "isOpen"),
             useSchedule = requireField(useSchedule, "useSchedule"),
@@ -1846,7 +1848,9 @@ class LocalDataTransfer(
             db.withTransaction {
                 val writable = db.openHelper.writableDatabase
                 val tables = queryUserTables(writable)
-                for (name in sortTablesForDeletion(writable, tables)) {
+                // A lápide do APAGAR fica: guarda só um id e uma data, e sem ela uma cópia antiga
+                // restaurada depois do "Apagar dados" devolveria o cliente que pediu para ser apagado.
+                for (name in sortTablesForDeletion(writable, tables).filter { it != "erased_clients" }) {
                     writable.execSQL("DELETE FROM ${quoteIdentifier(name)}")
                 }
             }

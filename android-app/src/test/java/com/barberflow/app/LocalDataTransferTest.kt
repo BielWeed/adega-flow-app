@@ -788,9 +788,35 @@ class LocalDataTransferTest {
 
         val userTables = listUserTables(db)
         assertTrue("Esperava tabelas de usuário em sqlite_master", userTables.isNotEmpty())
-        for (table in userTables) {
+        for (table in userTables.filter { it != "erased_clients" }) {
             assertEquals("Tabela $table deveria estar vazia após erase()", 0, countTableRows(db, table))
         }
+        // A lápide sobrevive ao "Apagar dados": só id e data, sem dado pessoal.
+        assertEquals(listOf("cli-erased"), db.adegaCustomers().erasedClients().map { it.clientId })
+    }
+
+    @Test
+    fun storeSettingsWithOtherSingletonIsRejectedWithoutTouchingDb() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val tampered = JSONObject(transfer.exportJson())
+        tampered.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0).put("singleton", 2)
+        val error = runCatching { transfer.restoreJson(tampered.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(error)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.store().settings())
+    }
+
+    @Test
+    fun tombstoneOfClientMissingFromBackupSurvivesRestore() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val backup = transfer.exportJson()
+        db.adegaCustomers().insertErasedClient(ErasedClientEntity("cli-fora-da-copia", baseNow))
+        transfer.restoreJson(backup)
+        assertTrue(db.adegaCustomers().erasedClients().any { it.clientId == "cli-fora-da-copia" })
     }
 
     @Test
