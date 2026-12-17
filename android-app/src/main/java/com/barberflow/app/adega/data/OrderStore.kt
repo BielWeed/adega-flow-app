@@ -1,0 +1,256 @@
+package com.barberflow.app.adega.data
+
+import androidx.room.withTransaction
+import com.barberflow.app.adega.domain.CatalogSnapshot
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.Order
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderItem
+import com.barberflow.app.adega.domain.OrderRejection
+import com.barberflow.app.adega.domain.OrderRepository
+import com.barberflow.app.adega.domain.OrderRuleInput
+import com.barberflow.app.adega.domain.OrderRules
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.OrderWithItems
+import com.barberflow.app.adega.domain.PricingOutcome
+import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.adega.domain.StoreAvailability
+import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.data.AppDatabase
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+
+class OrderStore(private val db: AppDatabase) : OrderRepository {
+    override suspend fun createOrder(draft: OrderDraft, now: Long): CreateOrderResult = db.withTransaction {
+        val ordersDao = db.orders()
+        val existing = ordersDao.order(draft.orderKey)
+        if (existing != null) {
+            val existingOrder = existing.toDomain()
+            val existingItems = ordersDao.items(existing.id).map { it.toDomain() }
+            return@withTransaction if (matchesExisting(existingOrder, existingItems, draft)) {
+                CreateOrderResult.AlreadyCreated(OrderWithItems(existingOrder, existingItems))
+            } else {
+                CreateOrderResult.Rejected(OrderRejection.OrderKeyConflict)
+            }
+        }
+
+        val catalogDao = db.catalog()
+        val storeDao = db.store()
+        val customersDao = db.adegaCustomers()
+
+        val catalog = CatalogSnapshot(
+            categories = catalogDao.categories().map { it.toDomain() },
+            products = catalogDao.products().map { it.toDomain() },
+            variants = catalogDao.variants().map { it.toDomain() },
+        )
+        val settingsEntity = storeDao.settings()
+        val settings = settingsEntity?.toDomain() ?: StoreSettings()
+        val hours = storeDao.hours().map { it.toDomain() }
+        val zone = resolveStoreTimeZone(db)
+        val storeStatus = StoreAvailability.evaluate(settings, hours, Instant.ofEpochMilli(now), zone)
+        val neighborhood = storeDao.neighborhood(draft.neighborhoodId)?.toDomain()
+        val customer = customersDao.client(draft.clientId)?.toCustomerProfile()
+        val isNewCustomer = ordersDao.deliveredCountForClient(draft.clientId) == 0
+        val openOrdersCount = ordersDao.openOrdersForClient(draft.clientId).size
+
+        val input = OrderRuleInput(
+            draft = draft,
+            catalog = catalog,
+            settings = settings,
+            storeStatus = storeStatus,
+            neighborhood = neighborhood,
+            customer = customer,
+            isNewCustomer = isNewCustomer,
+            openOrdersForClient = openOrdersCount,
+        )
+        val priced = when (val outcome = OrderRules.price(input)) {
+            is PricingOutcome.Rejected -> return@withTransaction CreateOrderResult.Rejected(outcome.reason)
+            is PricingOutcome.Priced -> outcome
+        }
+
+        val orderNumber = settingsEntity?.nextOrderNumber ?: 1
+        if (settingsEntity == null) {
+            storeDao.upsertSettings(StoreSettings().toEntity(nextOrderNumber = 2))
+        } else {
+            storeDao.incrementOrderNumber()
+        }
+
+        val profile = requireNotNull(customer)
+        val phoneSnapshot = profile.phone.takeIf { it.isNotBlank() }
+            ?: draft.conversationId?.let { db.dao().messagingBinding(it)?.detectedPhone }?.takeIf { it.isNotBlank() }
+            ?: ""
+        val trimmedAddress = draft.deliveryAddress.trim()
+        val trimmedReference = draft.deliveryReference.trim()
+
+        val order = Order(
+            id = draft.orderKey,
+            orderNumber = orderNumber,
+            clientId = profile.clientId,
+            conversationId = draft.conversationId,
+            status = OrderStatus.NEW,
+            subtotalCents = priced.subtotalCents,
+            depositTotalCents = priced.depositTotalCents,
+            deliveryFeeCents = priced.deliveryFeeCents,
+            totalCents = priced.totalCents,
+            paymentMethod = draft.paymentMethod,
+            cashChangeForCents = draft.cashChangeForCents,
+            pixPrepayRequired = priced.pixPrepayRequired,
+            neighborhoodId = priced.neighborhood.id,
+            neighborhoodName = priced.neighborhood.name,
+            deliveryAddress = trimmedAddress,
+            deliveryReference = trimmedReference,
+            hasLocationPin = draft.hasLocationPin,
+            customerNameSnapshot = profile.name,
+            customerPhoneSnapshot = phoneSnapshot,
+            isNewCustomer = isNewCustomer,
+            containsAlcohol = priced.containsAlcohol,
+            age18ConfirmedAt = profile.age18ConfirmedAt,
+            needsBottleExchange = priced.needsBottleExchange,
+            estimatedDeliveryLabel = settings.estimatedDeliveryLabel,
+            createdAt = now,
+        )
+        val items = priced.lines.mapIndexed { index, line ->
+            val offer = line.offer
+            val hasDeposit = offer.variant.hasReturnableDeposit
+            OrderItem(
+                id = "${draft.orderKey}:$index",
+                orderId = draft.orderKey,
+                productId = offer.product.id,
+                variantId = offer.variant.id,
+                productNameSnapshot = offer.product.name,
+                variantLabelSnapshot = offer.variant.label,
+                temperature = offer.temperature,
+                quantity = line.quantity,
+                unitPriceCents = offer.unitPriceCents,
+                lineTotalCents = line.lineTotalCents,
+                isAlcoholicSnapshot = offer.product.isAlcoholic,
+                hasReturnableDepositSnapshot = hasDeposit,
+                customerBringsDeposit = if (hasDeposit) draft.customerBringsDeposit else null,
+                depositUnitCentsSnapshot = offer.depositUnitCents,
+                depositLineTotalCents = line.depositLineTotalCents,
+            )
+        }
+
+        ordersDao.insertOrder(order.toEntity())
+        ordersDao.insertItems(items.map { it.toEntity() })
+        ordersDao.insertEvent(
+            OrderEventEntity(
+                id = "created:${draft.orderKey}",
+                kind = "ORDER_CREATED",
+                orderId = draft.orderKey,
+                occurredAt = now,
+            ),
+        )
+        customersDao.rememberDelivery(
+            clientId = profile.clientId,
+            address = trimmedAddress,
+            reference = trimmedReference.ifEmpty { null },
+            neighborhoodId = priced.neighborhood.id,
+            at = now,
+        )
+
+        CreateOrderResult.Created(OrderWithItems(order, items))
+    }
+
+    override suspend fun moveStatus(
+        orderId: String,
+        to: OrderStatus,
+        now: Long,
+        cancelReason: String?,
+    ): StatusChangeResult = db.withTransaction {
+        val ordersDao = db.orders()
+        val current = ordersDao.order(orderId)?.toDomain()
+            ?: return@withTransaction StatusChangeResult.NotFound
+        if (current.status == to) {
+            return@withTransaction StatusChangeResult.Unchanged(current)
+        }
+        if (!current.status.canMoveTo(to)) {
+            return@withTransaction StatusChangeResult.NotAllowed(from = current.status, to = to)
+        }
+
+        val (stamped, eventKind) = when (to) {
+            OrderStatus.ACCEPTED -> current.copy(status = to, acceptedAt = now) to "ORDER_ACCEPTED"
+            OrderStatus.OUT_FOR_DELIVERY -> current.copy(status = to, dispatchedAt = now) to "ORDER_DISPATCHED"
+            OrderStatus.DELIVERED -> current.copy(status = to, deliveredAt = now) to "ORDER_DELIVERED"
+            OrderStatus.CANCELLED -> current.copy(
+                status = to,
+                cancelledAt = now,
+                cancelReason = cancelReason?.trim()?.take(240),
+            ) to "ORDER_CANCELLED"
+            OrderStatus.NEW -> return@withTransaction StatusChangeResult.NotAllowed(from = current.status, to = to)
+        }
+
+        val originalClientId = current.clientId
+        if (to == OrderStatus.CANCELLED && originalClientId != null) {
+            ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
+        }
+
+        val shouldAnonymize = !to.isOpen &&
+            originalClientId != null &&
+            db.adegaCustomers().client(originalClientId)?.anonymizedAt != null
+        val updated = if (shouldAnonymize) {
+            stamped.copy(
+                clientId = null,
+                conversationId = null,
+                customerNameSnapshot = ANONYMIZED_CLIENT_NAME,
+                customerPhoneSnapshot = "",
+                deliveryAddress = "",
+                deliveryReference = "",
+            )
+        } else {
+            stamped
+        }
+
+        ordersDao.updateOrder(updated.toEntity())
+        ordersDao.insertEvent(
+            OrderEventEntity(
+                id = "$eventKind:$orderId",
+                kind = eventKind,
+                orderId = orderId,
+                occurredAt = now,
+            ),
+        )
+        StatusChangeResult.Moved(updated)
+    }
+
+    override fun observeOrdersSince(fromEpochMs: Long): Flow<List<Order>> =
+        db.orders().ordersSinceFlow(fromEpochMs).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun ordersBetween(fromEpochMs: Long, untilEpochMs: Long): List<Order> =
+        db.orders().ordersBetween(fromEpochMs, untilEpochMs).map { it.toDomain() }
+
+    override suspend fun order(orderId: String): OrderWithItems? = db.withTransaction {
+        val entity = db.orders().order(orderId) ?: return@withTransaction null
+        val items = db.orders().items(entity.id).map { it.toDomain() }
+        OrderWithItems(entity.toDomain(), items)
+    }
+
+    override suspend fun openOrdersForClient(clientId: String): List<Order> =
+        db.orders().openOrdersForClient(clientId).map { it.toDomain() }
+
+    override suspend fun lastOrderForClient(clientId: String): OrderWithItems? = db.withTransaction {
+        val entity = db.orders().lastNonCancelledOrderForClient(clientId) ?: return@withTransaction null
+        val items = db.orders().items(entity.id).map { it.toDomain() }
+        OrderWithItems(entity.toDomain(), items)
+    }
+
+    private fun matchesExisting(
+        existing: Order,
+        existingItems: List<OrderItem>,
+        draft: OrderDraft,
+    ): Boolean {
+        if (existing.clientId != draft.clientId || existing.paymentMethod != draft.paymentMethod) {
+            return false
+        }
+        if (existingItems.size != draft.items.size) return false
+        return existingItems.indices.all { index ->
+            val stored = existingItems[index]
+            val line = draft.items[index]
+            stored.productId == line.productId &&
+                stored.variantId == line.variantId &&
+                stored.temperature == line.temperature &&
+                stored.quantity == line.quantity
+        }
+    }
+}
