@@ -270,9 +270,16 @@ class OperationalMessageProcessor(
                 OperationalQuotaResult.REJECTED ->
                     return@withTransaction TransactionOutcome.Silent("Limite temporário de envio; o robô não respondeu")
             }
-            val needsNewClient = initialBinding.clientId == null ||
+            val retiredClient = initialBinding.clientId != null &&
                 conversationEngine.clientRetired(db, initialBinding.clientId)
-            val activeBinding = if (needsNewClient) {
+            val activeBinding = if (initialBinding.clientId == null || retiredClient) {
+                if (retiredClient) {
+                    // Same cleanup as ConversationBindings.separate(): session, menu and pending replies belong to the
+                    // retired client. A surviving session would fail externallyBlocked() on every batch and mute the chat.
+                    dao.cancelPendingOutbox(batch.identityHash)
+                    dao.deleteConversation(batch.identityHash)
+                    db.menus().delete(batch.identityHash)
+                }
                 val provisionalId = UUID.randomUUID().toString()
                 val provisionalName = batch.displayLabel.trim().take(40).ifBlank { "Cliente WhatsApp" }
                 dao.saveClient(

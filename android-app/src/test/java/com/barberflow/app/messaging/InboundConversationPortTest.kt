@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
@@ -83,6 +84,12 @@ class InboundConversationPortTest {
                     return InboundTurnResult(true, null, null, false)
                 }
                 turns += turn
+                // Real engines persist the session with the turn's client on every turn.
+                db.dao().saveConversation(
+                    ConversationSessionEntity(
+                        turn.conversationId, turn.clientId, "ORDER", null, null, null, null, false, turn.now, turn.eventId,
+                    ),
+                )
                 if (turn.body.trim().uppercase() == "APAGAR") {
                     retired += turn.clientId
                 }
@@ -285,6 +292,9 @@ class InboundConversationPortTest {
         assertNotEquals("client", novo)
         assertEquals(3, engine.turns.size)
         assertEquals(novo, engine.turns.last().clientId)
+        assertTrue(hasInboundEvent("e3"))
+        // The retired client's session was replaced, not left behind to block every later batch.
+        assertEquals(novo, db.dao().conversation(chat)!!.clientId)
         assertFalse(db.dao().client(novo!!)!!.nameConfirmed)
         // The processor rebinds without deleting the anonymized record.
         assertNotNull(db.dao().client("client"))
