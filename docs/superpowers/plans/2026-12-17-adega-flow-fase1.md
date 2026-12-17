@@ -227,3 +227,29 @@ dígitos → prefixar `55`; 12 ou 13 dígitos começando com `55` → como está
 - [ ] **Step 1:** Suíte das classes tocadas (comando da Task 3, Step 4) e `.\gradlew.bat :android-app:testDebugUnitTest` inteiro em `C:\wt\af1`, saída colada. Conferir `git diff --stat main -- android-app/src/main/java/com/barberflow/app/data android-app/schemas` = vazio (esquema intacto).
 - [ ] **Step 2:** `revisor` Opus sobre o diff inteiro da fase no SHA congelado (contrato entre módulos + travas anti-ban). Achado que bloqueia volta ao executor; nova revisão no SHA novo.
 - [ ] **Step 3:** `diretor` (Claude): o conjunto ainda é o que foi pedido (porta fina, mídia, telefone, `MANUAL_NOTIFY`, esquema intacto, nada persistido)? Precisa devolver `SEGUE`.
+
+---
+
+## Pausa (17/12/2026 ~14:45, a pedido da sessão-mãe: reinício do Claude Code)
+
+**Feito e commitado** (worktree curta `C:\wt\af1`, branch `adega-f1-curta`; a branch da sessão
+`claude/adega-fase1-porta-fina-094a06` foi avançada até o mesmo ponto):
+- Task 1 `3555800` (parser: `mediaKind` + `detectedPhone`), Task 2 `fef438b` (eco `MANUAL_NOTIFY`),
+  Task 3 `ae7e47c` (porta `InboundConversationCoordinator` + `routable`), merge da main com a Fase 0 `d317dcc`.
+- Desvio do patch do Gemini na Task 3, corrigido por mim: ele marcava o evento como visto no processador
+  depois do coordenador; tirei e escrevi o contrato no KDoc (quem marca é o coordenador, como a agenda já faz).
+- Verificado: `messaging.*` + `conversation.*` = 44 classes, 463 testes, 0 falhas (antes do merge da main).
+  Prova de vermelho: sem a linha `MANUAL_NOTIFY`, 2/6 de `ManualNotifyEchoTest` falham; sem `routable`, 1/4 de
+  `InboundConversationPortTest` falha. Esquema: `git diff main...HEAD -- .../data android-app/schemas` vazio.
+- Robolectric no Windows: rodar SEMPRE com `JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=C:\rt"` (sem isso, 20/59 CANTOPEN).
+
+**Em voo no momento da pausa (perdem-se no reinício; refazer):**
+1. Suíte inteira do app no SHA `d317dcc` (`:android-app:testDebugUnitTest`, saída em `C:\rt\full.log`) — sem resultado ainda.
+2. `revisor` Opus sobre `git diff refs/heads/main...d317dcc` — sem veredito ainda. Brief: as 5 perguntas
+   (identidade com o motor padrão, `MANUAL_NOTIFY` sem efeito colateral, parser sem mudar `media`/hash/recusas,
+   contrato de quem marca o evento, esquema intacto).
+- Nenhum trabalho do Gemini em voo (as 3 tarefas já voltaram e foram aplicadas).
+
+**Para retomar:** rodar de novo a suíte inteira e `messaging.*`+`conversation.*` em `C:\wt\af1`; redisparar o
+`revisor` Opus no SHA do topo; corrigir o que bloquear; depois o `diretor` (Task 4, Step 3); por fim
+`git -C <worktree da sessão> merge --ff-only adega-f1-curta`. Equipe até aqui: 3 Gemini (executores) / 0 Claude executor.
