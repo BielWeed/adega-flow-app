@@ -391,4 +391,5 @@ levantou 6 pontos. Nenhum depende do Gabriel: são detalhes dentro do escopo que
 2. **O preço final.** O sócio propõe R$ 597, ou 12x com os juros pagos pelo cliente, e R$ 397 para
    as 3 primeiras adegas.
 3. **Mostrar a conversa a 3–5 adegas antes de construir o motor**, ou construir direto. O sócio
-   recomenda mostrar antes.
+   recomenda mostrar antes. **DECIDIDO pelo Gabriel em 17/12: "Sim, mostro antes".** Fases 0 e 1
+   seguem; as fases 2 a 5 esperam o retorno das adegas.
