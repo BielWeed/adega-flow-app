@@ -289,3 +289,5 @@ dígitos → prefixar `55`; 12 ou 13 dígitos começando com `55` → como está
 5. fazer `merge --ff-only`.
 
 A suíte inteira no `d317dcc` ainda rodava na hora da pausa (sem falha até ali, segundo o log).
+
+**Suíte inteira no SHA `d317dcc` (terminou depois da pausa):** `:android-app:testDebugUnitTest` = BUILD SUCCESSFUL em 13m26s, 138 classes, 1200 testes, 0 falhas (com `-Djava.io.tmpdir=C:\rt`). Depois da correção do diagnóstico, basta rodar de novo a suíte tocada (`messaging.*`, `conversation.*`, `diagnostics.*`, `instalacao.*`).
