@@ -76,7 +76,7 @@ private const val REBIND_WAIT_MS = 5_000L
 private const val NOTIFICATION_SETTINGS_FALLBACK =
     "Abra as Configurações do celular e procure “Acesso a notificações”."
 private const val APP_DETAILS_SETTINGS_FALLBACK =
-    "Não foi possível abrir as informações do app. Abra Configurações › Apps › Barber Flow."
+    "Não foi possível abrir as informações do app. Abra Configurações › Apps › Adega Flow."
 internal const val WHATSAPP_BUSINESS_PACKAGE = com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 internal const val WHATSAPP_BUSINESS_MARKET_URI = "market://details?id=$WHATSAPP_BUSINESS_PACKAGE"
 internal const val WHATSAPP_BUSINESS_PLAY_WEB_URI =
@@ -337,7 +337,7 @@ fun RoboGuiaScreen(
                     GuiaStepCard(
                         number = 2,
                         title = "Liberar as notificações",
-                        explanation = "Na lista que vai abrir, ligue o Barber Flow e toque em Permitir. Assim o robô consegue ver as mensagens do WhatsApp.",
+                        explanation = "Na lista que vai abrir, ligue o Adega Flow e toque em Permitir. Assim o robô consegue ver as mensagens do WhatsApp.",
                         state = progresso.passo2,
                         errorMessage = if (progresso.passoAtual == 2) erroPasso else null,
                         actionContent = {

@@ -369,7 +369,7 @@ internal fun OperationalApp(
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
-        onExport = { export.launch("barber-flow-dados.json") },
+        onExport = { export.launch("adega-flow-dados.json") },
         onPickBackup = { pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
         onRestoreDismiss = { restoreUriText = null },
         onRestoreConfirm = { uri ->

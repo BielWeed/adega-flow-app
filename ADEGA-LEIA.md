@@ -13,11 +13,17 @@ para cá (o dono quer os projetos "100% separados").
 Enquanto estes itens forem os do Barber Flow, um APK daqui substitui o Barber Flow no celular e o
 canal de atualização dele:
 
-1. `android-app/build.gradle.kts`: `namespace` e `applicationId` ainda são `com.barberflow.app`.
-2. Canal de atualização: o manifesto ainda aponta para `raw.githubusercontent.com/BielWeed/bgod`
-   (procurar `bgod` no código).
-3. Chaves: licença e atualização ainda usam as do Barber Flow (`Documents\BarberFlow-Licencas`,
-   `android-app/licensing-keys.json`). O adega precisa de chaves próprias, igual ao salão
-   (`Documents\SalaoEmDia-Licencas`).
+1. **[FEITO — Fase 0, 17/12/2026]** `android-app/build.gradle.kts`: `applicationId` trocado para
+   `com.adegaflow.app` (versão `0.1.0`, `versionCode` 1), nome visível `Adega Flow`, cor `#8E2A3B` e
+   cópia de segurança marcada `"application": "Adega Flow"` (recusa cópia do Barber Flow); o
+   `namespace` e o pacote Kotlin continuam `com.barberflow.app` de propósito.
+2. **[FEITO — Fase 0, 17/12/2026]** Canal de atualização: `bgod` removido do código; agora aponta
+   para `https://raw.githubusercontent.com/BielWeed/adega-flow/canal-atualizacao/manifest.json` com
+   variáveis `ADEGA_FLOW_UPDATE_MANIFEST_URL` e `ADEGA_FLOW_UPDATE_PUBLIC_KEY` (o repositório
+   `BielWeed/adega-flow` **ainda não existe** — criar ou publicar é decisão do dono).
+3. **[FEITO — Fase 0, 17/12/2026]** Chaves: pasta própria `Documents\AdegaFlow-Licencas`, variável
+   `ADEGA_FLOW_RELEASE_DIR` (build de venda recusa pasta do Barber Flow), gerador
+   `Gerar-Codigo-Adega-Flow.bat` e chave de venda `af-venda-2026-12` em
+   `android-app/licensing-keys.json`.
 4. Sem repositório remoto: `git remote -v` está vazio de propósito. Nunca enviar esta pasta para
    o `bgod`.

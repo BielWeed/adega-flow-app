@@ -31,7 +31,7 @@ object BarberColors {
 }
 
 internal val BarberColorScheme = lightColorScheme(
-    primary = Color(0xFFB4532A),
+    primary = Color(0xFF8E2A3B),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFF7E7DE),
     onPrimaryContainer = Color(0xFF7A3416),
@@ -49,7 +49,7 @@ internal val BarberColorScheme = lightColorScheme(
     onSurface = Color(0xFF16181B),
     surfaceVariant = Color(0xFFEFEAE2),
     onSurfaceVariant = Color(0xFF6B6760),
-    surfaceTint = Color(0xFFB4532A),
+    surfaceTint = Color(0xFF8E2A3B),
     // outline = contorno de campo/botão (precisa de contraste ≥3:1); outlineVariant = borda de cartão do desenho.
     outline = Color(0xFF8E877D),
     outlineVariant = Color(0xFFE9E4DC),

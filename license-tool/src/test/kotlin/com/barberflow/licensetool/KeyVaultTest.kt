@@ -231,7 +231,7 @@ class KeyVaultTest {
         assertEquals(2, codeBad)
         assertEquals("", outBad.toString(Charsets.UTF_8))
         assertEquals(
-            "Código do aparelho inválido. Peça para o barbeiro copiar de novo em Instalação > Ativação.",
+            "Código do aparelho inválido. Peça para o cliente copiar de novo em Instalação > Ativação.",
             errBad.toString(Charsets.UTF_8).trim(),
         )
 
@@ -355,6 +355,13 @@ class KeyVaultTest {
         assertEquals(1, code)
         assertEquals("", out.toString(Charsets.UTF_8))
         assertEquals(registerLockedMessage, err.toString(Charsets.UTF_8).trim())
+    }
+
+    @Test
+    fun defaultVaultDir_pointsToAdegaFlowLicencasInsideDocuments() {
+        val dir = defaultVaultDir()
+        assertEquals("AdegaFlow-Licencas", dir.name)
+        assertEquals("Documents", dir.parentFile?.name)
     }
 
     /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */

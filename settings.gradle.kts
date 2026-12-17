@@ -5,6 +5,6 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "BarberFlow"
+rootProject.name = "AdegaFlow"
 include(":android-app")
 include(":licensing-core", ":license-tool")

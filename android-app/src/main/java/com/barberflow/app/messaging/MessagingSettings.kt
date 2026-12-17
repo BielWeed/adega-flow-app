@@ -439,7 +439,7 @@ class TestReplyProcessor(
             settings.diagnostic("Evento antigo ou data inválida; resposta ignorada.")
             return@withLock
         }
-        if (message.body.trim().lowercase(Locale.ROOT) != "teste barber flow") {
+        if (message.body.trim().lowercase(Locale.ROOT) != "teste adega flow") {
             settings.diagnostic("Evento observado; não é o comando de teste.")
             return@withLock
         }
@@ -452,6 +452,6 @@ class TestReplyProcessor(
     }
     companion object {
         private val processing = Mutex()
-        const val REPLY = "Barber Flow: resposta de teste recebida. Nenhum agendamento foi criado."
+        const val REPLY = "Adega Flow: resposta de teste recebida. Nenhum agendamento foi criado."
     }
 }

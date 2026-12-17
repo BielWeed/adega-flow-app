@@ -59,15 +59,15 @@ class BateriaGuiaTest {
     @Test
     fun `textosDoPasso2 returns brand specific title and explanation`() {
         assertEquals(
-            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Barber Flow.",
+            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Adega Flow.",
             textosDoPasso2(Marca.XIAOMI),
         )
         assertEquals(
-            "Tirar da lista de apps em suspensão" to "Em Bateria, deixe o Barber Flow como Sem restrições.",
+            "Tirar da lista de apps em suspensão" to "Em Bateria, deixe o Adega Flow como Sem restrições.",
             textosDoPasso2(Marca.SAMSUNG),
         )
         assertEquals(
-            "Deixar rodar em segundo plano" to "Em Bateria, escolha Sem restrições para o Barber Flow.",
+            "Deixar rodar em segundo plano" to "Em Bateria, escolha Sem restrições para o Adega Flow.",
             textosDoPasso2(Marca.OUTRA),
         )
     }
@@ -84,21 +84,21 @@ class BateriaGuiaTest {
         val abriuAutostart = escolherTelaPasso2(Marca.XIAOMI) { it == TelaAjustePasso2.AUTOSTART }
         assertEquals(TelaAjustePasso2.AUTOSTART, abriuAutostart)
         assertEquals(
-            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Barber Flow.",
+            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Adega Flow.",
             textosDoPasso2(Marca.XIAOMI, abriuAutostart),
         )
 
         val abriuPlanoB = escolherTelaPasso2(Marca.XIAOMI) { it == TelaAjustePasso2.INFORMACOES_APP }
         assertEquals(TelaAjustePasso2.INFORMACOES_APP, abriuPlanoB)
         assertEquals(
-            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Barber Flow iniciar sozinho.",
+            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
             textosDoPasso2(Marca.XIAOMI, abriuPlanoB),
         )
 
         val naoAbriuNada = escolherTelaPasso2(Marca.XIAOMI) { false }
         assertEquals(TelaAjustePasso2.NENHUMA, naoAbriuNada)
         assertEquals(
-            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Barber Flow iniciar sozinho.",
+            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
             textosDoPasso2(Marca.XIAOMI, naoAbriuNada),
         )
     }
