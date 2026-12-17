@@ -393,3 +393,10 @@ levantou 6 pontos. Nenhum depende do Gabriel: são detalhes dentro do escopo que
 3. **Mostrar a conversa a 3–5 adegas antes de construir o motor**, ou construir direto. O sócio
    recomenda mostrar antes. **DECIDIDO pelo Gabriel em 17/12: "Sim, mostro antes".** Fases 0 e 1
    seguem; as fases 2 a 5 esperam o retorno das adegas.
+   **REVISTO pelo Gabriel em 17/12, por voz: "Com certeza, faz tudo em paralelo aí. Se puder fazer
+   mais ainda em paralelo, seria melhor ainda."**
+   - As fases 1 e 2 começam já, em paralelo, enquanto ele visita as adegas.
+   - As fases 3 e 4 entram assim que a Fase 2 publicar o modelo de domínio.
+   - O que as adegas disserem ajusta os detalhes da conversa e das telas.
+   - **Dono único do esquema do banco nesta janela: a Fase 2.** A Fase 1 não muda o esquema, o que
+     evita duas frentes pegando o mesmo número de migração.
