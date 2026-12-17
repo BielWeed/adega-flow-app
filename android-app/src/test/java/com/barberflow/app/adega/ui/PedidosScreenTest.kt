@@ -442,6 +442,36 @@ class PedidosScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `notify for order without client keeps no text and uses no number`() {
+        val created = runBlocking {
+            val order = createAnaCashOrder("ord-sem-cliente")
+            val store = OrderStore(db)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            // Revisão Opus T3, M3: pedido cuja ficha de cliente sumiu (clientId nulo) é tratado como apagado.
+            db.openHelper.writableDatabase.execSQL("UPDATE orders SET clientId = NULL WHERE id = ?", arrayOf<Any>(order.order.id))
+            requireNotNull(store.order(order.order.id))
+        }
+        assertEquals(null, created.order.clientId)
+        assertTrue(created.order.conversationId != null)
+
+        val startedIntents = mutableListOf<Intent>()
+        val recordingContext = object : ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
+            override fun startActivity(intent: Intent) {
+                startedIntents += intent
+            }
+        }
+        val outcome = runBlocking { notifyCustomer(recordingContext, db, created, withEmojis = true) }
+
+        assertEquals(NotifyOutcome.OPENED_SHARE, outcome)
+        val manualRows = runBlocking { db.dao().outboxMessages().filter { it.state == ManualNotifyEcho.STATE } }
+        assertTrue("pedido sem cliente não pode ter texto guardado; veio $manualRows", manualRows.isEmpty())
+        val started = startedIntents.single()
+        assertEquals(Intent.ACTION_SEND, started.action)
+        assertEquals(null, started.dataString)
+    }
+
+    @Test
     fun `notify for erased client keeps no text and uses no number`() {
         val created = runBlocking {
             val order = createAnaCashOrder()

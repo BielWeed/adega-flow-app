@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -190,6 +191,13 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     val sortedCategories = remember(snapshot.categories) {
         sortCategoriesForDisplay(snapshot.categories)
     }
+    // As categorias chegam do banco depois do primeiro desenho; sem isto a fileira ficava presa no
+    // "+ Categoria" (único item no começo) e escondia "Mais pedidos" (foto da Tarefa 6).
+    val categoryChipsState = rememberLazyListState()
+    val hasCategories = sortedCategories.isNotEmpty()
+    LaunchedEffect(hasCategories) {
+        if (hasCategories) categoryChipsState.scrollToItem(0)
+    }
     val effectiveCategoryId = remember(sortedCategories, selectedCategoryId) {
         val current = selectedCategoryId
         if (current != null && sortedCategories.any { it.id == current }) {
@@ -267,6 +275,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
 
             item(key = "categories") {
                 LazyRow(
+                    state = categoryChipsState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp),

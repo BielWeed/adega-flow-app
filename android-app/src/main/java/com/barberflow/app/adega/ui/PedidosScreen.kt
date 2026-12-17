@@ -164,6 +164,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
     val ordersOrNull: List<Order>? by ordersFlow.collectAsState(initial = null)
     val orders = ordersOrNull.orEmpty()
+    val ordersReady = !readFailed && ordersOrNull != null
 
     val storeSettings by remember(storeRepo, readRetry) {
         safeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
@@ -228,8 +229,11 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
         }
 
-        item(key = "cashier") {
-            CashierDarkCard(model = board.cashier)
+        // Caixa só aparece com leitura boa: R$ 0 durante falha/carregamento pareceria dinheiro real.
+        if (ordersReady) {
+            item(key = "cashier") {
+                CashierDarkCard(model = board.cashier)
+            }
         }
 
         item(key = "queue-header") {
@@ -316,7 +320,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             }
         }
 
-        if (showClosedToday) {
+        if (showClosedToday && ordersReady) {
             item(key = "closed-header") {
                 Text(
                     text = "Encerrados hoje · ${board.closedToday.size}",
