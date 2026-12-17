@@ -8,7 +8,7 @@ import org.junit.Test
 /** Os textos da aba Ativação são a única explicação que o barbeiro lê: congelados aqui. */
 class ActivationPanelTest {
     @Test fun `every result has its own exact message`() {
-        assertEquals("Pronto! Barber Flow ativado neste aparelho.", activationMessage(ActivationResult.ACTIVATED))
+        assertEquals("Pronto! Adega Flow ativado neste aparelho.", activationMessage(ActivationResult.ACTIVATED))
         assertEquals("Código inválido. Confira se copiou o código inteiro.", activationMessage(ActivationResult.INVALID_CODE))
         assertEquals(
             "Este código é de outro aparelho. Mande o código deste aparelho para quem te vendeu.",
