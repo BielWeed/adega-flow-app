@@ -52,10 +52,10 @@ class PaymentMigrationTest {
         helper.writableDatabase
         helper.close()
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_11_12)
+            .addMigrations(AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13)
             .build()
         try {
-            assertEquals(12, db.openHelper.readableDatabase.version)
+            assertEquals(13, db.openHelper.readableDatabase.version)
             val preferences = requireNotNull(db.dao().conversationPreferences())
             assertEquals(25, preferences.timeoutMinutes)
             assertEquals("Olá da v11", preferences.greeting)
