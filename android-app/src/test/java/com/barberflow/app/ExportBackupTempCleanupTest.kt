@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.data.CategoryEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ServiceEntity
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -40,7 +40,7 @@ class ExportBackupTempCleanupTest {
         val outFile = File(cacheDir, "dest-export-${System.nanoTime()}.json")
 
         try {
-            db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
+            db.catalog().upsertCategory(CategoryEntity("cat-1", "Cervejas", sortOrder = 1, active = true))
             db.dao().saveClient(ClientEntity("client", "Cliente Teste", "+5511999999999"))
 
             staleOrphan.writeText("""{"orphan":"old"}""", Charsets.UTF_8)
@@ -85,6 +85,7 @@ class ExportBackupTempCleanupTest {
 
             val parsed = JSONObject(outFile.readText(Charsets.UTF_8))
             assertEquals("Adega Flow", parsed.getString("application"))
+            assertEquals(LocalDataTransfer.BACKUP_FORMAT_VERSION, parsed.getInt("databaseVersion"))
             assertEquals("Cliente Teste", parsed.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
         } finally {
             staleOrphan.delete()

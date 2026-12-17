@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 14,
-    "identityHash": "1bf35592ef01f5f83e5d640885022a31",
+    "identityHash": "b00db9a1f4a258500ef9972024da5be9",
     "entities": [
       {
         "tableName": "appointments",
@@ -1955,12 +1955,38 @@
           }
         ],
         "foreignKeys": []
+      },
+      {
+        "tableName": "erased_clients",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`clientId` TEXT NOT NULL, `erasedAt` INTEGER NOT NULL, PRIMARY KEY(`clientId`))",
+        "fields": [
+          {
+            "fieldPath": "clientId",
+            "columnName": "clientId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "erasedAt",
+            "columnName": "erasedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "clientId"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
       }
     ],
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1bf35592ef01f5f83e5d640885022a31')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b00db9a1f4a258500ef9972024da5be9')"
     ]
   }
 }

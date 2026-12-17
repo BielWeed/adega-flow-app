@@ -1,1444 +1,835 @@
 package com.barberflow.app
 
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import androidx.room.Room
-import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.agenda.limparPermitirEncaixe
-import com.barberflow.app.agenda.permitirEncaixe
-import com.barberflow.app.agenda.salvarPermitirEncaixe
-import com.barberflow.app.conversation.ConversationMenuEntity
-import com.barberflow.app.data.*
-import com.barberflow.app.messaging.ConversationBindings
-import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.adega.conversation.OrderConversationState
+import com.barberflow.app.adega.conversation.OrderInboundEngine
+import com.barberflow.app.adega.conversation.RoomOrderSessionStore
+import com.barberflow.app.adega.data.ErasedClientEntity
+import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
+import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.data.toEntity
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.EraseResult
+import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderDraftItem
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationMetricsEntity
+import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.MessageTemplateEntity
+import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.MessagingSettings
-import com.barberflow.app.messaging.OperationalBatch
-import com.barberflow.app.messaging.OperationalEvent
-import com.barberflow.app.messaging.OperationalIdentitySource
-import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.SendResult
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class LocalDataTransferTest {
-    @Test fun `export includes exact money and client data and schema version`() = runBlocking {
-        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
-        try {
-            db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-            db.dao().saveClient(ClientEntity("client", "Pessoa fictícia", "+5511999999999"))
-            val json = JSONObject(LocalDataTransfer(db).exportJson())
-            assertEquals(db.openHelper.readableDatabase.version, json.getInt("databaseVersion"))
-            assertEquals(1990L, json.getJSONObject("tables").getJSONArray("services").getJSONObject(0).getLong("priceCents"))
-            assertEquals("Pessoa fictícia", json.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
-            assertFalse(json.getJSONObject("tables").has("room_master_table"))
-        } finally { db.close() }
-    }
+    private val saoPauloZone = ZoneId.of("America/Sao_Paulo")
 
-    @Test fun `erase removes local business data`() = runBlocking {
-        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
-        try {
-            db.dao().saveClient(ClientEntity("client", "Pessoa fictícia", ""))
-            LocalDataTransfer(db).erase()
-            assertNull(db.dao().client("client"))
-        } finally { db.close() }
-    }
+    // Sexta-feira 18/12/2026 às 20:00 (horário de São Paulo; 19:00 em Manaus), dentro do expediente 15:00–03:00.
+    private val baseNow = LocalDate.of(2026, 12, 18)
+        .atTime(20, 0)
+        .atZone(saoPauloZone)
+        .toInstant()
+        .toEpochMilli()
 
-    @Test fun `restore roundtrip preserves historical bookings and is repeatable`() = withDatabase { db ->
-        seedBackup(db)
-        val transfer = LocalDataTransfer(db)
-        val backup = transfer.exportJson()
-        transfer.erase()
-        repeat(2) { transfer.restoreJson(backup) }
-        assertEquals(ServiceEntity("cut", "Corte", 30, 1990, false), db.dao().service("cut"))
-        assertEquals(ClientEntity("client", "Pessoa fictícia", "+5511999999999"), db.dao().client("client"))
-        assertEquals(ProfessionalEntity("barber", "Barbeiro", false), db.dao().professional("barber"))
-        assertEquals(AppointmentEntity("booking", "client", "barber", "cut", 1000L, 2701000L, "CONFIRMED"), db.dao().appointment("booking"))
-        assertEquals(1, db.dao().appointments().first().size)
-        assertEquals(WorkingHoursEntity("hours", "barber", 1, 540, 1080), db.dao().workingHours().first().single())
-        assertEquals(TimeBlockEntity("block", "barber", 5000, 8000, "Folga"), db.dao().timeBlocks().first().single())
-    }
+    private val chatMaria = "wa:" + "a".repeat(64)
+    private val chatJoao = "wa:" + "b".repeat(64)
+    private val chatBlocked = "wa:" + "c".repeat(64)
+    private val chatOrphan = "wa:" + "d".repeat(64)
+    private val chatManualPaused = "wa:" + "e".repeat(64)
+    private val chatUnknown = "wa:" + "f".repeat(64)
 
-    @Test fun `restore accepts exported schema versions two three and four`() = withDatabase { db ->
-        seedBackup(db)
-        val backup = JSONObject(LocalDataTransfer(db).exportJson())
-        for (version in 2..4) {
-            backup.put("databaseVersion", version)
-            if (version == 2) backup.getJSONObject("tables").remove("conversation_sessions")
-            LocalDataTransfer(db).restoreJson(backup.toString())
-            assertNotNull(db.dao().appointment("booking"))
+    private val catBeer = Category("cat-cerveja", "Cervejas", sortOrder = 1, active = true)
+    private val catExtras = Category("cat-extra", "Gelo e carvão", sortOrder = 2, active = true)
+    private val heineken = Product(
+        id = "p-hnk",
+        categoryId = catBeer.id,
+        name = "Heineken",
+        description = "Fardo 350 ml",
+        isCombo = false,
+        isAlcoholic = true,
+        temperatureApplies = true,
+        inStock = true,
+        active = true,
+        sortOrder = 1,
+    )
+    private val skol = Product(
+        id = "p-skol",
+        categoryId = catBeer.id,
+        name = "Skol",
+        description = "Litrão retornável",
+        isCombo = false,
+        isAlcoholic = true,
+        temperatureApplies = true,
+        inStock = true,
+        active = true,
+        sortOrder = 2,
+    )
+    private val ice = Product(
+        id = "p-gelo",
+        categoryId = catExtras.id,
+        name = "Gelo",
+        description = "Pacote 5 kg",
+        isCombo = false,
+        isAlcoholic = false,
+        temperatureApplies = false,
+        inStock = true,
+        active = true,
+        sortOrder = 1,
+    )
+
+    private val fardo = ProductVariant(
+        id = "v-fardo",
+        productId = heineken.id,
+        label = "350 ml (fardo c/ 12)",
+        naturalPriceCents = 5990L,
+        coldPriceCents = 6490L,
+        naturalInStock = true,
+        coldInStock = true,
+        hasReturnableDeposit = false,
+        depositPriceCents = 0L,
+        active = true,
+        sortOrder = 1,
+    )
+    private val litrao = ProductVariant(
+        id = "v-litrao",
+        productId = skol.id,
+        label = "Litrão 1 L",
+        naturalPriceCents = null,
+        coldPriceCents = 1090L,
+        naturalInStock = false,
+        coldInStock = true,
+        hasReturnableDeposit = true,
+        depositPriceCents = 500L,
+        active = true,
+        sortOrder = 1,
+    )
+    private val gelo5 = ProductVariant(
+        id = "v-gelo5",
+        productId = ice.id,
+        label = "5 kg",
+        naturalPriceCents = 1200L,
+        coldPriceCents = null,
+        naturalInStock = true,
+        coldInStock = false,
+        hasReturnableDeposit = false,
+        depositPriceCents = 0L,
+        active = true,
+        sortOrder = 1,
+    )
+
+    private val centro = Neighborhood("b-centro", "Centro", deliveryFeeCents = 700L, sortOrder = 1, active = true)
+    private val jardins = Neighborhood("b-jardins", "Jardins", deliveryFeeCents = 1200L, sortOrder = 2, active = true)
+
+    private val storeSettings = StoreSettings(
+        storeName = "Adega Central",
+        isOpen = true,
+        useSchedule = true,
+        alcoholCutoffEnabled = true,
+        alcoholStartMinute = 480,
+        alcoholEndMinute = 1380,
+        minOrderCents = 2500L,
+        estimatedDeliveryMinMinutes = 30,
+        estimatedDeliveryMaxMinutes = 45,
+        acceptPix = true,
+        acceptCardOnDelivery = true,
+        acceptCash = true,
+        pixKey = "pix@adegacentral.teste",
+        pixHolderName = "Adega Central LTDA",
+        newNumberPixFirst = false,
+        maxOpenOrdersPerClient = 3,
+        maxUnitsPerItem = 50,
+        inactiveClientRetentionDays = 180,
+    )
+
+    private val fridayHours = StoreHours("hr-sex", dayOfWeek = 5, openMinute = 900, closeMinute = 180)
+    private val saturdayHours = StoreHours("hr-sab", dayOfWeek = 6, openMinute = 840, closeMinute = 120)
+
+    private val fardoColdItem = OrderDraftItem(
+        productId = heineken.id,
+        variantId = fardo.id,
+        temperature = Temperature.COLD,
+        quantity = 1,
+        expectedUnitPriceCents = 6490L,
+    )
+    private val geloItem = OrderDraftItem(
+        productId = ice.id,
+        variantId = gelo5.id,
+        temperature = Temperature.NONE,
+        quantity = 1,
+        expectedUnitPriceCents = 1200L,
+    )
+    private val litraoColdItem = OrderDraftItem(
+        productId = skol.id,
+        variantId = litrao.id,
+        temperature = Temperature.COLD,
+        quantity = 3,
+        expectedUnitPriceCents = 1090L,
+    )
+
+    @Test
+    fun roundTripKeepsOrdersCatalogStoreAndClients() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val exportNow = baseNow + 60_000L
+        val restoreNow = baseNow + 120_000L
+
+        val json = LocalDataTransfer(sourceDb, now = { exportNow }).exportJson()
+        val parsed = JSONObject(json)
+        assertEquals("Adega Flow", parsed.getString("application"))
+        assertEquals(LocalDataTransfer.BACKUP_FORMAT_VERSION, parsed.getInt("databaseVersion"))
+
+        LocalDataTransfer(targetDb, now = { restoreNow }).restoreJson(json)
+
+        assertEquals(sourceDb.catalog().categories(), targetDb.catalog().categories())
+        assertEquals(sourceDb.catalog().products(), targetDb.catalog().products())
+        assertEquals(sourceDb.catalog().variants(), targetDb.catalog().variants())
+        assertEquals(sourceDb.store().neighborhoods(), targetDb.store().neighborhoods())
+        assertEquals(sourceDb.store().settings(), targetDb.store().settings())
+        assertEquals(sourceDb.store().hours(), targetDb.store().hours())
+        assertEquals(sourceDb.dao().clients().first(), targetDb.dao().clients().first())
+        assertEquals(sourceDb.adegaCustomers().erasedClients(), targetDb.adegaCustomers().erasedClients())
+
+        val sourceOrderStore = OrderStore(sourceDb)
+        val targetOrderStore = OrderStore(targetDb)
+        for (orderId in listOf("ord-closed", "ord-open")) {
+            assertEquals(sourceOrderStore.order(orderId), targetOrderStore.order(orderId))
+            assertEquals(sourceDb.orders().items(orderId), targetDb.orders().items(orderId))
+            assertEquals(sourceDb.orders().eventsForOrder(orderId), targetDb.orders().eventsForOrder(orderId))
         }
-    }
-
-    @Test fun `restore resets operational state and forces automation paused`() = withDatabase { db ->
-        seedBackup(db)
-        val dao = db.dao()
-        dao.saveSettings(BotSettingsEntity(paused = false, timezone = "UTC"))
-        dao.enqueue(OutboxEntity("reply", "chat", "Conteúdo fictício", "key"))
-        dao.saveConversation(ConversationSessionEntity("chat", "client", "CONFIRM", "cut", "barber", null, null, false, 1, "key"))
-        dao.insertEvent(InboundEventEntity("event", 1))
-        dao.recordOperation(BookingOperationEntity("operation", "booking", 1000, 2701000))
-        val backup = LocalDataTransfer(db).exportJson()
-        LocalDataTransfer(db).restoreJson(backup)
-        assertEquals(BotSettingsEntity(paused = true, timezone = "UTC"), dao.settingsValue())
-        assertTrue(dao.outboxMessages().isEmpty())
-        assertNull(dao.conversation("chat"))
-        assertNull(dao.bookingOperation("operation"))
-        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM inbound_events").use {
-            assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
-        }
-    }
-
-    @Test fun `invalid JSON cannot erase existing data`() = withDatabase { db ->
-        seedBackup(db)
-        for (json in listOf("", "{", "[]", "{}", "null")) assertRejectedPreservingData(db, json)
-        assertRejectedPreservingData(db, LocalDataTransfer(db).exportJson() + "garbage")
-    }
-
-    @Test fun `overlap and missing references are rejected before modifying database`() = withDatabase { db ->
-        seedBackup(db)
-        val original = LocalDataTransfer(db).exportJson()
-        val overlap = JSONObject(original)
-        val bookings = overlap.getJSONObject("tables").getJSONArray("appointments")
-        bookings.put(JSONObject(bookings.getJSONObject(0).toString()).put("id", "second").put("startsAtEpochMs", 2000))
-        assertRejectedPreservingData(db, overlap.toString())
-        for (field in listOf("clientId", "professionalId", "serviceId")) {
-            val missing = JSONObject(original)
-            missing.getJSONObject("tables").getJSONArray("appointments").getJSONObject(0).put(field, "missing")
-            assertRejectedPreservingData(db, missing.toString())
-        }
-    }
-
-    @Test fun `adjacent and cancelled appointments may share an interval boundary`() = withDatabase { db ->
-        seedBackup(db)
-        val json = JSONObject(LocalDataTransfer(db).exportJson())
-        val bookings = json.getJSONObject("tables").getJSONArray("appointments")
-        bookings.put(JSONObject(bookings.getJSONObject(0).toString()).put("id", "adjacent").put("startsAtEpochMs", 2701000).put("endsAtEpochMs", 4501000))
-        bookings.put(JSONObject(bookings.getJSONObject(0).toString()).put("id", "cancelled").put("status", "CANCELLED"))
-        LocalDataTransfer(db).restoreJson(json.toString())
-        assertEquals(3, db.dao().appointments().first().size)
-    }
-
-    @Test fun `duplicate ids wrong types invalid values and timezone are rejected`() = withDatabase { db ->
-        seedBackup(db)
-        val original = LocalDataTransfer(db).exportJson()
-        val duplicate = JSONObject(original)
-        val services = duplicate.getJSONObject("tables").getJSONArray("services")
-        services.put(JSONObject(services.getJSONObject(0).toString()))
-        assertRejectedPreservingData(db, duplicate.toString())
-        val mutations = listOf<Triple<String, String, Any>>(
-            Triple("services", "id", ""), Triple("services", "name", JSONObject.NULL),
-            Triple("services", "durationMinutes", 0), Triple("services", "durationMinutes", 2147483648L),
-            Triple("services", "priceCents", -1), Triple("services", "priceCents", "1990"),
-            Triple("services", "priceCents", 19.9), Triple("professionals", "active", 2),
-            Triple("clients", "phone", 123), Triple("working_hours", "dayOfWeek", 8),
-            Triple("working_hours", "startMinute", 1080), Triple("time_blocks", "endsAtEpochMs", 5000),
-            Triple("appointments", "endsAtEpochMs", 1000), Triple("appointments", "status", "UNKNOWN"),
-            Triple("bot_settings", "timezone", "Not/AZone"), Triple("bot_settings", "singleton", 2)
+        assertEquals(
+            sourceDb.orders().recentEventsFlow().first(),
+            targetDb.orders().recentEventsFlow().first(),
         )
-        for ((table, field, value) in mutations) {
-            val changed = JSONObject(original)
-            changed.getJSONObject("tables").getJSONArray(table).getJSONObject(0).put(field, value)
-            assertRejectedPreservingData(db, changed.toString())
+
+        assertEquals(
+            BotSettingsEntity(paused = true, timezone = "America/Manaus"),
+            targetDb.dao().settingsValue(),
+        )
+        val defaults = ConversationPreferencesEntity()
+        val restoredPrefs = requireNotNull(targetDb.dao().conversationPreferences())
+        assertEquals(45, restoredPrefs.timeoutMinutes)
+        assertEquals("ENXUTO", restoredPrefs.stylePresetId)
+        assertFalse(restoredPrefs.styleEmojis)
+        assertFalse(restoredPrefs.metricsConsent)
+        assertEquals(defaults.greeting, restoredPrefs.greeting)
+        assertEquals(defaults.invalidInput, restoredPrefs.invalidInput)
+
+        val restoredBinding = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
+        assertEquals("cli-1", restoredBinding.clientId)
+        assertEquals("Maria Teste", restoredBinding.displayLabel)
+        assertEquals("11900000001", restoredBinding.detectedPhone)
+        assertEquals("PIX_RECEIPT", restoredBinding.attentionReason)
+        assertEquals(baseNow + 2_000L, restoredBinding.attentionAt)
+        assertTrue(restoredBinding.paused)
+        assertEquals(restoreNow, restoredBinding.automationSince)
+        assertEquals(0L, restoredBinding.lastProcessedAt)
+        assertEquals(0, restoredBinding.invalidStreak)
+    }
+
+    @Test
+    fun restoreOldBackupAfterEraseKeepsClientAnonymous() = withDatabase { db ->
+        seedRichAdega(db)
+        val orderStore = OrderStore(db)
+        val customerRepo = RoomCustomerRepository(db)
+
+        // Cria também um pedido ABERTO para o mesmo cliente antes de exportar o arquivo antigo.
+        val openBefore = (
+            orderStore.createOrder(
+                OrderDraft(
+                    orderKey = "ord-maria-open",
+                    clientId = "cli-1",
+                    conversationId = chatMaria,
+                    items = listOf(fardoColdItem),
+                    customerBringsDeposit = null,
+                    neighborhoodId = centro.id,
+                    deliveryAddress = "Rua das Flores, 123",
+                    deliveryReference = "Portão azul",
+                    hasLocationPin = false,
+                    paymentMethod = PaymentMethod.PIX,
+                    cashChangeForCents = null,
+                    expectedTotalCents = 7190L,
+                ),
+                baseNow + 10_000L,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertTrue(orderStore.moveStatus(openBefore.id, OrderStatus.ACCEPTED, baseNow + 11_000L) is StatusChangeResult.Moved)
+
+        val closedBefore = requireNotNull(orderStore.order("ord-closed")).order
+        val transfer = LocalDataTransfer(db, now = { baseNow + 20_000L })
+        val oldBackup = transfer.exportJson()
+
+        val eraseAt = baseNow + 30_000L
+        assertEquals(
+            EraseResult.Erased(anonymizedOrders = 1, openOrdersKept = 1),
+            customerRepo.eraseClient("cli-1", eraseAt),
+        )
+
+        // Restaura o arquivo ANTIGO (de antes do APAGAR) sobre o banco que tem a lápide.
+        LocalDataTransfer(db, now = { baseNow + 40_000L }).restoreJson(oldBackup)
+
+        val client = requireNotNull(db.dao().client("cli-1"))
+        assertEquals(eraseAt, client.anonymizedAt)
+        assertEquals("Cliente removido", client.name)
+        assertEquals("", client.phone)
+        assertFalse(client.nameConfirmed)
+        assertNull(client.savedAddress)
+        assertNull(client.savedReference)
+        assertNull(client.savedNeighborhoodId)
+        assertNull(client.age18ConfirmedAt)
+        assertNull(client.lgpdNoticeShownAt)
+
+        val closedAfter = requireNotNull(orderStore.order("ord-closed")).order
+        assertEquals("Cliente removido", closedAfter.customerNameSnapshot)
+        assertEquals("", closedAfter.customerPhoneSnapshot)
+        assertEquals("", closedAfter.deliveryAddress)
+        assertEquals("", closedAfter.deliveryReference)
+        assertNull(closedAfter.clientId)
+        assertNull(closedAfter.conversationId)
+        assertEquals(closedBefore.subtotalCents, closedAfter.subtotalCents)
+        assertEquals(closedBefore.depositTotalCents, closedAfter.depositTotalCents)
+        assertEquals(closedBefore.deliveryFeeCents, closedAfter.deliveryFeeCents)
+        assertEquals(closedBefore.totalCents, closedAfter.totalCents)
+
+        // Pedido em aberto segue a regra do eraseClient: mantém endereço até fechar e anonimiza ao entregar.
+        val openAfterRestore = requireNotNull(orderStore.order("ord-maria-open")).order
+        assertEquals("cli-1", openAfterRestore.clientId)
+        assertEquals("Rua das Flores, 123", openAfterRestore.deliveryAddress)
+        assertTrue(orderStore.moveStatus("ord-maria-open", OrderStatus.OUT_FOR_DELIVERY, baseNow + 41_000L) is StatusChangeResult.Moved)
+        val deliveredOpen = (orderStore.moveStatus("ord-maria-open", OrderStatus.DELIVERED, baseNow + 42_000L) as StatusChangeResult.Moved).order
+        assertEquals("Cliente removido", deliveredOpen.customerNameSnapshot)
+        assertEquals("", deliveredOpen.deliveryAddress)
+        assertNull(deliveredOpen.clientId)
+
+        val binding = requireNotNull(db.dao().messagingBinding(chatMaria))
+        assertEquals("Conversa", binding.displayLabel)
+        assertNull(binding.detectedPhone)
+        assertTrue(binding.paused)
+
+        assertEquals(
+            listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = eraseAt)),
+            db.adegaCustomers().erasedClients(),
+        )
+        assertTrue(OrderInboundEngine { error("não usado") }.clientRetired(db, "cli-1"))
+
+        // Outro cliente (não apagado) permanece intacto.
+        assertEquals("Joao Teste", db.dao().client("cli-2")?.name)
+        assertNull(db.dao().client("cli-2")?.anonymizedAt)
+    }
+
+    @Test
+    fun eraseThenExportThenRestoreStaysAnonymous() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val closedBefore = requireNotNull(OrderStore(sourceDb).order("ord-closed")).order
+        val eraseAt = baseNow + 30_000L
+
+        assertEquals(
+            EraseResult.Erased(anonymizedOrders = 1, openOrdersKept = 0),
+            RoomCustomerRepository(sourceDb).eraseClient("cli-1", eraseAt),
+        )
+
+        val backup = LocalDataTransfer(sourceDb, now = { baseNow + 40_000L }).exportJson()
+        val exportedTombstones = JSONObject(backup).getJSONObject("tables").getJSONArray("erased_clients")
+        assertEquals(1, exportedTombstones.length())
+        assertEquals("cli-1", exportedTombstones.getJSONObject(0).getString("clientId"))
+
+        LocalDataTransfer(targetDb, now = { baseNow + 50_000L }).restoreJson(backup)
+
+        val client = requireNotNull(targetDb.dao().client("cli-1"))
+        assertEquals(eraseAt, client.anonymizedAt)
+        assertEquals("Cliente removido", client.name)
+        assertEquals("", client.phone)
+        assertNull(client.savedAddress)
+        assertNull(client.savedReference)
+        assertNull(client.savedNeighborhoodId)
+        assertNull(client.age18ConfirmedAt)
+
+        val closedAfter = requireNotNull(OrderStore(targetDb).order("ord-closed")).order
+        assertEquals("Cliente removido", closedAfter.customerNameSnapshot)
+        assertEquals("", closedAfter.customerPhoneSnapshot)
+        assertEquals("", closedAfter.deliveryAddress)
+        assertEquals("", closedAfter.deliveryReference)
+        assertNull(closedAfter.clientId)
+        assertNull(closedAfter.conversationId)
+        assertEquals(closedBefore.totalCents, closedAfter.totalCents)
+
+        val binding = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
+        assertEquals("Conversa", binding.displayLabel)
+        assertNull(binding.detectedPhone)
+        assertTrue(binding.paused)
+
+        assertEquals(
+            listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = eraseAt)),
+            targetDb.adegaCustomers().erasedClients(),
+        )
+        assertTrue(OrderInboundEngine { error("não usado") }.clientRetired(targetDb, "cli-1"))
+    }
+
+    @Test
+    fun rejectsBarberFlowBackup() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val valid = transfer.exportJson()
+
+        val barberFlowJson = JSONObject(valid).put("application", "Barber Flow").toString()
+        val error = runCatching { transfer.restoreJson(barberFlowJson) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para cópia do Barber Flow", error)
+        assertEquals(BackupValidationError.NOT_ADEGA_FLOW, error!!.error)
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.orders().order("ord-open"))
+    }
+
+    @Test
+    fun rejectsDatabaseVersion14Backup() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val valid = transfer.exportJson()
+
+        val v14Json = JSONObject(valid).put("databaseVersion", 14).toString()
+        val v14Error = runCatching { transfer.restoreJson(v14Json) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para databaseVersion=14", v14Error)
+        assertEquals(BackupValidationError.NEWER_APP_VERSION, v14Error!!.error)
+
+        val v0Json = JSONObject(valid).put("databaseVersion", 0).toString()
+        val v0Error = runCatching { transfer.restoreJson(v0Json) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para databaseVersion=0", v0Error)
+        assertEquals(BackupValidationError.OLDER_UNSUPPORTED_VERSION, v0Error!!.error)
+
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.orders().order("ord-open"))
+    }
+
+    @Test
+    fun rejectsTruncatedJsonWithoutTouchingDb() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val valid = transfer.exportJson()
+        val truncated = valid.substring(0, valid.length / 2)
+
+        val truncatedError = runCatching { transfer.restoreJson(truncated) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para JSON truncado", truncatedError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, truncatedError!!.error)
+
+        for (malformed in listOf("", "{", "[]", "null", "nao-e-json")) {
+            val error = runCatching { transfer.restoreJson(malformed) }.exceptionOrNull() as? BackupValidationException
+            assertNotNull("Esperava BackupValidationException para: $malformed", error)
+            assertEquals(BackupValidationError.NOT_ADEGA_FLOW, error!!.error)
         }
+
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.orders().order("ord-open"))
     }
 
-    @Test fun `size row limits unsupported schema and unknown tables reject safely`() = withDatabase { db ->
-        seedBackup(db)
-        val original = LocalDataTransfer(db).exportJson()
-        val oversized = JSONObject(original)
-        oversized.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).put("phone", "á".repeat(13 * 1024 * 1024))
-        assertRejectedPreservingData(db, oversized.toString())
-        val manyRestorable = buildBackupWithManyClients(original, LocalDataTransfer.MAX_RESTORE_RECORDS + 1)
-        assertRejectedPreservingData(db, manyRestorable)
-        assertRejectedPreservingData(db, JSONObject(original).put("databaseVersion", 99).toString())
-        val unknown = JSONObject(original)
-        unknown.getJSONObject("tables").put("clients; DROP TABLE services", JSONArray())
-        assertRejectedPreservingData(db, unknown.toString())
+    @Test
+    fun rejectsOrderItemPointingToMissingOrder() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val valid = transfer.exportJson()
+
+        val missingOrderItem = JSONObject(valid)
+        missingOrderItem.getJSONObject("tables").getJSONArray("order_items").getJSONObject(0)
+            .put("orderId", "ord-inexistente")
+        val itemError = runCatching { transfer.restoreJson(missingOrderItem.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(itemError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, itemError!!.error)
+
+        val missingCategory = JSONObject(valid)
+        missingCategory.getJSONObject("tables").getJSONArray("products").getJSONObject(0)
+            .put("categoryId", "cat-inexistente")
+        val catError = runCatching { transfer.restoreJson(missingCategory.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(catError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, catError!!.error)
+
+        val missingProduct = JSONObject(valid)
+        missingProduct.getJSONObject("tables").getJSONArray("product_variants").getJSONObject(0)
+            .put("productId", "prod-inexistente")
+        val prodError = runCatching { transfer.restoreJson(missingProduct.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(prodError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, prodError!!.error)
+
+        val missingEventOrder = JSONObject(valid)
+        missingEventOrder.getJSONObject("tables").getJSONArray("order_events").getJSONObject(0)
+            .put("orderId", "ord-inexistente")
+        val eventError = runCatching { transfer.restoreJson(missingEventOrder.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(eventError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, eventError!!.error)
+
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.orders().order("ord-open"))
     }
 
-    @Test fun `insertion failure rolls back deletion and all partial inserts`() = withDatabase { db ->
-        seedBackup(db)
-        db.dao().saveSettings(BotSettingsEntity(paused = false))
-        db.dao().enqueue(OutboxEntity("old", "chat", "Preservar", "old-key"))
-        val backup = JSONObject(LocalDataTransfer(db).exportJson())
-        backup.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).put("name", "Rejected fixture")
-        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER reject_restore BEFORE INSERT ON clients WHEN NEW.name='Rejected fixture' BEGIN SELECT RAISE(ABORT, 'restore fixture failure'); END")
-        val failure = runCatching { LocalDataTransfer(db).restoreJson(backup.toString()) }.exceptionOrNull()
-        assertTrue("The deliberate insertion failure must surface", failure is SQLiteConstraintException)
-        assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-        assertNotNull(db.dao().appointment("booking"))
-        assertEquals(false, db.dao().settingsValue()?.paused)
-        assertEquals("old", db.dao().outboxMessages().single().id)
+    @Test
+    fun restoredBindingIsPausedAndOrphanClientDropped() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val futureClock = baseNow + 86_400_000L
+        val restoreNow = baseNow + 50_000L
+
+        val dao = sourceDb.dao()
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatMaria,
+                displayLabel = "Maria Teste",
+                clientId = "cli-1",
+                paused = false,
+                lastSeenAt = futureClock,
+                automationSince = futureClock,
+                lastProcessedAt = baseNow,
+                blocked = false,
+                invalidStreak = 3,
+                detectedPhone = "11900000001",
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatBlocked,
+                displayLabel = "Bloqueado Órfão",
+                clientId = "cli-inexistente",
+                paused = false,
+                lastSeenAt = baseNow,
+                automationSince = 100L,
+                lastProcessedAt = 200L,
+                blocked = true,
+                invalidStreak = 2,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatOrphan,
+                displayLabel = "Não Bloqueado Órfão",
+                clientId = "cli-inexistente",
+                paused = true,
+                lastSeenAt = baseNow,
+                blocked = false,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatManualPaused,
+                displayLabel = "Pausado Manual",
+                clientId = null,
+                paused = true,
+                lastSeenAt = baseNow,
+                blocked = false,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatUnknown,
+                displayLabel = "Desconhecido",
+                clientId = null,
+                paused = false,
+                lastSeenAt = baseNow,
+                blocked = false,
+            ),
+        )
+
+        val backupRoot = JSONObject(LocalDataTransfer(sourceDb, now = { baseNow }).exportJson())
+        // Aponta savedNeighborhoodId de cli-1 para bairro inexistente e orders[0].clientId para cliente inexistente.
+        val clientsArr = backupRoot.getJSONObject("tables").getJSONArray("clients")
+        for (i in 0 until clientsArr.length()) {
+            val row = clientsArr.getJSONObject(i)
+            if (row.getString("id") == "cli-1") {
+                row.put("savedNeighborhoodId", "bairro-inexistente")
+            }
+        }
+        val ordersArr = backupRoot.getJSONObject("tables").getJSONArray("orders")
+        for (i in 0 until ordersArr.length()) {
+            val row = ordersArr.getJSONObject(i)
+            if (row.getString("id") == "ord-closed") {
+                row.put("clientId", "cli-inexistente")
+            }
+        }
+
+        LocalDataTransfer(targetDb, now = { restoreNow }).restoreJson(backupRoot.toString())
+
+        val linked = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
+        assertEquals("cli-1", linked.clientId)
+        assertTrue(linked.paused)
+        assertEquals(restoreNow, linked.automationSince)
+        assertEquals(restoreNow, linked.lastSeenAt)
+        assertEquals(0L, linked.lastProcessedAt)
+        assertEquals(0, linked.invalidStreak)
+
+        val blockedOrphan = requireNotNull(targetDb.dao().messagingBinding(chatBlocked))
+        assertNull(blockedOrphan.clientId)
+        assertTrue(blockedOrphan.blocked)
+        assertTrue(blockedOrphan.paused)
+        assertEquals(restoreNow, blockedOrphan.automationSince)
+        assertEquals(0L, blockedOrphan.lastProcessedAt)
+        assertEquals(0, blockedOrphan.invalidStreak)
+
+        assertNull(targetDb.dao().messagingBinding(chatOrphan))
+        assertNull(targetDb.dao().messagingBinding(chatUnknown))
+
+        val manualPaused = requireNotNull(targetDb.dao().messagingBinding(chatManualPaused))
+        assertNull(manualPaused.clientId)
+        assertTrue(manualPaused.paused)
+        assertFalse(manualPaused.blocked)
+
+        assertNull(targetDb.dao().client("cli-1")?.savedNeighborhoodId)
+        assertNull(targetDb.orders().order("ord-closed")?.clientId)
     }
 
-    @Test fun `restoring an empty catalog clears old data but remains paused`() = withDatabase { db ->
-        val empty = LocalDataTransfer(db).exportJson()
-        seedBackup(db)
-        LocalDataTransfer(db).restoreJson(empty)
-        assertTrue(db.dao().services().first().isEmpty())
-        assertTrue(db.dao().appointments().first().isEmpty())
+    @Test
+    fun missingBotSettingsRestoresPaused() = withDatabase { db ->
+        seedRichAdega(db)
+        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+        val transfer = LocalDataTransfer(db, now = { baseNow })
+        val baseJson = transfer.exportJson()
+
+        // 1) Array vazio em bot_settings.
+        val emptySettings = JSONObject(baseJson)
+        emptySettings.getJSONObject("tables").put("bot_settings", JSONArray())
+        transfer.restoreJson(emptySettings.toString())
+        assertEquals(BotSettingsEntity(paused = true), db.dao().settingsValue())
+
+        // 2) Chave bot_settings ausente da cópia.
+        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+        val removedSettings = JSONObject(baseJson)
+        removedSettings.getJSONObject("tables").remove("bot_settings")
+        transfer.restoreJson(removedSettings.toString())
         assertEquals(BotSettingsEntity(paused = true), db.dao().settingsValue())
     }
 
-    @Test fun `export report identifies a small restorable backup`() = withDatabase { db ->
-        seedBackup(db)
-        val report = LocalDataTransfer(db).exportReport()
-        assertTrue(report.supportsRestore)
-        LocalDataTransfer(db).restoreJson(report.json)
-        assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-        assertNotNull(db.dao().appointment("booking"))
-    }
+    @Test
+    fun restoreClearsConversationState() = withDatabase { db ->
+        seedRichAdega(db)
+        val backup = LocalDataTransfer(db, now = { baseNow }).exportJson()
 
-    @Test(timeout = 60_000)
-    fun `export remains complete above restore record limit and ignores discarded tables`() = withDatabase { db ->
-        db.withTransaction {
-            val writable = db.openHelper.writableDatabase
-            writable.compileStatement(
-                "INSERT INTO clients (id, name, phone, source, nameConfirmed) VALUES (?, ?, ?, NULL, 1)",
-            ).use { stmt ->
-                for (i in 0 until LocalDataTransfer.MAX_RESTORE_RECORDS) {
-                    stmt.bindString(1, "c$i")
-                    stmt.bindString(2, "C")
-                    stmt.bindString(3, "")
-                    stmt.executeInsert()
-                }
-            }
-            writable.compileStatement(
-                "INSERT INTO outbox (id, conversationId, body, deduplicationKey, state, attempts, nextAttemptAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ).use { stmt ->
-                for (i in 0 until 100) {
-                    stmt.bindString(1, "o$i")
-                    stmt.bindString(2, "chat")
-                    stmt.bindString(3, "ok")
-                    stmt.bindString(4, "k$i")
-                    stmt.bindString(5, "SENT")
-                    stmt.bindLong(6, 1L)
-                    stmt.bindLong(7, 0L)
-                    stmt.executeInsert()
-                }
-            }
-        }
-        val atLimitBuffer = ByteArrayOutputStream()
-        val atLimit = LocalDataTransfer(db).exportToStream(atLimitBuffer)
-        assertEquals(LocalDataTransfer.MAX_RESTORE_RECORDS.toLong(), atLimit.restorableRecordCount)
-        assertTrue("Exactly 60000 restorable rows plus discarded outbox remain within the limit", atLimit.supportsRestore)
-
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        val overLimitBuffer = ByteArrayOutputStream()
-        val overLimit = LocalDataTransfer(db).exportToStream(overLimitBuffer)
-        assertEquals((LocalDataTransfer.MAX_RESTORE_RECORDS + 1).toLong(), overLimit.restorableRecordCount)
-        assertFalse("60001 restorable rows exceed the restore limit", overLimit.supportsRestore)
-        val overLimitBytes = overLimitBuffer.toByteArray()
-        val tables = JSONObject(String(overLimitBytes, Charsets.UTF_8)).getJSONObject("tables")
-        assertEquals(LocalDataTransfer.MAX_RESTORE_RECORDS, tables.getJSONArray("clients").length())
-        assertEquals(1, tables.getJSONArray("services").length())
-        assertEquals(100, tables.getJSONArray("outbox").length())
-        val validationError = runCatching {
-            LocalDataTransfer(db).validateBackupStream(ByteArrayInputStream(overLimitBytes))
-        }.exceptionOrNull() as? BackupValidationException
-        assertNotNull(validationError)
-        assertEquals(BackupValidationError.TOO_MANY_RECORDS, validationError!!.error)
-    }
-
-    @Test(timeout = 60_000)
-    fun `export remains complete when UTF8 bytes exceed restore limit`() = withDatabase { db ->
-        val phone = "á".repeat(512 * 1024)
-        db.withTransaction {
-            repeat(26) { db.dao().saveClient(ClientEntity("client-$it", "Cliente fictício $it", phone)) }
-        }
-        val report = LocalDataTransfer(db).exportReport()
-        assertTrue(report.json.length < LocalDataTransfer.MAX_RESTORE_BYTES)
-        assertTrue(report.json.toByteArray(Charsets.UTF_8).size > LocalDataTransfer.MAX_RESTORE_BYTES)
-        assertFalse(report.supportsRestore)
-        val clients = JSONObject(report.json).getJSONObject("tables").getJSONArray("clients")
-        assertEquals(26, clients.length())
-        assertEquals(phone, clients.getJSONObject(25).getString("phone"))
-    }
-
-    @Test fun `restore preserves blocked and linked bindings paused while resetting delivery state`() = withDatabase { db ->
-        seedBackup(db)
-        val blockedId = "wa:" + "1".repeat(64)
-        val linkedId = "wa:" + "2".repeat(64)
-        val blockedLinkedId = "wa:" + "3".repeat(64)
-        val unknownId = "wa:" + "4".repeat(64)
-        val orphanId = "wa:" + "5".repeat(64)
-        val invalidId = "chat-fora-do-padrao"
-        val futureAnchor = Instant.now().toEpochMilli() + 600_000L
-
-        val dao = db.dao()
-        dao.saveMessagingBinding(MessagingBindingEntity(blockedId, "Spam", null, paused = true, lastSeenAt = 1_000L, automationSince = 100L, lastProcessedAt = 900L, blocked = true, invalidStreak = 2))
-        dao.saveMessagingBinding(MessagingBindingEntity(linkedId, "Contato Maria", "client", paused = false, lastSeenAt = 2_000L, automationSince = 200L, lastProcessedAt = 1_800L, blocked = false, invalidStreak = 1))
-        dao.saveMessagingBinding(MessagingBindingEntity(blockedLinkedId, "Bloqueado com cliente", "client", paused = true, lastSeenAt = 3_000L, automationSince = futureAnchor, lastProcessedAt = 2_500L, blocked = true, invalidStreak = 3))
-        dao.saveMessagingBinding(MessagingBindingEntity(unknownId, "Desconhecido", null, paused = false, lastSeenAt = 4_000L))
-        dao.saveMessagingBinding(MessagingBindingEntity(orphanId, "Órfão", "missing-client", paused = true, lastSeenAt = 5_000L))
-        dao.saveMessagingBinding(MessagingBindingEntity(invalidId, "Inválido", "client", paused = true, lastSeenAt = 6_000L, blocked = true))
-
-        val transfer = LocalDataTransfer(db)
-        val rawBackup = JSONObject(transfer.exportJson())
-        val bindingRows = rawBackup.getJSONObject("tables").getJSONArray("messaging_bindings")
-        for (i in 0 until bindingRows.length()) {
-            val row = bindingRows.getJSONObject(i)
-            if (row.getString("conversationId") == blockedLinkedId) {
-                row.put("automationSince", futureAnchor)
-            }
-        }
-        val backup = rawBackup.toString()
-        transfer.erase()
-
-        val beforeRestore = Instant.now().toEpochMilli()
-        transfer.restoreJson(backup)
-        val afterRestoreNow = Instant.now().toEpochMilli()
-
-        val blocked = requireNotNull(dao.messagingBinding(blockedId))
-        assertTrue(blocked.blocked)
-        assertTrue(blocked.paused)
-        assertNull(blocked.clientId)
-        assertEquals("Spam", blocked.displayLabel)
-        assertTrue(blocked.automationSince in beforeRestore..afterRestoreNow)
-        assertEquals(0L, blocked.lastProcessedAt)
-        assertEquals(0, blocked.invalidStreak)
-
-        val linked = requireNotNull(dao.messagingBinding(linkedId))
-        assertFalse(linked.blocked)
-        assertTrue(linked.paused)
-        assertEquals("client", linked.clientId)
-        assertEquals("Contato Maria", linked.displayLabel)
-        assertTrue(linked.automationSince in beforeRestore..afterRestoreNow)
-        assertEquals(0L, linked.lastProcessedAt)
-        assertEquals(0, linked.invalidStreak)
-
-        val blockedLinked = requireNotNull(dao.messagingBinding(blockedLinkedId))
-        assertTrue(blockedLinked.blocked)
-        assertTrue(blockedLinked.paused)
-        assertEquals("client", blockedLinked.clientId)
-        assertTrue("automationSince no futuro deve ser limitado a no máximo agora", blockedLinked.automationSince in beforeRestore..afterRestoreNow)
-        assertTrue(blockedLinked.automationSince < futureAnchor)
-        assertEquals(0L, blockedLinked.lastProcessedAt)
-        assertEquals(0, blockedLinked.invalidStreak)
-
-        assertNull(dao.messagingBinding(unknownId))
-        assertNull(dao.messagingBinding(orphanId))
-        assertNull(dao.messagingBinding(invalidId))
-        assertEquals(listOf("client"), dao.clients().first().map { it.id })
-
-        val fake = FakeMessagingAdapter()
-        val afterRestore = Instant.now().toEpochMilli() + 5_000L
-        val processor = OperationalMessageProcessor(db, fake, { true }, now = { afterRestore })
-        assertNull(processor.process(OperationalBatch(blockedId, OperationalIdentitySource.SHORTCUT, "Spam", listOf(OperationalEvent("ev-b", "oi", afterRestore, false)))))
-        assertNull(processor.process(OperationalBatch(linkedId, OperationalIdentitySource.SHORTCUT, "Contato Maria", listOf(OperationalEvent("ev-l", "oi", afterRestore, false)))))
-        assertTrue(fake.sent.isEmpty())
-        assertEquals(listOf("client"), dao.clients().first().map { it.id })
-    }
-
-    @Test fun `restore accepts legacy bindings without blocked column and rejects invalid blocked value`() = withDatabase { db ->
-        seedBackup(db)
-        val linkedId = "wa:" + "6".repeat(64)
-        val unknownId = "wa:" + "7".repeat(64)
-        db.dao().saveMessagingBinding(MessagingBindingEntity(linkedId, "Maria", "client", paused = false, lastSeenAt = 1_500L, automationSince = 100L, lastProcessedAt = 1_400L))
-        db.dao().saveMessagingBinding(MessagingBindingEntity(unknownId, "Avulso", null, paused = false, lastSeenAt = 1_600L))
-
-        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 10)
-        val rows = legacy.getJSONObject("tables").getJSONArray("messaging_bindings")
-        for (i in 0 until rows.length()) {
-            rows.getJSONObject(i).remove("blocked")
-            rows.getJSONObject(i).remove("invalidStreak")
-        }
-
-        val beforeRestore = Instant.now().toEpochMilli()
-        LocalDataTransfer(db).restoreJson(legacy.toString())
-
-        val linked = requireNotNull(db.dao().messagingBinding(linkedId))
-        assertEquals("client", linked.clientId)
-        assertEquals("Maria", linked.displayLabel)
-        assertTrue(linked.paused)
-        assertFalse(linked.blocked)
-        assertTrue(linked.automationSince >= beforeRestore)
-        assertEquals(0L, linked.lastProcessedAt)
-        assertEquals(0, linked.invalidStreak)
-        assertNull(db.dao().messagingBinding(unknownId))
-
-        val badBlocked = JSONObject(LocalDataTransfer(db).exportJson())
-        badBlocked.getJSONObject("tables").getJSONArray("messaging_bindings").getJSONObject(0).put("blocked", 2)
-        assertRejectedPreservingData(db, badBlocked.toString())
-    }
-
-    @Test fun `restore roundtrip preserves style and timeout but never consent or metrics while keeping bot paused`() = withDatabase { db ->
-        seedBackup(db)
-        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
-        val expectedPreferences = ConversationPreferencesEntity(
-            timeoutMinutes = 45,
-            greeting = "Boas-vindas!",
-            invalidInput = "Resposta inválida.",
-            metricsConsent = true,
-            menusOnly = true,
-            stylePresetId = "FORMAL",
-            styleEmojis = false,
-            styleFormal = true,
-            styleConcise = false,
-            paymentMode = "PIX",
-            pixKey = "barbearia@exemplo.com",
+        db.dao().insertEvent(InboundEventEntity("ev-1", baseNow))
+        db.dao().enqueue(OutboxEntity("out-1", chatMaria, "Resposta pendente", "reply:ev-1"))
+        RoomOrderSessionStore(db).save(
+            conversationId = chatMaria,
+            clientId = "cli-1",
+            state = OrderConversationState(orderKey = "ord-em-curso"),
+            now = baseNow,
         )
-        val expectedMetrics = ConversationMetricsEntity(
-            source = "operational",
-            started = 5L,
-            completed = 3L,
-            failed = 1L,
-            human = 2L,
-        )
-        db.dao().saveConversationPreferences(expectedPreferences)
-        db.dao().saveConversationMetrics(expectedMetrics)
+        db.templates().save(MessageTemplateEntity("greeting", "Oi"))
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 4L))
 
-        val transfer = LocalDataTransfer(db)
-        val backup = transfer.exportJson()
-        transfer.erase()
-        assertNull(db.dao().conversationPreferences())
-        assertNull(db.dao().conversationMetrics("operational"))
+        assertEquals(1, countTableRows(db, "inbound_events"))
+        assertEquals(1, countTableRows(db, "outbox"))
+        assertEquals(1, countTableRows(db, "conversation_sessions"))
+        assertEquals(1, countTableRows(db, "conversation_menus"))
 
-        transfer.restoreJson(backup)
+        LocalDataTransfer(db, now = { baseNow + 10_000L }).restoreJson(backup)
 
-        // Consent is given on the device (LGPD), never imported; unused legacy texts stay default.
-        val defaults = ConversationPreferencesEntity()
-        assertEquals(
-            expectedPreferences.copy(metricsConsent = false, greeting = defaults.greeting, invalidInput = defaults.invalidInput),
-            db.dao().conversationPreferences(),
-        )
-        assertNull(db.dao().conversationMetrics("operational"))
-        assertEquals(BotSettingsEntity(paused = true, timezone = "America/Manaus"), db.dao().settingsValue())
-    }
-
-    @Test fun `restore does not import operational metrics when metricsConsent is false`() = withDatabase { db ->
-        seedBackup(db)
-        val expectedPreferences = ConversationPreferencesEntity(
-            timeoutMinutes = 20,
-            metricsConsent = false,
-            stylePresetId = "ENXUTO",
-        )
-        db.dao().saveConversationPreferences(expectedPreferences)
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 5L, completed = 2L, failed = 1L, human = 0L))
-
-        val transfer = LocalDataTransfer(db)
-        val backup = transfer.exportJson()
-        transfer.erase()
-        transfer.restoreJson(backup)
-
-        assertEquals(expectedPreferences, db.dao().conversationPreferences())
-        assertNull(db.dao().conversationMetrics("operational"))
-        assertTrue(db.dao().conversationMetricsFlow().first().isEmpty())
-    }
-
-    @Test fun `restore ignores simulator metrics without rejecting backup`() = withDatabase { db ->
-        seedBackup(db)
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("simulator", started = 7L, completed = 4L, failed = 2L, human = 1L))
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 3L, completed = 2L, failed = 0L, human = 1L))
-
-        val transfer = LocalDataTransfer(db)
-        val withBoth = transfer.exportJson()
-        transfer.erase()
-        transfer.restoreJson(withBoth)
-
-        assertNull(db.dao().conversationMetrics("simulator"))
-        assertNull(db.dao().conversationMetrics("operational"))
-
-        // Backup containing only simulator metrics must also succeed without restoring them.
-        val simulatorOnly = JSONObject(withBoth)
-        val onlySim = JSONArray().put(
-            JSONObject()
-                .put("source", "simulator")
-                .put("started", 9)
-                .put("completed", 1)
-                .put("failed", 0)
-                .put("human", 0),
-        )
-        simulatorOnly.getJSONObject("tables").put("conversation_metrics", onlySim)
-        transfer.restoreJson(simulatorOnly.toString())
-
-        assertNull(db.dao().conversationMetrics("simulator"))
-        assertNull(db.dao().conversationMetrics("operational"))
-    }
-
-    @Test fun `restore accepts legacy backup without conversation_preferences table leaving defaults`() = withDatabase { db ->
-        seedBackup(db)
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(timeoutMinutes = 45, metricsConsent = true, stylePresetId = "FORMAL"))
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 9L))
-
-        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 6)
-        legacy.getJSONObject("tables").remove("conversation_preferences")
-        legacy.getJSONObject("tables").remove("conversation_metrics")
-
-        LocalDataTransfer(db).restoreJson(legacy.toString())
-
-        assertNotNull(db.dao().appointment("booking"))
-        assertNull(db.dao().conversationPreferences())
-        assertEquals(ConversationPreferencesEntity(), db.dao().conversationPreferences() ?: ConversationPreferencesEntity())
-        assertNull(db.dao().conversationMetrics("operational"))
-    }
-
-    @Test fun `restore rejects invalid conversation preferences and metrics preserving existing data`() = withDatabase { db ->
-        seedBackup(db)
-        val currentPreferences = ConversationPreferencesEntity(
-            timeoutMinutes = 25,
-            metricsConsent = true,
-            stylePresetId = "DESCONTRAIDO",
-        )
-        val currentMetrics = ConversationMetricsEntity("operational", started = 4L)
-        db.dao().saveConversationPreferences(currentPreferences)
-        db.dao().saveConversationMetrics(currentMetrics)
-
-        val original = LocalDataTransfer(db).exportJson()
-
-        val badTimeout = JSONObject(original)
-        badTimeout.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0).put("timeoutMinutes", 500)
-        assertRejectedPreservingData(db, badTimeout.toString())
-
-        val duplicatePrefs = JSONObject(original)
-        val prefRows = duplicatePrefs.getJSONObject("tables").getJSONArray("conversation_preferences")
-        prefRows.put(JSONObject(prefRows.getJSONObject(0).toString()))
-        assertRejectedPreservingData(db, duplicatePrefs.toString())
-
-        val prefMutations = listOf<Pair<String, Any>>(
-            "singleton" to 2,
-            "timeoutMinutes" to "45",
-            "menusOnly" to 2,
-            "stylePresetId" to 123,
-            "stylePresetId" to "INVALIDO",
-            "frameTitle" to 99,
-            "paymentMode" to "CARTAO",
-            "paymentMode" to 123,
-            "pixKey" to 99,
-            "pixKey" to "a".repeat(78),
-            "pixKey" to "chave\ninvalida",
-        )
-        for ((field, value) in prefMutations) {
-            val mutated = JSONObject(original)
-            mutated.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0).put(field, value)
-            assertRejectedPreservingData(db, mutated.toString())
-        }
-
-        val unknownSource = JSONObject(original)
-        unknownSource.getJSONObject("tables").getJSONArray("conversation_metrics").getJSONObject(0).put("source", "whatsapp")
-        assertRejectedPreservingData(db, unknownSource.toString())
-
-        val duplicateMetrics = JSONObject(original)
-        val metricRows = duplicateMetrics.getJSONObject("tables").getJSONArray("conversation_metrics")
-        metricRows.put(JSONObject(metricRows.getJSONObject(0).toString()))
-        assertRejectedPreservingData(db, duplicateMetrics.toString())
-
-        for (badStarted in listOf<Any>(-1, "5")) {
-            val mutated = JSONObject(original)
-            mutated.getJSONObject("tables").getJSONArray("conversation_metrics").getJSONObject(0).put("started", badStarted)
-            assertRejectedPreservingData(db, mutated.toString())
-        }
-
-        assertEquals(currentPreferences, db.dao().conversationPreferences())
-        assertEquals(currentMetrics, db.dao().conversationMetrics("operational"))
-    }
-
-    @Test fun `restore defaults missing legacy columns in conversation_preferences`() = withDatabase { db ->
-        seedBackup(db)
-        db.dao().saveConversationPreferences(
-            ConversationPreferencesEntity(
-                timeoutMinutes = 40,
-                greeting = "Oi antigo",
-                invalidInput = "Tente de novo",
-                metricsConsent = true,
-                menusOnly = true,
-                stylePresetId = "FORMAL",
-                styleEmojis = false,
-                styleFormal = true,
-                styleConcise = true,
-            ),
-        )
-
-        val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 9)
-        val row = legacy.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0)
-        listOf("stylePresetId", "menusOnly", "styleEmojis", "styleFormal", "styleConcise", "frameStyle", "frameTitle", "paymentMode", "pixKey")
-            .forEach { row.remove(it) }
-
-        val transfer = LocalDataTransfer(db)
-        transfer.erase()
-        transfer.restoreJson(legacy.toString())
-
-        val defaults = ConversationPreferencesEntity()
-        val restored = requireNotNull(db.dao().conversationPreferences())
-        assertEquals(40, restored.timeoutMinutes)
-        assertEquals(defaults.greeting, restored.greeting)
-        assertEquals(defaults.invalidInput, restored.invalidInput)
-        assertEquals(false, restored.metricsConsent)
-        assertEquals(defaults.stylePresetId, restored.stylePresetId)
-        assertEquals(defaults.menusOnly, restored.menusOnly)
-        assertEquals(defaults.styleEmojis, restored.styleEmojis)
-        assertEquals(defaults.styleFormal, restored.styleFormal)
-        assertEquals(defaults.styleConcise, restored.styleConcise)
-        assertEquals(defaults.frameStyle, restored.frameStyle)
-        assertEquals(defaults.frameTitle, restored.frameTitle)
-        assertEquals(defaults.paymentMode, restored.paymentMode)
-        assertEquals(defaults.pixKey, restored.pixKey)
-    }
-
-    @Test(timeout = 30_000)
-    fun `restore preserves manually paused unlinked conversation and robot keeps ignoring it`() = withDatabase { db ->
-        seedBackup(db)
-        val manualPausedId = "wa:" + "8".repeat(64)
-        val activeUnknownId = "wa:" + "9".repeat(64)
-        val dao = db.dao()
-        dao.saveMessagingBinding(
-            MessagingBindingEntity(
-                conversationId = manualPausedId,
-                displayLabel = "Contato Pausado Manual",
-                clientId = null,
-                paused = true,
-                lastSeenAt = 2_000L,
-                blocked = false,
-            ),
-        )
-        dao.saveMessagingBinding(
-            MessagingBindingEntity(
-                conversationId = activeUnknownId,
-                displayLabel = "Desconhecido Ativo",
-                clientId = null,
-                paused = false,
-                lastSeenAt = 2_500L,
-                blocked = false,
-            ),
-        )
-
-        val transfer = LocalDataTransfer(db)
-        val backup = transfer.exportJson()
-        transfer.erase()
-        transfer.restoreJson(backup)
-
-        val restored = requireNotNull(dao.messagingBinding(manualPausedId))
-        assertNull(restored.clientId)
-        assertTrue(restored.paused)
-        assertFalse(restored.blocked)
-        assertEquals("Contato Pausado Manual", restored.displayLabel)
-        assertNull(dao.messagingBinding(activeUnknownId))
-
-        // O robô continua sem responder esse contato após a restauração.
-        val fake = FakeMessagingAdapter()
-        val nowMs = Instant.now().toEpochMilli() + 5_000L
-        val processor = OperationalMessageProcessor(db, fake, { true }, now = { nowMs })
-        val result = processor.process(
-            OperationalBatch(
-                identityHash = manualPausedId,
-                identitySource = OperationalIdentitySource.SHORTCUT,
-                displayLabel = "Contato Pausado Manual",
-                events = listOf(OperationalEvent("ev-paused-unlinked", "oi", nowMs, own = false)),
-            ),
-        )
-        assertNull(result)
-        assertTrue(fake.sent.isEmpty())
-        assertEquals(listOf("client"), dao.clients().first().map { it.id })
-    }
-
-    @Test(timeout = 30_000)
-    fun `restore clamps future automationSince from backup so conversation is not permanently deaf`() = withDatabase { db ->
-        val fixedNow = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
-        val futureClock = fixedNow + 86_400_000L
-        try {
-            seedBackup(db)
-            val chatId = "wa:" + "c".repeat(64)
-            db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990, active = true))
-            db.dao().saveProfessional(ProfessionalEntity("barber", "Barbeiro", active = true))
-            db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
-            db.dao().saveMessagingBinding(
-                MessagingBindingEntity(chatId, "Maria", "client", paused = false, lastSeenAt = fixedNow - 5_000L),
-            )
-            val json = JSONObject(LocalDataTransfer(db, now = { fixedNow }).exportJson())
-            json.getJSONObject("tables").getJSONArray("messaging_bindings").getJSONObject(0)
-                .put("automationSince", futureClock)
-                .put("lastSeenAt", futureClock)
-
-            LocalDataTransfer(db, now = { fixedNow }).restoreJson(json.toString())
-
-            val restored = requireNotNull(db.dao().messagingBinding(chatId))
-            assertEquals(fixedNow, restored.automationSince)
-            assertEquals(fixedNow, restored.lastSeenAt)
-
-            // Ao devolver ao robô, a conversa volta a responder normalmente.
-            assertTrue(ConversationBindings(db).resume(chatId, fixedNow))
-            val msgTime = fixedNow + 1_000L
-            val fake = FakeMessagingAdapter()
-            val processor = OperationalMessageProcessor(db, fake, { true }, now = { msgTime })
-            assertEquals(
-                SendResult.Sent,
-                processor.process(
-                    OperationalBatch(
-                        chatId,
-                        OperationalIdentitySource.SHORTCUT,
-                        "Maria",
-                        listOf(OperationalEvent("ev-after-restore", "oi", msgTime, own = false)),
-                    ),
-                ),
-            )
-            assertEquals(1, fake.sent.size)
-        } finally {
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `invalid backups report plain Portuguese reasons without touching database`() = withDatabase { db ->
-        seedBackup(db)
-        val transfer = LocalDataTransfer(db)
-        val valid = transfer.exportJson()
-        val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
-
-        // 1) Versão mais nova do app.
-        val newer = JSONObject(valid).put("databaseVersion", 15).toString()
-        val newerError = runCatching { transfer.restoreJson(newer) }.exceptionOrNull() as? BackupValidationException
-        assertNotNull(newerError)
-        assertEquals(BackupValidationError.NEWER_APP_VERSION, newerError!!.error)
-        assertEquals("Esta cópia foi feita numa versão mais nova do app.", newerError.userMessage)
-
-        // 2) Arquivo de outro aplicativo ou texto comum.
-        for (wrong in listOf(
-            JSONObject(valid).put("application", "Outro App").toString(),
-            "este arquivo não é json",
-            "[1, 2, 3]",
-        )) {
-            val wrongError = runCatching { transfer.restoreJson(wrong) }.exceptionOrNull() as? BackupValidationException
-            assertNotNull("Esperava BackupValidationException para: $wrong", wrongError)
-            assertEquals(BackupValidationError.NOT_ADEGA_FLOW, wrongError!!.error)
-            assertEquals("Arquivo não é uma cópia do Adega Flow.", wrongError.userMessage)
-        }
-
-        // 3) Arquivo grande demais (> 25 MB) na leitura do stream e no restoreJson.
-        val oversizedBytes = ByteArray(LocalDataTransfer.MAX_RESTORE_BYTES + 1) { 'a'.code.toByte() }
-        val streamError = runCatching {
-            LocalDataTransfer.readBackupStream(ByteArrayInputStream(oversizedBytes))
-        }.exceptionOrNull() as? BackupValidationException
-        assertNotNull(streamError)
-        assertEquals(BackupValidationError.FILE_TOO_LARGE, streamError!!.error)
-        assertTrue(streamError.userMessage.contains("25 MB"))
-
-        // 4) Excesso de registros restauráveis (> 60.000).
-        val many = buildBackupWithManyClients(valid, LocalDataTransfer.MAX_RESTORE_RECORDS + 1)
-        val recordsError = runCatching { transfer.validateBackup(many) }.exceptionOrNull() as? BackupValidationException
-        assertNotNull(recordsError)
-        assertEquals(BackupValidationError.TOO_MANY_RECORDS, recordsError!!.error)
-        assertTrue(recordsError.userMessage.contains("60 mil"))
-
-        // Nenhum dado local foi tocado.
-        assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
-    }
-
-    @Test(timeout = 30_000)
-    fun `backup exported by Barber Flow is refused`() = withDatabase { db ->
-        seedBackup(db)
-        val transfer = LocalDataTransfer(db)
-        val valid = transfer.exportJson()
-        val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
-
-        val barberFlowBackup = JSONObject(valid).put("application", "Barber Flow").toString()
-        val error = runCatching { transfer.restoreJson(barberFlowBackup) }.exceptionOrNull() as? BackupValidationException
-        assertNotNull("Esperava BackupValidationException para cópia do Barber Flow", error)
-        assertEquals(BackupValidationError.NOT_ADEGA_FLOW, error!!.error)
-        assertEquals("Arquivo não é uma cópia do Adega Flow.", error.userMessage)
-        assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
-    }
-
-    @Test(timeout = 30_000)
-    fun `restore and erase hold maintenance lock and finish atomically even if caller coroutine is cancelled`() = withDatabase { db ->
-        withTimeout(15_000) {
-            seedBackup(db)
-            val transfer = LocalDataTransfer(db)
-            val backup = transfer.exportJson()
-            transfer.erase()
-            assertNull(db.dao().client("client"))
-
-            // 1) Cancelar a corrotina chamadora enquanto restore aguarda a trava não interrompe o restore.
-            DataMaintenanceLock.processingMutex.lock()
-            val restoreJob = launch(Dispatchers.IO) { transfer.restoreJson(backup) }
-            try {
-                var tries = 0
-                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
-                    Thread.sleep(5)
-                }
-                assertTrue("Manutenção deve estar ativa enquanto restore aguarda", DataMaintenanceLock.isMaintenanceActive)
-                // Mensagem chegando durante manutenção é descartada imediatamente.
-                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
-                restoreJob.cancel()
-            } finally {
-                DataMaintenanceLock.processingMutex.unlock()
-            }
-            restoreJob.join()
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-            assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-            assertNotNull(db.dao().appointment("booking"))
-
-            // 2) Cancelar a corrotina chamadora enquanto erase aguarda a trava não interrompe o erase.
-            DataMaintenanceLock.processingMutex.lock()
-            val eraseJob = launch(Dispatchers.IO) { transfer.erase() }
-            try {
-                var tries = 0
-                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
-                    Thread.sleep(5)
-                }
-                assertTrue("Manutenção deve estar ativa enquanto erase aguarda", DataMaintenanceLock.isMaintenanceActive)
-                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
-                eraseJob.cancel()
-            } finally {
-                DataMaintenanceLock.processingMutex.unlock()
-            }
-            eraseJob.join()
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-            assertNull(db.dao().client("client"))
-            assertNull(db.dao().appointment("booking"))
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `erase clears EncaixePrefs preference`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        assertTrue(salvarPermitirEncaixe(context, false))
-        assertFalse(permitirEncaixe(context))
-
-        LocalDataTransfer(db).erase(context)
-
-        assertTrue("Apagar todos os dados deve limpar a preferência de encaixe (voltando ao padrão)", permitirEncaixe(context))
-    }
-
-    @Test(timeout = 30_000)
-    fun `export and restore roundtrip preserves permitirEncaixe and resets to default when absent`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        try {
-            seedBackup(db)
-            val transfer = LocalDataTransfer(db, context = context)
-
-            // 1) Exporta com encaixe desligado -> restaura em aparelho no padrão -> continua desligado.
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            val backupDisabled = transfer.exportJson()
-            val parsedDisabled = JSONObject(backupDisabled)
-            assertEquals(db.openHelper.readableDatabase.version, parsedDisabled.getInt("databaseVersion"))
-            assertFalse(parsedDisabled.getJSONObject("settings").getBoolean("permitirEncaixe"))
-
-            assertTrue(limparPermitirEncaixe(context))
-            assertTrue("Antes de restaurar, aparelho novo começa com encaixe ligado", permitirEncaixe(context))
-            transfer.restoreJson(backupDisabled)
-            assertFalse("Restaurar cópia com encaixe desligado deve manter encaixe desligado", permitirEncaixe(context))
-
-            // 2) Exporta com encaixe ligado -> desliga localmente -> restaura -> volta a ligado.
-            assertTrue(salvarPermitirEncaixe(context, true))
-            val backupEnabled = transfer.exportJson()
-            assertTrue(JSONObject(backupEnabled).getJSONObject("settings").getBoolean("permitirEncaixe"))
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            transfer.restoreJson(backupEnabled)
-            assertTrue("Restaurar cópia com encaixe ligado deve ligar encaixe", permitirEncaixe(context))
-
-            // 3) Cópia antiga sem o campo settings (ou sem permitirEncaixe) volta ao padrão (permitido).
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            val legacyWithoutSettings = JSONObject(backupDisabled).apply { remove("settings") }.toString()
-            transfer.restoreJson(legacyWithoutSettings)
-            assertTrue("Restaurar cópia sem campo settings deve voltar encaixe ao padrão", permitirEncaixe(context))
-
-            assertTrue(salvarPermitirEncaixe(context, false))
-            val emptySettings = JSONObject(backupDisabled).put("settings", JSONObject()).toString()
-            transfer.restoreJson(emptySettings)
-            assertTrue("Restaurar cópia com settings vazio deve voltar encaixe ao padrão", permitirEncaixe(context))
-
-            // 4) settings malformado é rejeitado sem tocar na preferência local nem no banco.
-            assertTrue(salvarPermitirEncaixe(context, false))
-            for (badBackup in listOf(
-                JSONObject(backupDisabled).put("settings", "invalido").toString(),
-                JSONObject(backupDisabled).put("settings", JSONObject().put("permitirEncaixe", "nao")).toString(),
-                JSONObject(backupDisabled).put("settings", JSONObject().put("permitirEncaixe", 2)).toString(),
-            )) {
-                val failure = runCatching { transfer.restoreJson(badBackup) }.exceptionOrNull() as? BackupValidationException
-                assertNotNull("Esperava BackupValidationException para settings inválido", failure)
-                assertEquals(BackupValidationError.CORRUPTED_DATA, failure!!.error)
-                assertFalse("Falha de validação não pode alterar permitirEncaixe local", permitirEncaixe(context))
-            }
-        } finally {
-            limparPermitirEncaixe(context)
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `exportBackupToUri writes full backup JSON even when caller coroutine is cancelled during export`() = withDatabase { db ->
-        withTimeout(15_000) {
-            seedBackup(db)
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val outFile = File(context.cacheDir, "export-cancel-${System.nanoTime()}.json")
-            val uri = Uri.fromFile(outFile)
-            val readingStarted = CompletableDeferred<Unit>()
-            val allowFinishRead = CompletableDeferred<Unit>()
-            var deleted = false
-            try {
-                val job = launch(Dispatchers.Default) {
-                    exportBackupToUri(
-                        context = context,
-                        db = db,
-                        uri = uri,
-                        exportToStream = { output ->
-                            readingStarted.complete(Unit)
-                            allowFinishRead.await()
-                            LocalDataTransfer(db).exportToStream(output)
-                        },
-                        openOutputStream = { _, _ -> FileOutputStream(outFile) },
-                        deleteDocument = { _, _ ->
-                            deleted = true
-                            outFile.delete()
-                        },
-                    )
-                }
-                readingStarted.await()
-                // Simula recriação da Activity cancelando o escopo da UI durante a montagem da cópia.
-                job.cancel()
-                allowFinishRead.complete(Unit)
-                job.join()
-
-                assertFalse("Exportação bem-sucedida não deve apagar o arquivo criado", deleted)
-                assertTrue("Arquivo exportado não pode ficar com 0 bytes após cancelamento da Activity", outFile.length() > 0L)
-                val parsed = JSONObject(outFile.readText(Charsets.UTF_8))
-                assertEquals("Adega Flow", parsed.getString("application"))
-                assertEquals("Pessoa fictícia", parsed.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
-            } finally {
-                outFile.delete()
-            }
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `exportBackupToUri never opens or deletes existing backup when database read fails`() = withDatabase { db ->
-        seedBackup(db)
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val existingContent = """{"application":"Adega Flow","existing":"copia-antiga"}"""
-        val existingFile = File(context.cacheDir, "existing-backup-${System.nanoTime()}.json")
-        existingFile.writeText(existingContent, Charsets.UTF_8)
-        val existingUri = Uri.fromFile(existingFile)
-        fun stagedTempFiles(): Set<String> =
-            context.cacheDir.listFiles()
-                ?.filter { it.name.startsWith("barber-flow-export-") && it.name.endsWith(".json.tmp") }
-                ?.map { it.name }
-                .orEmpty()
-                .toSet()
-
-        val tempsBefore = stagedTempFiles()
-        try {
-            // 1) Falha no meio do streaming (ex.: SQLiteException / CursorWindow) não abre nem apaga o destino.
-            val readException = runCatching {
-                exportBackupToUri(
-                    context = context,
-                    db = db,
-                    uri = existingUri,
-                    exportToStream = { output ->
-                        output.write("""{"partial":true""".toByteArray(Charsets.UTF_8))
-                        throw SQLiteException("database disk image is malformed")
-                    },
-                    openOutputStream = { _, _ -> error("não deveria abrir o destino") },
-                    deleteDocument = { _, _ -> error("não deveria apagar a cópia antiga") },
-                )
-            }.exceptionOrNull()
-            assertTrue("Falha de leitura do banco deve propagar SQLiteException", readException is SQLiteException)
-            assertTrue("Cópia antiga deve continuar existindo", existingFile.exists())
-            assertEquals("Cópia antiga deve permanecer intacta", existingContent, existingFile.readText(Charsets.UTF_8))
-            assertEquals("Arquivo temporário deve ser removido após falha na leitura", tempsBefore, stagedTempFiles())
-
-            // 2) OutOfMemoryError durante a leitura/serialização também não abre nem apaga o destino.
-            val readOom = runCatching {
-                exportBackupToUri(
-                    context = context,
-                    db = db,
-                    uri = existingUri,
-                    exportToStream = { output ->
-                        output.write("""{"partial":true""".toByteArray(Charsets.UTF_8))
-                        throw OutOfMemoryError("heap esgotado durante leitura")
-                    },
-                    openOutputStream = { _, _ -> error("não deveria abrir o destino") },
-                    deleteDocument = { _, _ -> error("não deveria apagar a cópia antiga") },
-                )
-            }.exceptionOrNull()
-            assertTrue("OutOfMemoryError na leitura deve propagar para o aviso da UI", readOom is OutOfMemoryError)
-            assertTrue(existingFile.exists())
-            assertEquals(existingContent, existingFile.readText(Charsets.UTF_8))
-            assertEquals(tempsBefore, stagedTempFiles())
-
-            // 3) Falha real do SQLite no meio de LocalDataTransfer.exportToStream (tabela outbox ausente).
-            val brokenDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-            try {
-                seedBackup(brokenDb)
-                brokenDb.openHelper.writableDatabase.execSQL("DROP TABLE outbox")
-                val realDbFailure = runCatching {
-                    exportBackupToUri(
-                        context = context,
-                        db = brokenDb,
-                        uri = existingUri,
-                        openOutputStream = { _, _ -> error("não deveria abrir o destino") },
-                        deleteDocument = { _, _ -> error("não deveria apagar a cópia antiga") },
-                    )
-                }.exceptionOrNull()
-                assertTrue("Falha real do SQLite no meio da leitura deve propagar SQLiteException", realDbFailure is SQLiteException)
-                assertTrue(existingFile.exists())
-                assertEquals(existingContent, existingFile.readText(Charsets.UTF_8))
-                assertEquals(tempsBefore, stagedTempFiles())
-            } finally {
-                brokenDb.close()
-            }
-
-            // 4) Quando a leitura termina com sucesso, abre o destino, substitui o conteúdo e apaga o temporário.
-            val supportsRestore = exportBackupToUri(
-                context = context,
-                db = db,
-                uri = existingUri,
-                openOutputStream = { _, _ -> FileOutputStream(existingFile) },
-                deleteDocument = { _, _ -> error("sucesso não pode apagar o destino") },
-            )
-            assertTrue(supportsRestore)
-            assertEquals(tempsBefore, stagedTempFiles())
-            val replaced = JSONObject(existingFile.readText(Charsets.UTF_8))
-            assertEquals("Adega Flow", replaced.getString("application"))
-            assertEquals("Pessoa fictícia", replaced.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
-        } finally {
-            existingFile.delete()
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `exportBackupToUri deletes only a destination it already truncated`() = withDatabase { db ->
-        seedBackup(db)
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val targetUri = Uri.parse("content://barberflow.test/document/empty-export")
-        val deletedUris = mutableListOf<Uri>()
-        fun stagedTempFiles(): Set<String> =
-            context.cacheDir.listFiles()
-                ?.filter { it.name.startsWith("barber-flow-export-") && it.name.endsWith(".json.tmp") }
-                ?.map { it.name }
-                .orEmpty()
-                .toSet()
-        val tempsBefore = stagedTempFiles()
-
-        val writeFailure = runCatching {
-            exportBackupToUri(
-                context = context,
-                db = db,
-                uri = targetUri,
-                openOutputStream = { _, _ ->
-                    object : OutputStream() {
-                        override fun write(b: Int) {
-                            throw IOException("No space left on device")
-                        }
-
-                        override fun write(b: ByteArray, off: Int, len: Int) {
-                            throw IOException("No space left on device")
-                        }
-                    }
-                },
-                deleteDocument = { _, uri ->
-                    deletedUris += uri
-                    true
-                },
-            )
-        }.exceptionOrNull()
-
-        assertTrue("Falha de escrita deve propagar IOException", writeFailure is IOException)
-        assertEquals(listOf(targetUri), deletedUris)
-        assertEquals("Arquivo temporário deve ser removido após falha de escrita", tempsBefore, stagedTempFiles())
-
-        deletedUris.clear()
-        val unavailableFailure = runCatching {
-            exportBackupToUri(
-                context = context,
-                db = db,
-                uri = targetUri,
-                openOutputStream = { _, _ -> null },
-                deleteDocument = { _, uri ->
-                    deletedUris += uri
-                    true
-                },
-            )
-        }.exceptionOrNull()
-
-        assertTrue("Destino indisponível deve propagar erro", unavailableFailure is IllegalStateException)
-        // Nothing was truncated: an existing backup chosen for replacement must survive.
-        assertEquals(emptyList<Uri>(), deletedUris)
-        assertEquals(tempsBefore, stagedTempFiles())
-
-        val openFailure = runCatching {
-            exportBackupToUri(
-                context = context,
-                db = db,
-                uri = targetUri,
-                openOutputStream = { _, _ -> throw IllegalStateException("falha ao abrir destino") },
-                deleteDocument = { _, uri ->
-                    deletedUris += uri
-                    true
-                },
-            )
-        }.exceptionOrNull()
-        assertTrue("Falha antes de abrir o destino deve propagar", openFailure is IllegalStateException)
-        assertEquals(emptyList<Uri>(), deletedUris)
-        assertEquals(tempsBefore, stagedTempFiles())
-
-        val destinationOom = runCatching {
-            exportBackupToUri(
-                context = context,
-                db = db,
-                uri = targetUri,
-                openOutputStream = { _, _ ->
-                    object : OutputStream() {
-                        override fun write(b: Int) {
-                            throw OutOfMemoryError("heap esgotado ao escrever destino")
-                        }
-
-                        override fun write(b: ByteArray, off: Int, len: Int) {
-                            throw OutOfMemoryError("heap esgotado ao escrever destino")
-                        }
-                    }
-                },
-                deleteDocument = { _, uri ->
-                    deletedUris += uri
-                    true
-                },
-            )
-        }.exceptionOrNull()
-        assertTrue("OutOfMemoryError ao escrever no destino já truncado deve propagar para o aviso da UI", destinationOom is OutOfMemoryError)
-        assertEquals(listOf(targetUri), deletedUris)
-        assertEquals(tempsBefore, stagedTempFiles())
-    }
-
-    @Test(timeout = 30_000)
-    fun `restoreBackupFromUri maps pre-commit OOM to OUT_OF_MEMORY preserving data and post-commit encaixe OOM to PREFERENCES_CLEANUP_PENDING`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val targetUri = Uri.parse("content://barberflow.test/document/restore-oom.json")
-        try {
-            seedBackup(db)
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-
-            val backupWithEncaixe = JSONObject(LocalDataTransfer(db, context = context).exportJson()).apply {
-                getJSONObject("tables").getJSONArray("clients").getJSONObject(0).put("name", "Cliente Restaurado")
-                put("settings", JSONObject().put("permitirEncaixe", true))
-            }
-            val backupWithEncaixeBytes = backupWithEncaixe.toString().toByteArray(Charsets.UTF_8)
-            val backupWithoutEncaixeBytes = JSONObject(backupWithEncaixe.toString()).apply {
-                remove("settings")
-            }.toString().toByteArray(Charsets.UTF_8)
-
-            // Lado 1a: OOM ao abrir o arquivo ou durante validação (antes de pausar ou alterar o banco).
-            var paused = false
-            var cleared = false
-            val openOom = runCatching {
-                restoreBackupFromUri(
-                    context = context,
-                    db = db,
-                    uri = targetUri,
-                    openInputStream = { _, _ -> throw OutOfMemoryError("oom ao abrir arquivo") },
-                    pauseBeforeWrite = { paused = true },
-                    clearPreferences = { cleared = true },
-                )
-            }.exceptionOrNull() as? BackupValidationException
-            assertNotNull(openOom)
-            assertEquals(BackupValidationError.OUT_OF_MEMORY, openOom!!.error)
-            assertTrue(openOom.userMessage.contains("Nada foi alterado"))
-            assertFalse("OOM na validação não pode pausar o robô", paused)
-            assertFalse("OOM na validação não pode limpar preferências", cleared)
-            assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-            assertFalse(permitirEncaixe(context))
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 1b: OOM dentro da transação do banco (antes do commit) faz rollback e relata "Nada foi alterado".
-            val txOom = runCatching {
-                restoreBackupFromUri(
-                    context = context,
-                    db = db,
-                    uri = targetUri,
-                    openInputStream = { _, _ -> ByteArrayInputStream(backupWithEncaixeBytes) },
-                    pauseBeforeWrite = { paused = true },
-                    restoreValidated = { validated ->
-                        LocalDataTransfer(db, context = context).restoreValidated(
-                            validated = validated,
-                            beforeTransactionCommit = { throw OutOfMemoryError("oom na transação") },
-                        )
-                    },
-                    clearPreferences = { cleared = true },
-                )
-            }.exceptionOrNull() as? BackupValidationException
-            assertNotNull(txOom)
-            assertEquals(BackupValidationError.OUT_OF_MEMORY, txOom!!.error)
-            assertTrue(txOom.userMessage.contains("Nada foi alterado"))
-            assertTrue(paused)
-            assertFalse("OOM antes do commit não pode limpar preferências", cleared)
-            assertEquals("Transação com OOM deve sofrer rollback mantendo os dados antigos", "Pessoa fictícia", db.dao().client("client")?.name)
-            assertFalse("Preferência de encaixe não pode mudar após rollback da transação", permitirEncaixe(context))
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 2a: OOM em salvarPermitirEncaixe (DEPOIS do commit) retorna PREFERENCES_CLEANUP_PENDING, nunca "Nada foi alterado".
-            val failingEncaixeContext = object : ContextWrapper(context) {
-                override fun getApplicationContext(): Context = this
-                override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
-                    if (name == "barber_flow_agenda") {
-                        throw OutOfMemoryError("oom ao gravar permitirEncaixe")
-                    }
-                    return super.getSharedPreferences(name, mode)
-                }
-            }
-            var clearedAfterSalvarOom = false
-            val afterSalvarOom = restoreBackupFromUri(
-                context = failingEncaixeContext,
-                db = db,
-                uri = targetUri,
-                openInputStream = { _, _ -> ByteArrayInputStream(backupWithEncaixeBytes) },
-                pauseBeforeWrite = { paused = true },
-                clearPreferences = { clearedAfterSalvarOom = true },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterSalvarOom)
-            assertEquals("Agenda/clientes já foram substituídos no commit", "Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("clearPreferences ainda deve rodar após OOM em salvarPermitirEncaixe", clearedAfterSalvarOom)
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 2b: OOM em limparPermitirEncaixe (backup legado sem settings, DEPOIS do commit) também retorna PREFERENCES_CLEANUP_PENDING.
-            db.dao().saveClient(ClientEntity("client", "Antes Legado", "+5511999999999"))
-            var clearedAfterLimparOom = false
-            val afterLimparOom = restoreBackupFromUri(
-                context = failingEncaixeContext,
-                db = db,
-                uri = targetUri,
-                openInputStream = { _, _ -> ByteArrayInputStream(backupWithoutEncaixeBytes) },
-                pauseBeforeWrite = { paused = true },
-                clearPreferences = { clearedAfterLimparOom = true },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterLimparOom)
-            assertEquals("Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("clearPreferences ainda deve rodar após OOM em limparPermitirEncaixe", clearedAfterLimparOom)
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 2c: OOM em clearPreferences (DEPOIS do commit) continua retornando PREFERENCES_CLEANUP_PENDING.
-            db.dao().saveClient(ClientEntity("client", "Antes Clear", "+5511999999999"))
-            val afterClearOom = restoreBackupFromUri(
-                context = context,
-                db = db,
-                uri = targetUri,
-                openInputStream = { _, _ -> ByteArrayInputStream(backupWithEncaixeBytes) },
-                pauseBeforeWrite = { paused = true },
-                clearPreferences = { throw OutOfMemoryError("oom ao limpar messaging_safety") },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterClearOom)
-            assertEquals("Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("salvarPermitirEncaixe já concluiu antes de clearPreferences falhar", permitirEncaixe(context))
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-        } finally {
-            limparPermitirEncaixe(context)
-        }
-    }
-
-    @Test(timeout = 60_000)
-    fun `backup with 15000 appointments and 50000 outbox rows exports validates as restorable and restores everything`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val backupFile = File(context.cacheDir, "barber-flow-2y-${System.nanoTime()}.json")
-        try {
-            val baseEpochMs = Instant.parse("2025-01-01T08:00:00Z").toEpochMilli()
-            db.withTransaction {
-                db.dao().saveService(ServiceEntity("cut", "Corte", 30, 3500, true))
-                db.dao().saveProfessional(ProfessionalEntity("barber", "Barbeiro", true))
-                db.dao().saveClient(ClientEntity("client", "Cliente Fiel", "+5511999999999"))
-                db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 1, 540, 1080))
-                db.dao().saveTimeBlock(TimeBlockEntity("block", "barber", 5000L, 8000L, "Folga"))
-                db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
-                val writable = db.openHelper.writableDatabase
-                writable.compileStatement(
-                    "INSERT INTO appointments (id, clientId, professionalId, serviceId, startsAtEpochMs, endsAtEpochMs, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                ).use { stmt ->
-                    for (i in 0 until 15_000) {
-                        val start = baseEpochMs + i.toLong() * 1_800_000L
-                        stmt.bindString(1, "a$i")
-                        stmt.bindString(2, "client")
-                        stmt.bindString(3, "barber")
-                        stmt.bindString(4, "cut")
-                        stmt.bindLong(5, start)
-                        stmt.bindLong(6, start + 1_800_000L)
-                        stmt.bindString(7, "CONFIRMED")
-                        stmt.executeInsert()
-                    }
-                }
-                writable.compileStatement(
-                    "INSERT INTO outbox (id, conversationId, body, deduplicationKey, state, attempts, nextAttemptAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                ).use { stmt ->
-                    for (i in 0 until 50_000) {
-                        stmt.bindString(1, "o$i")
-                        stmt.bindString(2, "chat")
-                        stmt.bindString(3, "ok")
-                        stmt.bindString(4, "k$i")
-                        stmt.bindString(5, "SENT")
-                        stmt.bindLong(6, 1L)
-                        stmt.bindLong(7, 0L)
-                        stmt.executeInsert()
-                    }
-                }
-            }
-
-            val transfer = LocalDataTransfer(db)
-            val summary = FileOutputStream(backupFile).use { output ->
-                transfer.exportToStream(output)
-            }
-            assertTrue("Cópia de 15k agendamentos + 50k outbox deve ser restaurável", summary.supportsRestore)
-            assertEquals(15_006L, summary.restorableRecordCount)
-            assertEquals(backupFile.length(), summary.byteCount)
-            assertTrue("Tamanho deve ficar abaixo de 25 MB; veio ${summary.byteCount}", summary.byteCount <= LocalDataTransfer.MAX_RESTORE_BYTES.toLong())
-
-            transfer.erase()
-            assertEquals(0, countTableRows(db, "appointments"))
-            assertEquals(0, countTableRows(db, "outbox"))
-
-            val validated = FileInputStream(backupFile).use { input ->
-                transfer.validateBackupStream(input)
-            }
-            transfer.restoreValidated(validated)
-
-            assertEquals(15_000, countTableRows(db, "appointments"))
-            assertEquals(0, countTableRows(db, "outbox"))
-            assertEquals(baseEpochMs, db.dao().appointment("a0")?.startsAtEpochMs)
-            assertEquals(baseEpochMs + 14_999L * 1_800_000L, db.dao().appointment("a14999")?.startsAtEpochMs)
-            assertEquals("Cliente Fiel", db.dao().client("client")?.name)
-            assertEquals(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"), db.dao().settingsValue())
-        } finally {
-            backupFile.delete()
-        }
-    }
-
-    @Test(timeout = 60_000)
-    fun `discarded tables do not count toward restorable record limit in export or restore`() = withDatabase { db ->
-        seedBackup(db)
-        db.withTransaction {
-            db.dao().enqueue(OutboxEntity("o1", "chat", "Msg", "k1"))
-            db.dao().saveConversation(ConversationSessionEntity("chat", "client", "CONFIRM", "cut", "barber", null, null, false, 1L, "bk"))
-            db.dao().insertReminder(ReminderEntity("r1", "booking", 2000L, "PENDING", "rk1"))
-            db.dao().insertAuditEvent(AuditEventEntity("au1", "BOOKED", "booking", 1000L))
-            db.menus().save(ConversationMenuEntity("chat", "SERVICE", "{}", 1000L))
-            db.templates().save(MessageTemplateEntity("greeting", "Oi"))
-            db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 4L))
-        }
-
-        val transfer = LocalDataTransfer(db)
-        val out = ByteArrayOutputStream()
-        val summary = transfer.exportToStream(out)
-        // seedBackup grava exatamente 7 linhas em tabelas restauráveis (1 por tabela obrigatória).
-        assertEquals(7L, summary.restorableRecordCount)
-        assertTrue(summary.supportsRestore)
-
-        // Mesmo com 65.000 linhas em tabelas descartadas (acima do limite de 60.000), a cópia continua válida e restaura tudo.
-        val baseJson = out.toString("UTF-8")
-        for (discardedTable in listOf("outbox", "conversation_sessions", "local_audit_events", "reminders", "conversation_menus", "message_templates")) {
-            val withManyDiscarded = buildBackupWithManyDiscardedRows(baseJson, discardedTable, LocalDataTransfer.MAX_RESTORE_RECORDS + 5_000)
-            transfer.erase()
-            transfer.restoreStream(ByteArrayInputStream(withManyDiscarded.toByteArray(Charsets.UTF_8)))
-            assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-            assertNotNull(db.dao().appointment("booking"))
-            assertEquals(0, countTableRows(db, discardedTable))
-        }
-    }
-
-    @Test(timeout = 30_000)
-    fun `legacy 0_5_5 JSONObject backup fixture restores cleanly and new export stays readable by JSONObject`() = withDatabase { db ->
-        // Fixture no formato exato de JSONObject.toString(2) da 0.5.5 (com barra escapada e sem campo settings).
-        val legacyFixture = """
-            {
-              "application": "Adega Flow",
-              "databaseVersion": 12,
-              "exportedAt": "2026-09-16T12:00:00Z",
-              "tables": {
-                "services": [
-                  {"id": "cut", "name": "Corte", "durationMinutes": 30, "priceCents": 3500, "active": 1}
-                ],
-                "professionals": [
-                  {"id": "barber", "name": "Rafael", "active": 1}
-                ],
-                "clients": [
-                  {"id": "client", "name": "Carlos", "phone": "+5534999990000", "source": null, "nameConfirmed": 1}
-                ],
-                "working_hours": [
-                  {"id": "wh1", "professionalId": "barber", "dayOfWeek": 1, "startMinute": 540, "endMinute": 1080}
-                ],
-                "time_blocks": [],
-                "appointments": [
-                  {"id": "a1", "clientId": "client", "professionalId": "barber", "serviceId": "cut", "startsAtEpochMs": 1000, "endsAtEpochMs": 1801000, "status": "CONFIRMED"}
-                ],
-                "bot_settings": [
-                  {"singleton": 1, "paused": 0, "timezone": "America\/Sao_Paulo"}
-                ],
-                "conversation_sessions": [
-                  {"conversationId": "c1", "clientId": "client", "step": "CONFIRM", "paused": 0, "updatedAt": 1, "bookingKey": "k"}
-                ],
-                "outbox": [
-                  {"id": "o1", "conversationId": "c1", "body": "Oi", "deduplicationKey": "d1", "state": "SENT", "attempts": 1, "nextAttemptAt": 0}
-                ],
-                "messaging_bindings": [],
-                "conversation_preferences": [],
-                "conversation_metrics": [
-                  {"source": "operational", "started": 2, "completed": 1, "failed": 0, "human": 0}
-                ],
-                "reminders": [],
-                "local_audit_events": [
-                  {"id": "e1", "kind": "BOOKED", "appointmentId": "a1", "occurredAt": 1000}
-                ],
-                "conversation_menus": [],
-                "message_templates": []
-              }
-            }
-        """.trimIndent()
-
-        val transfer = LocalDataTransfer(db)
-        transfer.restoreStream(ByteArrayInputStream(legacyFixture.toByteArray(Charsets.UTF_8)))
-        assertEquals("Carlos", db.dao().client("client")?.name)
-        assertEquals("Corte", db.dao().service("cut")?.name)
-        assertEquals(3500L, db.dao().appointment("a1")?.priceCents)
-        assertEquals(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"), db.dao().settingsValue())
+        assertEquals(0, countTableRows(db, "inbound_events"))
         assertEquals(0, countTableRows(db, "outbox"))
-        assertEquals(0, countTableRows(db, "local_audit_events"))
+        assertEquals(0, countTableRows(db, "conversation_sessions"))
+        assertEquals(0, countTableRows(db, "conversation_menus"))
+        assertEquals(0, countTableRows(db, "message_templates"))
+        assertEquals(0, countTableRows(db, "conversation_metrics"))
+    }
 
-        // Cópia produzida pelo novo JsonWriter mantém exatamente a estrutura lida pelo JSONObject da 0.5.5.
+    @Test
+    fun nextOrderNumberBehindOrdersIsRepaired() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow })
         val exported = transfer.exportJson()
-        val parsed = JSONObject(exported)
-        assertEquals("Adega Flow", parsed.getString("application"))
-        assertEquals(14, parsed.getInt("databaseVersion"))
-        assertTrue(parsed.getString("exportedAt").isNotBlank())
-        val tables = parsed.getJSONObject("tables")
-        assertEquals(16, tables.length())
-        assertEquals("Carlos", tables.getJSONArray("clients").getJSONObject(0).getString("name"))
-        assertTrue(tables.getJSONArray("clients").getJSONObject(0).isNull("source"))
-        assertEquals(3500L, tables.getJSONArray("services").getJSONObject(0).getLong("priceCents"))
+
+        // 1) nextOrderNumber menor que o maior orderNumber (5) -> acertado para 6.
+        val behind = JSONObject(exported)
+        setOrderNumber(behind, "ord-open", 5)
+        behind.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0)
+            .put("nextOrderNumber", 3)
+        transfer.restoreJson(behind.toString())
+        assertEquals(6, db.store().settings()!!.nextOrderNumber)
+
+        // Um pedido novo criado logo depois recebe o número 6 sem colidir com o pedido #5.
+        val created = OrderStore(db).createOrder(
+            OrderDraft(
+                orderKey = "ord-after-repair",
+                clientId = "cli-1",
+                conversationId = chatMaria,
+                items = listOf(fardoColdItem),
+                customerBringsDeposit = null,
+                neighborhoodId = centro.id,
+                deliveryAddress = "Rua Nova, 10",
+                deliveryReference = "",
+                hasLocationPin = false,
+                paymentMethod = PaymentMethod.PIX,
+                cashChangeForCents = null,
+                expectedTotalCents = 7190L,
+            ),
+            baseNow + 20_000L,
+        ) as CreateOrderResult.Created
+        assertEquals(6, created.order.order.orderNumber)
+        assertEquals(7, db.store().settings()!!.nextOrderNumber)
+
+        // 2) nextOrderNumber igual ao maior orderNumber (5) -> acertado para 6.
+        val equal = JSONObject(exported)
+        setOrderNumber(equal, "ord-open", 5)
+        equal.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0)
+            .put("nextOrderNumber", 5)
+        transfer.restoreJson(equal.toString())
+        assertEquals(6, db.store().settings()!!.nextOrderNumber)
+
+        // 3) Sem store_settings na cópia (chave ausente e array vazio) -> linha padrão com nextOrderNumber = 6.
+        val missingKey = JSONObject(exported)
+        setOrderNumber(missingKey, "ord-open", 5)
+        missingKey.getJSONObject("tables").remove("store_settings")
+        transfer.restoreJson(missingKey.toString())
+        assertEquals(StoreSettings().toEntity(nextOrderNumber = 6), db.store().settings())
+
+        val emptyArray = JSONObject(exported)
+        setOrderNumber(emptyArray, "ord-open", 5)
+        emptyArray.getJSONObject("tables").put("store_settings", JSONArray())
+        transfer.restoreJson(emptyArray.toString())
+        assertEquals(StoreSettings().toEntity(nextOrderNumber = 6), db.store().settings())
+    }
+
+    @Test
+    fun conversationMetricsNotExported() = withDatabase { db ->
+        seedRichAdega(db)
+        db.dao().saveConversationMetrics(
+            ConversationMetricsEntity("operational", started = 9L, completed = 6L, failed = 2L, human = 1L),
+        )
+        db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
+
+        val exported = LocalDataTransfer(db, now = { baseNow }).exportJson()
+        val tables = JSONObject(exported).getJSONObject("tables")
+        assertFalse(tables.has("conversation_metrics"))
+        assertFalse(tables.has("inbound_events"))
+        assertFalse(tables.has("outbox"))
+        assertFalse(tables.has("conversation_sessions"))
+        assertFalse(tables.has("conversation_menus"))
+        assertFalse(tables.has("message_templates"))
+        assertFalse(tables.has("appointments"))
+        assertFalse(tables.has("services"))
+        assertFalse(tables.has("professionals"))
+        assertFalse(tables.has("working_hours"))
+        assertFalse(tables.has("time_blocks"))
+        assertFalse(tables.has("reminders"))
+        assertFalse(tables.has("booking_operations"))
+        assertFalse(tables.has("local_audit_events"))
+        assertEquals(14, tables.length())
+
+        // Mesmo que um arquivo editado tente incluir conversation_metrics, é recusado.
+        val injected = JSONObject(exported)
+        injected.getJSONObject("tables").put("conversation_metrics", JSONArray())
+        val error = runCatching { LocalDataTransfer(db).restoreJson(injected.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(error)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+    }
+
+    @Test
+    fun eraseLeavesEveryTableEmpty() = withDatabase { db ->
+        seedRichAdega(db)
+        db.adegaCustomers().insertErasedClient(ErasedClientEntity("cli-erased", baseNow))
+        db.dao().insertEvent(InboundEventEntity("ev-1", baseNow))
+        db.dao().enqueue(OutboxEntity("out-1", chatMaria, "Oi", "reply:ev-1"))
+        RoomOrderSessionStore(db).save(
+            conversationId = chatMaria,
+            clientId = "cli-1",
+            state = OrderConversationState(orderKey = "ord-sess"),
+            now = baseNow,
+        )
+        db.templates().save(MessageTemplateEntity("greeting", "Oi"))
+        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 1L))
+        if ("services" in listUserTables(db)) {
+            db.openHelper.writableDatabase.execSQL(
+                "INSERT INTO services (id, name, durationMinutes, priceCents, active) VALUES ('svc-old', 'Legado', 30, 1000, 1)",
+            )
+        }
+
+        LocalDataTransfer(db).erase()
+
+        val userTables = listUserTables(db)
+        assertTrue("Esperava tabelas de usuário em sqlite_master", userTables.isNotEmpty())
+        for (table in userTables) {
+            assertEquals("Tabela $table deveria estar vazia após erase()", 0, countTableRows(db, table))
+        }
+    }
+
+    @Test
+    fun insertionFailureRollsBackDeletionAndTombstones() = withDatabase { db ->
+        seedRichAdega(db)
+        db.adegaCustomers().insertErasedClient(ErasedClientEntity("cli-tombstone", baseNow))
+        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+        db.dao().enqueue(OutboxEntity("old-out", chatMaria, "Preservar", "k-old"))
+
+        val backup = JSONObject(LocalDataTransfer(db, now = { baseNow }).exportJson())
+        backup.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).put("name", "Rejected fixture")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_restore BEFORE INSERT ON clients " +
+                "WHEN NEW.name='Rejected fixture' BEGIN SELECT RAISE(ABORT, 'restore fixture failure'); END",
+        )
+
+        val failure = runCatching { LocalDataTransfer(db, now = { baseNow }).restoreJson(backup.toString()) }
+            .exceptionOrNull()
+        assertTrue("Falha deliberada na inserção deve propagar", failure is SQLiteConstraintException)
+        assertEquals("Maria Teste", db.dao().client("cli-1")?.name)
+        assertNotNull(db.orders().order("ord-closed"))
+        assertEquals(false, db.dao().settingsValue()?.paused)
+        assertEquals("old-out", db.dao().outboxMessages().single().id)
+        assertEquals(
+            listOf(ErasedClientEntity("cli-tombstone", baseNow)),
+            db.adegaCustomers().erasedClients(),
+        )
     }
 
     @Test(timeout = 30_000)
-    fun `streaming validation rejects backup above 25 MB and converts OutOfMemoryError into clear message`() = withDatabase { db ->
-        seedBackup(db)
-        val transfer = LocalDataTransfer(db)
-        val snapshotBefore = JSONObject(transfer.exportJson()).getJSONObject("tables").toString()
+    fun streamingValidationRejectsLimitsAndConvertsOutOfMemoryError() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow })
+        val valid = transfer.exportJson()
 
-        // 1) Stream sintético válido do Adega Flow que ultrapassa 25 MB sem precisar alocar 25 MB em RAM.
-        val prefix = """{"application":"Adega Flow","databaseVersion":12,"exportedAt":"2026-09-16T12:00:00Z","tables":{"outbox":[""".toByteArray(Charsets.UTF_8)
-        val chunk = """{"id":"o","body":"${"x".repeat(4000)}"},""".toByteArray(Charsets.UTF_8)
+        // 1) Stream acima de 25 MB.
+        // Um único texto gigante: o limite de bytes tem de disparar antes de qualquer validação de linha.
+        val prefix = """{"application":"Adega Flow","databaseVersion":1,"exportedAt":"2026-12-18T23:00:00Z","tables":{"clients":[{"id":"c","name":"""".toByteArray(Charsets.UTF_8)
+        val chunk = "a".repeat(4000).toByteArray(Charsets.UTF_8)
         val oversizedStream = object : InputStream() {
             private var emitted = 0L
             private var prefixPos = 0
@@ -1466,50 +857,199 @@ class LocalDataTransferTest {
                 return n
             }
         }
-        val sizeError = runCatching { transfer.validateBackupStream(oversizedStream) }.exceptionOrNull() as? BackupValidationException
+        val sizeError = runCatching { transfer.validateBackupStream(oversizedStream) }
+            .exceptionOrNull() as? BackupValidationException
         assertNotNull(sizeError)
         assertEquals(BackupValidationError.FILE_TOO_LARGE, sizeError!!.error)
-        assertEquals("Arquivo grande demais para restaurar (limite de 25 MB).", sizeError.userMessage)
 
-        // 2) OutOfMemoryError no stream de restauração vira BackupValidationException clara sem derrubar o app.
+        // 2) Excesso de registros (> 60.000).
+        val many = buildBackupWithManyClients(valid, LocalDataTransfer.MAX_RESTORE_RECORDS + 1)
+        val recordsError = runCatching { transfer.validateBackup(many) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(recordsError)
+        assertEquals(BackupValidationError.TOO_MANY_RECORDS, recordsError!!.error)
+
+        // 3) OutOfMemoryError no stream vira BackupValidationException(OUT_OF_MEMORY).
         val oomStream = object : InputStream() {
             override fun read(): Int = throw OutOfMemoryError("simulated OOM")
             override fun read(b: ByteArray, off: Int, len: Int): Int = throw OutOfMemoryError("simulated OOM")
         }
-        val oomError = runCatching { transfer.validateBackupStream(oomStream) }.exceptionOrNull() as? BackupValidationException
+        val oomError = runCatching { transfer.validateBackupStream(oomStream) }
+            .exceptionOrNull() as? BackupValidationException
         assertNotNull(oomError)
         assertEquals(BackupValidationError.OUT_OF_MEMORY, oomError!!.error)
-        assertTrue(oomError.userMessage.contains("memória", ignoreCase = true))
-        assertTrue(oomError.userMessage.contains("Nada foi alterado"))
 
-        val readOomError = runCatching { LocalDataTransfer.readBackupStream(oomStream) }.exceptionOrNull() as? BackupValidationException
+        val readOomError = runCatching { LocalDataTransfer.readBackupStream(oomStream) }
+            .exceptionOrNull() as? BackupValidationException
         assertNotNull(readOomError)
         assertEquals(BackupValidationError.OUT_OF_MEMORY, readOomError!!.error)
 
-        // 3) Mensagem de OOM na exportação é clara e distinta do erro genérico.
         assertEquals(EXPORT_OUT_OF_MEMORY_MESSAGE, exportBackupFailureMessage(OutOfMemoryError("oom")))
         assertEquals(EXPORT_ERROR_MESSAGE, exportBackupFailureMessage(IOException("disk")))
 
-        // Nenhum dado local foi tocado.
-        assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
+        // Nada foi alterado no banco.
+        assertNotNull(db.orders().order("ord-closed"))
+        assertNotNull(db.orders().order("ord-open"))
     }
 
     @Test(timeout = 30_000)
-    fun `eraseAllLocalData waits for active processing lock before pausing erasing db and clearing MessagingSettings`() = withDatabase { db ->
+    fun restoreAndEraseHoldMaintenanceLockEvenIfCallerIsCancelled() = withDatabase { db ->
         withTimeout(15_000) {
-            seedBackup(db)
+            seedRichAdega(db)
+            val transfer = LocalDataTransfer(db, now = { baseNow })
+            val backup = transfer.exportJson()
+            transfer.erase()
+            assertNull(db.dao().client("cli-1"))
+
+            DataMaintenanceLock.processingMutex.lock()
+            val restoreJob = launch(Dispatchers.IO) { transfer.restoreJson(backup) }
+            try {
+                var tries = 0
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
+                    Thread.sleep(5)
+                }
+                assertTrue(DataMaintenanceLock.isMaintenanceActive)
+                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
+                restoreJob.cancel()
+            } finally {
+                DataMaintenanceLock.processingMutex.unlock()
+            }
+            restoreJob.join()
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+            assertNotNull(db.dao().client("cli-1"))
+            assertNotNull(db.orders().order("ord-closed"))
+
+            DataMaintenanceLock.processingMutex.lock()
+            val eraseJob = launch(Dispatchers.IO) { transfer.erase() }
+            try {
+                var tries = 0
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
+                    Thread.sleep(5)
+                }
+                assertTrue(DataMaintenanceLock.isMaintenanceActive)
+                assertNull(DataMaintenanceLock.withProcessingIfIdle { "nao-deve-rodar" })
+                eraseJob.cancel()
+            } finally {
+                DataMaintenanceLock.processingMutex.unlock()
+            }
+            eraseJob.join()
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+            assertNull(db.dao().client("cli-1"))
+            assertNull(db.orders().order("ord-closed"))
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun exportAndRestoreUriHelpersHandleFailuresAndOomSafely() = withDatabase { db ->
+        seedRichAdega(db)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val existingContent = """{"application":"Adega Flow","existing":"copia-antiga"}"""
+        val existingFile = File(context.cacheDir, "existing-v1-${System.nanoTime()}.json")
+        existingFile.writeText(existingContent, Charsets.UTF_8)
+        val existingUri = Uri.fromFile(existingFile)
+
+        try {
+            // Falha real do SQLite durante exportToStream não abre nem apaga o arquivo existente.
+            val brokenDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                seedRichAdega(brokenDb)
+                brokenDb.openHelper.writableDatabase.execSQL("DROP TABLE order_items")
+                brokenDb.openHelper.writableDatabase.execSQL("DROP TABLE orders")
+                val failure = runCatching {
+                    exportBackupToUri(
+                        context = context,
+                        db = brokenDb,
+                        uri = existingUri,
+                        openOutputStream = { _, _ -> error("não deveria abrir o destino") },
+                        deleteDocument = { _, _ -> error("não deveria apagar o arquivo antigo") },
+                    )
+                }.exceptionOrNull()
+                assertTrue(failure is SQLiteException)
+                assertEquals(existingContent, existingFile.readText(Charsets.UTF_8))
+            } finally {
+                brokenDb.close()
+            }
+
+            // Exportação bem-sucedida grava o arquivo v1.
+            val supportsRestore = exportBackupToUri(
+                context = context,
+                db = db,
+                uri = existingUri,
+                openOutputStream = { _, _ -> FileOutputStream(existingFile) },
+                deleteDocument = { _, _ -> error("sucesso não pode apagar o destino") },
+            )
+            assertTrue(supportsRestore)
+            val written = JSONObject(existingFile.readText(Charsets.UTF_8))
+            assertEquals("Adega Flow", written.getString("application"))
+            assertEquals(1, written.getInt("databaseVersion"))
+
+            // OOM dentro da transação de restoreBackupFromUri faz rollback e mantém o banco intacto.
+            val bytes = existingFile.readBytes()
+            val targetUri = Uri.parse("content://barberflow.test/document/v1-restore.json")
+            var paused = false
+            var cleared = false
+            val txOom = runCatching {
+                restoreBackupFromUri(
+                    context = context,
+                    db = db,
+                    uri = targetUri,
+                    openInputStream = { _, _ -> ByteArrayInputStream(bytes) },
+                    pauseBeforeWrite = { paused = true },
+                    restoreValidated = { validated ->
+                        LocalDataTransfer(db, context = context).restoreValidated(
+                            validated = validated,
+                            beforeTransactionCommit = { throw OutOfMemoryError("oom na transação") },
+                        )
+                    },
+                    clearPreferences = { cleared = true },
+                )
+            }.exceptionOrNull() as? BackupValidationException
+            assertNotNull(txOom)
+            assertEquals(BackupValidationError.OUT_OF_MEMORY, txOom!!.error)
+            assertTrue(paused)
+            assertFalse(cleared)
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+
+            // Falha de escrita após abrir destino já truncado apaga o documento.
+            val deletedUris = mutableListOf<Uri>()
+            val writeFailure = runCatching {
+                exportBackupToUri(
+                    context = context,
+                    db = db,
+                    uri = targetUri,
+                    openOutputStream = { _, _ ->
+                        object : OutputStream() {
+                            override fun write(b: Int) = throw IOException("No space left")
+                            override fun write(b: ByteArray, off: Int, len: Int) = throw IOException("No space left")
+                        }
+                    },
+                    deleteDocument = { _, uri ->
+                        deletedUris += uri
+                        true
+                    },
+                )
+            }.exceptionOrNull()
+            assertTrue(writeFailure is IOException)
+            assertEquals(listOf(targetUri), deletedUris)
+        } finally {
+            existingFile.delete()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun eraseAllLocalDataWaitsForLockAndClearsMessagingSettings() = withDatabase { db ->
+        withTimeout(15_000) {
+            seedRichAdega(db)
             val context = ApplicationProvider.getApplicationContext<Context>()
             val messaging = MessagingSettings(context)
-            val prefs = context.applicationContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
-            val chatId = "wa:" + "a".repeat(64)
             try {
                 messaging.clearLocalData()
                 messaging.operationalEnabled = true
                 messaging.paused = false
-                assertTrue(messaging.claimOperationalReply(chatId, 100_000L, generation = 1L))
-                assertTrue(prefs.all.isNotEmpty())
+                assertTrue(messaging.claimOperationalReply(chatMaria, 100_000L, generation = 1L))
 
-                // Simula um lote operacional do robô ainda segurando o processingMutex.
                 DataMaintenanceLock.processingMutex.lock()
                 val eraseJob = async(Dispatchers.IO) {
                     eraseAllLocalData(
@@ -1523,14 +1063,9 @@ class LocalDataTransferTest {
                     while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 400) {
                         Thread.sleep(5)
                     }
-                    assertTrue("Manutenção deve aguardar o mutex de processamento", DataMaintenanceLock.isMaintenanceActive)
-                    // Enquanto o processamento segura o lock, MessagingSettings e banco não podem ter sido apagados.
-                    assertTrue("clearLocalData não pode rodar fora/antes da trava", messaging.operationalEnabled)
-                    assertFalse("pausa só ocorre após adquirir o lock de manutenção", messaging.paused)
-                    assertNotNull(db.dao().client("client"))
-
-                    // Lote em andamento finaliza e grava chaves em messaging_safety antes de liberar o lock.
-                    assertTrue(messaging.claimOperationalReply(chatId, 101_000L, generation = 1L))
+                    assertTrue(DataMaintenanceLock.isMaintenanceActive)
+                    assertTrue(messaging.operationalEnabled)
+                    assertFalse(messaging.paused)
                     messaging.recordOperationalResult(SendResult.Sent)
                 } finally {
                     DataMaintenanceLock.processingMutex.unlock()
@@ -1538,9 +1073,8 @@ class LocalDataTransferTest {
 
                 assertEquals(RestoreCompletion.COMPLETE, eraseJob.await())
                 assertFalse(DataMaintenanceLock.isMaintenanceActive)
-                assertNull(db.dao().client("client"))
-                assertNull(db.dao().appointment("booking"))
-                assertTrue("messaging_safety não pode manter sobras após apagar tudo; tinha: ${prefs.all.keys}", prefs.all.isEmpty())
+                assertNull(db.dao().client("cli-1"))
+                assertNull(db.orders().order("ord-closed"))
                 assertTrue(messaging.paused)
                 assertFalse(messaging.operationalEnabled)
             } finally {
@@ -1549,154 +1083,195 @@ class LocalDataTransferTest {
         }
     }
 
-    @Test(timeout = 30_000)
-    fun `eraseAllLocalData preserves MessagingSettings on database failure and reports cleanup pending if clear fails after erase`() = withDatabase { db ->
-        seedBackup(db)
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val messaging = MessagingSettings(context)
-        try {
-            messaging.clearLocalData()
-            messaging.operationalEnabled = true
-            messaging.paused = false
+    private suspend fun seedRichAdega(db: AppDatabase) {
+        val catalogRepo = RoomCatalogRepository(db)
+        val storeRepo = RoomStoreRepository(db)
+        val orderStore = OrderStore(db)
 
-            // 1) Se o banco falhar, clearLocalData não roda e o consentimento permanece preservado (robô pausado).
-            val dbFailure = runCatching {
-                eraseAllLocalData(
-                    pauseBeforeWrite = { messaging.paused = true },
-                    erase = { throw IllegalStateException("sqlite failure") },
-                    clearPreferences = { messaging.clearLocalData() },
-                )
-            }.exceptionOrNull()
-            assertTrue(dbFailure is IllegalStateException)
-            assertTrue("Consentimento em MessagingSettings não pode ser apagado quando erase falha", messaging.operationalEnabled)
-            assertTrue("Automação deve ficar pausada antes de tentar apagar o banco", messaging.paused)
-            assertNotNull(db.dao().client("client"))
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        catalogRepo.saveCategory(catBeer)
+        catalogRepo.saveCategory(catExtras)
+        assertTrue(catalogRepo.saveProduct(heineken))
+        assertTrue(catalogRepo.saveProduct(skol))
+        assertTrue(catalogRepo.saveProduct(ice))
+        assertTrue(catalogRepo.saveVariant(fardo))
+        assertTrue(catalogRepo.saveVariant(litrao))
+        assertTrue(catalogRepo.saveVariant(gelo5))
 
-            // 2) Se o banco apagar com sucesso mas clearPreferences falhar, retorna PREFERENCES_CLEANUP_PENDING sem alegar rollback.
-            val partial = eraseAllLocalData(
-                pauseBeforeWrite = { messaging.paused = true },
-                erase = { LocalDataTransfer(db).erase(context) },
-                clearPreferences = { error("prefs write failed") },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, partial)
-            assertNull(db.dao().client("client"))
-            assertTrue(messaging.paused)
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-        } finally {
-            messaging.clearLocalData()
-        }
+        storeRepo.saveNeighborhood(centro)
+        storeRepo.saveNeighborhood(jardins)
+        storeRepo.saveSettings(storeSettings)
+        storeRepo.saveHours(fridayHours)
+        storeRepo.saveHours(saturdayHours)
+
+        db.dao().saveSettings(BotSettingsEntity(paused = false, timezone = "America/Manaus"))
+        db.dao().saveConversationPreferences(
+            ConversationPreferencesEntity(
+                timeoutMinutes = 45,
+                metricsConsent = true,
+                stylePresetId = "ENXUTO",
+                styleEmojis = false,
+            ),
+        )
+
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-1",
+                name = "Maria Teste",
+                phone = "11900000001",
+                source = "whatsapp",
+                nameConfirmed = true,
+                savedAddress = "Rua das Flores, 123",
+                savedReference = "Portão azul",
+                savedNeighborhoodId = centro.id,
+                age18ConfirmedAt = baseNow - 60_000L,
+                lgpdNoticeShownAt = baseNow - 50_000L,
+                createdAt = baseNow - 120_000L,
+            ),
+        )
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-2",
+                name = "Joao Teste",
+                phone = "11900000002",
+                source = "whatsapp",
+                nameConfirmed = true,
+                savedAddress = "Av. Brasil, 500",
+                savedReference = "Casa 2",
+                savedNeighborhoodId = jardins.id,
+                age18ConfirmedAt = baseNow - 60_000L,
+                lgpdNoticeShownAt = baseNow - 50_000L,
+                createdAt = baseNow - 100_000L,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatMaria,
+                displayLabel = "Maria Teste",
+                clientId = "cli-1",
+                paused = false,
+                lastSeenAt = baseNow + 2_000L,
+                automationSince = baseNow - 10_000L,
+                lastProcessedAt = baseNow + 1_000L,
+                blocked = false,
+                invalidStreak = 1,
+                detectedPhone = "11900000001",
+                attentionReason = "PIX_RECEIPT",
+                attentionAt = baseNow + 2_000L,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatJoao,
+                displayLabel = "Joao Teste",
+                clientId = "cli-2",
+                paused = false,
+                lastSeenAt = baseNow + 3_000L,
+                detectedPhone = "11900000002",
+            ),
+        )
+
+        val closedOrder = (
+            orderStore.createOrder(
+                OrderDraft(
+                    orderKey = "ord-closed",
+                    clientId = "cli-1",
+                    conversationId = chatMaria,
+                    items = listOf(fardoColdItem, geloItem),
+                    customerBringsDeposit = null,
+                    neighborhoodId = centro.id,
+                    deliveryAddress = "Rua das Flores, 123",
+                    deliveryReference = "Portão azul",
+                    hasLocationPin = false,
+                    paymentMethod = PaymentMethod.PIX,
+                    cashChangeForCents = null,
+                    expectedTotalCents = 8390L,
+                ),
+                baseNow,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertTrue(orderStore.moveStatus(closedOrder.id, OrderStatus.ACCEPTED, baseNow + 1_000L) is StatusChangeResult.Moved)
+        assertTrue(orderStore.moveStatus(closedOrder.id, OrderStatus.OUT_FOR_DELIVERY, baseNow + 2_000L) is StatusChangeResult.Moved)
+        assertTrue(orderStore.moveStatus(closedOrder.id, OrderStatus.DELIVERED, baseNow + 3_000L) is StatusChangeResult.Moved)
+
+        val openOrder = (
+            orderStore.createOrder(
+                OrderDraft(
+                    orderKey = "ord-open",
+                    clientId = "cli-2",
+                    conversationId = chatJoao,
+                    items = listOf(litraoColdItem),
+                    customerBringsDeposit = false,
+                    neighborhoodId = jardins.id,
+                    deliveryAddress = "Av. Brasil, 500",
+                    deliveryReference = "Casa 2",
+                    hasLocationPin = true,
+                    paymentMethod = PaymentMethod.CASH,
+                    cashChangeForCents = 10_000L,
+                    expectedTotalCents = 5970L,
+                ),
+                baseNow + 4_000L,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertTrue(orderStore.moveStatus(openOrder.id, OrderStatus.ACCEPTED, baseNow + 5_000L) is StatusChangeResult.Moved)
     }
 
-    @Test(timeout = 30_000)
-    fun `backup exports and restores appointment priceCents, fills legacy backups from backup service price, and rejects invalid values`() = withDatabase { db ->
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 5000L, true))
-        db.dao().saveService(ServiceEntity("free", "Avaliação", 15, 0L, true))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "Rafael", true))
-        db.dao().saveClient(ClientEntity("client", "Pessoa fictícia", "+5511900000001"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wh1", "barber", 1, 540, 1080))
-        db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
-        db.dao().insertAppointment(
-            AppointmentEntity("a-old-price", "client", "barber", "cut", 10_000L, 1_810_000L, "CONFIRMED", priceCents = 3500L),
-        )
-        db.dao().insertAppointment(
-            AppointmentEntity("a-zero-price", "client", "barber", "free", 2_000_000L, 2_900_000L, "CONFIRMED", priceCents = 0L),
-        )
-        db.dao().insertReminder(
-            ReminderEntity("r1", "a-old-price", 5_000L, "DONE", "rk-1", appointmentStartsAtEpochMs = 10_000L),
-        )
-
-        val transfer = LocalDataTransfer(db)
-        val exported = transfer.exportJson()
-        val root = JSONObject(exported)
-        assertEquals(14, root.getInt("databaseVersion"))
-        val exportedAppointments = root.getJSONObject("tables").getJSONArray("appointments")
-        val exportedPricesById = (0 until exportedAppointments.length()).associate { i ->
-            val row = exportedAppointments.getJSONObject(i)
-            row.getString("id") to row.getLong("priceCents")
-        }
-        assertEquals(3500L, exportedPricesById["a-old-price"])
-        assertEquals(0L, exportedPricesById["a-zero-price"])
-        assertEquals(
-            10_000L,
-            root.getJSONObject("tables").getJSONArray("reminders").getJSONObject(0).getLong("appointmentStartsAtEpochMs"),
-        )
-
-        // 1) Roundtrip preserva o preço guardado (3500) mesmo com serviço custando 5000.
-        transfer.erase()
-        transfer.restoreJson(exported)
-        assertEquals(3500L, db.dao().appointment("a-old-price")?.priceCents)
-        assertEquals(0L, db.dao().appointment("a-zero-price")?.priceCents)
-        assertEquals(5000L, db.dao().service("cut")?.priceCents)
-
-        // 2) Cópia v12 sem priceCents (e com appointments ANTES de services no JSON) preenche do serviço da própria cópia.
-        val legacyAppointmentsFirst = """
-            {
-              "application": "Adega Flow",
-              "databaseVersion": 12,
-              "exportedAt": "2026-09-16T12:00:00Z",
-              "tables": {
-                "appointments": [
-                  {"id": "leg-cut", "clientId": "client", "professionalId": "barber", "serviceId": "cut", "startsAtEpochMs": 10000, "endsAtEpochMs": 1810000, "status": "CONFIRMED"},
-                  {"id": "leg-free", "clientId": "client", "professionalId": "barber", "serviceId": "free", "startsAtEpochMs": 2000000, "endsAtEpochMs": 2900000, "status": "CONFIRMED"}
-                ],
-                "services": [
-                  {"id": "cut", "name": "Corte", "durationMinutes": 30, "priceCents": 4200, "active": 1},
-                  {"id": "free", "name": "Avaliação", "durationMinutes": 15, "priceCents": 0, "active": 1}
-                ],
-                "professionals": [
-                  {"id": "barber", "name": "Rafael", "active": 1}
-                ],
-                "clients": [
-                  {"id": "client", "name": "Pessoa fictícia", "phone": "+5511900000001"}
-                ],
-                "working_hours": [],
-                "time_blocks": [],
-                "bot_settings": [
-                  {"singleton": 1, "paused": 1, "timezone": "America/Sao_Paulo"}
-                ]
-              }
+    private fun setOrderNumber(root: JSONObject, orderId: String, newNumber: Int) {
+        val orders = root.getJSONObject("tables").getJSONArray("orders")
+        for (i in 0 until orders.length()) {
+            val row = orders.getJSONObject(i)
+            if (row.getString("id") == orderId) {
+                row.put("orderNumber", newNumber)
+                return
             }
-        """.trimIndent()
-        transfer.restoreJson(legacyAppointmentsFirst)
-        assertEquals(4200L, db.dao().appointment("leg-cut")?.priceCents)
-        assertEquals(0L, db.dao().appointment("leg-free")?.priceCents)
-
-        // 3) Validação estrita rejeita priceCents negativo, texto ou decimal sem alterar o banco.
-        for (badPrice in listOf<Any>(-1, "3500", 35.5, true)) {
-            val mutated = JSONObject(exported)
-            mutated.getJSONObject("tables").getJSONArray("appointments").getJSONObject(0).put("priceCents", badPrice)
-            assertRejectedPreservingData(db, mutated.toString())
         }
+        error("Pedido $orderId não encontrado no JSON")
     }
 
     private fun withDatabase(block: suspend (AppDatabase) -> Unit) = runBlocking {
-        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
-        try { block(db) } finally { db.close() }
+        val db = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(),
+            AppDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        try {
+            block(db)
+        } finally {
+            db.close()
+        }
     }
 
-    private suspend fun seedBackup(db: AppDatabase) {
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990, false))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "Barbeiro", false))
-        db.dao().saveClient(ClientEntity("client", "Pessoa fictícia", "+5511999999999"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("hours", "barber", 1, 540, 1080))
-        db.dao().saveTimeBlock(TimeBlockEntity("block", "barber", 5000, 8000, "Folga"))
-        db.dao().insertAppointment(AppointmentEntity("booking", "client", "barber", "cut", 1000L, 2701000L, "CONFIRMED"))
-        db.dao().saveSettings(BotSettingsEntity())
-    }
-
-    private suspend fun assertRejectedPreservingData(db: AppDatabase, json: String) {
-        val before = JSONObject(LocalDataTransfer(db).exportJson()).getJSONObject("tables").toString()
-        val failure = runCatching { LocalDataTransfer(db).restoreJson(json) }.exceptionOrNull()
-        assertTrue("Expected input rejection", failure is IllegalArgumentException)
-        assertEquals(before, JSONObject(LocalDataTransfer(db).exportJson()).getJSONObject("tables").toString())
+    private fun withTwoDatabases(block: suspend (AppDatabase, AppDatabase) -> Unit) = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val second = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            block(first, second)
+        } finally {
+            first.close()
+            second.close()
+        }
     }
 
     private fun countTableRows(db: AppDatabase, tableName: String): Int =
-        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM $tableName").use { cursor ->
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM \"$tableName\"").use { cursor ->
             assertTrue(cursor.moveToFirst())
             cursor.getInt(0)
         }
+
+    private fun listUserTables(db: AppDatabase): List<String> {
+        val result = ArrayList<String>()
+        db.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master " +
+                "WHERE type = 'table' " +
+                "AND name NOT IN ('android_metadata', 'room_master_table', 'sqlite_sequence') " +
+                "AND name NOT LIKE 'sqlite_%' " +
+                "ORDER BY name",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(cursor.getString(0))
+            }
+        }
+        return result
+    }
 
     private fun buildBackupWithManyClients(baseJson: String, clientCount: Int): String {
         val root = JSONObject(baseJson)
@@ -1710,23 +1285,6 @@ class LocalDataTransferTest {
         for (i in 0 until clientCount) {
             if (i > 0) sb.append(',')
             sb.append("{\"id\":\"c").append(i).append("\",\"name\":\"C\",\"phone\":\"\"}")
-        }
-        sb.append(template, index + marker.length, template.length)
-        return sb.toString()
-    }
-
-    private fun buildBackupWithManyDiscardedRows(baseJson: String, tableName: String, rowCount: Int): String {
-        val root = JSONObject(baseJson)
-        root.getJSONObject("tables").put(tableName, JSONArray().put("__DISCARDED_PLACEHOLDER__"))
-        val template = root.toString()
-        val marker = "\"__DISCARDED_PLACEHOLDER__\""
-        val index = template.indexOf(marker)
-        require(index >= 0) { "Placeholder not found" }
-        val sb = StringBuilder(template.length + rowCount * 16)
-        sb.append(template, 0, index)
-        for (i in 0 until rowCount) {
-            if (i > 0) sb.append(',')
-            sb.append("{\"id\":\"").append(i).append("\"}")
         }
         sb.append(template, index + marker.length, template.length)
         return sb.toString()

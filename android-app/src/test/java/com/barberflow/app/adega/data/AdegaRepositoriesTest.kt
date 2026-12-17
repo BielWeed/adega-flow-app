@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
@@ -224,5 +225,28 @@ class AdegaRepositoriesTest {
         val cleared = db.dao().messagingBinding("wa:conv-1")!!
         assertNull(cleared.attentionReason)
         assertNull(cleared.attentionAt)
+    }
+
+    @Test
+    fun eraseClientWritesTombstone() = runBlocking {
+        assertEquals(EraseResult.NotFound, customerRepo.eraseClient("inexistente", 5_000L))
+        assertTrue(db.adegaCustomers().erasedClients().isEmpty())
+
+        db.dao().saveClient(ClientEntity("cli-1", "Maria Teste", "11900000001"))
+
+        val result = customerRepo.eraseClient("cli-1", 5_000L)
+        assertEquals(EraseResult.Erased(anonymizedOrders = 0, openOrdersKept = 0), result)
+        assertEquals(
+            listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = 5_000L)),
+            db.adegaCustomers().erasedClients(),
+        )
+
+        // Segunda chamada mantém a lápide original (OnConflictStrategy.IGNORE) sem falhar.
+        val repeated = customerRepo.eraseClient("cli-1", 9_000L)
+        assertEquals(EraseResult.Erased(anonymizedOrders = 0, openOrdersKept = 0), repeated)
+        assertEquals(
+            listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = 5_000L)),
+            db.adegaCustomers().erasedClients(),
+        )
     }
 }

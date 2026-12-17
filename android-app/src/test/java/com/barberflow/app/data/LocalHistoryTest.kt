@@ -140,22 +140,6 @@ class LocalHistoryTest {
         } catch (_: android.database.sqlite.SQLiteConstraintException) { }
     }
 
-    @Test fun `backup exports history but restore does not reactivate reminders or import audit`() = runBlocking {
-        bookings.reserve(booking())
-        assertNotNull(reminders.create("booking", start - 1, "pending", now))
-        val backup = LocalDataTransfer(db).exportJson()
-        val document = JSONObject(backup)
-        assertEquals(14, document.getInt("databaseVersion"))
-        val reminderRows = document.getJSONObject("tables").getJSONArray("reminders")
-        assertEquals(1, reminderRows.length())
-        assertEquals(start, reminderRows.getJSONObject(0).getLong("appointmentStartsAtEpochMs"))
-        assertEquals(1, document.getJSONObject("tables").getJSONArray("local_audit_events").length())
-        LocalDataTransfer(db).restoreJson(backup)
-        assertNotNull(db.dao().appointment("booking"))
-        assertTrue(db.dao().reminders().first().isEmpty())
-        assertTrue(db.dao().auditEvents().first().isEmpty())
-    }
-
     @Test fun `display reminders prioritizes pending work and bounds loaded rows`() = runBlocking {
         bookings.reserve(booking())
         repeat(120) { index ->

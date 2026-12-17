@@ -36,6 +36,8 @@ class AdegaBackupRoundTripTest {
 
     @Test
     fun `restore keeps adega client and conversation columns`() = runBlocking {
+        // A cópia v1 só mantém o bairro salvo do cliente se o bairro também vier na cópia.
+        db.store().upsertNeighborhood(com.barberflow.app.adega.data.NeighborhoodEntity("bairro-centro", "Centro", 500L))
         db.dao().saveClient(
             ClientEntity(
                 id = "cli-ativo",

@@ -253,4 +253,10 @@ interface AdegaCustomerDao {
             "OR conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId)",
     )
     suspend fun deleteSessionsForClient(clientId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertErasedClient(value: ErasedClientEntity): Long
+
+    @Query("SELECT * FROM erased_clients ORDER BY erasedAt, clientId")
+    suspend fun erasedClients(): List<ErasedClientEntity>
 }

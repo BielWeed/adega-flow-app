@@ -13,6 +13,7 @@ import java.util.UUID
 import com.barberflow.app.adega.data.AdegaCustomerDao
 import com.barberflow.app.adega.data.CatalogDao
 import com.barberflow.app.adega.data.CategoryEntity
+import com.barberflow.app.adega.data.ErasedClientEntity
 import com.barberflow.app.adega.data.NeighborhoodEntity
 import com.barberflow.app.adega.data.OrderDao
 import com.barberflow.app.adega.data.OrderEntity
@@ -269,7 +270,7 @@ data class ConversationSessionEntity(
     ConversationMenuEntity::class, MessageTemplateEntity::class,
     CategoryEntity::class, ProductEntity::class, ProductVariantEntity::class, NeighborhoodEntity::class,
     StoreSettingsEntity::class, StoreHoursEntity::class, OrderEntity::class, OrderItemEntity::class,
-    OrderEventEntity::class], version=14, exportSchema=true)
+    OrderEventEntity::class, ErasedClientEntity::class], version=14, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
@@ -294,6 +295,8 @@ abstract class AppDatabase : RoomDatabase() {
         }
         val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                // Transitório (Fase 5): a lápide do APAGAR nasceu no v14; a Tarefa 3 sela o banco v1 e apaga esta migração.
+                db.execSQL("CREATE TABLE IF NOT EXISTS `erased_clients` (`clientId` TEXT NOT NULL, `erasedAt` INTEGER NOT NULL, PRIMARY KEY(`clientId`))")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_active_sortOrder` ON `categories` (`active`, `sortOrder`)")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `products` (`id` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `isCombo` INTEGER NOT NULL, `isAlcoholic` INTEGER NOT NULL, `temperatureApplies` INTEGER NOT NULL, `inStock` INTEGER NOT NULL, `active` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )")

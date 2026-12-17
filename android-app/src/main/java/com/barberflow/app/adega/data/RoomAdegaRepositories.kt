@@ -180,17 +180,16 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
         val customers = db.adegaCustomers()
         if (customers.client(clientId) == null) return@withTransaction EraseResult.NotFound
 
-        customers.anonymizeClient(clientId, ANONYMIZED_CLIENT_NAME, now)
+        val anonymizedOrders = applyErasureCore(db, clientId, now)
         val ordersDao = db.orders()
-        val anonymizedOrders = ordersDao.anonymizeClosedOrdersForClient(clientId, ANONYMIZED_CLIENT_NAME)
         val openOrdersKept = ordersDao.openOrdersForClient(clientId).size
 
-        // Atualiza bindings e remove menus ANTES de apagar conversation_sessions para preservar a união de conversas.
-        customers.anonymizeBindingsForClient(clientId, ANONYMIZED_CONVERSATION_LABEL)
+        // Limpa outbox e remove menus ANTES de apagar conversation_sessions para preservar a união de conversas.
         customers.clearFinishedOutboxBodiesForClient(clientId)
         customers.deleteMenusForClient(clientId)
         customers.deleteSessionsForClient(clientId)
 
+        customers.insertErasedClient(ErasedClientEntity(clientId = clientId, erasedAt = now))
         ordersDao.insertEventIgnore(
             OrderEventEntity(
                 id = "erased:$clientId:$now",
@@ -205,4 +204,22 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
             openOrdersKept = openOrdersKept,
         )
     }
+}
+
+/**
+ * Reaplica a anonimização do APAGAR a um cliente (usada tanto pelo `eraseClient` quanto ao
+ * restaurar uma cópia com lápide em `erased_clients`): anonimiza o cliente, os pedidos FECHADOS
+ * e os bindings sem gravar novo evento e sem mexer em outbox/sessões.
+ */
+internal suspend fun reapplyErasure(db: AppDatabase, clientId: String, now: Long) {
+    applyErasureCore(db, clientId, now)
+}
+
+private suspend fun applyErasureCore(db: AppDatabase, clientId: String, now: Long): Int {
+    val customers = db.adegaCustomers()
+    customers.anonymizeClient(clientId, ANONYMIZED_CLIENT_NAME, now)
+    val anonymizedOrders = db.orders().anonymizeClosedOrdersForClient(clientId, ANONYMIZED_CLIENT_NAME)
+    // Atualiza bindings ANTES de apagar conversation_sessions para preservar a união de conversas.
+    customers.anonymizeBindingsForClient(clientId, ANONYMIZED_CONVERSATION_LABEL)
+    return anonymizedOrders
 }
