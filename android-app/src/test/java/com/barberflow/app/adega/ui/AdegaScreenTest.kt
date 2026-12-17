@@ -158,6 +158,7 @@ class AdegaScreenTest : ShellHarness() {
             "Nome da adega",
             "Mensagens com emojis",
         )
+        activity.doesNotShow("Cadastre a loja para o robô começar a responder")
     }
 
     @Test
@@ -392,5 +393,35 @@ class AdegaScreenTest : ShellHarness() {
         val after = runBlocking { repo.settings() }
         assertEquals(before.estimatedDeliveryMinMinutes, after.estimatedDeliveryMinMinutes)
         assertEquals(before.estimatedDeliveryMaxMinutes, after.estimatedDeliveryMaxMinutes)
+    }
+
+    @Test
+    fun `unregistered store warning shows without store or name and disappears after saving`() {
+        val warning = "Cadastre a loja para o robô começar a responder"
+        val repo = RoomStoreRepository(db)
+
+        // 1) Banco vazio (sem linha em store_settings): aviso aparece.
+        val activity = launchAdega()
+        activity.shows(warning, "Nome da adega")
+
+        // 2) Linha gravada sem nome (ex.: chave "aberta") ou só com espaços: aviso continua visível.
+        runBlocking { repo.setOpen(true) }
+        settle()
+        activity.shows(warning)
+
+        runBlocking { repo.saveSettings(StoreSettings(storeName = "   ", isOpen = true)) }
+        settle()
+        activity.shows(warning)
+
+        // 3) Salva o nome da adega na folha: aviso some.
+        activity.click("Nome da adega")
+        activity.shows("Salvar")
+        activity.setText("Nome da adega", "Adega da Praça")
+        activity.click("Salvar")
+
+        val saved = awaitDb({ repo.settings() }, { it.storeName == "Adega da Praça" })
+        assertEquals("Adega da Praça", saved.storeName)
+        activity.shows("ADEGA DA PRAÇA")
+        activity.doesNotShow(warning)
     }
 }

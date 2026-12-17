@@ -170,6 +170,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun adegaCustomers(): AdegaCustomerDao
 
     companion object {
+        internal const val DATABASE_NAME: String = "adega-flow.db"
         @Volatile private var instance: AppDatabase? = null
         @Volatile private var instanceAppContext: Context? = null
         internal fun appContextFor(db: AppDatabase): Context? =
@@ -177,11 +178,17 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             val appContext = context.applicationContext ?: context
-            instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "adega-flow.db")
+            instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
                 .build().also {
                     instanceAppContext = appContext
                     instance = it
                 }
+        }
+
+        internal fun closeForTest() = synchronized(this) {
+            instance?.close()
+            instance = null
+            instanceAppContext = null
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.conversation
 
 import androidx.room.withTransaction
+import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
@@ -72,6 +73,17 @@ class OrderConversationCoordinator(
 
         // b. Conversa bloqueada/pausada/snapshot obsoleto: cancela fila pendente e silencia.
         if (isBlocked(turn.conversationId)) {
+            dao.cancelPendingOutbox(turn.conversationId)
+            return@withTransaction InboundTurnResult(
+                duplicate = false,
+                reply = null,
+                outboxId = null,
+                unrecognizedInput = false,
+            )
+        }
+
+        // b2. Loja não cadastrada (sem store_settings ou storeName em branco): cancela fila pendente e silencia.
+        if (!storeRegistered(db)) {
             dao.cancelPendingOutbox(turn.conversationId)
             return@withTransaction InboundTurnResult(
                 duplicate = false,

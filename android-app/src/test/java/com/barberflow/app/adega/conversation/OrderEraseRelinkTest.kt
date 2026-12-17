@@ -3,6 +3,7 @@ package com.barberflow.app.adega.conversation
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -68,6 +69,7 @@ class OrderEraseRelinkTest {
         bindings = ConversationBindings(db)
         fake = FakeMessagingAdapter()
         db.dao().saveSettings(BotSettingsEntity(paused = true))
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste", isOpen = true))
         db.dao().saveClient(
             ClientEntity(
                 id = "client",

@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import android.content.Context
 import androidx.room.Room
 import androidx.sqlite.db.SimpleSQLiteQuery
@@ -41,6 +42,8 @@ class OperationalMessageProcessorTest {
         db = open()
         bindings = ConversationBindings(db)
         db.dao().saveSettings(BotSettingsEntity(paused = true)) // Simulator consent must not authorize or block real mode.
+        // Loja cadastrada: sem ela o robô fica calado (regra da Fase 5).
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))

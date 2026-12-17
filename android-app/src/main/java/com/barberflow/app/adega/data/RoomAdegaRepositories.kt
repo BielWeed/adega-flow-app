@@ -36,6 +36,17 @@ internal suspend fun resolveStoreTimeZone(db: AppDatabase): ZoneId {
     }
 }
 
+/**
+ * A loja só conta como cadastrada quando existe a linha de `store_settings` e `storeName` não está
+ * em branco. Compartilhada entre o coordenador do robô e a aba Adega.
+ */
+internal fun isStoreRegistered(settings: StoreSettingsEntity?): Boolean =
+    settings != null && settings.storeName.isNotBlank()
+
+/** Consulta `store_settings` no banco para saber se a loja já foi cadastrada. */
+internal suspend fun storeRegistered(db: AppDatabase): Boolean =
+    isStoreRegistered(db.store().settings())
+
 class RoomCatalogRepository(private val db: AppDatabase) : CatalogRepository {
     override fun observeCatalog(): Flow<CatalogSnapshot> {
         val dao = db.catalog()

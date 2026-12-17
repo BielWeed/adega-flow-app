@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -177,6 +178,8 @@ class ConcurrentClientsTest {
         adapter = RecordingMessagingAdapter()
         // Pausa do simulador não bloqueia modo operacional; mantém o fuso America/Sao_Paulo.
         db.dao().saveSettings(BotSettingsEntity(paused = true))
+        // Loja cadastrada: sem ela o robô fica calado (regra da Fase 5).
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
     }
 
     @After

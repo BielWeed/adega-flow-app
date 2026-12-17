@@ -753,17 +753,27 @@ class LocalDataTransferTest {
             .exceptionOrNull() as? BackupValidationException
         assertNotNull(error)
         assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+    }
 
-        // Cópia editada com coluna removida em conversation_preferences também é recusada.
-        val extraPrefColumn = JSONObject(exported)
-        extraPrefColumn.getJSONObject("tables")
+    @Test
+    fun unknownColumnInConversationPreferencesIsIgnoredOnRestore() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val exported = LocalDataTransfer(sourceDb, now = { baseNow }).exportJson()
+
+        val withExtraColumn = JSONObject(exported)
+        withExtraColumn.getJSONObject("tables")
             .getJSONArray("conversation_preferences")
             .getJSONObject(0)
             .put("frameStyle", "CLASSICA")
-        val prefError = runCatching { LocalDataTransfer(db).restoreJson(extraPrefColumn.toString()) }
-            .exceptionOrNull() as? BackupValidationException
-        assertNotNull(prefError)
-        assertEquals(BackupValidationError.CORRUPTED_DATA, prefError!!.error)
+            .put("futureFlag", true)
+
+        LocalDataTransfer(targetDb, now = { baseNow + 10_000L }).restoreJson(withExtraColumn.toString())
+
+        val restoredPrefs = requireNotNull(targetDb.dao().conversationPreferences())
+        assertEquals(45, restoredPrefs.timeoutMinutes)
+        assertEquals("ENXUTO", restoredPrefs.stylePresetId)
+        assertNotNull(targetDb.orders().order("ord-closed"))
+        assertNotNull(targetDb.orders().order("ord-open"))
     }
 
     @Test

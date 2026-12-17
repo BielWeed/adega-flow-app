@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -50,6 +51,8 @@ class ReplyPacingTest {
         bindings = ConversationBindings(db)
         fake = FakeMessagingAdapter()
         db.dao().saveSettings(BotSettingsEntity(paused = true))
+        // Loja cadastrada: sem ela o robô fica calado (regra da Fase 5).
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))

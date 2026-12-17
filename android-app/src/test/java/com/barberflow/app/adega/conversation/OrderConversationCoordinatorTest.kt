@@ -5,13 +5,17 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.conversation.sample.InMemoryAdega
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.CustomerProfile
 import com.barberflow.app.adega.domain.CustomerRepository
+import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.InboundTurn
 import com.barberflow.app.messaging.InboundTurnResult
@@ -88,6 +92,9 @@ class OrderConversationCoordinatorTest {
             .allowMainThreadQueries()
             .build()
         adega = SampleCatalog.adegaDoZe().toInMemory(nextOrderNumber = 14, zone = zone)
+        runBlocking {
+            db.store().upsertSettings(adega.settings().toEntity(nextOrderNumber = 14))
+        }
         seq = 0
     }
 
@@ -137,6 +144,14 @@ class OrderConversationCoordinatorTest {
         isBlocked: suspend (String) -> Boolean = { false },
         runner: OrderTurnRunner = newRunner(),
     ): OrderConversationCoordinator = OrderConversationCoordinator(db, runner, isBlocked)
+
+    private fun roomCoordinator(
+        isBlocked: suspend (String) -> Boolean = { false },
+    ): OrderConversationCoordinator = OrderConversationCoordinator(db, roomOrderTurnRunner(db), isBlocked)
+
+    private fun clearStoreSettings() {
+        db.openHelper.writableDatabase.execSQL("DELETE FROM store_settings")
+    }
 
     private suspend fun seedClient(
         clientId: String = "c-1",
@@ -830,5 +845,133 @@ class OrderConversationCoordinatorTest {
         assertTrue(confirmed.reply!!.contains("Pedido #14 recebido"))
         assertEquals(1, adega.allOrders().size)
         assertEquals(7490L, adega.allOrders().single().order.totalCents)
+    }
+
+    @Test
+    fun `unregistered store without settings row stays silent and claims event`() = runBlocking<Unit> {
+        clearStoreSettings()
+        seedClient()
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(chat, "Lucas", "c-1", paused = false, lastSeenAt = baseNow),
+        )
+        assertNull(db.store().settings())
+
+        val result = roomCoordinator().process(
+            turn("oi", eventId = "unreg-missing", detectedPhone = "5511999990003"),
+            preservePendingPrompt = false,
+        )
+
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = null, unrecognizedInput = false),
+            result,
+        )
+        assertTrue(db.dao().outboxMessages().isEmpty())
+        assertNull(db.dao().conversation(chat))
+        assertNull(db.menus().get(chat))
+        assertNull(db.dao().messagingBinding(chat)?.detectedPhone)
+        assertEquals(-1L, db.dao().insertEvent(InboundEventEntity("unreg-missing", baseNow)))
+
+        // Depois de cadastrar a loja, o evento já reivindicado não é respondido tardiamente.
+        RoomStoreRepository(db).saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = true))
+        val replay = roomCoordinator().process(
+            turn("oi", eventId = "unreg-missing", now = baseNow + 1_000L),
+            preservePendingPrompt = false,
+        )
+        assertEquals(
+            InboundTurnResult(duplicate = true, reply = null, outboxId = null, unrecognizedInput = false),
+            replay,
+        )
+        assertTrue(db.dao().outboxMessages().isEmpty())
+        assertNull(db.dao().conversation(chat))
+    }
+
+    @Test
+    fun `store with blank name stays silent even when marked open`() = runBlocking<Unit> {
+        clearStoreSettings()
+        seedClient()
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(chat, "Lucas", "c-1", paused = false, lastSeenAt = baseNow),
+        )
+        val storeRepo = RoomStoreRepository(db)
+        storeRepo.setOpen(true)
+        val blankRow = requireNotNull(db.store().settings())
+        assertTrue(blankRow.isOpen)
+        assertTrue(blankRow.storeName.isBlank())
+
+        val resultEmpty = roomCoordinator().process(
+            turn("oi", eventId = "unreg-empty", detectedPhone = "5511999990004"),
+            preservePendingPrompt = false,
+        )
+
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = null, unrecognizedInput = false),
+            resultEmpty,
+        )
+        assertTrue(db.dao().outboxMessages().isEmpty())
+        assertNull(db.dao().conversation(chat))
+        assertNull(db.dao().messagingBinding(chat)?.detectedPhone)
+        assertEquals(-1L, db.dao().insertEvent(InboundEventEntity("unreg-empty", baseNow)))
+
+        // Nome só com espaços também é não cadastrada e cancela fila pendente prévia.
+        storeRepo.saveSettings(StoreSettings(storeName = "   ", isOpen = true))
+        db.dao().enqueue(OutboxEntity("pre-unreg", chat, "menu anterior", "pre-unreg"))
+        val resultSpaces = roomCoordinator().process(
+            turn("oi", eventId = "unreg-spaces", now = baseNow + 1_000L),
+            preservePendingPrompt = false,
+        )
+
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = null, unrecognizedInput = false),
+            resultSpaces,
+        )
+        assertEquals("CANCELLED", db.dao().outboxMessage("pre-unreg")?.state)
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+        assertNull(db.dao().outboxMessage("reply:unreg-spaces"))
+        assertNull(db.dao().conversation(chat))
+    }
+
+    @Test
+    fun `registered open store replies to oi with pending outbox`() = runBlocking<Unit> {
+        clearStoreSettings()
+        seedClient()
+        RoomStoreRepository(db).saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = true))
+
+        val result = roomCoordinator().process(
+            turn("oi", eventId = "reg-open"),
+            preservePendingPrompt = false,
+        )
+
+        assertFalse(result.duplicate)
+        assertEquals("reply:reg-open", result.outboxId)
+        assertNotNull(result.reply)
+        assertFalse(result.unrecognizedInput)
+        val outbox = requireNotNull(db.dao().outboxMessage("reply:reg-open"))
+        assertEquals("PENDING", outbox.state)
+        assertEquals(result.reply, outbox.body)
+        assertEquals("MAIN_MENU", db.dao().conversation(chat)?.step)
+    }
+
+    @Test
+    fun `registered closed store still replies that it is closed`() = runBlocking<Unit> {
+        clearStoreSettings()
+        seedClient()
+        RoomStoreRepository(db).saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = false))
+
+        val result = roomCoordinator().process(
+            turn("oi", eventId = "reg-closed"),
+            preservePendingPrompt = false,
+        )
+
+        assertFalse(result.duplicate)
+        assertEquals("reply:reg-closed", result.outboxId)
+        assertNotNull(result.reply)
+        assertTrue(
+            "Loja cadastrada mas fechada deve avisar que está fechada; veio: ${result.reply}",
+            result.reply!!.contains("No momento estamos fechados"),
+        )
+        val outbox = requireNotNull(db.dao().outboxMessage("reply:reg-closed"))
+        assertEquals("PENDING", outbox.state)
+        assertEquals(result.reply, outbox.body)
+        assertNotNull(db.dao().conversation(chat))
     }
 }

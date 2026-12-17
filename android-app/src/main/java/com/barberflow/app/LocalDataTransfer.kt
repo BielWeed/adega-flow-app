@@ -1633,7 +1633,7 @@ class LocalDataTransfer(
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "timeoutMinutes" -> if (!skipIfNull(stream)) timeoutMinutes = readStrictInt(stream, "timeoutMinutes")
                 "stylePresetId" -> if (!skipIfNull(stream)) stylePresetId = readStrictString(stream, "stylePresetId")
-                else -> throw IllegalArgumentException("Invalid conversation preferences column")
+                else -> stream.skipValue()
             }
         }
         stream.endObject()

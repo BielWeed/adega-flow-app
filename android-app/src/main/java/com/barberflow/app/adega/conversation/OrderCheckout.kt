@@ -1355,6 +1355,8 @@ internal object OrderCheckout {
                     mediaCount = 0,
                     softErrorCount = 0,
                     firstContact = remaining.isEmpty(),
+                    // Carrinho esvaziado: o aviso "valor atualizado" não vale para o próximo carrinho.
+                    priceUpdatePending = state.priceUpdatePending && remaining.isNotEmpty(),
                 ),
                 reply = OrderReply.AskAge18(ctx.customer.name),
                 isConfirmation = false,
