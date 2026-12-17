@@ -236,3 +236,77 @@ Create `adega/ui/AdegaOnboarding.kt` (painel da Ajuda), `screens/InstalacaoScree
 
 - `check.sh` inteiro no SHA final, 1ª linha do log = SHA; revisão Opus do SHA final; `diretor`
   com o pedido original, a lista de tarefas e o log. SEGUE → avançar a branch da sessão.
+
+---
+
+## Revisão do crítico de desenho (Opus, 17/12) — o que mudou no plano
+
+Estas decisões VENCEM o texto das tarefas acima quando os dois divergem.
+
+1. **Tarefa 1:** o Passo 4 ("mídia não sobe `invalidStreak`") SAI. A §3.6 da arquitetura manda o
+   corta-loop disparar na 3ª mídia, e o motor já faz isso (`OrderStateMachine.kt:229-232`, teste
+   `order sticker loop sends farewell on third`). "Mídia como `unrecognizedInput`" fica como está,
+   por desenho. O padrão do processador vira `ProductionOrderEngine`; os testes de `messaging/`
+   que precisam da agenda passam o motor explicitamente até a Tarefa 2 portá-los.
+2. **Tarefa 2:** ela também porta a suíte anti-ban que hoje roda sobre a agenda
+   (`OperationalMessageProcessorTest`, `ConcurrentClientsTest`, `ReplyPacingTest`,
+   `ManualNotifyEchoTest`...), com a regra "a garantia tem de morar em algum teste do motor da
+   adega". Ela também tira de `ClientesScreen` a leitura de `appointments` e de
+   `buildClientStatuses`/`buildClientVisitSummary`, e move `today.formatBrl` junto com
+   `formatTodayDateHeader`.
+3. **A ordem passa a ser 1 ∥ 2 ∥ 4 → 3 → (5 ∥ 7) → 6 → 8.** A Tarefa 4 (cópia v1) vem ANTES da 3
+   (banco v1): a cópia v1 só fala das tabelas da adega, então a 3 pode apagar as entidades antigas
+   sem quebrar o `LocalDataTransfer`.
+4. **Tarefa 4, a cópia v1, ganha:**
+   - **Lápide do APAGAR:** nova tabela `erased_clients(clientId TEXT PK, erasedAt INTEGER)`
+     (`ErasedClientEntity`). O `eraseClient` grava a lápide na mesma transação. Ao restaurar,
+     dentro da MESMA transação: lê as lápides do banco atual ANTES de limpar, junta com as da cópia
+     e reaplica a anonimização a cada `clientId` com lápide que aparecer na cópia (cliente, pedidos
+     FECHADOS, bindings `displayLabel="Conversa"`/`detectedPhone=null`). O pedido aberto segue a
+     regra do `eraseClient`. Teste: exportar → APAGAR → restaurar o arquivo ANTIGO → o cliente e os
+     pedidos fechados continuam anônimos e `clientRetired == true`.
+   - **"Apagar dados" (`erase()`)** limpa TODAS as tabelas v1, inclusive as da adega. Teste:
+     depois do apagar, toda tabela de `sqlite_master` está vazia, fora as de controle do Room e do
+     SQLite.
+   - **`conversation_metrics` sai da cópia.** O consentimento é ato do aparelho e nunca é importado.
+   - **Invariantes atuais viram teste:** o binding restaurado volta com `paused=true`,
+     `automationSince=now`, `lastProcessedAt=0` e `invalidStreak=0`, e perde o `clientId` se esse
+     cliente não existir na cópia. Sem `bot_settings`, o robô volta pausado. `inbound_events`,
+     `outbox`, `conversation_sessions` e `conversation_menus` ficam vazios depois de restaurar.
+   - **Número do próximo pedido:** se a cópia traz `nextOrderNumber` menor ou igual ao maior
+     `orderNumber`, ou não traz `store_settings`, a restauração acerta para o maior + 1.
+     Teste: `nextOrderNumberBehindOrdersIsRepaired`.
+5. **Tarefa 3, o banco v1, tira TAMBÉM:**
+   - as tabelas `message_templates` e `conversation_metrics`;
+   - as colunas sem leitor de `conversation_preferences`: fica só o que a adega lê, e o executor
+     lista as que ficaram e quem as lê;
+   - a coluna `conversation_sessions.paused`.
+
+   O estado do pedido CONTINUA em `conversation_menus` com `kind="ORDER_STATE"`. Isso é um desvio
+   da D6 (`stateJson` em `conversation_sessions`), registrado aqui de propósito: mover o estado
+   mexeria no motor da Fase 3, que já está provado, sem ganho para quem usa.
+   Entram também na lista de testes a ajustar: `OrderConversationCoordinatorTest`,
+   `OpenOrdersAndEraseNotifyTest`, `OrderStoreTest` e `ConversasPresentationTest`.
+6. **Tarefa 5 (revisão Opus, porque toca mensageria):**
+   - **Conversa entregue ao dono.** O motor da adega grava `HANDOFF`, e a tela só reconhece
+     `HUMAN`. `HANDOFF` passa a contar como "Precisa de você" em `conversationDisplayState`,
+     `conversationStatusCounts`, `conversationAttention` e `RobotStatus`. "Devolver ao robô"
+     (`bindings.resume`) limpa o `attentionReason`. NÃO mexer nos testes de `HUMAN` do processador
+     nem do `OutboxDispatcher`. Teste: 3 figurinhas → cartão "Precisa de você" →
+     "Devolver ao robô" → o próximo "oi" recebe o cardápio.
+   - **Textos da barbearia em todo o `main/`.** O grep passa a cobrir `main/` inteiro, e cada texto
+     ganha dono: `MessagingSettings.kt:455` (a resposta de teste que vai ao WhatsApp),
+     `OperationalMessageProcessor.kt:536`, `UpdatePresentation.kt:11` e
+     `WhatsAppNotificationService.kt:423`. NÃO tocar em `recordOperationalResult`,
+     `onListenerConnected` nem no limite global: esses três consertos (V1–V3) vêm portados do
+     Salão em Dia.
+7. **Tarefa 7:**
+   - `ConversationStyles` fica reduzido a PADRAO e ENXUTO + `usesDecorativeEmojis` (§7-bis:
+     "com emojis"/"sem emojis"), e `MessageTemplates` sai.
+   - "Estado salvo 2x por turno" se corrige no coordenador, sem quebrar o `RobotSimulator`, que
+     depende de `runner.run` gravar.
+   - Ela não toca em `RoomOrderSessionStore`, que já terá sido mudado pela Tarefa 3.
+8. **Tarefa 6 roda depois da 5**, porque as duas mexem em `InstalacaoScreen` e a 6 usa o
+   `InstalacaoLogic` da 5. A 6 também corrige o salvar da aba Clientes, que hoje monta um
+   `ClientEntity` novo e zera endereço, 18+, `anonymizedAt`...: passa a usar
+   `existing.copy(name, phone)` e recusa editar cliente anonimizado. Esse comportamento ganha teste.
