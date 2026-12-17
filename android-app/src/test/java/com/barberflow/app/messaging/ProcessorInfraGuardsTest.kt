@@ -771,6 +771,12 @@ class ProcessorInfraGuardsTest {
         override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
     }
 
+    // Falha estrutural (conta para a pausa por falhas). "Notificação indisponível" é disputa normal e não conta (V1).
+    private val structurallyUnavailable = object : MessagingAdapter {
+        override suspend fun send(conversationId: String, body: String) =
+            SendResult.Unavailable("Sem ação de resposta compatível")
+    }
+
     @Test
     fun `notification update without new text during backoff resets the confirmation backoff and sends`() = runBlocking<Unit> {
         reachReview()
@@ -840,7 +846,7 @@ class ProcessorInfraGuardsTest {
         val t1 = t
         val t2 = t + 500L
         val combined = batch(event("e4-confirm", "1", time = t1), event("e4-extra", "1", time = t2))
-        fun procAt(at: Long) = processor(adapter = unavailable, useSettings = true, at = at)
+        fun procAt(at: Long) = processor(adapter = structurallyUnavailable, useSettings = true, at = at)
 
         val r1 = procAt(t2).process(combined)
         assertTrue(r1 is SendResult.Unavailable)

@@ -59,7 +59,7 @@ class BateriaGuiaTest {
     @Test
     fun `textosDoPasso2 returns brand specific title and explanation`() {
         assertEquals(
-            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Adega Flow.",
+            "Deixar iniciar sozinho" to "Ligue o Adega Flow nesta tela. Depois, em Informações do app > Economia de bateria, escolha Sem restrições.",
             textosDoPasso2(Marca.XIAOMI),
         )
         assertEquals(
@@ -70,6 +70,19 @@ class BateriaGuiaTest {
             "Deixar rodar em segundo plano" to "Em Bateria, escolha Sem restrições para o Adega Flow.",
             textosDoPasso2(Marca.OUTRA),
         )
+    }
+
+    @Test
+    fun `xiaomi step 2 asks for both autostart and unrestricted battery saver on every screen variant`() {
+        val expectedAutostart =
+            "Deixar iniciar sozinho" to "Ligue o Adega Flow nesta tela. Depois, em Informações do app > Economia de bateria, escolha Sem restrições."
+        val expectedFallback =
+            "Deixar iniciar sozinho" to "Ligue Início automático e, em Economia de bateria, escolha Sem restrições para o Adega Flow."
+
+        assertEquals(expectedAutostart, textosDoPasso2(Marca.XIAOMI, telaAberta = null))
+        assertEquals(expectedAutostart, textosDoPasso2(Marca.XIAOMI, TelaAjustePasso2.AUTOSTART))
+        assertEquals(expectedFallback, textosDoPasso2(Marca.XIAOMI, TelaAjustePasso2.INFORMACOES_APP))
+        assertEquals(expectedFallback, textosDoPasso2(Marca.XIAOMI, TelaAjustePasso2.NENHUMA))
     }
 
     @Test
@@ -84,21 +97,21 @@ class BateriaGuiaTest {
         val abriuAutostart = escolherTelaPasso2(Marca.XIAOMI) { it == TelaAjustePasso2.AUTOSTART }
         assertEquals(TelaAjustePasso2.AUTOSTART, abriuAutostart)
         assertEquals(
-            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Adega Flow.",
+            "Deixar iniciar sozinho" to "Ligue o Adega Flow nesta tela. Depois, em Informações do app > Economia de bateria, escolha Sem restrições.",
             textosDoPasso2(Marca.XIAOMI, abriuAutostart),
         )
 
         val abriuPlanoB = escolherTelaPasso2(Marca.XIAOMI) { it == TelaAjustePasso2.INFORMACOES_APP }
         assertEquals(TelaAjustePasso2.INFORMACOES_APP, abriuPlanoB)
         assertEquals(
-            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
+            "Deixar iniciar sozinho" to "Ligue Início automático e, em Economia de bateria, escolha Sem restrições para o Adega Flow.",
             textosDoPasso2(Marca.XIAOMI, abriuPlanoB),
         )
 
         val naoAbriuNada = escolherTelaPasso2(Marca.XIAOMI) { false }
         assertEquals(TelaAjustePasso2.NENHUMA, naoAbriuNada)
         assertEquals(
-            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
+            "Deixar iniciar sozinho" to "Ligue Início automático e, em Economia de bateria, escolha Sem restrições para o Adega Flow.",
             textosDoPasso2(Marca.XIAOMI, naoAbriuNada),
         )
     }
