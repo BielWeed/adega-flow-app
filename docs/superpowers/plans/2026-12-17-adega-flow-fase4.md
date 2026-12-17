@@ -189,3 +189,5 @@ Tela (fiel ao `03-adega.png`): overline = nome da adega em caixa alta (vazio →
 - Orientação inicial da adega (hoje desligada no modo adega; Instalação continua com Ativação/Robô/Bateria).
 - "Bloquear número" (trote) na folha do pedido.
 - Itens da Instalação ainda com texto de barbearia ("Mensagens do robô" com 4 estilos, "Histórico e lembretes") — Fase 5.
+- (Recado da sessão-mãe, 17/12) `WhatsAppNotificationService.kt:211` ainda usa `!media`: não afeta nenhuma tela desta fase → Fase 5.
+- (Recado da sessão-mãe) mídia chega como `unrecognizedInput` e `normalizePhone` roda sobre o nome do contato com 10–11 dígitos: só anotado; o `customerPhoneSnapshot` que a Task 3 usa para o `wa.me` pode, por isso, vir de um nome numérico — `waMeDigits` só aceita o formato, não prova que é o número certo.
