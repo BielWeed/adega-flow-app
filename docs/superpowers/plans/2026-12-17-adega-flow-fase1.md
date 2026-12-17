@@ -253,3 +253,39 @@ dígitos → prefixar `55`; 12 ou 13 dígitos começando com `55` → como está
 **Para retomar:** rodar de novo a suíte inteira e `messaging.*`+`conversation.*` em `C:\wt\af1`; redisparar o
 `revisor` Opus no SHA do topo; corrigir o que bloquear; depois o `diretor` (Task 4, Step 3); por fim
 `git -C <worktree da sessão> merge --ff-only adega-f1-curta`. Equipe até aqui: 3 Gemini (executores) / 0 Claude executor.
+
+### Chegou durante a pausa: veredito do `revisor` Opus no SHA `d317dcc` = **CORRIGE** (1 achado)
+
+**Bloqueia (dormente hoje, porque nada chama `record` ainda):**
+- Arquivo: `android-app/src/main/java/com/barberflow/app/diagnostics/DiagnosticReport.kt:80`.
+- O problema: a consulta conta como `unknown` todo estado `NOT IN ('PENDING','SENT','FAILED','UNCERTAIN','CANCELLED')`.
+- O efeito: cada "Avisar cliente" sobe `outbox.unknown` para sempre. `InstalacaoLogic.kt:170` põe o app em ATENÇÃO, e `HealthPanel.kt:206` mostra "registro não reconhecido".
+- Conferido por mim no código.
+- **Correção:**
+  - acrescentar `'MANUAL_NOTIFY'` (usar `ManualNotifyEcho.STATE`) à lista do `NOT IN`;
+  - criar o teste "depois de `ManualNotifyEcho.record`, o diagnóstico tem `outbox.unknown == 0`".
+- A Decisão técnica 3 acima ("nenhuma consulta toca essa linha") estava incompleta: ela olhou só as consultas de envio.
+
+**Respondidas sem defeito:**
+- identidade com o motor padrão nas 9 trocas `routable`;
+- os testes de mensagem do dono intactos;
+- o adaptador repassa os mesmos argumentos;
+- `media`, `eventKey`, `identityHash` e as recusas inalterados;
+- telefone não persistido nem logado;
+- contrato de quem marca o evento coerente;
+- esquema intacto.
+
+**Notas para depois (não bloqueiam esta fase):**
+- **Antes do 1º uso real do telefone:** um JID `@s.whatsapp.net` já vem em formato internacional e não pode ganhar `55`. Exemplo: `14155551234@s.whatsapp.net` vira `5514155551234`. O erro vem da regra do plano; tratar esse caminho como "com +". Barato: dá para fazer junto com a correção acima.
+- **Fase 3:** `WhatsAppNotificationService.kt:211` (`findOperationalPendingRetryAt`) ainda filtra `!it.media`. Precisa usar a mesma decisão de `routable` quando o motor aceitar mídia.
+- **Fase 3:** o motor decide se a mídia conta para o `unrecognizedInput`.
+- **Teste fraco:** "media flag is unchanged and agrees with media kind" é tautológico, porque o `init` já garante a igualdade.
+
+**Retomada atualizada:**
+1. corrigir o diagnóstico e o JID, com testes;
+2. rodar a suíte tocada e a inteira;
+3. redisparar o `revisor` Opus no SHA novo;
+4. chamar o `diretor`;
+5. fazer `merge --ff-only`.
+
+A suíte inteira no `d317dcc` ainda rodava na hora da pausa (sem falha até ali, segundo o log).
