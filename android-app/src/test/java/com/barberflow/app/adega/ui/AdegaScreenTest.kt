@@ -347,13 +347,14 @@ class AdegaScreenTest : ShellHarness() {
             activity.click("Parar venda de álcool neste horário")
         }
         activity.setText("Parar a partir de (HH:MM)", "22:00")
-        activity.setText("Voltar a vender às (HH:MM)", "08:00")
+        activity.setText("Voltar a vender às (HH:MM)", "09:00")
         activity.click("Salvar")
 
         val saved = awaitDb({ repo.settings() }, { it.alcoholCutoffEnabled })
         assertTrue(saved.alcoholCutoffEnabled)
-        // Vende de 08:00 (início, incluso) até 22:00 (fim, excluso): parar = fim, voltar = início.
-        assertEquals(480, saved.alcoholStartMinute)
+        // Vende de 09:00 (início, incluso) até 22:00 (fim, excluso): parar = fim, voltar = início.
+        // 09:00 e não 08:00: 480 é o padrão e não provaria que o campo "Voltar" foi gravado.
+        assertEquals(540, saved.alcoholStartMinute)
         assertEquals(1320, saved.alcoholEndMinute)
     }
 
