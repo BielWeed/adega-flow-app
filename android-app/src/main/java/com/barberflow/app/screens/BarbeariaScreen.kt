@@ -594,7 +594,14 @@ internal fun BarbeariaScreen(
                     label = { Text("Nome do serviço") },
                     singleLine = true,
                     isError = serviceNameError != null,
-                    supportingText = serviceNameError?.let { message -> { Text(message) } },
+                    supportingText = serviceNameError?.let { message ->
+                        {
+                            Text(
+                                text = message,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         imeAction = ImeAction.Next,
@@ -614,7 +621,12 @@ internal fun BarbeariaScreen(
                     singleLine = true,
                     isError = serviceDurationError,
                     supportingText = if (serviceDurationError) {
-                        { Text("Informe um valor entre 1 e 1440 minutos.") }
+                        {
+                            Text(
+                                text = "Informe um valor entre 1 e 1440 minutos.",
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                            )
+                        }
                     } else null,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
@@ -637,7 +649,14 @@ internal fun BarbeariaScreen(
                     prefix = { Text("R$ ") },
                     singleLine = true,
                     isError = servicePriceError != null,
-                    supportingText = servicePriceError?.let { message -> { Text(message) } },
+                    supportingText = servicePriceError?.let { message ->
+                        {
+                            Text(
+                                text = message,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal,
                         imeAction = ImeAction.Done,
@@ -867,7 +886,14 @@ internal fun BarbeariaScreen(
                     label = { Text("Nome do profissional") },
                     singleLine = true,
                     isError = newProNameError != null,
-                    supportingText = newProNameError?.let { message -> { Text(message) } },
+                    supportingText = newProNameError?.let { message ->
+                        {
+                            Text(
+                                text = message,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Done,
@@ -1033,7 +1059,14 @@ private fun ProfessionalDetailView(
                         label = { Text("Nome do profissional") },
                         singleLine = true,
                         isError = nameError != null,
-                        supportingText = nameError?.let { message -> { Text(message) } },
+                        supportingText = nameError?.let { message ->
+                            {
+                                Text(
+                                    text = message,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                                )
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Words,
                             imeAction = ImeAction.Done,
