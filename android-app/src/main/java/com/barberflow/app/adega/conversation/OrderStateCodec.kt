@@ -34,6 +34,7 @@ object OrderStateCodec {
         state.reviewedTotalCents?.let { root.put("reviewedTotalCents", it) }
         state.handoffOutboxId?.let { root.put("handoffOutboxId", it) }
         state.addressPromptOutboxId?.let { root.put("addressPromptOutboxId", it) }
+        state.reviewOutboxId?.let { root.put("reviewOutboxId", it) }
         return root.toString()
     }
 
@@ -77,6 +78,7 @@ object OrderStateCodec {
             firstContact = root.optionalBoolean("firstContact", false),
             handoffOutboxId = root.optionalString("handoffOutboxId"),
             addressPromptOutboxId = root.optionalString("addressPromptOutboxId"),
+            reviewOutboxId = root.optionalString("reviewOutboxId"),
             version = version,
         )
     }

@@ -284,8 +284,11 @@ class OrderConversationCoordinatorTest {
         advanceToAddressText(coord)
 
         assertNotNull(coord.process(turn("Rua B, 45"), preservePendingPrompt = false).reply)
-        assertNotNull(coord.process(turn("1"), preservePendingPrompt = false).reply)
+        val review = coord.process(turn("1"), preservePendingPrompt = false)
+        assertNotNull(review.reply)
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        // O pedido só nasce de um resumo que SAIU para o cliente.
+        markSent(requireNotNull(review.outboxId))
 
         val confirmed = coord.process(turn("1", eventId = "e-confirm"), preservePendingPrompt = false)
 
@@ -612,10 +615,14 @@ class OrderConversationCoordinatorTest {
         // 1 (18+) -> CATEGORY; 1 (Cervejas) -> PRODUCT; 1 (Heineken) -> CART;
         // 1 (Fechar) -> NEIGHBORHOOD (sem oferecer endereço antigo); 1 (Centro) -> ADDRESS_TEXT;
         // "Rua Nova, 10" -> PAYMENT; 1 (Pix) -> REVIEW.
+        var lastOutbox: String? = null
         for (stepInput in listOf("1", "1", "1", "1", "1", "Rua Nova, 10", "1")) {
-            assertNotNull(send(stepInput).reply)
+            val res = send(stepInput)
+            assertNotNull(res.reply)
+            lastOutbox = res.outboxId
         }
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        markSent(requireNotNull(lastOutbox))
 
         val confirmAttempt = send("1", eventId = "anon-confirm")
         assertTrue("Recusa UnknownClient deve encaminhar para a loja", confirmAttempt.reply!!.contains("Já avisei a *Adega do Zé*"))

@@ -1026,7 +1026,11 @@ internal object OrderCheckout {
         newOrderKey: () -> String,
     ): OrderDecision {
         return when (parseMenuNumber(input.text)) {
-            1 -> emitPlaceOrder(state, ctx, newOrderKey)
+            1 -> if (ctx.reviewUndelivered) {
+                openReview(state, ctx, newOrderKey)
+            } else {
+                emitPlaceOrder(state, ctx, newOrderKey)
+            }
             2 -> openCart(state, state.cart, ctx, feedback = "")
             3 -> {
                 if (savedAddressAndNeighborhood(ctx) != null) {

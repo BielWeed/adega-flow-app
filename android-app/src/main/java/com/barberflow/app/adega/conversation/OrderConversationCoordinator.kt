@@ -194,6 +194,14 @@ class OrderConversationCoordinator(
             (previousStep == OrderStep.ADDRESS_TEXT || previousStep == OrderStep.ADDRESS_LOCATION_COMPLEMENT)
 
         // g. Transição normal: cancela prompts antigos não-confirmação e executa o turno.
+        // O resumo da chave atual precisa ter SAÍDO (SENT/UNCERTAIN) para o "1" gravar o pedido:
+        // mídia, STATUS, pausa global ou falha de envio podem ter cancelado o resumo pendente.
+        val reviewUndelivered = stored != null && !timedOut && stored.state.step == OrderStep.REVIEW &&
+            stored.state.reviewOutboxId.let { id ->
+                id == null || dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
+                    .none { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+            }
+        val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
         val outcome = runner.run(
             conversationId = turn.conversationId,
@@ -202,7 +210,7 @@ class OrderConversationCoordinator(
             now = turn.now,
             withEmojis = withEmojis,
             timeoutMinutes = timeoutMinutes,
-            pendingPromptUnsent = pendingPrompt != null,
+            reviewUndelivered = reviewUndelivered,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }
@@ -230,7 +238,7 @@ class OrderConversationCoordinator(
             id
         }
 
-        val updatedState = when {
+        val trackedState = when {
             outcome.step == OrderStep.HANDOFF && outboxId != null ->
                 outcome.state.copy(handoffOutboxId = outboxId, addressPromptOutboxId = null)
 
@@ -244,8 +252,14 @@ class OrderConversationCoordinator(
             outcome.state.addressPromptOutboxId != null ->
                 outcome.state.copy(addressPromptOutboxId = null)
 
-            else -> null
+            else -> outcome.state
         }
+        // Resumo novo exibido (REVIEW com chave nova): guarda a outbox que o carrega.
+        val summaryShown = outcome.step == OrderStep.REVIEW &&
+            outcome.state.reviewedTotalCents != null &&
+            outcome.state.orderKey != previousOrderKey
+        val withReview = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
+        val updatedState = withReview.takeIf { it != outcome.state }
         if (updatedState != null) {
             runner.saveSession(
                 conversationId = turn.conversationId,

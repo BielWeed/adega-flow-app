@@ -102,6 +102,8 @@ data class OrderConversationState(
     val firstContact: Boolean = false,
     val handoffOutboxId: String? = null,
     val addressPromptOutboxId: String? = null,
+    /** Outbox do último resumo/aviso de preço exibido (chave atual); o "1" só grava se ela saiu. */
+    val reviewOutboxId: String? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

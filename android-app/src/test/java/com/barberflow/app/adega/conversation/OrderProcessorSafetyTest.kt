@@ -765,6 +765,68 @@ class OrderProcessorSafetyTest {
     }
 
     @Test
+    fun `price change notice cancelled by sticker never confirms unseen price`() = runBlocking<Unit> {
+        var t = advanceToAddressText(clock)
+        for (input in listOf("Rua B, 45", "1")) {
+            t += 1_000L
+            assertEquals(
+                SendResult.Sent,
+                processor(now = { t }).process(batch(event("stk-${++eventSeq}", input, time = t))),
+            )
+        }
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        // Resumo a R$ 69,90 saiu. O dono sobe o preço (total vai a R$ 74,90).
+        val heinekenVariant = adega.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
+        assertTrue(adega.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
+
+        // "1" gera o aviso de preço novo (pendente) e uma figurinha no mesmo lote o substitui.
+        val t1 = t + 1_000L
+        val t2 = t1 + 500L
+        processor(now = { t2 }).process(
+            batch(
+                event("stk-1", "1", time = t1),
+                event("stk-sticker", "💟 Figurinha", time = t2, mediaKind = MediaKind.STICKER),
+            ),
+        )
+        assertTrue(adega.allOrders().isEmpty())
+        assertFalse("o aviso de preço não saiu", fake.sent.any { it.second.contains("R$ 74,90") })
+
+        // O "1" seguinte NÃO grava: reenvia o resumo com o preço novo.
+        val t3 = t2 + 1_000L
+        processor(now = { t3 }).process(batch(event("stk-1-again", "1", time = t3)))
+        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(fake.sent.last().second.contains("R$ 74,90"))
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+
+        // Agora que o resumo com R$ 74,90 saiu, o "1" grava exatamente esse total.
+        val t4 = t3 + 1_000L
+        processor(now = { t4 }).process(batch(event("stk-1-final", "1", time = t4)))
+        assertEquals(1, adega.allOrders().size)
+        assertEquals(7490L, adega.allOrders().single().order.totalCents)
+    }
+
+    @Test
+    fun `failed review delivery never confirms`() = runBlocking<Unit> {
+        var t = advanceToAddressText(clock)
+        for (input in listOf("Rua B, 45", "1")) {
+            t += 1_000L
+            processor(now = { t }).process(batch(event("fail-${++eventSeq}", input, time = t)))
+        }
+        val reviewId = "reply:fail-$eventSeq"
+        assertEquals("SENT", db.dao().outboxMessage(reviewId)?.state)
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = 'FAILED' WHERE id = ?", arrayOf<Any>(reviewId))
+
+        val t1 = t + 1_000L
+        processor(now = { t1 }).process(batch(event("fail-1", "1", time = t1)))
+        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(fake.sent.last().second.contains("Confira seu pedido antes de confirmar"))
+
+        val t2 = t1 + 1_000L
+        processor(now = { t2 }).process(batch(event("fail-1-final", "1", time = t2)))
+        assertEquals(1, adega.allOrders().size)
+    }
+
+    @Test
     fun `double 1 on price change creates no order`() = runBlocking<Unit> {
         var t = advanceToAddressText(clock)
         for (input in listOf("Rua B, 45", "1")) {

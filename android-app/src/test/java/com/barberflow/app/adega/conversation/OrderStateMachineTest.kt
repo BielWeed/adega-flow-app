@@ -263,7 +263,7 @@ internal object AdegaTestFixture {
         openOrders: List<Order> = emptyList(),
         lastOrder: OrderWithItems? = null,
         timedOut: Boolean = false,
-        pendingPromptUnsent: Boolean = false,
+        reviewUndelivered: Boolean = false,
         withEmojis: Boolean = true,
     ) = OrderTurnContext(
         catalog = catalog,
@@ -278,7 +278,7 @@ internal object AdegaTestFixture {
         now = NOW,
         zone = zone,
         timedOut = timedOut,
-        pendingPromptUnsent = pendingPromptUnsent,
+        reviewUndelivered = reviewUndelivered,
         withEmojis = withEmojis,
     )
 

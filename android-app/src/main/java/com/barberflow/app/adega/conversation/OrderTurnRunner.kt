@@ -92,7 +92,7 @@ class OrderTurnRunner(
         now: Long,
         withEmojis: Boolean,
         timeoutMinutes: Int,
-        pendingPromptUnsent: Boolean = false,
+        reviewUndelivered: Boolean = false,
     ): OrderTurnOutcome {
         val stored = sessions.load(conversationId)
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
@@ -104,7 +104,7 @@ class OrderTurnRunner(
             now = now,
             withEmojis = withEmojis,
             timedOut = timedOut,
-            pendingPromptUnsent = pendingPromptUnsent,
+            reviewUndelivered = reviewUndelivered,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -120,7 +120,7 @@ class OrderTurnRunner(
                         now = now,
                         withEmojis = withEmojis,
                         timedOut = false,
-                        pendingPromptUnsent = false,
+                        reviewUndelivered = false,
                     )
                 } else {
                     ctx
@@ -203,7 +203,7 @@ class OrderTurnRunner(
         now: Long,
         withEmojis: Boolean,
         timedOut: Boolean,
-        pendingPromptUnsent: Boolean,
+        reviewUndelivered: Boolean,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -234,7 +234,7 @@ class OrderTurnRunner(
             now = now,
             zone = zone,
             timedOut = timedOut,
-            pendingPromptUnsent = pendingPromptUnsent,
+            reviewUndelivered = reviewUndelivered,
             withEmojis = withEmojis,
         )
     }
