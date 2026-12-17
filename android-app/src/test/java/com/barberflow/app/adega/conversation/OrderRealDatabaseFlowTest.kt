@@ -9,6 +9,7 @@ import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.messaging.ConversationBindings
@@ -62,8 +63,9 @@ class OrderRealDatabaseFlowTest {
     private fun batch(id: String, body: String, time: Long) = OperationalBatch(
         identityHash = chat,
         identitySource = OperationalIdentitySource.SHORTCUT,
-        displayLabel = "Lucas",
+        displayLabel = WHATSAPP_LABEL,
         events = listOf(OperationalEvent(id, body, time, false)),
+        detectedPhone = PHONE,
     )
 
     @Before fun setup() = runBlocking<Unit> {
@@ -71,20 +73,22 @@ class OrderRealDatabaseFlowTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME).build()
         bindings = ConversationBindings(db)
         fake = FakeMessagingAdapter()
-        db.dao().saveSettings(BotSettingsEntity(paused = true))
+        // Fuso da loja vem do banco: 21:00 em São Paulo = 20:00 em Manaus. A loja só abre 20:00-21:00
+        // (quinta, 17/12/2026); se o motor ou o createOrder ignorarem o fuso gravado, a loja fica fechada.
+        db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Manaus"))
 
         val sample = SampleCatalog.adegaDoZe()
         val catalog = RoomCatalogRepository(db)
         val store = RoomStoreRepository(db)
-        store.saveSettings(sample.settings)
-        sample.hours.forEach { store.saveHours(it) }
+        store.saveSettings(sample.settings.copy(useSchedule = true))
+        store.saveHours(StoreHours("qui", 4, 20 * 60, 21 * 60))
         sample.neighborhoods.forEach { store.saveNeighborhood(it) }
         sample.categories.forEach { catalog.saveCategory(it) }
         sample.products.forEach { assertTrue("produto ${it.id}", catalog.saveProduct(it)) }
         sample.variants.forEach { assertTrue("variante ${it.id}", catalog.saveVariant(it)) }
 
         // Primeiro contato de verdade: binding sem cliente; o processador cria o provisório.
-        bindings.observe(chat, "Lucas", clock - 60_000L)
+        bindings.observe(chat, WHATSAPP_LABEL, clock - 60_000L)
         assertTrue(bindings.resume(chat, 0))
     }
 
@@ -112,8 +116,12 @@ class OrderRealDatabaseFlowTest {
         assertEquals(PaymentMethod.CASH, order.paymentMethod)
         assertEquals(10_000L, order.cashChangeForCents)
         assertEquals("Lucas", order.customerNameSnapshot)
-        assertTrue(order.deliveryAddress.startsWith("Rua das Flores, 120"))
+        assertEquals("Rua das Flores, 120, portão azul", order.deliveryAddress)
+        assertEquals(PHONE, order.customerPhoneSnapshot)
+        assertEquals(chat, order.conversationId)
         assertEquals(bindings.get(chat)!!.clientId, order.clientId)
+        assertTrue("nome digitado confirmado no cadastro", db.dao().client(order.clientId!!)!!.nameConfirmed)
+        assertEquals(2, OrderStore(db).order(order.id)!!.items.size)
 
         val confirmation = fake.sent.last().second
         assertTrue(confirmation, confirmation.contains("Pedido #${order.orderNumber} recebido, Lucas!"))
@@ -130,9 +138,39 @@ class OrderRealDatabaseFlowTest {
         assertNotNull(db.adegaCustomers().client(order.clientId!!))
     }
 
+    @Test fun `price changed in the database after the summary never becomes an order`() = runBlocking<Unit> {
+        val proc = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
+        val untilSummary = listOf(
+            "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+            "Rua das Flores, 120, portão azul", "4", "100",
+        )
+        untilSummary.forEachIndexed { index, body ->
+            now = clock + (index + 1) * 20_000L
+            proc.process(batch("p-$index", body, now))
+        }
+        assertTrue(fake.sent.last().second, fake.sent.last().second.contains("R$ 91,90"))
+
+        // O dono muda o preço no app entre o resumo e o "1": o createOrder real relê o cardápio.
+        val catalog = RoomCatalogRepository(db)
+        SampleCatalog.adegaDoZe().variants.forEach { variant ->
+            assertTrue(catalog.saveVariant(variant.copy(
+                naturalPriceCents = variant.naturalPriceCents?.plus(100),
+                coldPriceCents = variant.coldPriceCents?.plus(100),
+            )))
+        }
+        now += 20_000L
+        proc.process(batch("p-confirm", "1", now))
+
+        assertEquals(0, OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).size)
+        assertTrue(db.dao().outboxForConversation(chat, 100).none { it.deduplicationKey.startsWith("confirm:") })
+        assertTrue("o cliente recebe o resumo novo", fake.sent.last().second.contains("R$ 93,90"))
+    }
+
     private var now: Long = clock
 
     private companion object {
         const val DB_NAME = "af3-real-order.db"
+        const val WHATSAPP_LABEL = "Lu"
+        const val PHONE = "+55 11 90000-0000"
     }
 }
