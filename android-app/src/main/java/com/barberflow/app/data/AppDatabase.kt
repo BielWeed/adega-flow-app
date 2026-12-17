@@ -10,6 +10,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
+import com.barberflow.app.adega.data.AdegaCustomerDao
+import com.barberflow.app.adega.data.CatalogDao
+import com.barberflow.app.adega.data.CategoryEntity
+import com.barberflow.app.adega.data.NeighborhoodEntity
+import com.barberflow.app.adega.data.OrderDao
+import com.barberflow.app.adega.data.OrderEntity
+import com.barberflow.app.adega.data.OrderEventEntity
+import com.barberflow.app.adega.data.OrderItemEntity
+import com.barberflow.app.adega.data.ProductEntity
+import com.barberflow.app.adega.data.ProductVariantEntity
+import com.barberflow.app.adega.data.StoreDao
+import com.barberflow.app.adega.data.StoreHoursEntity
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.ConversationMenuDao
 
@@ -102,6 +115,9 @@ data class MessagingBindingEntity(
     val lastProcessedAt: Long = 0,
     @ColumnInfo(defaultValue = "0") val blocked: Boolean = false,
     @ColumnInfo(defaultValue = "0") val invalidStreak: Int = 0,
+    val detectedPhone: String? = null,
+    val attentionReason: String? = null,
+    val attentionAt: Long? = null,
 )
 
 @Entity(tableName = "services")
@@ -121,6 +137,14 @@ data class ClientEntity(
     val phone: String,
     val source: String? = null,
     @ColumnInfo(defaultValue = "1") val nameConfirmed: Boolean = true,
+    val savedAddress: String? = null,
+    val savedReference: String? = null,
+    val savedNeighborhoodId: String? = null,
+    val age18ConfirmedAt: Long? = null,
+    val lgpdNoticeShownAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0L,
+    val lastOrderAt: Long? = null,
+    val anonymizedAt: Long? = null,
 ) {
     init { require(id.isNotBlank()); require(name.isNotBlank()) }
 }
@@ -226,7 +250,7 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
-    @Query("UPDATE outbox SET state='CANCELLED' WHERE state IN ('PENDING', 'UNCERTAIN') AND deduplicationKey LIKE 'confirm:%' AND (instr(deduplicationKey, '|a:') = 0 OR substr(deduplicationKey, -length('|a:' || :appointmentId)) = ('|a:' || :appointmentId)) AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId=:clientId) OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId=:clientId))") suspend fun cancelConfirmationsForAppointment(clientId: String, appointmentId: String): Int
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE state IN ('PENDING', 'UNCERTAIN') AND deduplicationKey LIKE 'confirm:%' AND instr(deduplicationKey, '|o:') = 0 AND (instr(deduplicationKey, '|a:') = 0 OR substr(deduplicationKey, -length('|a:' || :appointmentId)) = ('|a:' || :appointmentId)) AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId=:clientId) OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId=:clientId))") suspend fun cancelConfirmationsForAppointment(clientId: String, appointmentId: String): Int
     @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
@@ -242,11 +266,18 @@ data class ConversationSessionEntity(
     ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
     TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
     ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class], version=13, exportSchema=true)
+    ConversationMenuEntity::class, MessageTemplateEntity::class,
+    CategoryEntity::class, ProductEntity::class, ProductVariantEntity::class, NeighborhoodEntity::class,
+    StoreSettingsEntity::class, StoreHoursEntity::class, OrderEntity::class, OrderItemEntity::class,
+    OrderEventEntity::class], version=14, exportSchema=true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): BarberDao
     abstract fun menus(): ConversationMenuDao
     abstract fun templates(): MessageTemplateDao
+    abstract fun catalog(): CatalogDao
+    abstract fun store(): StoreDao
+    abstract fun orders(): OrderDao
+    abstract fun adegaCustomers(): AdegaCustomerDao
     companion object {
         @Volatile private var instance: AppDatabase? = null
         @Volatile private var instanceAppContext: Context? = null
@@ -256,10 +287,46 @@ abstract class AppDatabase : RoomDatabase() {
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             val appContext = context.applicationContext ?: context
             instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13).build().also {
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also {
                     instanceAppContext = appContext
                     instance = it
                 }
+        }
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_active_sortOrder` ON `categories` (`active`, `sortOrder`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `products` (`id` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `isCombo` INTEGER NOT NULL, `isAlcoholic` INTEGER NOT NULL, `temperatureApplies` INTEGER NOT NULL, `inStock` INTEGER NOT NULL, `active` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_categoryId` ON `products` (`categoryId`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `product_variants` (`id` TEXT NOT NULL, `productId` TEXT NOT NULL, `label` TEXT NOT NULL, `naturalPriceCents` INTEGER, `coldPriceCents` INTEGER, `naturalInStock` INTEGER NOT NULL, `coldInStock` INTEGER NOT NULL, `hasReturnableDeposit` INTEGER NOT NULL, `depositPriceCents` INTEGER NOT NULL, `active` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_product_variants_productId` ON `product_variants` (`productId`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `neighborhoods` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `deliveryFeeCents` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_neighborhoods_active_sortOrder` ON `neighborhoods` (`active`, `sortOrder`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `store_settings` (`singleton` INTEGER NOT NULL, `storeName` TEXT NOT NULL, `isOpen` INTEGER NOT NULL, `useSchedule` INTEGER NOT NULL, `alcoholCutoffEnabled` INTEGER NOT NULL, `alcoholStartMinute` INTEGER NOT NULL, `alcoholEndMinute` INTEGER NOT NULL, `minOrderCents` INTEGER NOT NULL, `estimatedDeliveryMinMinutes` INTEGER NOT NULL, `estimatedDeliveryMaxMinutes` INTEGER NOT NULL, `acceptPix` INTEGER NOT NULL, `acceptCardOnDelivery` INTEGER NOT NULL, `acceptCash` INTEGER NOT NULL, `pixKey` TEXT NOT NULL, `pixHolderName` TEXT NOT NULL, `newNumberPixFirst` INTEGER NOT NULL, `maxOpenOrdersPerClient` INTEGER NOT NULL, `maxUnitsPerItem` INTEGER NOT NULL, `inactiveClientRetentionDays` INTEGER NOT NULL, `nextOrderNumber` INTEGER NOT NULL, PRIMARY KEY(`singleton`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `store_hours` (`id` TEXT NOT NULL, `dayOfWeek` INTEGER NOT NULL, `openMinute` INTEGER NOT NULL, `closeMinute` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_store_hours_dayOfWeek` ON `store_hours` (`dayOfWeek`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `orders` (`id` TEXT NOT NULL, `orderNumber` INTEGER NOT NULL, `clientId` TEXT, `conversationId` TEXT, `status` TEXT NOT NULL, `subtotalCents` INTEGER NOT NULL, `depositTotalCents` INTEGER NOT NULL, `deliveryFeeCents` INTEGER NOT NULL, `totalCents` INTEGER NOT NULL, `paymentMethod` TEXT NOT NULL, `cashChangeForCents` INTEGER, `pixPrepayRequired` INTEGER NOT NULL, `neighborhoodId` TEXT, `neighborhoodName` TEXT NOT NULL, `deliveryAddress` TEXT NOT NULL, `deliveryReference` TEXT NOT NULL, `hasLocationPin` INTEGER NOT NULL, `customerNameSnapshot` TEXT NOT NULL, `customerPhoneSnapshot` TEXT NOT NULL, `isNewCustomer` INTEGER NOT NULL, `containsAlcohol` INTEGER NOT NULL, `age18ConfirmedAt` INTEGER, `needsBottleExchange` INTEGER NOT NULL, `estimatedDeliveryLabel` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `acceptedAt` INTEGER, `dispatchedAt` INTEGER, `deliveredAt` INTEGER, `cancelledAt` INTEGER, `cancelReason` TEXT, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_orders_orderNumber` ON `orders` (`orderNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_status_createdAt` ON `orders` (`status`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_createdAt` ON `orders` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_clientId_createdAt` ON `orders` (`clientId`, `createdAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `order_items` (`id` TEXT NOT NULL, `orderId` TEXT NOT NULL, `productId` TEXT, `variantId` TEXT, `productNameSnapshot` TEXT NOT NULL, `variantLabelSnapshot` TEXT NOT NULL, `temperature` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitPriceCents` INTEGER NOT NULL, `lineTotalCents` INTEGER NOT NULL, `isAlcoholicSnapshot` INTEGER NOT NULL, `hasReturnableDepositSnapshot` INTEGER NOT NULL, `customerBringsDeposit` INTEGER, `depositUnitCentsSnapshot` INTEGER NOT NULL, `depositLineTotalCents` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`orderId`) REFERENCES `orders`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_items_orderId` ON `order_items` (`orderId`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `order_events` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `orderId` TEXT, `occurredAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_events_orderId` ON `order_events` (`orderId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_events_occurredAt` ON `order_events` (`occurredAt`)")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedAddress` TEXT")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedReference` TEXT")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedNeighborhoodId` TEXT")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `age18ConfirmedAt` INTEGER")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `lgpdNoticeShownAt` INTEGER")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `createdAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `lastOrderAt` INTEGER")
+                db.execSQL("ALTER TABLE `clients` ADD COLUMN `anonymizedAt` INTEGER")
+                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `detectedPhone` TEXT")
+                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `attentionReason` TEXT")
+                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `attentionAt` INTEGER")
+            }
         }
         val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {

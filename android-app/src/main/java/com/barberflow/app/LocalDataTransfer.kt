@@ -1,6 +1,7 @@
 package com.barberflow.app
 
 import android.content.Context
+import com.barberflow.app.adega.domain.AttentionReason
 import android.database.Cursor
 import android.util.JsonReader
 import android.util.JsonToken
@@ -57,7 +58,7 @@ class LocalDataTransfer(
         const val MAX_RESTORE_BYTES = 25 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 60_000
         private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
-        private const val MAX_SUPPORTED_SCHEMA_VERSION = 13L
+        private const val MAX_SUPPORTED_SCHEMA_VERSION = 14L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
         private val VALID_APPOINTMENT_STATUSES = setOf("CONFIRMED", "CANCELLED")
@@ -144,6 +145,9 @@ class LocalDataTransfer(
         val wasPaused: Boolean,
         val blocked: Boolean,
         val lastSeenAt: Long,
+        val detectedPhone: String? = null,
+        val attentionReason: String? = null,
+        val attentionAt: Long? = null,
     )
 
     private class ParsedTables(
@@ -881,6 +885,9 @@ class LocalDataTransfer(
                 lastProcessedAt = 0L,
                 blocked = raw.blocked,
                 invalidStreak = 0,
+                detectedPhone = raw.detectedPhone,
+                attentionReason = raw.attentionReason,
+                attentionAt = raw.attentionAt,
             )
         }
         return ValidatedBackup(
@@ -955,6 +962,15 @@ class LocalDataTransfer(
         var phone: String? = null
         var source: String? = null
         var nameConfirmed = true
+        // Colunas da adega (banco 14): sem elas a restauração "desfaria" o APAGAR (anonymizedAt) e o 18+.
+        var savedAddress: String? = null
+        var savedReference: String? = null
+        var savedNeighborhoodId: String? = null
+        var age18ConfirmedAt: Long? = null
+        var lgpdNoticeShownAt: Long? = null
+        var createdAt = 0L
+        var lastOrderAt: Long? = null
+        var anonymizedAt: Long? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "id" -> id = readStrictString(stream, "id")
@@ -970,6 +986,14 @@ class LocalDataTransfer(
                 "nameConfirmed" -> {
                     nameConfirmed = if (skipIfNull(stream)) true else readStrictFlag(stream, "nameConfirmed")
                 }
+                "savedAddress" -> savedAddress = readOptionalText(stream, "savedAddress")
+                "savedReference" -> savedReference = readOptionalText(stream, "savedReference")
+                "savedNeighborhoodId" -> savedNeighborhoodId = readOptionalText(stream, "savedNeighborhoodId")
+                "age18ConfirmedAt" -> age18ConfirmedAt = readOptionalEpoch(stream, "age18ConfirmedAt")
+                "lgpdNoticeShownAt" -> lgpdNoticeShownAt = readOptionalEpoch(stream, "lgpdNoticeShownAt")
+                "createdAt" -> createdAt = readOptionalEpoch(stream, "createdAt") ?: 0L
+                "lastOrderAt" -> lastOrderAt = readOptionalEpoch(stream, "lastOrderAt")
+                "anonymizedAt" -> anonymizedAt = readOptionalEpoch(stream, "anonymizedAt")
                 else -> stream.skipValue()
             }
         }
@@ -980,6 +1004,14 @@ class LocalDataTransfer(
             phone = requireField(phone, "phone"),
             source = source,
             nameConfirmed = nameConfirmed,
+            savedAddress = savedAddress,
+            savedReference = savedReference,
+            savedNeighborhoodId = savedNeighborhoodId,
+            age18ConfirmedAt = age18ConfirmedAt,
+            lgpdNoticeShownAt = lgpdNoticeShownAt,
+            createdAt = createdAt,
+            lastOrderAt = lastOrderAt,
+            anonymizedAt = anonymizedAt,
         )
     }
 
@@ -1129,6 +1161,9 @@ class LocalDataTransfer(
         var wasPaused = false
         var blocked = false
         var lastSeenAt = 0L
+        var detectedPhone: String? = null
+        var attentionReason: String? = null
+        var attentionAt: Long? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
@@ -1146,6 +1181,11 @@ class LocalDataTransfer(
                 "automationSince" -> if (!skipIfNull(stream)) readStrictLong(stream, "automationSince")
                 "lastProcessedAt" -> if (!skipIfNull(stream)) readStrictLong(stream, "lastProcessedAt")
                 "invalidStreak" -> if (!skipIfNull(stream)) readStrictInt(stream, "invalidStreak")
+                "detectedPhone" -> detectedPhone = readOptionalText(stream, "detectedPhone")
+                // Motivo desconhecido (versão futura) vira "sem atenção" em vez de recusar a cópia inteira.
+                "attentionReason" -> attentionReason = readOptionalText(stream, "attentionReason")
+                    ?.takeIf { reason -> AttentionReason.entries.any { it.name == reason } }
+                "attentionAt" -> attentionAt = readOptionalEpoch(stream, "attentionAt")
                 else -> stream.skipValue()
             }
         }
@@ -1160,6 +1200,9 @@ class LocalDataTransfer(
             wasPaused = wasPaused,
             blocked = blocked,
             lastSeenAt = lastSeenAt,
+            detectedPhone = detectedPhone,
+            attentionReason = attentionReason,
+            attentionAt = if (attentionReason == null) null else attentionAt,
         )
     }
 
@@ -1299,6 +1342,16 @@ class LocalDataTransfer(
         }
         val value = stream.nextString()
         require(allowBlank || value.isNotBlank()) { "Invalid text field: $fieldName" }
+        return value
+    }
+
+    private fun readOptionalText(stream: JsonStream, fieldName: String): String? =
+        if (skipIfNull(stream)) null else readStrictString(stream, fieldName, allowBlank = true).takeIf { it.isNotBlank() }
+
+    private fun readOptionalEpoch(stream: JsonStream, fieldName: String): Long? {
+        if (skipIfNull(stream)) return null
+        val value = readStrictLong(stream, fieldName)
+        require(value >= 0L) { "Invalid date field: $fieldName" }
         return value
     }
 
