@@ -498,6 +498,21 @@ class OperationalNotificationParserTest {
         assertEquals("5534999990000", differentPeer.detectedPhone)
     }
 
+    @Test fun `whatsapp jid is already international and never gains the brazil prefix`() {
+        // A JID carries the full country code; a foreign customer must not be turned into a Brazilian number.
+        mapOf(
+            "14155551234@s.whatsapp.net" to "14155551234",   // EUA, 11 dígitos
+            "351912345678@s.whatsapp.net" to "351912345678", // Portugal, 12 dígitos
+            "5511988887777@s.whatsapp.net" to "5511988887777",
+        ).forEach { (jid, expected) ->
+            assertEquals("Expected $expected for $jid", expected, requireBatch(notification(shortcut = jid)).detectedPhone)
+        }
+        // Not a phone-shaped JID: falls through to the remaining sources (here none), never invents digits.
+        listOf("abc@s.whatsapp.net", "123@s.whatsapp.net", "1234567890123456@s.whatsapp.net").forEach { jid ->
+            assertNull("JID '$jid' must not yield a phone", requireBatch(notification(shortcut = jid)).detectedPhone)
+        }
+    }
+
     @Test fun `lid shortcut never yields a phone`() {
         val batch = requireBatch(
             notification(

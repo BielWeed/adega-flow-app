@@ -108,7 +108,7 @@ Cada linha tem teste na tarefa dona (Tasks 1, 1, 1, 2, 3).
 Antes de comparar prefixo, remover do começo espaços e `\uFE0F \u200E \u200F \uFEFF` (mesma limpeza de `isNonTextBody`).
 
 **Regras de `detectedPhone`** (primeiro que der certo; só de mensagens do cliente, nunca das nossas):
-1. `shortcutId` terminando em `@s.whatsapp.net` → parte antes do `@`. `@lid` e qualquer outro sufixo: ignorar (NUNCA vira telefone).
+1. `shortcutId` terminando em `@s.whatsapp.net` → parte antes do `@`, **já internacional: só dígitos, 8..15, sem prefixar 55** (corrigido depois da revisão Opus; antes `14155551234` virava `5514155551234`). `@lid` e qualquer outro sufixo: ignorar (NUNCA vira telefone).
 2. `person.uri` do cliente começando com `tel:` (sem diferenciar maiúscula) → o resto.
 3. Nome do cliente (`person.name`) que é "só telefone": depois de tirar `\u200E \u200F \u202A-\u202E \u2066-\u2069`, contém apenas dígitos, espaço, `+ ( ) - .`.
 Normalização do candidato: se começa com `+` → dígitos, válido com 10..15 dígitos; sem `+`: 10 ou 11
