@@ -355,4 +355,250 @@ class OperationalNotificationParserTest {
         val value = Notification.Builder(context, "test").addAction(action).build()
         assertNull(OperationalNotificationParser.replyAction("com.whatsapp.w4b", 7, value) { 7 })
     }
+
+    @Test fun `media kind classifies every whatsapp marker`() {
+        val cases = listOf(
+            "📷 Foto" to MediaKind.IMAGE,
+            "📷 Photo" to MediaKind.IMAGE,
+            "📷 Imagem" to MediaKind.IMAGE,
+            "📷 Image" to MediaKind.IMAGE,
+            "📷\uFE0F Foto" to MediaKind.IMAGE,
+            "📷 Olha a geladeira" to MediaKind.IMAGE_WITH_CAPTION,
+            "🎤 Mensagem de voz" to MediaKind.AUDIO,
+            "🎵 Áudio" to MediaKind.AUDIO,
+            "💟 Figurinha" to MediaKind.STICKER,
+            "📍 Localização" to MediaKind.LOCATION,
+            "  \uFE0F📍 Localização" to MediaKind.LOCATION,
+            "📄 comprovante.pdf" to MediaKind.DOCUMENT,
+            "🎥 Vídeo" to MediaKind.OTHER,
+            "GIF" to MediaKind.OTHER,
+            "👤 Carlos" to MediaKind.OTHER,
+            "🚫 Mensagem apagada" to MediaKind.DELETED,
+            "Esta mensagem foi apagada" to MediaKind.DELETED,
+            "Oi" to MediaKind.TEXT,
+            "Foto" to MediaKind.TEXT,
+            "1" to MediaKind.TEXT,
+        )
+        cases.forEachIndexed { idx, (marker, expected) ->
+            val event = requireBatch(notification(listOf(message(marker, 1000L + idx)))).events.single()
+            assertEquals("Expected $expected for '$marker'", expected, event.mediaKind)
+        }
+    }
+
+    @Test fun `media kind reads attachment mime`() {
+        val cases = listOf(
+            Triple("image/jpeg", "Olha esse corte", MediaKind.IMAGE_WITH_CAPTION),
+            Triple("image/jpeg", "", MediaKind.IMAGE),
+            Triple("image/webp", "", MediaKind.STICKER),
+            Triple("audio/ogg", "", MediaKind.AUDIO),
+            Triple("application/pdf", "", MediaKind.DOCUMENT),
+            Triple("video/mp4", "", MediaKind.OTHER),
+        )
+        cases.forEachIndexed { idx, (mime, text, expected) ->
+            val attachment = message(text, 2000L + idx)
+                .setData(mime, Uri.parse("content://com.whatsapp.w4b/media/${idx + 1}"))
+            val event = requireBatch(notification(listOf(attachment))).events.single()
+            assertTrue("Expected media=true for mime '$mime'", event.media)
+            assertEquals("Expected $expected for mime '$mime' text '$text'", expected, event.mediaKind)
+        }
+    }
+
+    @Test fun `media flag is unchanged and agrees with media kind`() {
+        val markers = listOf(
+            "📷 Foto",
+            "📷 Photo",
+            "📷 Olha a geladeira",
+            "🎤 Mensagem de voz",
+            "🎵 Áudio",
+            "💟 Figurinha",
+            "📍 Localização",
+            "  \uFE0F📍 Localização",
+            "📄 comprovante.pdf",
+            "🎥 Vídeo",
+            "GIF",
+            "👤 Carlos",
+            "🚫 Mensagem apagada",
+            "Esta mensagem foi apagada",
+            "Oi",
+            "Foto",
+            "1",
+        )
+        markers.forEachIndexed { idx, marker ->
+            val ev = requireBatch(notification(listOf(message(marker, 3000L + idx)))).events.single()
+            assertEquals("Invariant broken for '$marker'", ev.mediaKind != MediaKind.TEXT, ev.media)
+        }
+
+        val attachments = listOf(
+            "image/jpeg" to "Olha esse corte",
+            "image/jpeg" to "",
+            "image/webp" to "",
+            "audio/ogg" to "",
+            "application/pdf" to "",
+            "video/mp4" to "",
+        )
+        attachments.forEachIndexed { idx, (mime, text) ->
+            val msg = message(text, 4000L + idx)
+                .setData(mime, Uri.parse("content://com.whatsapp.w4b/media/${100 + idx}"))
+            val ev = requireBatch(notification(listOf(msg))).events.single()
+            assertEquals("Invariant broken for '$mime'/'$text'", ev.mediaKind != MediaKind.TEXT, ev.media)
+        }
+
+        assertEquals(MediaKind.TEXT, OperationalEvent("k1", "oi", 1000L, false).mediaKind)
+        assertEquals(MediaKind.OTHER, OperationalEvent("k2", "x", 1000L, false, true).mediaKind)
+        assertThrows(IllegalArgumentException::class.java) {
+            OperationalEvent("k3", "oi", 1000L, false, media = false, mediaKind = MediaKind.IMAGE)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OperationalEvent("k4", "x", 1000L, false, media = true, mediaKind = MediaKind.TEXT)
+        }
+    }
+
+    @Test fun `event key does not depend on media kind`() {
+        val plain = requireBatch(notification(listOf(message("Oi", 1000L)))).events.single()
+        val repeated = requireBatch(notification(listOf(message("Oi", 1000L)))).events.single()
+        assertEquals(plain.eventKey, repeated.eventKey)
+
+        val textAsAttachment = requireBatch(
+            notification(
+                listOf(
+                    message("Oi", 1000L).setData("video/mp4", Uri.parse("content://com.whatsapp.w4b/media/200")),
+                ),
+            ),
+        ).events.single()
+        assertEquals(MediaKind.TEXT, plain.mediaKind)
+        assertEquals(MediaKind.OTHER, textAsAttachment.mediaKind)
+        assertEquals(plain.eventKey, textAsAttachment.eventKey)
+
+        val photoMarker = requireBatch(notification(listOf(message("📷 Foto", 1000L)))).events.single()
+        val stickerWithPhotoText = requireBatch(
+            notification(
+                listOf(
+                    message("📷 Foto", 1000L).setData("image/webp", Uri.parse("content://com.whatsapp.w4b/media/201")),
+                ),
+            ),
+        ).events.single()
+        assertEquals(MediaKind.IMAGE, photoMarker.mediaKind)
+        assertEquals(MediaKind.STICKER, stickerWithPhotoText.mediaKind)
+        assertEquals(photoMarker.eventKey, stickerWithPhotoText.eventKey)
+    }
+
+    @Test fun `detected phone comes from whatsapp jid shortcut`() {
+        val jid = "5534999990000@s.whatsapp.net"
+        val batch = requireBatch(notification(shortcut = jid))
+        assertEquals("5534999990000", batch.detectedPhone)
+        assertEquals(OperationalIdentitySource.SHORTCUT, batch.identitySource)
+
+        val differentPeer = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("+55 11 98888-7777", "peer", uri = "tel:+5521977776666"))),
+                shortcut = jid,
+            ),
+        )
+        assertEquals(batch.identityHash, differentPeer.identityHash)
+        assertEquals("5534999990000", differentPeer.detectedPhone)
+    }
+
+    @Test fun `whatsapp jid is already international and never gains the brazil prefix`() {
+        // A JID carries the full country code; a foreign customer must not be turned into a Brazilian number.
+        mapOf(
+            "14155551234@s.whatsapp.net" to "14155551234",   // EUA, 11 dígitos
+            "351912345678@s.whatsapp.net" to "351912345678", // Portugal, 12 dígitos
+            "5511988887777@s.whatsapp.net" to "5511988887777",
+        ).forEach { (jid, expected) ->
+            assertEquals("Expected $expected for $jid", expected, requireBatch(notification(shortcut = jid)).detectedPhone)
+        }
+        // Not a phone-shaped JID: falls through to the remaining sources (here none), never invents digits.
+        listOf("abc@s.whatsapp.net", "123@s.whatsapp.net", "1234567890123456@s.whatsapp.net").forEach { jid ->
+            assertNull("JID '$jid' must not yield a phone", requireBatch(notification(shortcut = jid)).detectedPhone)
+        }
+    }
+
+    @Test fun `lid shortcut never yields a phone`() {
+        val batch = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Joao Vitor", "peer"))),
+                shortcut = "90873639526453@lid",
+            ),
+        )
+        assertNull(batch.detectedPhone)
+    }
+
+    @Test fun `phone only name yields phone even with lid shortcut`() {
+        val lid = "90873639526453@lid"
+        val baseline = requireBatch(
+            notification(listOf(message("oi", 1000L, person("Joao Vitor", "peer"))), shortcut = lid),
+        )
+        val cases = listOf(
+            "+55 34 99999-0000" to "5534999990000",
+            "\u202A+55 34 99999-0000\u202C" to "5534999990000",
+            "(34) 99999-0000" to "5534999990000",
+            "(34) 9999-0000" to "553499990000",
+            "55 34 99999-0000" to "5534999990000",
+        )
+        for ((name, expected) in cases) {
+            val batch = requireBatch(
+                notification(listOf(message("oi", 1000L, person(name, "peer"))), shortcut = lid),
+            )
+            assertEquals("Expected $expected for name '$name'", expected, batch.detectedPhone)
+            assertEquals("Phone must not affect identityHash", baseline.identityHash, batch.identityHash)
+        }
+    }
+
+    @Test fun `tel uri yields phone`() {
+        val batch = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Cliente", "peer", uri = "tel:+5534999990000"))),
+                shortcut = "chat",
+            ),
+        )
+        assertEquals("5534999990000", batch.detectedPhone)
+
+        val upperUri = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Cliente", "peer", uri = "TEL:+55 34 99999-0000"))),
+                shortcut = "chat",
+            ),
+        )
+        assertEquals("5534999990000", upperUri.detectedPhone)
+    }
+
+    @Test fun `names that are not phones yield null`() {
+        val nonPhones = listOf("Bar 3499", "190", "Joao", "+1 23", "123456789012", "34+999990000")
+        for (name in nonPhones) {
+            val batch = requireBatch(
+                notification(listOf(message("oi", 1000L, person(name, "peer"))), shortcut = "chat"),
+            )
+            assertNull("Name '$name' must never yield a phone", batch.detectedPhone)
+        }
+    }
+
+    @Test fun `own messages never yield a phone`() {
+        val phoneSelf = person("+55 34 99999-0000", "self", uri = "tel:+5534999990000")
+        val ownOnly = requireBatch(
+            notification(
+                listOf(message("Resposta", 1000L, phoneSelf)),
+                shortcut = "chat",
+                user = phoneSelf,
+            ),
+        )
+        assertNull(ownOnly.detectedPhone)
+
+        val ownWithJidShortcut = requireBatch(
+            notification(
+                listOf(message("Resposta", 1000L, phoneSelf)),
+                shortcut = "5534999990000@s.whatsapp.net",
+                user = phoneSelf,
+            ),
+        )
+        assertNull(ownWithJidShortcut.detectedPhone)
+
+        val mixed = requireBatch(
+            notification(
+                listOf(message("Oi", 1000L, person("Joao", "peer")), message("Resposta", 2000L, phoneSelf)),
+                shortcut = "chat",
+                user = phoneSelf,
+            ),
+        )
+        assertNull(mixed.detectedPhone)
+    }
 }

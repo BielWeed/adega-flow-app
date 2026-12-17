@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.barberflow.app.messaging.ManualNotifyEcho
 
 data class DiagnosticSafetySnapshot(
     val paused: Boolean,
@@ -70,6 +71,7 @@ object DiagnosticReport {
                     check(cursor.moveToFirst()); cursor.getLong(0)
                 }
                 // Fixed SQL returns numbers only. Unexpected status values never cross this boundary.
+                // MANUAL_NOTIFY rows are the owner's own "Avisar cliente" texts kept for echo recognition: known, never robot replies.
                 val outbox = sqlite.query("""
                     SELECT
                         COALESCE(SUM(CASE WHEN state='PENDING' THEN 1 ELSE 0 END),0),
@@ -77,7 +79,7 @@ object DiagnosticReport {
                         COALESCE(SUM(CASE WHEN state='FAILED' THEN 1 ELSE 0 END),0),
                         COALESCE(SUM(CASE WHEN state='UNCERTAIN' THEN 1 ELSE 0 END),0),
                         COALESCE(SUM(CASE WHEN state='CANCELLED' THEN 1 ELSE 0 END),0),
-                        COALESCE(SUM(CASE WHEN state NOT IN ('PENDING','SENT','FAILED','UNCERTAIN','CANCELLED') THEN 1 ELSE 0 END),0)
+                        COALESCE(SUM(CASE WHEN state NOT IN ('PENDING','SENT','FAILED','UNCERTAIN','CANCELLED','${ManualNotifyEcho.STATE}') THEN 1 ELSE 0 END),0)
                     FROM outbox
                 """.trimIndent()).use { cursor ->
                     check(cursor.moveToFirst())
