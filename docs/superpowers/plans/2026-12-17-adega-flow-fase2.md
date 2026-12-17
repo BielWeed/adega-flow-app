@@ -116,7 +116,7 @@ Esquema (tipos Room; booleanos INTEGER; enums TEXT):
 - `store_hours(id PK, dayOfWeek, openMinute, closeMinute)`, índice `dayOfWeek`.
 - `orders(...)` = campos de `Order` (enums como TEXT), sem FK; `UNIQUE(orderNumber)`, índices `(status, createdAt)`, `createdAt`, `(clientId, createdAt)`.
 - `order_items(...)` = campos de `OrderItem`, FK `orderId`→orders CASCADE, índice `orderId`.
-- `order_events(id PK, kind, orderId NULL, occurredAt)`, índices `orderId`, `occurredAt`; `kind` ∈ ORDER_CREATED, ORDER_ACCEPTED, ORDER_DISPATCHED, ORDER_DELIVERED, ORDER_CANCELLED.
+- `order_events(id PK, kind, orderId NULL, occurredAt)`, índices `orderId`, `occurredAt`; `kind` ∈ ORDER_CREATED, ORDER_ACCEPTED, ORDER_DISPATCHED, ORDER_DELIVERED, ORDER_CANCELLED, CLIENT_ERASED.
 - `clients` + `savedAddress TEXT`, `savedReference TEXT`, `savedNeighborhoodId TEXT`, `age18ConfirmedAt INTEGER`, `lgpdNoticeShownAt INTEGER`, `createdAt INTEGER NOT NULL DEFAULT 0`, `lastOrderAt INTEGER`, `anonymizedAt INTEGER` (todos com default no `@ColumnInfo` quando NOT NULL).
 - `messaging_bindings` + `detectedPhone TEXT`, `attentionReason TEXT`, `attentionAt INTEGER`.
 
