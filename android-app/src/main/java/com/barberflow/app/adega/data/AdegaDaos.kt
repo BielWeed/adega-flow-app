@@ -125,6 +125,9 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE createdAt >= :from ORDER BY createdAt DESC, orderNumber DESC")
     fun ordersSinceFlow(from: Long): Flow<List<OrderEntity>>
 
+    @Query("SELECT * FROM orders WHERE status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY createdAt ASC, orderNumber ASC")
+    fun openOrdersFlow(): Flow<List<OrderEntity>>
+
     @Query("SELECT * FROM orders WHERE createdAt >= :from AND createdAt < :until ORDER BY createdAt DESC, orderNumber DESC")
     suspend fun ordersBetween(from: Long, until: Long): List<OrderEntity>
 
@@ -224,10 +227,14 @@ interface AdegaCustomerDao {
     )
     suspend fun anonymizeBindingsForClient(clientId: String, label: String): Int
 
-    /** APAGAR: texto das mensagens já encerradas some; PENDING (a resposta do próprio APAGAR) e UNCERTAIN (em envio) ficam. */
+    /**
+     * APAGAR: texto das mensagens já encerradas (SENT/FAILED/CANCELLED) e dos avisos manuais
+     * registrados pelo dono (MANUAL_NOTIFY) some; PENDING (a resposta do próprio APAGAR) e
+     * UNCERTAIN (em envio) ficam.
+     */
     @Query(
         "UPDATE outbox SET body = '' " +
-            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED') AND body != '' " +
+            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
             "AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
             "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
     )

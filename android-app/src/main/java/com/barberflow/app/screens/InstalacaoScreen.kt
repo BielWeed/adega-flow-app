@@ -123,6 +123,8 @@ internal fun InstalacaoScreen(
     host: ScreenHost,
     onBack: () -> Unit,
     onOpen: (InstallItem) -> Unit,
+    /** Itens que este modo do app não mostra (na adega: estilos e lembretes da barbearia). */
+    hiddenItems: Set<InstallItem> = emptySet(),
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -260,7 +262,7 @@ internal fun InstalacaoScreen(
 
     Column(Modifier.fillMaxSize()) {
         SubHeader("Instalação", onBack) {
-            OutlinedButton(
+            if (InstallItem.AJUDA !in hiddenItems) OutlinedButton(
                 onClick = { onOpen(InstallItem.AJUDA) },
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = CircleShape,
@@ -351,20 +353,24 @@ internal fun InstalacaoScreen(
                     subtitle = conversationSubtitle,
                     onClick = { onOpen(InstallItem.CONVERSAS) },
                 )
-                InstalacaoDivider()
-                InstalacaoActionRow(
-                    icon = Icons.Outlined.Edit,
-                    title = InstallItem.MENSAGENS.label,
-                    subtitle = "Estilo, tempo de resposta e métricas",
-                    onClick = { onOpen(InstallItem.MENSAGENS) },
-                )
-                InstalacaoDivider()
-                InstalacaoActionRow(
-                    icon = Icons.Outlined.History,
-                    title = InstallItem.HISTORICO.label,
-                    subtitle = "Lembretes locais e registro da agenda",
-                    onClick = { onOpen(InstallItem.HISTORICO) },
-                )
+                if (InstallItem.MENSAGENS !in hiddenItems) {
+                    InstalacaoDivider()
+                    InstalacaoActionRow(
+                        icon = Icons.Outlined.Edit,
+                        title = InstallItem.MENSAGENS.label,
+                        subtitle = "Estilo, tempo de resposta e métricas",
+                        onClick = { onOpen(InstallItem.MENSAGENS) },
+                    )
+                }
+                if (InstallItem.HISTORICO !in hiddenItems) {
+                    InstalacaoDivider()
+                    InstalacaoActionRow(
+                        icon = Icons.Outlined.History,
+                        title = InstallItem.HISTORICO.label,
+                        subtitle = "Lembretes locais e registro da agenda",
+                        onClick = { onOpen(InstallItem.HISTORICO) },
+                    )
+                }
             }
 
             InstalacaoSectionHeader("Este aparelho")

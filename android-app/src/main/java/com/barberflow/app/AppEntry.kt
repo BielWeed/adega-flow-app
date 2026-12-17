@@ -1,5 +1,6 @@
 package com.barberflow.app
 
+import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.theme.BarberTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -60,5 +61,5 @@ fun AppEntry(db: AppDatabase) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    BarberTheme { OperationalApp(db) }
+    BarberTheme { OperationalApp(db, mode = AppMode.ADEGA) }
 }

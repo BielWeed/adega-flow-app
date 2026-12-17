@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
@@ -137,14 +138,132 @@ class AppNavigationStateTest {
 
     @Test fun `unknown or damaged saved data falls back to the start instead of crashing`() {
         val good = AppNavigationState().encode()
+        val agenda = AppNavigationState().navigate(tab(MainTab.AGENDA)).encode()
+        assertEquals(8, good.size)
         val bad = listOf<List<Any?>?>(
-            null, emptyList(), listOf("x"), good.dropLast(1), good + "extra",
+            null, emptyList(), listOf("x"), good.dropLast(2), agenda.dropLast(2), good + "extra", agenda + "extra",
             good.toMutableList<Any?>().also { it[0] = "tab:NADA" }, good.toMutableList<Any?>().also { it[0] = "item:ANTIGA" },
             good.toMutableList<Any?>().also { it[0] = "item:SIMULADOR" },
             good.toMutableList<Any?>().also { it[0] = 3 }, good.toMutableList<Any?>().also { it[4] = "NADA" },
             good.toMutableList<Any?>().also { it[5] = "NADA" }, good.toMutableList<Any?>().also { it[6] = "sim" },
+            good.toMutableList<Any?>().also { it[7] = "NADA" }, good.toMutableList<Any?>().also { it[7] = 7 },
             good.toMutableList<Any?>().also { it[1] = null },
         )
         for (raw in bad) assertEquals("para $raw", AppNavigationState.Initial, AppNavigationState.decode(raw))
+    }
+
+    @Test fun `adega back from cardapio goes to pedidos and from pedidos closes`() {
+        val initial = AppMode.ADEGA.initialState
+        assertEquals(tab(MainTab.PEDIDOS), initial.destination)
+        assertEquals(MainTab.PEDIDOS, initial.origin)
+        assertEquals(MainTab.PEDIDOS, initial.home)
+        assertNull(initial.onBack())
+
+        val onCardapio = initial.navigate(tab(MainTab.CARDAPIO))
+        assertEquals(tab(MainTab.CARDAPIO), onCardapio.destination)
+        assertEquals(MainTab.PEDIDOS, onCardapio.home)
+
+        val back = onCardapio.onBack()
+        assertEquals(AppNavigationState(tab(MainTab.PEDIDOS), MainTab.PEDIDOS, home = MainTab.PEDIDOS), back)
+        assertEquals(initial, back)
+        assertNull(back!!.onBack())
+    }
+
+    @Test fun `adega instalacao returns to origin tab`() {
+        val onInstalacao = AppMode.ADEGA.initialState
+            .navigate(tab(MainTab.ADEGA))
+            .navigate(Destination.Instalacao)
+        assertEquals(Destination.Instalacao, onInstalacao.destination)
+        assertEquals(MainTab.ADEGA, onInstalacao.origin)
+        assertEquals(MainTab.PEDIDOS, onInstalacao.home)
+
+        val backToAdega = onInstalacao.onBack()!!
+        assertEquals(tab(MainTab.ADEGA), backToAdega.destination)
+        assertEquals(MainTab.PEDIDOS, backToAdega.home)
+
+        val backToPedidos = backToAdega.onBack()!!
+        assertEquals(tab(MainTab.PEDIDOS), backToPedidos.destination)
+        assertEquals(MainTab.PEDIDOS, backToPedidos.home)
+        assertNull(backToPedidos.onBack())
+    }
+
+    @Test fun `home survives encode decode`() {
+        val all = mutableListOf<AppNavigationState>()
+        for (origin in AppMode.ADEGA.tabs) {
+            val base = AppMode.ADEGA.initialState.navigate(tab(origin))
+            all += base
+            all += base.navigate(Destination.Instalacao)
+            all += base.navigate(Destination.Instalacao).navigate(Destination.Bateria)
+            all += base.navigate(Destination.Instalacao).navigate(Destination.RoboGuia)
+            all += base.navigate(Destination.NovoAgendamento())
+            all += base.navigate(Destination.NovoAgendamento("2026-12-17", "21:30", "p-1"))
+            InstallItem.entries.forEach { all += base.navigate(Destination.InstalacaoItem(it)) }
+        }
+        all += AppMode.ADEGA.initialState.copy(showOnboarding = true)
+        for (current in all) {
+            val encoded = current.encode()
+            assertEquals(8, encoded.size)
+            assertEquals(MainTab.PEDIDOS.name, encoded[7])
+            assertEquals(current, AppNavigationState.decode(encoded))
+        }
+    }
+
+    @Test fun `legacy seven item bundle decodes as barbershop home`() {
+        val legacy = listOf<Any>(
+            "tab:${MainTab.AGENDA.name}",
+            "",
+            "",
+            "",
+            MainTab.AGENDA.name,
+            BarbeariaSection.EQUIPE.name,
+            false,
+        )
+        val decoded = AppNavigationState.decode(legacy)
+        assertEquals(
+            AppNavigationState(
+                destination = tab(MainTab.AGENDA),
+                origin = MainTab.AGENDA,
+                barbeariaSection = BarbeariaSection.EQUIPE,
+                showOnboarding = false,
+                home = MainTab.HOJE,
+            ),
+            decoded,
+        )
+        assertEquals(MainTab.HOJE, decoded.home)
+    }
+
+    @Test fun `adega mode only allows its own tabs and visible install items`() {
+        assertTrue(AppMode.ADEGA.allows(tab(MainTab.CARDAPIO)))
+        assertTrue(AppMode.ADEGA.allows(tab(MainTab.CLIENTES)))
+        assertFalse(AppMode.ADEGA.allows(tab(MainTab.BARBEARIA)))
+        assertFalse(AppMode.ADEGA.allows(tab(MainTab.HOJE)))
+        assertFalse(AppMode.ADEGA.allows(Destination.InstalacaoItem(InstallItem.MENSAGENS)))
+        assertFalse(AppMode.ADEGA.allows(Destination.NovoAgendamento()))
+        assertTrue(AppMode.ADEGA.allows(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+        for (item in InstallItem.entries) assertTrue(AppMode.BARBEARIA.allows(Destination.InstalacaoItem(item)))
+        assertTrue(AppMode.BARBEARIA.allows(tab(MainTab.BARBEARIA)))
+        assertFalse(AppMode.ADEGA.allows(Destination.InstalacaoItem(InstallItem.AJUDA)))
+    }
+
+    @Test fun `adega normalizes restored barbershop or damaged state to its start`() {
+        val legacyAgenda = AppNavigationState.decode(
+            listOf<Any>("tab:${MainTab.AGENDA.name}", "", "", "", MainTab.AGENDA.name, BarbeariaSection.SERVICOS.name, false),
+        )
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(legacyAgenda))
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(AppNavigationState.Initial))
+        // Aba permitida mas com a aba inicial da barbearia: o voltar ficaria preso; volta ao início da adega.
+        val wrongHome = AppNavigationState(tab(MainTab.CLIENTES), MainTab.CLIENTES, home = MainTab.HOJE)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(wrongHome))
+        val onboarding = AppMode.ADEGA.initialState.copy(showOnboarding = true)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(onboarding))
+        val instalacaoFromBarbearia = AppNavigationState(Destination.Instalacao, MainTab.BARBEARIA, home = MainTab.PEDIDOS)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(instalacaoFromBarbearia))
+
+        val valid = AppMode.ADEGA.initialState.navigate(tab(MainTab.CARDAPIO)).navigate(Destination.Instalacao)
+        assertEquals(valid, AppMode.ADEGA.normalize(valid))
+        // A barbearia continua aceitando o próprio estado antigo, inclusive com a orientação inicial.
+        assertEquals(legacyAgenda, AppMode.BARBEARIA.normalize(legacyAgenda))
+        val barberOnboarding = AppNavigationState(showOnboarding = true)
+        assertEquals(barberOnboarding, AppMode.BARBEARIA.normalize(barberOnboarding))
     }
 }
