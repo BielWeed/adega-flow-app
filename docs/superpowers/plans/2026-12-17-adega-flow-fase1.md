@@ -291,3 +291,55 @@ dígitos → prefixar `55`; 12 ou 13 dígitos começando com `55` → como está
 A suíte inteira no `d317dcc` ainda rodava na hora da pausa (sem falha até ali, segundo o log).
 
 **Suíte inteira no SHA `d317dcc` (terminou depois da pausa):** `:android-app:testDebugUnitTest` = BUILD SUCCESSFUL em 13m26s, 138 classes, 1200 testes, 0 falhas (com `-Djava.io.tmpdir=C:\rt`). Depois da correção do diagnóstico, basta rodar de novo a suíte tocada (`messaging.*`, `conversation.*`, `diagnostics.*`, `instalacao.*`).
+
+## Retomada concluída (17/12, depois do reinício)
+
+### Correções do veredito do `d317dcc` — commit `7040f2b`
+- **Diagnóstico:** o `NOT IN` passou a incluir `ManualNotifyEcho.STATE`. Teste: "manual notify echo is a known outbox state and never raises attention".
+- **JID:** um JID `@s.whatsapp.net` volta só com os dígitos (8 a 15), sem acrescentar `55`. Teste com número dos EUA, de Portugal, do Brasil e casos inválidos.
+- **Prova vermelha:** os 2 testes falharam antes da correção.
+- **Verificação:**
+  - suíte tocada: 537 testes, 0 falhas;
+  - suíte inteira: 138 classes, 1202 testes, 0 falhas.
+- **Revisor Opus:** APROVO, sem achado que bloqueie.
+
+### Lacuna do APAGAR (avisada pela sessão-mãe, achada pela Fase 3) — commits `49b3bfb` e `988ee6a`
+
+**O defeito.** O `eraseClient` da Fase 2 anonimiza o cliente e mantém `binding.clientId`. O processador só criava cliente provisório quando `clientId == null`. Resultado: depois do APAGAR, a conversa ficava presa ao cliente anonimizado, e `createOrder` respondia `UnknownClient` para sempre.
+
+**Por que não trouxe a Fase 2 para cá.** A branch dela tem cerca de 7 mil linhas, com a migração de esquema que esta fase proíbe, e a Tarefa 4 dela ainda estava "em teste".
+
+**A correção, sem esquema novo:**
+- **O gancho:** `InboundConversationEngine.clientRetired(db, clientId)`, com padrão `false`. O motor da agenda não muda.
+- **No processador**, no INÍCIO do lote, um cliente aposentado é tratado como binding sem cliente:
+  - antes de tudo, a mesma limpeza do `ConversationBindings.separate()`: `cancelPendingOutbox`, `deleteConversation` e `menus().delete`;
+  - depois, nasce o cliente provisório novo.
+- **O lote do próprio APAGAR não troca o cliente.** Trocar ali dispararia um `StaleBatchException`, que desfaria o APAGAR.
+- **O que a Fase 3 precisa fazer**, uma linha no motor da adega: `override suspend fun clientRetired(db, id) = db.adegaCustomers().client(id)?.anonymizedAt != null`.
+
+**Revisão Opus:**
+- Rodada 1, no `49b3bfb`: **CORRIGE**. A sessão da conversa, gravada com o cliente antigo, fazia `externallyBlocked()` (linha 595) desfazer todo lote seguinte, e a conversa ficava muda, sem aviso. O teste não pegou porque o motor falso não gravava sessão.
+- Correção no `988ee6a`: a limpeza acima. O motor falso agora grava sessão como os motores reais fazem.
+
+**Provas vermelhas:**
+- `49b3bfb`: sem a troca de cliente, o teste falha (o cliente continua `client`).
+- `988ee6a`: sem a limpeza, o teste com sessão falha do mesmo jeito.
+
+**Verificação:**
+- suíte tocada: 539 testes, 0 falhas;
+- suíte inteira no `49b3bfb`: 1204 testes, 0 falhas.
+
+**Decisão anotada para a Fase 3:** a resposta "dados apagados" só pode sair no próprio lote do APAGAR. Se ela ficar pendente para reenvio e chegar uma mensagem nova, a limpeza (e o portão de envio, porque o vínculo mudou) a cancela.
+
+### Notas para a Fase 3 (não bloqueiam a Fase 1)
+- `WhatsAppNotificationService.kt:211` (`findOperationalPendingRetryAt`) ainda filtra `!it.media`. Precisa usar a regra `routable` quando o motor aceitar mídia.
+- O motor decide se uma mídia conta para o `unrecognizedInput`.
+- `normalizePhone` acrescenta `55` a um NOME de contato com 10 ou 11 dígitos sem `+`. É um melhor esforço; rever antes do primeiro uso real do telefone (como no "Avisar cliente" e no link wa.me).
+- `ManualNotifyEcho.record` ainda não tem chamador em produção. Quem chama é o botão "Avisar cliente", da Fase 4.
+
+### Fechamento (veredito do `diretor`: CORRIGE, só passos de fechamento)
+- **Conferência de esquema, de agora em diante:** comparar contra `4c86933`, a base do merge com a Fase 0. Às 16:08 a `main` recebeu a Fase 2 (`60b5bfb`, banco 14), e por isso `git diff main 988ee6a -- data schemas` deixou de dar vazio. Contra `4c86933` continua vazio. A Fase 1 não muda o esquema, e nenhum arquivo foi tocado pelos dois lados.
+- **A lacuna do APAGAR só fecha na Fase 3.** Ela precisa: (1) trazer o SHA final da Fase 1; (2) no motor da adega, `clientRetired = db.adegaCustomers().client(id)?.anonymizedAt != null`; (3) um teste com banco real e `eraseClient` de verdade (a ordem "oi", APAGAR, mensagem nova termina num cliente novo no binding). O teste da Fase 1 prova só o processador, com um motor falso.
+- **O KDoc do `eraseClient`** (Fase 2, já na `main`) diz que o processador lê `anonymizedAt`. Não lê: o processador pergunta ao motor (`clientRetired`). Quem acerta o texto é a sessão-mãe ou a Fase 3.
+
+**Suíte inteira no `988ee6a` (SHA final do código):** BUILD SUCCESSFUL em 11m52s, 138 classes, 1204 testes, 0 falhas. É a condição que o Opus pôs para aprovar, e ela está cumprida. Diretor: os passos de fechamento acima foram feitos.
