@@ -203,6 +203,7 @@ internal object AdegaTestFixture {
         acceptCardOnDelivery = true,
         acceptCash = true,
         pixKey = "12.345.678/0001-90",
+        pixHolderName = "Adega do Zé Ltda",
     )
 
     val hours = (1..7).map { day -> StoreHours("h-$day", day, openMinute = 900, closeMinute = 180) }
@@ -948,7 +949,7 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.COMPLETE, r5.next.step)
         val text = formatter.format(r5.reply!!)
         assertTrue(text.startsWith("✅ *Pedido #15 recebido, Mariana!*"))
-        assertTrue(text.contains("💸 *Chave Pix:* 12.345.678/0001-90"))
+        assertTrue(text.contains("💸 *Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)"))
     }
 
     @Test
@@ -1045,5 +1046,58 @@ class OrderStateMachineTest {
         assertTrue(text.startsWith("✅ *Pedido #16 recebido, Rafael!*"))
         assertTrue(text.contains("*Total:* R$ 38,70 (Cartão na maquininha)"))
         assertTrue(text.contains("*Casco:* trocar 3 cascos na entrega"))
+    }
+
+    @Test
+    fun `cart paginates nine categories without key 11 and reaches eighth and ninth`() {
+        val nineCategories = (1..9).map { i -> Category("cat-$i", "Categoria $i", sortOrder = i) }
+        val nineProducts = nineCategories.mapIndexed { idx, cat ->
+            Product("prod-${idx + 1}", cat.id, "Item ${idx + 1}", temperatureApplies = false, sortOrder = 1)
+        }
+        val nineVariants = nineProducts.mapIndexed { idx, prod ->
+            ProductVariant("var-${idx + 1}", prod.id, "un", naturalPriceCents = 1500L, coldPriceCents = null)
+        }
+        val bigCatalog = CatalogSnapshot(nineCategories, nineProducts, nineVariants)
+        val ctx = AdegaTestFixture.context(catalog = bigCatalog)
+
+        // Adiciona item da categoria 1 para abrir CART com 9 categorias
+        val item1 = toCartLine(bigCatalog.offer("prod-1", "var-1", Temperature.NONE)!!)
+        val opened = openCart(startState(), listOf(item1), ctx, feedback = "Adicionado: 1x Item 1 un")
+        val page0Reply = opened.reply as OrderReply.CartSummary
+        assertEquals(6, page0Reply.categoriesFrom4.size)
+        assertTrue(page0Reply.hasMore)
+        assertFalse(page0Reply.hasPrevious)
+        val page0Text = formatter.format(page0Reply)
+        assertFalse(page0Text.contains("*11.*"))
+        assertTrue(page0Text.contains("🔟 Ver mais"))
+
+        // Avança para página 2 pelo número 10
+        val page1 = machine.handle(opened.next, OrderInput("10"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, page1.next.step)
+        val page1Reply = page1.reply as OrderReply.CartSummary
+        assertEquals(listOf("Categoria 7", "Categoria 8", "Categoria 9"), page1Reply.categoriesFrom4)
+        assertFalse(page1Reply.hasMore)
+        assertTrue(page1Reply.hasPrevious)
+        val page1Text = formatter.format(page1Reply)
+        assertFalse(page1Text.contains("*11.*"))
+        assertTrue(page1Text.contains("7️⃣ Anteriores"))
+
+        // 8ª categoria está na opção 5️⃣ e 9ª categoria na opção 6️⃣
+        val pick8 = machine.handle(page1.next, OrderInput("5"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PRODUCT, pick8.next.step)
+        assertEquals("Categoria 8", (pick8.reply as OrderReply.ChooseProduct).categoryName)
+
+        val pick9 = machine.handle(page1.next, OrderInput("6"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PRODUCT, pick9.next.step)
+        assertEquals("Categoria 9", (pick9.reply as OrderReply.ChooseProduct).categoryName)
+
+        // Também aceita "Anteriores" e "Ver mais" por texto no CART
+        val backByText = machine.handle(page1.next, OrderInput("Anteriores"), ctx) as OrderDecision.Reply
+        assertEquals(0, backByText.next.page)
+        assertTrue((backByText.reply as OrderReply.CartSummary).hasMore)
+
+        val nextByText = machine.handle(backByText.next, OrderInput("Ver mais"), ctx) as OrderDecision.Reply
+        assertEquals(1, nextByText.next.page)
+        assertEquals(listOf("Categoria 7", "Categoria 8", "Categoria 9"), (nextByText.reply as OrderReply.CartSummary).categoriesFrom4)
     }
 }

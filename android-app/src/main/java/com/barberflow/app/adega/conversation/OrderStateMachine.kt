@@ -116,7 +116,7 @@ class OrderStateMachine(
             OrderStep.MAIN_MENU -> handleMainMenu(state, input, ctx)
             OrderStep.CATEGORY -> handleCategory(state, input, ctx)
             OrderStep.PRODUCT -> handleProduct(state, input, normalized, ctx)
-            OrderStep.CART -> handleCart(state, input, ctx)
+            OrderStep.CART -> handleCart(state, input, normalized, ctx)
             OrderStep.QUANTITY -> handleQuantity(state, input, normalized, ctx)
             OrderStep.RETURNABLE_BOTTLE -> OrderCheckout.handleReturnableBottle(state, input, normalized, ctx)
             OrderStep.REPEAT_ADDRESS -> OrderCheckout.handleRepeatAddress(state, input, ctx)
@@ -797,8 +797,16 @@ class OrderStateMachine(
     private fun handleCart(
         state: OrderConversationState,
         input: OrderInput,
+        normalized: String,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
+        val textCommand = normalized.trimEnd { it in "?!.,;:" }.trim()
+        if (textCommand == "ver mais" && "more" in state.menu) {
+            return openCart(state, state.cart, ctx, feedback = "", page = state.page + 1)
+        }
+        if (textCommand == "anteriores" && "prev" in state.menu) {
+            return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0))
+        }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         return when {
             choice == 1 -> {
@@ -813,13 +821,12 @@ class OrderStateMachine(
                 val subtotal = state.subtotalCents
                 val minOrder = ctx.settings.minOrderCents
                 if (minOrder > 0L && subtotal < minOrder) {
-                    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-                    val categories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+                    val catPage = cartCategoryPage(state, ctx, page = 0)
                     return OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.CART,
-                            menu = categories.map { "cat:${it.id}" },
-                            page = 0,
+                            menu = catPage.tokens,
+                            page = catPage.page,
                             invalidCount = 0,
                             mediaCount = 0,
                         ),
@@ -827,7 +834,9 @@ class OrderStateMachine(
                             minOrderCents = minOrder,
                             missingCents = minOrder - subtotal,
                             cart = state.cart,
-                            categoriesFrom4 = categories.map { it.name },
+                            categoriesFrom4 = catPage.names,
+                            hasMore = catPage.hasMore,
+                            hasPrevious = catPage.hasPrevious,
                         ),
                     )
                 }
@@ -861,10 +870,18 @@ class OrderStateMachine(
 
             choice >= 4 -> {
                 val token = state.menu.getOrNull(choice - 4) ?: return invalidForCurrentStep(state, ctx)
-                if (token.startsWith("cat:")) {
-                    openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0)
-                } else {
-                    invalidForCurrentStep(state, ctx)
+                when {
+                    token == "more" -> openCart(state, state.cart, ctx, feedback = "", page = state.page + 1)
+                    token == "prev" -> openCart(
+                        state,
+                        state.cart,
+                        ctx,
+                        feedback = "",
+                        page = (state.page - 1).coerceAtLeast(0),
+                    )
+
+                    token.startsWith("cat:") -> openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0)
+                    else -> invalidForCurrentStep(state, ctx)
                 }
             }
 
@@ -1155,6 +1172,67 @@ internal fun openProducts(
     )
 }
 
+private const val CART_MAX_CATEGORY_SLOTS = 7
+private const val CART_FIRST_PAGE_SLOTS = 6
+private const val CART_MIDDLE_PAGE_SLOTS = 5
+private const val CART_LAST_PAGE_MAX_SLOTS = 6
+
+internal data class CartCategoryPage(
+    val names: List<String>,
+    val tokens: List<String>,
+    val page: Int,
+    val hasMore: Boolean,
+    val hasPrevious: Boolean,
+)
+
+/**
+ * Pagina categorias no passo `CART` ocupando no máximo as teclas 4️⃣..🔟 (7 slots por página),
+ * deixando 1️⃣..3️⃣ livres para as ações do carrinho e mantendo `Ver mais` / `Anteriores`.
+ */
+internal fun <T> paginateCartCategories(items: List<T>): List<List<T>> {
+    if (items.isEmpty()) return emptyList()
+    if (items.size <= CART_MAX_CATEGORY_SLOTS) return listOf(items.toList())
+    val pages = mutableListOf<List<T>>()
+    pages += items.subList(0, CART_FIRST_PAGE_SLOTS).toList()
+    var cursor = CART_FIRST_PAGE_SLOTS
+    while (cursor < items.size) {
+        val remaining = items.size - cursor
+        val take = if (remaining <= CART_LAST_PAGE_MAX_SLOTS) remaining else CART_MIDDLE_PAGE_SLOTS
+        pages += items.subList(cursor, cursor + take).toList()
+        cursor += take
+    }
+    return pages
+}
+
+internal fun cartCategoryPage(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    page: Int = 0,
+): CartCategoryPage {
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    val allCategories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+    if (allCategories.isEmpty()) {
+        return CartCategoryPage(emptyList(), emptyList(), 0, hasMore = false, hasPrevious = false)
+    }
+    val pages = paginateCartCategories(allCategories)
+    val effectivePage = page.coerceIn(0, pages.lastIndex)
+    val pageItems = pages[effectivePage]
+    val hasMore = effectivePage < pages.lastIndex
+    val hasPrevious = effectivePage > 0
+    val tokens = buildList {
+        pageItems.forEach { add("cat:${it.id}") }
+        if (hasMore) add("more")
+        if (hasPrevious) add("prev")
+    }
+    return CartCategoryPage(
+        names = pageItems.map { it.name },
+        tokens = tokens,
+        page = effectivePage,
+        hasMore = hasMore,
+        hasPrevious = hasPrevious,
+    )
+}
+
 internal fun openCart(
     state: OrderConversationState,
     cart: List<CartLine>,
@@ -1162,9 +1240,9 @@ internal fun openCart(
     feedback: String,
     removedItems: List<String> = emptyList(),
     variant: CartVariant = CartVariant.NORMAL,
+    page: Int = 0,
 ): OrderDecision.Reply {
-    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-    val categories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+    val catPage = cartCategoryPage(state, ctx, page = page)
     val subtotal = Cents.sum(cart.map { it.lineTotalCents })
     val minOrder = ctx.settings.minOrderCents
     val missing = if (minOrder > 0L && subtotal < minOrder) minOrder - subtotal else 0L
@@ -1172,8 +1250,8 @@ internal fun openCart(
         next = state.copy(
             step = OrderStep.CART,
             cart = cart,
-            menu = categories.map { "cat:${it.id}" },
-            page = 0,
+            menu = catPage.tokens,
+            page = catPage.page,
             categoryId = null,
             invalidCount = 0,
             mediaCount = 0,
@@ -1184,9 +1262,11 @@ internal fun openCart(
             cart = cart,
             minOrderMissingCents = missing,
             minOrderCents = minOrder,
-            categoriesFrom4 = categories.map { it.name },
+            categoriesFrom4 = catPage.names,
             removedItems = removedItems,
             variant = variant,
+            hasMore = catPage.hasMore,
+            hasPrevious = catPage.hasPrevious,
         ),
     )
 }
@@ -1326,17 +1406,26 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.CART -> {
-        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
         val fromMenu = state.menu.filter { it.startsWith("cat:") }
             .mapNotNull { ctx.catalog.category(it.removePrefix("cat:"))?.name }
-        val categories = fromMenu.ifEmpty {
-            ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol).map { it.name }
+        if (fromMenu.isNotEmpty()) {
+            OrderReply.CartSummary(
+                feedback = "",
+                cart = state.cart,
+                categoriesFrom4 = fromMenu,
+                hasMore = "more" in state.menu,
+                hasPrevious = "prev" in state.menu,
+            )
+        } else {
+            val catPage = cartCategoryPage(state, ctx, page = state.page)
+            OrderReply.CartSummary(
+                feedback = "",
+                cart = state.cart,
+                categoriesFrom4 = catPage.names,
+                hasMore = catPage.hasMore,
+                hasPrevious = catPage.hasPrevious,
+            )
         }
-        OrderReply.CartSummary(
-            feedback = "",
-            cart = state.cart,
-            categoriesFrom4 = categories,
-        )
     }
 
     OrderStep.QUANTITY -> OrderReply.AskQuantity(state.cart.lastOrNull()?.label.orEmpty())
@@ -1395,10 +1484,9 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.PAYMENT -> {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
-        val total = if (nb != null) {
-            OrderCheckout.orderTotalCents(state, nb)
-        } else {
-            Cents.plus(state.subtotalCents, state.depositCents)
+        val total = when (val quoted = quoteCart(state, ctx, nb?.deliveryFeeCents ?: 0L)) {
+            is CartQuote.Ok -> quoted.quote.totalCents
+            else -> state.subtotalCents
         }
         val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer && ctx.settings.accepts(PaymentMethod.PIX)
         val methods = if (pixOnly) listOf(PaymentMethod.PIX) else OrderCheckout.acceptedPaymentMethods(ctx.settings)
@@ -1411,10 +1499,9 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.CHANGE -> {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
-        val total = if (nb != null) {
-            OrderCheckout.orderTotalCents(state, nb)
-        } else {
-            Cents.plus(state.subtotalCents, state.depositCents)
+        val total = when (val quoted = quoteCart(state, ctx, nb?.deliveryFeeCents ?: 0L)) {
+            is CartQuote.Ok -> quoted.quote.totalCents
+            else -> state.subtotalCents
         }
         OrderReply.AskChange(total)
     }

@@ -18,7 +18,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     /** Formata a mensagem completa pronta para envio no WhatsApp. */
     fun format(reply: OrderReply): String = when (reply) {
         is OrderReply.AskName -> joinBlocks(
-            "*Olá!* Bem-vindo à *${reply.storeName}*.${suffix(" 🍻")}",
+            "*Olá!* Bem-vindo à *${safe(reply.storeName)}*.${suffix(" 🍻")}",
             "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.",
             "Antes de começarmos, qual é o seu *nome*?",
         )
@@ -29,7 +29,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.AskAge18 -> joinBlocks(
-            "Prazer, *${reply.name}*!${suffix(" 🍻")}",
+            "Prazer, *${safe(reply.name)}*!${suffix(" 🍻")}",
             "Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.",
             options(reply),
         )
@@ -46,31 +46,32 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.MainMenu -> {
+            val safeName = safe(reply.name)
             val intro = if (reply.expired) {
-                "*Olá de novo, ${reply.name}!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.${suffix(" 🍻")}"
+                "*Olá de novo, $safeName!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.${suffix(" 🍻")}"
             } else {
-                "*Olá, ${reply.name}!* Que bom ter você por aqui.${suffix(" 🍻")}"
+                "*Olá, $safeName!* Que bom ter você por aqui.${suffix(" 🍻")}"
             }
             joinBlocks(intro, "Como podemos ajudar?", options(reply))
         }
 
         is OrderReply.ChooseCategory -> {
             val header = if (reply.firstContactName != null) {
-                "Tudo certo, *${reply.firstContactName}*!${suffix(" 🍻")}"
+                "Tudo certo, *${safe(reply.firstContactName)}*!${suffix(" 🍻")}"
             } else {
-                "${prefix("🍻 ")}*Cardápio — ${reply.storeName}*"
+                "${prefix("🍻 ")}*Cardápio — ${safe(reply.storeName)}*"
             }
             val cutoff = reply.alcoholCutoff?.takeIf { it.isNotBlank() }?.let {
-                "${prefix("⚠️ ")}A venda de bebidas alcoólicas encerrou às *$it*. Ainda temos itens sem álcool disponíveis."
+                "${prefix("⚠️ ")}A venda de bebidas alcoólicas encerrou às *${safe(it)}*. Ainda temos itens sem álcool disponíveis."
             }.orEmpty()
             joinBlocks(header, cutoff, "Escolha uma categoria:", options(reply))
         }
 
         is OrderReply.ChooseProduct -> {
             val header = if (reply.outOfStockItem != null) {
-                "*${reply.outOfStockItem}* acabou de ficar em falta. Confira a lista atualizada:"
+                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta. Confira a lista atualizada:"
             } else {
-                "*${reply.categoryName}*"
+                "*${safe(reply.categoryName)}*"
             }
             joinBlocks(header, options(reply))
         }
@@ -78,13 +79,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.CartSummary -> formatCartSummary(reply)
 
         is OrderReply.CartEmptied -> joinBlocks(
-            "*${reply.removedItem}* foi removido e seu carrinho ficou vazio.",
+            "*${safe(reply.removedItem)}* foi removido e seu carrinho ficou vazio.",
             "Escolha uma categoria para continuar:",
             options(reply),
         )
 
         is OrderReply.AskQuantity -> joinBlocks(
-            "Quantas unidades de *${reply.itemLabel}* você quer?",
+            "Quantas unidades de *${safe(reply.itemLabel)}* você quer?",
             options(reply),
         )
 
@@ -150,7 +151,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AskAddressText -> joinBlocks(
-            "${prefix("📍 ")}*Endereço em ${reply.neighborhood}*",
+            "${prefix("📍 ")}*Endereço em ${safe(reply.neighborhood)}*",
             options(reply),
         )
 
@@ -206,7 +207,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.PriceChangedConfirm -> {
             val header = if (reply.changedItems.isNotEmpty()) {
-                "O preço de *${joinInline(reply.changedItems)}* foi atualizado. Confira o novo resumo antes de confirmar:"
+                "O preço de *${safe(joinInline(reply.changedItems))}* foi atualizado. Confira o novo resumo antes de confirmar:"
             } else {
                 "O valor do pedido foi atualizado. Confira o novo resumo antes de confirmar:"
             }
@@ -270,7 +271,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.HandoffHuman ->
-            "Certo! Já avisei a *${reply.storeName}*. Alguém te responde por aqui em instantes.${suffix(" 👋")}"
+            "Certo! Já avisei a *${safe(reply.storeName)}*. Alguém te responde por aqui em instantes.${suffix(" 👋")}"
 
         is OrderReply.InvalidInput -> joinBlocks(
             "*Não consegui entender sua resposta.*",
@@ -278,7 +279,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.LoopBreakerHandoff ->
-            "Não consegui entender sua escolha. Já avisei a *${reply.storeName}* para continuar seu atendimento por aqui."
+            "Não consegui entender sua escolha. Já avisei a *${safe(reply.storeName)}* para continuar seu atendimento por aqui."
     }
 
     /**
@@ -323,7 +324,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val categoriesBlock = if (reply.categoriesFrom4.isNotEmpty()) {
                 joinBands(
                     "*Mais alguma coisa?* Escolha uma categoria:",
-                    numberedLines(reply.categoriesFrom4, startIndex = 4),
+                    numberedLines(
+                        reply.categoriesFrom4,
+                        startIndex = 4,
+                        hasMore = reply.hasMore,
+                        hasPrevious = reply.hasPrevious,
+                    ),
                 )
             } else {
                 ""
@@ -353,7 +359,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val categoriesBlock = if (reply.categoriesFrom4.isNotEmpty()) {
                 joinBands(
                     "*Adicione mais um item:*",
-                    numberedLines(reply.categoriesFrom4, startIndex = 4),
+                    numberedLines(
+                        reply.categoriesFrom4,
+                        startIndex = 4,
+                        hasMore = reply.hasMore,
+                        hasPrevious = reply.hasPrevious,
+                    ),
                 )
             } else {
                 ""
@@ -461,7 +472,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     private fun formatCartSummary(reply: OrderReply.CartSummary): String {
         val header = when (reply.variant) {
             CartVariant.NORMAL, CartVariant.CUTOFF ->
-                if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${reply.feedback}*" else ""
+                if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${safe(reply.feedback)}*" else ""
 
             CartVariant.REPEAT_PARTIAL -> joinBands(
                 "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
@@ -469,7 +480,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             )
 
             CartVariant.OUT_OF_STOCK_CONFIRM ->
-                "${prefix("⚠️ ")}*${joinInline(reply.removedItems)}* ficou em falta e saiu do seu carrinho."
+                "${prefix("⚠️ ")}*${safe(joinInline(reply.removedItems))}* ficou em falta e saiu do seu carrinho."
         }
         val cartTitle = when (reply.variant) {
             CartVariant.NORMAL -> "*Seu carrinho:*"
@@ -508,7 +519,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             cartLines(reply.cart),
             "*Subtotal:* ${Brl.format(reply.subtotalCents)}",
             bottleLine(reply.bottle),
-            "*Entrega (${reply.neighborhood}):* ${Brl.format(reply.deliveryFeeCents)}",
+            "*Entrega (${safe(reply.neighborhood)}):* ${Brl.format(reply.deliveryFeeCents)}",
             "*Total:* ${Brl.format(reply.totalCents)}",
         )
         val detailsBlock = joinBands(
@@ -522,7 +533,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     }
 
     private fun formatOrderConfirmed(reply: OrderReply.OrderConfirmed): String {
-        val header = "${prefix("✅ ")}*Pedido #${reply.orderNumber} recebido, ${reply.name}!*"
+        val header = "${prefix("✅ ")}*Pedido #${reply.orderNumber} recebido, ${safe(reply.name)}!*"
         val summary = joinBands(
             cartLines(reply.cart),
             "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
@@ -532,7 +543,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "*Previsão de entrega:* ${reply.eta}",
         )
         val pixBlock = if (reply.paymentMethod == PaymentMethod.PIX && !reply.pixKey.isNullOrBlank()) {
-            "${prefix("💸 ")}*Chave Pix:* ${reply.pixKey}\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
+            val holderSuffix = reply.pixHolder?.trim()?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "${prefix("💸 ")}*Chave Pix:* ${reply.pixKey}$holderSuffix\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
         } else {
             ""
         }
@@ -542,7 +554,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
     private fun formatAlcoholCutoffMidOrder(reply: OrderReply.AlcoholCutoffMidOrder): String {
         val header = joinBands(
-            "A venda de bebidas alcoólicas encerrou às *${reply.cutoff}*, então estes itens foram retirados do seu carrinho:",
+            "A venda de bebidas alcoólicas encerrou às *${safe(reply.cutoff)}*, então estes itens foram retirados do seu carrinho:",
             bullets(reply.removed),
         )
         val nextBody = when (val next = reply.next) {
@@ -603,6 +615,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
     private fun suffix(emoji: String): String = if (withEmojis) emoji else ""
 
+    private fun safe(s: String): String = s.replace("*", "").replace("_", "").replace("~", "")
+
     private fun formatOfferLine(offer: OfferLine): String {
         val deposit = if (offer.hasReturnableDeposit) " (casco)" else ""
         return "${offer.label} — ${Brl.format(offer.unitPriceCents)}$deposit"
@@ -637,7 +651,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     private fun changeLine(method: PaymentMethod, changeForCents: Long?, totalCents: Long): String {
         if (method != PaymentMethod.CASH || changeForCents == null) return ""
         val changeDueCents = changeForCents - totalCents
-        return "*Troco para:* ${Brl.format(changeForCents)} (levar ${Brl.format(changeDueCents)})"
+        return if (changeDueCents > 0L) {
+            "*Troco para:* ${Brl.format(changeForCents)} (levar ${Brl.format(changeDueCents)})"
+        } else {
+            "*Troco para:* ${Brl.format(changeForCents)}"
+        }
     }
 
     private fun alcoholNotice(containsAlcohol: Boolean): String = if (containsAlcohol) {

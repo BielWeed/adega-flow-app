@@ -988,8 +988,8 @@ class OrderReplyFormatterTest {
 
         val bottleChargeReview = bottleExchangeReview.copy(
             bottle = BottleLine.Charge(3, 1500L),
-            totalCents = 5370L,
         )
+        assertEquals(5370L, bottleChargeReview.totalCents)
         assertTrue(withEmojis.format(bottleChargeReview).contains("*Casco (3):* R$ 15,00\n*Entrega (Jardim América):* R$ 6,00\n*Total:* R$ 53,70"))
     }
 
@@ -1032,7 +1032,7 @@ class OrderReplyFormatterTest {
             plain.format(cashConfirmed),
         )
 
-        val pixConfirmed = OrderReply.OrderConfirmed(
+        val pixConfirmedWithHolder = OrderReply.OrderConfirmed(
             orderNumber = 15,
             name = "Mariana",
             cart = listOf(comboGin, aguaTonica),
@@ -1041,6 +1041,7 @@ class OrderReplyFormatterTest {
             addressDisplay = "Av. Brasil, 450, ap 32 — Vila Nova",
             eta = "30 a 45 min",
             pixKey = "12.345.678/0001-90",
+            pixHolder = "Adega do Zé Ltda",
         )
         assertEquals(
             "✅ *Pedido #15 recebido, Mariana!*\n\n" +
@@ -1049,12 +1050,12 @@ class OrderReplyFormatterTest {
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "💸 *Chave Pix:* 12.345.678/0001-90\n" +
+                "💸 *Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)\n" +
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
                 "Para acompanhar, responda *STATUS*.",
-            withEmojis.format(pixConfirmed),
+            withEmojis.format(pixConfirmedWithHolder),
         )
         assertEquals(
             "*Pedido #15 recebido, Mariana!*\n\n" +
@@ -1063,12 +1064,22 @@ class OrderReplyFormatterTest {
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "*Chave Pix:* 12.345.678/0001-90\n" +
+                "*Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)\n" +
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
                 "Para acompanhar, responda *STATUS*.",
-            plain.format(pixConfirmed),
+            plain.format(pixConfirmedWithHolder),
+        )
+
+        val pixConfirmedWithoutHolder = pixConfirmedWithHolder.copy(pixHolder = null)
+        assertTrue(
+            withEmojis.format(pixConfirmedWithoutHolder)
+                .contains("💸 *Chave Pix:* 12.345.678/0001-90\nEnvie o comprovante"),
+        )
+        assertTrue(
+            plain.format(pixConfirmedWithoutHolder)
+                .contains("*Chave Pix:* 12.345.678/0001-90\nEnvie o comprovante"),
         )
 
         val cardBottleConfirmed = OrderReply.OrderConfirmed(
@@ -1509,7 +1520,6 @@ class OrderReplyFormatterTest {
             eta = "30 a 45 min",
             bottle = null,
             cashChangeForCents = null,
-            containsAlcohol = false,
         )
         val formattedReview = withEmojis.format(review)
         assertFalse(formattedReview.contains("\n\n\n"))
@@ -1655,5 +1665,87 @@ class OrderReplyFormatterTest {
                 "0️⃣ Menu principal",
             withEmojis.format(page),
         )
+    }
+
+    @Test
+    fun `dynamic names inside bold strip whatsapp formatting characters`() {
+        assertTrue(withEmojis.format(OrderReply.AskName("Adega *do* Zé")).contains("*Adega do Zé*"))
+        assertTrue(withEmojis.format(OrderReply.ChooseCategory("Adega _do_ ~Zé~", categories)).contains("*Cardápio — Adega do Zé*"))
+        assertTrue(withEmojis.format(OrderReply.HandoffHuman("Adega *do* Zé")).contains("*Adega do Zé*"))
+        assertTrue(withEmojis.format(OrderReply.LoopBreakerHandoff("Adega *do* Zé")).contains("*Adega do Zé*"))
+        assertTrue(withEmojis.format(OrderReply.AskAge18("*Lucas* _Silva_")).contains("Prazer, *Lucas Silva*!"))
+        assertTrue(withEmojis.format(OrderReply.ChooseProduct("*Cervejas*", emptyList())).contains("*Cervejas*"))
+        assertTrue(withEmojis.format(OrderReply.AskAddressText("Vila *Nova*")).contains("*Endereço em Vila Nova*"))
+        assertTrue(withEmojis.format(OrderReply.AskQuantity("Heineken *350 ml*")).contains("*Heineken 350 ml*"))
+    }
+
+    @Test
+    fun `change line omits levar when change is less than or equal to total`() {
+        val equalChange = OrderReply.Review(
+            cart = listOf(heinekenCold, gelo5),
+            neighborhood = "Centro",
+            deliveryFeeCents = 500L,
+            addressDisplay = "Rua A, 10 — Centro",
+            paymentMethod = PaymentMethod.CASH,
+            eta = "30 a 45 min",
+            cashChangeForCents = 9190L,
+        )
+        val equalText = withEmojis.format(equalChange)
+        assertTrue(equalText.contains("*Troco para:* R$ 91,90\n"))
+        assertFalse(equalText.contains("levar"))
+
+        val lowerChange = equalChange.copy(cashChangeForCents = 8000L)
+        val lowerText = withEmojis.format(lowerChange)
+        assertTrue(lowerText.contains("*Troco para:* R$ 80,00\n"))
+        assertFalse(lowerText.contains("levar"))
+    }
+
+    @Test
+    fun `review computed properties stay coherent after copy`() {
+        val initial = OrderReply.Review(
+            cart = listOf(gelo5),
+            neighborhood = "Centro",
+            deliveryFeeCents = 500L,
+            addressDisplay = "Rua A, 10 — Centro",
+            paymentMethod = PaymentMethod.CARD,
+            eta = "30 a 45 min",
+        )
+        assertEquals(2200L, initial.subtotalCents)
+        assertEquals(2700L, initial.totalCents)
+        assertFalse(initial.containsAlcohol)
+
+        val updated = initial.copy(
+            cart = listOf(skolLitrao(3)),
+            bottle = BottleLine.Charge(3, 1500L),
+        )
+        assertEquals(3270L, updated.subtotalCents)
+        assertEquals(5270L, updated.totalCents)
+        assertTrue(updated.containsAlcohol)
+    }
+
+    @Test
+    fun `cart summary and min order not met paginate categories up to keycap 10`() {
+        val firstPage = OrderReply.CartSummary(
+            feedback = "Adicionado: 1x Gelo filtrado 5 kg",
+            cart = listOf(gelo5),
+            categoriesFrom4 = listOf("Cat 1", "Cat 2", "Cat 3", "Cat 4", "Cat 5", "Cat 6"),
+            hasMore = true,
+            hasPrevious = false,
+        )
+        val firstText = withEmojis.format(firstPage)
+        assertTrue(firstText.contains("4️⃣ Cat 1\n5️⃣ Cat 2\n6️⃣ Cat 3\n7️⃣ Cat 4\n8️⃣ Cat 5\n9️⃣ Cat 6\n\n🔟 Ver mais"))
+        assertFalse(firstText.contains("*11.*"))
+
+        val minSecondPage = OrderReply.MinOrderNotMet(
+            minOrderCents = 3000L,
+            missingCents = 800L,
+            cart = listOf(gelo5),
+            categoriesFrom4 = listOf("Cat 7", "Cat 8", "Cat 9"),
+            hasMore = false,
+            hasPrevious = true,
+        )
+        val minText = withEmojis.format(minSecondPage)
+        assertTrue(minText.contains("4️⃣ Cat 7\n5️⃣ Cat 8\n6️⃣ Cat 9\n\n7️⃣ Anteriores"))
+        assertFalse(minText.contains("*11.*"))
     }
 }

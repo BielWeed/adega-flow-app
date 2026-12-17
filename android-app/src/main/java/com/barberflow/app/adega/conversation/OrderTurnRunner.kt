@@ -1,0 +1,231 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.CatalogRepository
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.CustomerProfile
+import com.barberflow.app.adega.domain.CustomerRepository
+import com.barberflow.app.adega.domain.EraseResult
+import com.barberflow.app.adega.domain.OrderRepository
+import com.barberflow.app.adega.domain.StoreAvailability
+import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.adega.domain.StoreRepository
+import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.domain.StoreStatus
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
+
+/** Sessão de conversa persistida por conversa para retomar o estado entre turnos. */
+data class StoredOrderSession(
+    val clientId: String,
+    val state: OrderConversationState,
+    val updatedAt: Long,
+)
+
+/** Armazenamento da sessão de pedido por conversa (em memória ou Room). */
+interface OrderSessionStore {
+    suspend fun load(conversationId: String): StoredOrderSession?
+    suspend fun save(
+        conversationId: String,
+        clientId: String,
+        state: OrderConversationState,
+        now: Long,
+    )
+}
+
+/** Escritas de cadastro fora do contrato do domínio (confirmação do nome no 1º contato). */
+interface OrderCustomerWrites {
+    suspend fun confirmName(clientId: String, name: String): Boolean
+}
+
+/** Provedor do status atual da loja (aberta/fechada e permissão de álcool). */
+fun interface StoreStatusProvider {
+    suspend fun status(
+        settings: StoreSettings,
+        hours: List<StoreHours>,
+        now: Long,
+        zone: ZoneId,
+    ): StoreStatus
+}
+
+/** Implementação padrão baseada diretamente em [StoreAvailability.evaluate]. */
+object DefaultStoreStatusProvider : StoreStatusProvider {
+    override suspend fun status(
+        settings: StoreSettings,
+        hours: List<StoreHours>,
+        now: Long,
+        zone: ZoneId,
+    ): StoreStatus = StoreAvailability.evaluate(settings, hours, Instant.ofEpochMilli(now), zone)
+}
+
+/** Resultado completo da execução de um turno de conversa. */
+data class OrderTurnOutcome(
+    val step: OrderStep,
+    val reply: String?,
+    val unrecognizedInput: Boolean,
+    val isConfirmation: Boolean,
+    val orderId: String?,
+    val state: OrderConversationState,
+)
+
+/**
+ * Executa um turno completo da conversa da adega: carrega a sessão, monta [OrderTurnContext]
+ * pelos repositórios, delega à [OrderStateMachine], executa `PlaceOrder` e efeitos colaterais,
+ * persiste o novo estado e formata a resposta no estilo escolhido.
+ */
+class OrderTurnRunner(
+    private val catalog: CatalogRepository,
+    private val store: StoreRepository,
+    private val orders: OrderRepository,
+    private val customers: CustomerRepository,
+    private val writes: OrderCustomerWrites,
+    private val sessions: OrderSessionStore,
+    private val storeStatus: StoreStatusProvider = DefaultStoreStatusProvider,
+    private val newOrderKey: () -> String = { UUID.randomUUID().toString() },
+) {
+    private val machine = OrderStateMachine(newOrderKey)
+
+    suspend fun run(
+        conversationId: String,
+        clientId: String,
+        input: OrderInput,
+        now: Long,
+        withEmojis: Boolean,
+        timeoutMinutes: Int,
+        pendingPromptUnsent: Boolean = false,
+    ): OrderTurnOutcome {
+        val stored = sessions.load(conversationId)
+        val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
+        val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
+
+        val ctx = buildContext(
+            clientId = clientId,
+            now = now,
+            withEmojis = withEmojis,
+            timedOut = timedOut,
+            pendingPromptUnsent = pendingPromptUnsent,
+        )
+
+        val decision = machine.handle(currentState, input, ctx)
+        val replyDecision = when (decision) {
+            is OrderDecision.Reply -> decision
+            is OrderDecision.PlaceOrder -> {
+                val draft = decision.draft.copy(conversationId = conversationId)
+                val result = orders.createOrder(draft, now)
+                val afterCtx = if (result is CreateOrderResult.Rejected) {
+                    buildContext(
+                        clientId = clientId,
+                        now = now,
+                        withEmojis = withEmojis,
+                        timedOut = false,
+                        pendingPromptUnsent = false,
+                    )
+                } else {
+                    ctx
+                }
+                machine.afterOrder(decision.state, draft, result, afterCtx)
+            }
+        }
+
+        var erased = false
+        var finalReply = replyDecision.reply
+        for (effect in replyDecision.effects) {
+            when (effect) {
+                is OrderEffect.ConfirmName -> writes.confirmName(clientId, effect.name)
+                OrderEffect.ConfirmAge18 -> customers.confirmAge18(clientId, now)
+                OrderEffect.MarkLgpdNoticeShown -> customers.markLgpdNoticeShown(clientId, now)
+                is OrderEffect.MarkAttention -> customers.markAttention(conversationId, effect.reason, now)
+                OrderEffect.EraseCustomer -> {
+                    val eraseResult = customers.eraseClient(clientId, now)
+                    erased = true
+                    if (eraseResult is EraseResult.Erased &&
+                        eraseResult.openOrdersKept == 0 &&
+                        finalReply is OrderReply.LgpdDeleted
+                    ) {
+                        finalReply = OrderReply.LgpdDeleted(openOrderNumber = null)
+                    }
+                }
+            }
+        }
+
+        val finalState = if (erased) {
+            OrderConversationState(step = OrderStep.START, orderKey = newOrderKey())
+        } else {
+            replyDecision.next
+        }
+        sessions.save(conversationId, clientId, finalState, now)
+
+        val formattedReply = finalReply?.let { OrderReplyFormatter(withEmojis).format(it) }
+        return OrderTurnOutcome(
+            step = finalState.step,
+            reply = formattedReply,
+            unrecognizedInput = replyDecision.unrecognizedInput,
+            isConfirmation = replyDecision.isConfirmation,
+            orderId = replyDecision.orderId,
+            state = finalState,
+        )
+    }
+
+    /**
+     * Devolve a conversa ao robô após atendimento humano (`HANDOFF` → `START`).
+     * Retorna `true` se a conversa estava em `HANDOFF`, `false` caso contrário.
+     */
+    suspend fun resume(conversationId: String, now: Long): Boolean {
+        val stored = sessions.load(conversationId) ?: return false
+        if (stored.state.step != OrderStep.HANDOFF) return false
+        val resumedState = machine.resumed(stored.state)
+        sessions.save(conversationId, stored.clientId, resumedState, now)
+        customers.clearAttention(conversationId)
+        return true
+    }
+
+    private suspend fun buildContext(
+        clientId: String,
+        now: Long,
+        withEmojis: Boolean,
+        timedOut: Boolean,
+        pendingPromptUnsent: Boolean,
+    ): OrderTurnContext {
+        val catalogSnapshot = catalog.snapshot()
+        val settings = store.settings()
+        val hours = store.hours()
+        val neighborhoods = store.neighborhoods()
+        val zone = store.timeZone()
+        val status = storeStatus.status(settings, hours, now, zone)
+        val customer = customers.profile(clientId) ?: emptyCustomerProfile(clientId, now)
+        val isNewCustomer = customers.isNewCustomer(clientId)
+        val openOrders = orders.openOrdersForClient(clientId)
+        val lastOrder = orders.lastOrderForClient(clientId)
+        return OrderTurnContext(
+            catalog = catalogSnapshot,
+            settings = settings,
+            storeStatus = status,
+            hours = hours,
+            neighborhoods = neighborhoods,
+            customer = customer,
+            isNewCustomer = isNewCustomer,
+            openOrders = openOrders,
+            lastOrder = lastOrder,
+            now = now,
+            zone = zone,
+            timedOut = timedOut,
+            pendingPromptUnsent = pendingPromptUnsent,
+            withEmojis = withEmojis,
+        )
+    }
+
+    private fun emptyCustomerProfile(clientId: String, now: Long): CustomerProfile = CustomerProfile(
+        clientId = clientId,
+        name = "",
+        phone = "",
+        nameConfirmed = false,
+        savedAddress = null,
+        savedReference = null,
+        savedNeighborhoodId = null,
+        age18ConfirmedAt = null,
+        lgpdNoticeShownAt = null,
+        createdAt = now,
+        lastOrderAt = null,
+        anonymizedAt = null,
+    )
+}

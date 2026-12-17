@@ -979,6 +979,8 @@ Não consegui entender sua escolha. Já avisei a *{{store_name}}* para continuar
 
 ## 3. Três conversas completas de exemplo (estilo WhatsApp)
 
+*(17/12/2026 — ajustado ao motor: o nome curto do item é o nome do produto. Ver plano da Fase 3, decisão 1.)*
+
 Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · pedido mínimo **R$ 30,00** · previsão **30 a 45 min**.
 
 ---
@@ -1051,7 +1053,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Subtotal:* R$ 64,90
 >
 > 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Heineken fardo)
+> 2️⃣ *Mudar quantidade* (Heineken)
 > 3️⃣ *Tirar último item*
 >
 > *Mais alguma coisa?* Escolha uma categoria:
@@ -1089,7 +1091,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Subtotal:* R$ 86,90
 >
 > 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Gelo 5 kg)
+> 2️⃣ *Mudar quantidade* (Gelo filtrado)
 > 3️⃣ *Tirar último item*
 >
 > *Mais alguma coisa?* Escolha uma categoria:

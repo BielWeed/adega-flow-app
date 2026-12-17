@@ -588,14 +588,135 @@ class OrderCheckoutTest {
         assertEquals(OrderStep.CHANGE, lowCash.next.step)
         assertTrue(lowCash.reply is OrderReply.ChangeTooLow)
 
+        val neighborhoodsHigherFee = AdegaTestFixture.neighborhoods.map {
+            if (it.id == AdegaTestFixture.nbCentro.id) it.copy(deliveryFeeCents = 700L) else it
+        }
         val totalChanged = machine.afterOrder(
             place.state,
             draft,
             CreateOrderResult.Rejected(OrderRejection.TotalChanged(expectedTotalCents = 9190L, currentTotalCents = 9390L)),
-            ctx,
+            ctx.copy(neighborhoods = neighborhoodsHigherFee),
         )
         assertEquals(OrderStep.REVIEW, totalChanged.next.step)
         val totalReply = totalChanged.reply as OrderReply.PriceChangedConfirm
         assertEquals(9390L, totalReply.review.totalCents)
+    }
+
+    @Test
+    fun `price rise between change and review sends customer back to change`() {
+        // Cliente informou troco para R$ 100,00 quando total era R$ 91,90
+        val reviewWith100 = reviewState(
+            cart = listOf(heinekenLine(priceCents = 6490L), geloLine()),
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+        )
+        // Dono sobe a Heineken de R$ 64,90 para R$ 75,00 → novo total = 7500 + 2200 + 500 = 10200 (>= 10000)
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 7500L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+
+        // Ao entrar na REVIEW com troco já guardado (10000 <= 10200), volta para CHANGE com ChangeTooLow
+        val reentered = OrderCheckout.openReview(reviewWith100, raisedCtx)
+        assertEquals(OrderStep.CHANGE, reentered.next.step)
+        assertNull(reentered.next.cashChangeForCents)
+        assertEquals(7500L, reentered.next.cart[0].unitPriceCents)
+        assertEquals(
+            OrderReply.ChangeTooLow(typedCents = 10_000L, totalCents = 10_200L, suggestedCents = 20_000L),
+            reentered.reply,
+        )
+
+        // Também volta para CHANGE ao confirmar "1" na REVIEW ou ao receber PriceChanged em afterOrder
+        val confirmAttempt = machine.handle(reviewWith100, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, confirmAttempt.next.step)
+        assertFalse(confirmAttempt.isConfirmation)
+        assertEquals(
+            OrderReply.ChangeTooLow(typedCents = 10_000L, totalCents = 10_200L, suggestedCents = 20_000L),
+            confirmAttempt.reply,
+        )
+
+        val placeOld = machine.handle(reviewWith100, OrderInput("1"), AdegaTestFixture.context()) as OrderDecision.PlaceOrder
+        val afterPriceRise = machine.afterOrder(
+            placeOld.state,
+            placeOld.draft,
+            CreateOrderResult.Rejected(
+                OrderRejection.PriceChanged("p-heineken", "v-heineken-fardo", Temperature.COLD, 6490L, 7500L),
+            ),
+            raisedCtx,
+        )
+        assertEquals(OrderStep.CHANGE, afterPriceRise.next.step)
+        assertFalse(afterPriceRise.isConfirmation)
+        assertEquals(
+            OrderReply.ChangeTooLow(typedCents = 10_000L, totalCents = 10_200L, suggestedCents = 20_000L),
+            afterPriceRise.reply,
+        )
+    }
+
+    @Test
+    fun `catalog price change before entering review shows price changed confirm`() {
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "k-cat-price",
+            cart = listOf(heinekenLine(priceCents = 6490L), geloLine()),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 6990L) else it
+            },
+        )
+        val decision = machine.handle(inPayment, OrderInput("1"), AdegaTestFixture.context(catalog = raisedCatalog)) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, decision.next.step)
+        val reply = decision.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), reply.changedItems)
+        assertEquals(9690L, reply.review.totalCents)
+        assertEquals(6990L, decision.next.cart[0].unitPriceCents)
+    }
+
+    @Test
+    fun `quoteCart missing item removes line and overflow hands off to store`() {
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "k-quote-edge",
+            cart = listOf(heinekenLine(), geloLine()),
+            menu = listOf("pay:PIX"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val catalogWithoutHeineken = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldInStock = false) else it
+            },
+        )
+        val missingDecision = machine.handle(
+            inPayment,
+            OrderInput("1"),
+            AdegaTestFixture.context(catalog = catalogWithoutHeineken),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, missingDecision.next.step)
+        assertEquals(1, missingDecision.next.cart.size)
+        val cartSummary = missingDecision.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.OUT_OF_STOCK_CONFIRM, cartSummary.variant)
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), cartSummary.removedItems)
+
+        // Estouro (preço máximo * 2 > Cents.MAX) → HandoffHuman + HANDOFF + MarkAttention(HUMAN)
+        val maxPriceCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 60_000_000L) else it
+            },
+        )
+        val overflowState = inPayment.copy(cart = listOf(heinekenLine(qty = 2, priceCents = 60_000_000L)))
+        val overflowDecision = machine.handle(
+            overflowState,
+            OrderInput("1"),
+            AdegaTestFixture.context(catalog = maxPriceCatalog),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, overflowDecision.next.step)
+        assertEquals(OrderReply.HandoffHuman("Adega do Zé"), overflowDecision.reply)
+        assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.HUMAN)), overflowDecision.effects)
     }
 }

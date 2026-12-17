@@ -2,16 +2,56 @@ package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.MenuOffer
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderDraftItem
+import com.barberflow.app.adega.domain.OrderQuote
 import com.barberflow.app.adega.domain.OrderRejection
+import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.paginateMenuItems
 
 internal const val LOCATION_PLACEHOLDER: String = "Localização na conversa"
+
+/** Resultado da cotação oficial do carrinho via [OrderRules.quote]. */
+internal sealed interface CartQuote {
+    data class Ok(val quote: OrderQuote, val refreshedCart: List<CartLine>) : CartQuote
+    data class Missing(val line: CartLine) : CartQuote
+    data object Overflow : CartQuote
+}
+
+/**
+ * Resolve cada linha do carrinho no catálogo atual e calcula os totais exclusivamente por
+ * [OrderRules.quote], devolvendo o carrinho atualizado com os preços vigentes.
+ */
+internal fun quoteCart(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    deliveryFeeCents: Long,
+): CartQuote {
+    val pairs = ArrayList<Pair<MenuOffer, Int>>(state.cart.size)
+    val refreshed = ArrayList<CartLine>(state.cart.size)
+    for (line in state.cart) {
+        val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
+            ?: return CartQuote.Missing(line)
+        pairs += offer to line.quantity
+        refreshed += line.copy(
+            unitPriceCents = offer.unitPriceCents,
+            productName = offer.product.name,
+            variantLabel = offer.variant.label,
+            isAlcoholic = offer.product.isAlcoholic,
+            hasReturnableDeposit = offer.variant.hasReturnableDeposit,
+            depositUnitCents = offer.depositUnitCents,
+        )
+    }
+    val quote = OrderRules.quote(pairs, state.customerBringsDeposit, deliveryFeeCents)
+        ?: return CartQuote.Overflow
+    return CartQuote.Ok(quote = quote, refreshedCart = refreshed)
+}
 
 private const val ADDRESS_MIN_LEN = 5
 private const val ADDRESS_MAX_LEN = 240
@@ -50,18 +90,51 @@ internal object OrderCheckout {
     fun acceptedPaymentMethods(settings: StoreSettings): List<PaymentMethod> =
         listOf(PaymentMethod.PIX, PaymentMethod.CARD, PaymentMethod.CASH).filter(settings::accepts)
 
-    fun orderTotalCents(state: OrderConversationState, neighborhood: Neighborhood): Long =
-        Cents.sum(listOf(state.subtotalCents, state.depositCents, neighborhood.deliveryFeeCents))
-
-    fun bottleLineFor(state: OrderConversationState): BottleLine? {
-        val qty = state.bottleQuantity
+    private fun bottleLineForQuote(quote: OrderQuote, customerBringsDeposit: Boolean?): BottleLine? {
+        val qty = quote.lines.filter { it.offer.variant.hasReturnableDeposit }.sumOf { it.quantity }
         if (qty <= 0) return null
-        return when (state.customerBringsDeposit) {
+        return when (customerBringsDeposit) {
             true -> BottleLine.Exchange(qty)
-            false -> BottleLine.Charge(qty, state.depositCents)
+            false -> BottleLine.Charge(qty, quote.depositTotalCents)
             null -> null
         }
     }
+
+    private fun detectChangedPrices(oldCart: List<CartLine>, refreshedCart: List<CartLine>): List<String> =
+        oldCart.zip(refreshedCart).mapNotNull { (old, updated) ->
+            if (old.unitPriceCents != updated.unitPriceCents) updated.label else null
+        }.distinct()
+
+    private fun detectChangedDeposits(
+        oldCart: List<CartLine>,
+        refreshedCart: List<CartLine>,
+        customerBringsDeposit: Boolean?,
+    ): Boolean = customerBringsDeposit == false && oldCart.zip(refreshedCart).any { (old, updated) ->
+        old.hasReturnableDeposit != updated.hasReturnableDeposit || old.depositUnitCents != updated.depositUnitCents
+    }
+
+    private fun changeTooLowDecision(
+        state: OrderConversationState,
+        typedCents: Long,
+        totalCents: Long,
+    ): OrderDecision.Reply = OrderDecision.Reply(
+        next = state.copy(
+            step = OrderStep.CHANGE,
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = null,
+            menu = emptyList(),
+            page = 0,
+            invalidCount = 0,
+            mediaCount = 0,
+        ),
+        reply = OrderReply.ChangeTooLow(
+            typedCents = typedCents,
+            totalCents = totalCents,
+            suggestedCents = suggestBillCents(totalCents),
+        ),
+        isConfirmation = false,
+        orderId = null,
+    )
 
     /**
      * Sugere a menor nota padrão acima de [totalCents] (`20`, `50`, `100`, `200` reais),
@@ -562,12 +635,15 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
         forcePixOnlyNewClient: Boolean = false,
     ): OrderDecision.Reply {
+        if (state.cart.isEmpty()) {
+            return openCategories(state, ctx, page = 0)
+        }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
-        val totalCents = try {
-            orderTotalCents(state, nb)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
+        val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> quoted.quote.totalCents
         }
         val pixOnly = forcePixOnlyNewClient || (ctx.settings.newNumberPixFirst && ctx.isNewCustomer)
         if (pixOnly) {
@@ -686,10 +762,10 @@ internal object OrderCheckout {
                 } else {
                     val nb = activeNeighborhood(ctx, state.neighborhoodId)
                         ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
-                    val totalCents = try {
-                        orderTotalCents(state, nb)
-                    } catch (_: ArithmeticException) {
-                        return handoffHuman(state, ctx)
+                    val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+                        is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
+                        CartQuote.Overflow -> return handoffHuman(state, ctx)
+                        is CartQuote.Ok -> quoted.quote.totalCents
                     }
                     OrderDecision.Reply(
                         next = state.copy(
@@ -721,10 +797,10 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
-        val totalCents = try {
-            orderTotalCents(state, nb)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
+        val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> quoted.quote.totalCents
         }
         return when (val answer = parseCashChange(input.text)) {
             CashAnswer.NoChange ->
@@ -751,62 +827,75 @@ internal object OrderCheckout {
     }
 
     fun openReview(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        if (state.cart.isEmpty()) {
+            return openCategories(state, ctx, page = 0)
+        }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
-        if (state.bottleQuantity > 0 && state.customerBringsDeposit == null) {
-            return askBottleReturn(state, ctx)
+        val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> result
         }
-        val review = try {
-            buildReviewReply(state, nb, address, payment, ctx)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
+        val refreshedCart = quoted.refreshedCart
+        val quote = quoted.quote
+        if (refreshedCart.any { it.hasReturnableDeposit } && state.customerBringsDeposit == null) {
+            return askBottleReturn(state.copy(cart = refreshedCart), ctx)
+        }
+        val changeFor = state.cashChangeForCents
+        if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
+            return changeTooLowDecision(
+                state = state.copy(cart = refreshedCart),
+                typedCents = changeFor,
+                totalCents = quote.totalCents,
+            )
+        }
+        val changedItems = detectChangedPrices(state.cart, refreshedCart)
+        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
+        val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
+        val nextState = state.copy(
+            step = OrderStep.REVIEW,
+            cart = refreshedCart,
+            menu = emptyList(),
+            page = 0,
+            invalidCount = 0,
+            mediaCount = 0,
+        )
+        val reply: OrderReply = if (changedItems.isNotEmpty() || depositChanged) {
+            OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review)
+        } else {
+            review
         }
         return OrderDecision.Reply(
-            next = state.copy(
-                step = OrderStep.REVIEW,
-                menu = emptyList(),
-                page = 0,
-                invalidCount = 0,
-                mediaCount = 0,
-            ),
-            reply = review,
+            next = nextState,
+            reply = reply,
         )
     }
 
     private fun buildReviewReply(
-        state: OrderConversationState,
+        quote: OrderQuote,
+        refreshedCart: List<CartLine>,
+        customerBringsDeposit: Boolean?,
         nb: Neighborhood,
         address: String,
         payment: PaymentMethod,
+        cashChangeForCents: Long?,
         ctx: OrderTurnContext,
-        overrideTotalCents: Long? = null,
     ): OrderReply.Review {
-        val bottle = bottleLineFor(state)
-        val subtotal = state.subtotalCents
-        val computedTotal = Cents.sum(
-            listOf(
-                subtotal,
-                (bottle as? BottleLine.Charge)?.totalCents ?: 0L,
-                nb.deliveryFeeCents,
-            ),
-        )
-        val total = overrideTotalCents ?: computedTotal
-        val safeChange = state.cashChangeForCents?.takeIf { payment == PaymentMethod.CASH && it > total }
+        val bottle = bottleLineForQuote(quote, customerBringsDeposit)
+        val safeChange = cashChangeForCents?.takeIf { payment == PaymentMethod.CASH && it > quote.totalCents }
         return OrderReply.Review(
-            cart = state.cart,
+            cart = refreshedCart,
             neighborhood = nb.name,
-            deliveryFeeCents = nb.deliveryFeeCents,
+            deliveryFeeCents = quote.deliveryFeeCents,
             addressDisplay = "$address — ${nb.name}",
             paymentMethod = payment,
             eta = ctx.settings.estimatedDeliveryLabel,
             bottle = bottle,
             cashChangeForCents = safeChange,
-            containsAlcohol = state.containsAlcohol,
-            subtotalCents = subtotal,
-            totalCents = total,
         )
     }
 
@@ -839,19 +928,48 @@ internal object OrderCheckout {
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
-        if (state.bottleQuantity > 0 && state.customerBringsDeposit == null) {
-            return askBottleReturn(state, ctx)
+        val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> result
         }
-        val expectedTotalCents = try {
-            orderTotalCents(state, nb)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
+        val refreshedCart = quoted.refreshedCart
+        val quote = quoted.quote
+        val hasDeposit = refreshedCart.any { it.hasReturnableDeposit }
+        if (hasDeposit && state.customerBringsDeposit == null) {
+            return askBottleReturn(state.copy(cart = refreshedCart), ctx)
+        }
+        val changeFor = state.cashChangeForCents
+        if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
+            return changeTooLowDecision(
+                state = state.copy(cart = refreshedCart),
+                typedCents = changeFor,
+                totalCents = quote.totalCents,
+            )
+        }
+        val changedItems = detectChangedPrices(state.cart, refreshedCart)
+        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
+        if (changedItems.isNotEmpty() || depositChanged) {
+            val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
+            return OrderDecision.Reply(
+                next = state.copy(
+                    step = OrderStep.REVIEW,
+                    cart = refreshedCart,
+                    menu = emptyList(),
+                    page = 0,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                ),
+                reply = OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review),
+                isConfirmation = false,
+                orderId = null,
+            )
         }
         val draft = OrderDraft(
             orderKey = state.orderKey,
             clientId = ctx.customer.clientId,
             conversationId = null,
-            items = state.cart.map { line ->
+            items = refreshedCart.map { line ->
                 OrderDraftItem(
                     productId = line.productId,
                     variantId = line.variantId,
@@ -860,17 +978,17 @@ internal object OrderCheckout {
                     expectedUnitPriceCents = line.unitPriceCents,
                 )
             },
-            customerBringsDeposit = if (state.bottleQuantity > 0) state.customerBringsDeposit else null,
+            customerBringsDeposit = if (hasDeposit) state.customerBringsDeposit else null,
             neighborhoodId = nb.id,
             deliveryAddress = address,
             deliveryReference = "",
             hasLocationPin = state.hasLocationPin,
             paymentMethod = payment,
-            cashChangeForCents = if (payment == PaymentMethod.CASH) state.cashChangeForCents else null,
-            expectedTotalCents = expectedTotalCents,
+            cashChangeForCents = if (payment == PaymentMethod.CASH) changeFor else null,
+            expectedTotalCents = quote.totalCents,
         )
         return OrderDecision.PlaceOrder(
-            state = state.copy(invalidCount = 0, mediaCount = 0),
+            state = state.copy(cart = refreshedCart, invalidCount = 0, mediaCount = 0),
             draft = draft,
         )
     }
@@ -1002,7 +1120,12 @@ internal object OrderCheckout {
         }
         val addressDisplay = "$baseAddress — ${order.neighborhoodName}"
         val pixKey = if (order.paymentMethod == PaymentMethod.PIX) {
-            ctx.settings.pixKey.takeIf { it.isNotBlank() }
+            ctx.settings.pixKey.trim().takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val pixHolder = if (pixKey != null) {
+            ctx.settings.pixHolderName.trim().takeIf { it.isNotBlank() }
         } else {
             null
         }
@@ -1019,6 +1142,7 @@ internal object OrderCheckout {
             cashChangeForCents = order.cashChangeForCents,
             containsAlcohol = order.containsAlcohol,
             pixKey = pixKey,
+            pixHolder = pixHolder,
         )
         return OrderDecision.Reply(
             next = OrderConversationState(
@@ -1072,13 +1196,12 @@ internal object OrderCheckout {
 
         is OrderRejection.BelowMinimum -> {
             val missing = (reason.minimumCents - reason.subtotalCents).coerceAtLeast(0L)
-            val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-            val categories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+            val catPage = cartCategoryPage(state, ctx, page = 0)
             OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.CART,
-                    menu = categories.map { "cat:${it.id}" },
-                    page = 0,
+                    menu = catPage.tokens,
+                    page = catPage.page,
                     invalidCount = 0,
                     mediaCount = 0,
                 ),
@@ -1086,7 +1209,9 @@ internal object OrderCheckout {
                     minOrderCents = reason.minimumCents,
                     missingCents = missing,
                     cart = state.cart,
-                    categoriesFrom4 = categories.map { it.name },
+                    categoriesFrom4 = catPage.names,
+                    hasMore = catPage.hasMore,
+                    hasPrevious = catPage.hasPrevious,
                 ),
             )
         }
@@ -1149,53 +1274,78 @@ internal object OrderCheckout {
         reason: OrderRejection.PriceChanged,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        val changedItems = mutableListOf<String>()
-        val updatedCart = state.cart.map { line ->
-            val isTarget = line.productId == reason.productId &&
-                line.variantId == reason.variantId &&
-                line.temperature == reason.temperature
-            val newPrice = if (isTarget) {
-                reason.currentUnitPriceCents
-            } else {
-                ctx.catalog.offer(line.productId, line.variantId, line.temperature)?.unitPriceCents
-                    ?: line.unitPriceCents
-            }
-            if (isTarget || newPrice != line.unitPriceCents) {
-                if (line.label !in changedItems) changedItems += line.label
-                line.copy(unitPriceCents = newPrice)
-            } else {
-                line
-            }
-        }
-        if (changedItems.isEmpty()) {
-            val fallback = ctx.catalog.product(reason.productId)?.let { p ->
-                formatItemLabel(p.name, ctx.catalog.variant(reason.variantId)?.label.orEmpty(), reason.temperature)
-            }
-            if (fallback != null) changedItems += fallback
+        if (!Cents.isValid(reason.currentUnitPriceCents)) {
+            return handoffHuman(state, ctx)
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
-            ?: return openNeighborhoods(state.copy(cart = updatedCart), ctx, page = 0, afterLocation = state.hasLocationPin)
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state.copy(cart = updatedCart), ctx, page = 0, afterLocation = state.hasLocationPin)
-        val payment = state.paymentMethod ?: return openPayment(state.copy(cart = updatedCart), ctx)
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+        val payment = state.paymentMethod ?: return openPayment(state, ctx)
 
-        val updatedStateBase = state.copy(cart = updatedCart)
-        val newTotal = try {
-            orderTotalCents(updatedStateBase, nb)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
+        val baseOk = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> quoted
         }
-        val safeChange = updatedStateBase.cashChangeForCents?.takeIf { payment == PaymentMethod.CASH && it > newTotal }
-        val updatedState = updatedStateBase.copy(
+        val needsReasonOverride = baseOk.quote.lines.any { priced ->
+            priced.offer.product.id == reason.productId &&
+                priced.offer.variant.id == reason.variantId &&
+                priced.offer.temperature == reason.temperature &&
+                priced.offer.unitPriceCents != reason.currentUnitPriceCents
+        }
+        val (quote, refreshedCart) = if (needsReasonOverride) {
+            val patchedPairs = baseOk.quote.lines.map { priced ->
+                val isTarget = priced.offer.product.id == reason.productId &&
+                    priced.offer.variant.id == reason.variantId &&
+                    priced.offer.temperature == reason.temperature
+                val offer = if (isTarget) priced.offer.copy(unitPriceCents = reason.currentUnitPriceCents) else priced.offer
+                offer to priced.quantity
+            }
+            val patchedQuote = OrderRules.quote(patchedPairs, state.customerBringsDeposit, nb.deliveryFeeCents)
+                ?: return handoffHuman(state, ctx)
+            val patchedCart = baseOk.refreshedCart.map { line ->
+                val isTarget = line.productId == reason.productId &&
+                    line.variantId == reason.variantId &&
+                    line.temperature == reason.temperature
+                if (isTarget) line.copy(unitPriceCents = reason.currentUnitPriceCents) else line
+            }
+            patchedQuote to patchedCart
+        } else {
+            baseOk.quote to baseOk.refreshedCart
+        }
+
+        val changedItems = detectChangedPrices(state.cart, refreshedCart).toMutableList()
+        val targetLabel = refreshedCart.firstOrNull {
+            it.productId == reason.productId &&
+                it.variantId == reason.variantId &&
+                it.temperature == reason.temperature
+        }?.label ?: ctx.catalog.product(reason.productId)?.let { p ->
+            formatItemLabel(p.name, ctx.catalog.variant(reason.variantId)?.label.orEmpty(), reason.temperature)
+        }
+        if (targetLabel != null && targetLabel !in changedItems) {
+            changedItems.add(0, targetLabel)
+        }
+
+        val changeFor = state.cashChangeForCents
+        if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
+            return changeTooLowDecision(
+                state = state.copy(cart = refreshedCart),
+                typedCents = changeFor,
+                totalCents = quote.totalCents,
+            )
+        }
+
+        val updatedState = state.copy(
             step = OrderStep.REVIEW,
-            cashChangeForCents = safeChange,
+            cart = refreshedCart,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
         )
-        val review = buildReviewReply(updatedState, nb, address, payment, ctx)
+        val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         return OrderDecision.Reply(
             next = updatedState,
             reply = OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review),
@@ -1206,49 +1356,43 @@ internal object OrderCheckout {
 
     private fun handleTotalChanged(
         state: OrderConversationState,
-        reason: OrderRejection.TotalChanged,
+        @Suppress("UNUSED_PARAMETER") reason: OrderRejection.TotalChanged,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        val changedItems = mutableListOf<String>()
-        val updatedCart = state.cart.map { line ->
-            val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
-            if (offer != null) {
-                if (offer.unitPriceCents != line.unitPriceCents) {
-                    changedItems += line.label
-                }
-                line.copy(
-                    unitPriceCents = offer.unitPriceCents,
-                    hasReturnableDeposit = offer.variant.hasReturnableDeposit,
-                    depositUnitCents = offer.depositUnitCents,
-                )
-            } else {
-                line
-            }
-        }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
-            ?: return openNeighborhoods(state.copy(cart = updatedCart), ctx, page = 0, afterLocation = state.hasLocationPin)
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state.copy(cart = updatedCart), ctx, page = 0, afterLocation = state.hasLocationPin)
-        val payment = state.paymentMethod ?: return openPayment(state.copy(cart = updatedCart), ctx)
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+        val payment = state.paymentMethod ?: return openPayment(state, ctx)
 
-        val updatedBase = state.copy(cart = updatedCart)
-        val safeChange = updatedBase.cashChangeForCents?.takeIf {
-            payment == PaymentMethod.CASH && it > reason.currentTotalCents
+        val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> result
         }
-        val updatedState = updatedBase.copy(
+        val refreshedCart = quoted.refreshedCart
+        val quote = quoted.quote
+        val changedItems = detectChangedPrices(state.cart, refreshedCart)
+
+        val changeFor = state.cashChangeForCents
+        if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
+            return changeTooLowDecision(
+                state = state.copy(cart = refreshedCart),
+                typedCents = changeFor,
+                totalCents = quote.totalCents,
+            )
+        }
+
+        val updatedState = state.copy(
             step = OrderStep.REVIEW,
-            cashChangeForCents = safeChange,
+            cart = refreshedCart,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
         )
-        val review = try {
-            buildReviewReply(updatedState, nb, address, payment, ctx, overrideTotalCents = reason.currentTotalCents)
-        } catch (_: ArithmeticException) {
-            return handoffHuman(state, ctx)
-        }
+        val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         return OrderDecision.Reply(
             next = updatedState,
             reply = OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review),
@@ -1261,19 +1405,48 @@ internal object OrderCheckout {
         state: OrderConversationState,
         reason: OrderRejection.ItemUnavailable,
         ctx: OrderTurnContext,
+    ): OrderDecision.Reply = removeUnavailableItem(
+        state = state,
+        productId = reason.productId,
+        variantId = reason.variantId,
+        temperature = reason.temperature,
+        fallbackLabel = null,
+        ctx = ctx,
+    )
+
+    private fun removeUnavailableLine(
+        state: OrderConversationState,
+        line: CartLine,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply = removeUnavailableItem(
+        state = state,
+        productId = line.productId,
+        variantId = line.variantId,
+        temperature = line.temperature,
+        fallbackLabel = line.label,
+        ctx = ctx,
+    )
+
+    private fun removeUnavailableItem(
+        state: OrderConversationState,
+        productId: String,
+        variantId: String,
+        temperature: Temperature,
+        fallbackLabel: String?,
+        ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         val removedLine = state.cart.firstOrNull {
-            it.productId == reason.productId &&
-                it.variantId == reason.variantId &&
-                it.temperature == reason.temperature
+            it.productId == productId &&
+                it.variantId == variantId &&
+                it.temperature == temperature
         }
-        val removedLabel = removedLine?.label ?: ctx.catalog.product(reason.productId)?.let { p ->
-            formatItemLabel(p.name, ctx.catalog.variant(reason.variantId)?.label.orEmpty(), reason.temperature)
+        val removedLabel = removedLine?.label ?: fallbackLabel ?: ctx.catalog.product(productId)?.let { p ->
+            formatItemLabel(p.name, ctx.catalog.variant(variantId)?.label.orEmpty(), temperature)
         } ?: "Item indisponível"
         val remaining = state.cart.filterNot {
-            it.productId == reason.productId &&
-                it.variantId == reason.variantId &&
-                it.temperature == reason.temperature
+            it.productId == productId &&
+                it.variantId == variantId &&
+                it.temperature == temperature
         }
         val cleanBase = state.copy(
             customerBringsDeposit = null,

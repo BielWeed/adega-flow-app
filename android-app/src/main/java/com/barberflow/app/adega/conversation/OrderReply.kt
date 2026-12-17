@@ -102,6 +102,8 @@ sealed interface OrderReply {
         val categoriesFrom4: List<String> = emptyList(),
         val removedItems: List<String> = emptyList(),
         val variant: CartVariant = CartVariant.NORMAL,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
     ) : OrderReply
 
     /** Último item removido e carrinho zerado (`cart_emptied`). */
@@ -127,6 +129,8 @@ sealed interface OrderReply {
         val missingCents: Long,
         val cart: List<CartLine>,
         val categoriesFrom4: List<String>,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
     ) : OrderReply
 
     /** Resumo do último pedido com endereço salvo (`repeat_last_order`). */
@@ -211,16 +215,22 @@ sealed interface OrderReply {
         val eta: String,
         val bottle: BottleLine? = null,
         val cashChangeForCents: Long? = null,
-        val containsAlcohol: Boolean = cart.any { it.isAlcoholic },
-        val subtotalCents: Long = Cents.sum(cart.map { it.lineTotalCents }),
-        val totalCents: Long = Cents.sum(
-            listOf(
-                subtotalCents,
-                (bottle as? BottleLine.Charge)?.totalCents ?: 0L,
-                deliveryFeeCents,
-            ),
-        ),
-    ) : OrderReply
+    ) : OrderReply {
+        val containsAlcohol: Boolean
+            get() = cart.any { it.isAlcoholic }
+
+        val subtotalCents: Long
+            get() = Cents.sum(cart.map { it.lineTotalCents })
+
+        val totalCents: Long
+            get() = Cents.sum(
+                listOf(
+                    subtotalCents,
+                    (bottle as? BottleLine.Charge)?.totalCents ?: 0L,
+                    deliveryFeeCents,
+                ),
+            )
+    }
 
     /** Aviso de alteração de preço antes de confirmar com o novo resumo (`price_changed_confirm`). */
     data class PriceChangedConfirm(
@@ -241,6 +251,7 @@ sealed interface OrderReply {
         val cashChangeForCents: Long? = null,
         val containsAlcohol: Boolean = cart.any { it.isAlcoholic },
         val pixKey: String? = null,
+        val pixHolder: String? = null,
     ) : OrderReply
 
     /** Aviso de loja fechada com horário de funcionamento formatado (`store_closed`). */
