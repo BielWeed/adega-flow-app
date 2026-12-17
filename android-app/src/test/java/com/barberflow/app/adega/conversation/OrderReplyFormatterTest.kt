@@ -168,6 +168,15 @@ class OrderReplyFormatterTest {
     }
 
     @Test
+    fun `no_items_available matches identically in both styles`() {
+        val expected = "No momento não temos itens disponíveis no cardápio.\n\n" +
+            "Se precisar de ajuda, responda *loja*."
+        assertEquals(expected, withEmojis.format(OrderReply.NoItemsAvailable))
+        assertEquals(expected, plain.format(OrderReply.NoItemsAvailable))
+        assertEquals("Se precisar de ajuda, responda *loja*.", withEmojis.options(OrderReply.NoItemsAvailable))
+    }
+
+    @Test
     fun `main_menu matches both styles`() {
         val reply = OrderReply.MainMenu("Mariana", expired = false)
         assertEquals(
@@ -1610,6 +1619,7 @@ class OrderReplyFormatterTest {
         val allPlainSamples = listOf(
             OrderReply.AskName("Adega do Zé"),
             OrderReply.AskAge18("Lucas"),
+            OrderReply.NoItemsAvailable,
             OrderReply.MainMenu("Lucas"),
             OrderReply.ChooseCategory("Adega do Zé", categories, alcoholCutoff = "23:00"),
             OrderReply.CartSummary("Adicionado: 1x Gelo filtrado 5 kg", listOf(gelo5), categoriesFrom4 = categories),
@@ -1747,5 +1757,43 @@ class OrderReplyFormatterTest {
         val minText = withEmojis.format(minSecondPage)
         assertTrue(minText.contains("4️⃣ Cat 7\n5️⃣ Cat 8\n6️⃣ Cat 9\n\n7️⃣ Anteriores"))
         assertFalse(minText.contains("*11.*"))
+    }
+
+    @Test
+    fun `choose_payment and ask_change omit total when null`() {
+        val payWithoutTotal = OrderReply.ChoosePayment(
+            totalCents = null,
+            methods = listOf(PaymentMethod.PIX, PaymentMethod.CASH),
+        )
+        assertEquals(
+            "💳 *Como você vai pagar?*\n\n" +
+                "1️⃣ *Pix*\n" +
+                "2️⃣ *Dinheiro* (sem troco)\n" +
+                "3️⃣ *Dinheiro* (preciso de troco)\n\n" +
+                "Responda com o *número* da opção.\n" +
+                "0️⃣ Menu principal",
+            withEmojis.format(payWithoutTotal),
+        )
+
+        val pixOnlyWithoutTotal = OrderReply.ChoosePayment(
+            totalCents = null,
+            methods = listOf(PaymentMethod.PIX),
+            pixOnlyNewClient = true,
+        )
+        assertFalse(withEmojis.format(pixOnlyWithoutTotal).contains("Total com entrega"))
+        assertFalse(withEmojis.format(pixOnlyWithoutTotal).contains("\n\n\n"))
+
+        val changeWithoutTotal = OrderReply.AskChange(totalCents = null)
+        assertEquals(
+            "💵 *Troco para quanto?*\n\n" +
+                "Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
+                "0️⃣ Menu principal",
+            withEmojis.format(changeWithoutTotal),
+        )
+        assertEquals(
+            "Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
+                "0️⃣ Menu principal",
+            withEmojis.options(changeWithoutTotal),
+        )
     }
 }

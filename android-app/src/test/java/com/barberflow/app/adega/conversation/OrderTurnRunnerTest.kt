@@ -85,6 +85,7 @@ class OrderTurnRunnerTest {
             neighborhoodId = SampleCatalog.NB_CENTRO_ID,
             address = "Rua das Flores, 120, portão azul",
             paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 6990L,
         )
         adega.save(convId, "c-dup", reviewState, baseNow)
 

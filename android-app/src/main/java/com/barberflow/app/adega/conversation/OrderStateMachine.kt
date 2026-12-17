@@ -52,10 +52,12 @@ class OrderStateMachine(
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.LGPD_CONFIRM,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.LgpdConfirm,
             )
@@ -157,10 +159,12 @@ class OrderStateMachine(
             state.step == OrderStep.START && isRegistrationComplete(state, ctx) ->
                 state.copy(
                     step = OrderStep.MAIN_MENU,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                     firstContact = false,
                 )
 
@@ -171,7 +175,7 @@ class OrderStateMachine(
                     minorThisSession = state.minorThisSession,
                 )
 
-            else -> state.copy(invalidCount = 0, mediaCount = 0)
+            else -> state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0)
         }
 
         if (latest == null) {
@@ -214,7 +218,7 @@ class OrderStateMachine(
                 .maxByOrNull { it.createdAt }
             if (openPix != null) {
                 return OrderDecision.Reply(
-                    next = state.copy(invalidCount = 0, mediaCount = 0),
+                    next = state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0),
                     reply = OrderReply.MediaPixReceipt(openPix.orderNumber),
                     effects = listOf(OrderEffect.MarkAttention(AttentionReason.PIX_RECEIPT)),
                     unrecognizedInput = false,
@@ -236,29 +240,35 @@ class OrderStateMachine(
                 state.copy(
                     step = OrderStep.ASK_NAME,
                     firstContact = true,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = nextInvalid,
                     mediaCount = nextMedia,
+                    softErrorCount = 0,
                 )
             }
 
             state.step == OrderStep.START && ctx.customer.age18ConfirmedAt == null && !state.minorThisSession ->
                 state.copy(
                     step = OrderStep.ASK_AGE_18,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = nextInvalid,
                     mediaCount = nextMedia,
+                    softErrorCount = 0,
                 )
 
             state.step == OrderStep.START ->
                 state.copy(
                     step = OrderStep.MAIN_MENU,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = nextInvalid,
                     mediaCount = nextMedia,
+                    softErrorCount = 0,
                     firstContact = false,
                 )
 
@@ -271,7 +281,7 @@ class OrderStateMachine(
                     mediaCount = nextMedia,
                 )
 
-            else -> state.copy(invalidCount = nextInvalid, mediaCount = nextMedia)
+            else -> state.copy(invalidCount = nextInvalid, mediaCount = nextMedia, softErrorCount = 0)
         }
 
         val optionsText = currentPromptOptions(targetState, ctx)
@@ -291,10 +301,12 @@ class OrderStateMachine(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
                     addressLocked = false,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.LocationReceivedAskComplement,
             )
@@ -304,6 +316,7 @@ class OrderStateMachine(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
                     addressLocked = false,
+                    reviewedTotalCents = null,
                 ),
                 ctx,
                 page = 0,
@@ -319,10 +332,12 @@ class OrderStateMachine(
                             step = OrderStep.ASK_NAME,
                             firstContact = true,
                             hasLocationPin = true,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         )
                     }
 
@@ -330,20 +345,24 @@ class OrderStateMachine(
                         state.copy(
                             step = OrderStep.ASK_AGE_18,
                             hasLocationPin = true,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         )
 
                     state.step == OrderStep.START ->
                         state.copy(
                             step = OrderStep.MAIN_MENU,
                             hasLocationPin = true,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                             firstContact = false,
                         )
 
@@ -355,7 +374,7 @@ class OrderStateMachine(
                             minorThisSession = state.minorThisSession,
                         )
 
-                    else -> state.copy(hasLocationPin = true, invalidCount = 0, mediaCount = 0)
+                    else -> state.copy(hasLocationPin = true, invalidCount = 0, mediaCount = 0, softErrorCount = 0)
                 }
                 OrderDecision.Reply(
                     next = nextState,
@@ -373,10 +392,12 @@ class OrderStateMachine(
                 next = state.copy(
                     step = OrderStep.ASK_NAME,
                     firstContact = true,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.AskName(storeDisplayName(ctx.settings)),
                 effects = effects,
@@ -386,10 +407,12 @@ class OrderStateMachine(
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.ASK_AGE_18,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.AskAge18(ctx.customer.name),
             )
@@ -471,10 +494,12 @@ class OrderStateMachine(
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.ASK_AGE_18,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.AskAge18(ctx.customer.name),
             )
@@ -486,11 +511,13 @@ class OrderStateMachine(
             next = state.copy(
                 step = OrderStep.MAIN_MENU,
                 cart = emptyList(),
+                reviewedTotalCents = null,
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
                 firstContact = false,
             ),
             reply = OrderReply.MainMenu(ctx.customer.name, expired = false),
@@ -512,7 +539,7 @@ class OrderStateMachine(
                 return loopBreaker(state, ctx)
             }
             return OrderDecision.Reply(
-                next = state.copy(invalidCount = nextInvalid, mediaCount = 0),
+                next = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0),
                 reply = OrderReply.NameInvalid,
                 unrecognizedInput = true,
             )
@@ -522,10 +549,12 @@ class OrderStateMachine(
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.ASK_AGE_18,
+                    reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.AskAge18(parsed),
                 effects = effects,
@@ -545,10 +574,12 @@ class OrderStateMachine(
         return OrderDecision.Reply(
             next = state.copy(
                 step = OrderStep.MAIN_MENU,
+                reviewedTotalCents = null,
                 menu = emptyList(),
                 page = 0,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
                 firstContact = false,
             ),
             reply = OrderReply.MainMenu(parsed, expired = false),
@@ -575,29 +606,48 @@ class OrderStateMachine(
                         effects = effects,
                     )
                 }
-                if (state.firstContact) {
-                    openCategories(
+                when {
+                    state.cart.isNotEmpty() -> openCart(
                         state = state.copy(
                             minorThisSession = false,
                             firstContact = false,
+                            reviewedTotalCents = null,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
+                        ),
+                        cart = state.cart,
+                        ctx = ctx,
+                        feedback = "",
+                        extraEffects = effects,
+                    )
+
+                    state.firstContact -> openCategories(
+                        state = state.copy(
+                            minorThisSession = false,
+                            firstContact = false,
+                            reviewedTotalCents = null,
+                            invalidCount = 0,
+                            mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         ctx = ctx,
                         page = 0,
                         firstContactName = ctx.customer.name,
                         extraEffects = effects,
                     )
-                } else {
-                    OrderDecision.Reply(
+
+                    else -> OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.MAIN_MENU,
                             minorThisSession = false,
                             firstContact = false,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         reply = OrderReply.MainMenu(ctx.customer.name, expired = false),
                         effects = effects,
@@ -609,8 +659,10 @@ class OrderStateMachine(
                 val minorState = state.copy(
                     minorThisSession = true,
                     firstContact = false,
+                    reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 )
                 if (!ctx.storeStatus.open) {
                     return OrderDecision.Reply(
@@ -670,9 +722,11 @@ class OrderStateMachine(
                     addressLocked = false,
                     paymentMethod = null,
                     cashChangeForCents = null,
+                    reviewedTotalCents = null,
                     firstContact = false,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 ctx = ctx,
                 page = 0,
@@ -768,10 +822,12 @@ class OrderStateMachine(
                     next = state.copy(
                         step = OrderStep.QUANTITY,
                         cart = movedToEnd,
+                        reviewedTotalCents = null,
                         menu = emptyList(),
                         page = 0,
                         invalidCount = 0,
                         mediaCount = 0,
+                        softErrorCount = 1,
                     ),
                     reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
                     unrecognizedInput = false,
@@ -787,7 +843,7 @@ class OrderStateMachine(
         }
 
         return openCart(
-            state = state.copy(customerBringsDeposit = null, invalidCount = 0, mediaCount = 0),
+            state = state.copy(customerBringsDeposit = null, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
             cart = updatedCart,
             ctx = ctx,
             feedback = "Adicionado: 1x ${addedLine.label}",
@@ -825,10 +881,12 @@ class OrderStateMachine(
                     return OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.CART,
+                            reviewedTotalCents = null,
                             menu = catPage.tokens,
                             page = catPage.page,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         reply = OrderReply.MinOrderNotMet(
                             minOrderCents = minOrder,
@@ -848,10 +906,12 @@ class OrderStateMachine(
                 OrderDecision.Reply(
                     next = state.copy(
                         step = OrderStep.QUANTITY,
+                        reviewedTotalCents = null,
                         menu = emptyList(),
                         page = 0,
                         invalidCount = 0,
                         mediaCount = 0,
+                        softErrorCount = 0,
                     ),
                     reply = OrderReply.AskQuantity(last.label),
                 )
@@ -860,7 +920,13 @@ class OrderStateMachine(
             choice == 3 -> {
                 val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
                 val remaining = state.cart.dropLast(1)
-                val cleanState = state.copy(customerBringsDeposit = null, invalidCount = 0, mediaCount = 0)
+                val cleanState = state.copy(
+                    customerBringsDeposit = null,
+                    reviewedTotalCents = null,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                )
                 if (remaining.isEmpty()) {
                     openCartEmptied(cleanState, last.label, ctx)
                 } else {
@@ -906,14 +972,34 @@ class OrderStateMachine(
                 return loopBreaker(state, ctx)
             }
             return OrderDecision.Reply(
-                next = state.copy(invalidCount = nextInvalid, mediaCount = 0),
+                next = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0),
                 reply = OrderReply.QuantityInvalid,
                 unrecognizedInput = true,
             )
         }
         if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
+            if (state.softErrorCount >= 1) {
+                val nextInvalid = state.invalidCount + 1
+                if (nextInvalid >= 3) {
+                    return loopBreaker(state, ctx)
+                }
+                return OrderDecision.Reply(
+                    next = state.copy(
+                        reviewedTotalCents = null,
+                        invalidCount = nextInvalid,
+                        mediaCount = 0,
+                        softErrorCount = state.softErrorCount + 1,
+                    ),
+                    reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
+                    unrecognizedInput = true,
+                )
+            }
             return OrderDecision.Reply(
-                next = state.copy(invalidCount = 0, mediaCount = 0),
+                next = state.copy(
+                    reviewedTotalCents = null,
+                    mediaCount = 0,
+                    softErrorCount = 1,
+                ),
                 reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
                 unrecognizedInput = false,
             )
@@ -930,7 +1016,7 @@ class OrderStateMachine(
             return handoffHuman(state, ctx)
         }
         return openCart(
-            state = state.copy(customerBringsDeposit = null, invalidCount = 0, mediaCount = 0),
+            state = state.copy(customerBringsDeposit = null, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
             cart = updatedCart,
             ctx = ctx,
             feedback = "Quantidade atualizada: ${qty}x ${updatedLast.label}",
@@ -1071,19 +1157,21 @@ internal fun openCategories(
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
     val allCategories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
     if (allCategories.isEmpty()) {
-        return if (state.minorThisSession) {
-            OrderDecision.Reply(
-                next = state.copy(step = OrderStep.START, menu = emptyList(), page = 0, invalidCount = 0, mediaCount = 0),
-                reply = OrderReply.MinorNoItems,
-                effects = extraEffects,
-            )
-        } else {
-            OrderDecision.Reply(
-                next = state.copy(step = OrderStep.HANDOFF, menu = emptyList(), page = 0, invalidCount = 0, mediaCount = 0),
-                reply = OrderReply.HandoffHuman(storeDisplayName(ctx.settings)),
-                effects = extraEffects + OrderEffect.MarkAttention(AttentionReason.HUMAN),
-            )
-        }
+        return OrderDecision.Reply(
+            next = state.copy(
+                step = OrderStep.START,
+                menu = emptyList(),
+                page = 0,
+                categoryId = null,
+                reviewedTotalCents = null,
+                invalidCount = 0,
+                mediaCount = 0,
+                softErrorCount = 0,
+                firstContact = false,
+            ),
+            reply = if (state.minorThisSession) OrderReply.MinorNoItems else OrderReply.NoItemsAvailable,
+            effects = extraEffects,
+        )
     }
 
     val pages = paginateMenuItems(allCategories)
@@ -1111,8 +1199,10 @@ internal fun openCategories(
             menu = tokens,
             page = effectivePage,
             categoryId = null,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
             firstContact = false,
         ),
         reply = OrderReply.ChooseCategory(
@@ -1158,8 +1248,10 @@ internal fun openProducts(
             menu = tokens,
             page = effectivePage,
             categoryId = category.id,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
             firstContact = false,
         ),
         reply = OrderReply.ChooseProduct(
@@ -1241,6 +1333,7 @@ internal fun openCart(
     removedItems: List<String> = emptyList(),
     variant: CartVariant = CartVariant.NORMAL,
     page: Int = 0,
+    extraEffects: List<OrderEffect> = emptyList(),
 ): OrderDecision.Reply {
     val catPage = cartCategoryPage(state, ctx, page = page)
     val subtotal = Cents.sum(cart.map { it.lineTotalCents })
@@ -1250,11 +1343,13 @@ internal fun openCart(
         next = state.copy(
             step = OrderStep.CART,
             cart = cart,
+            reviewedTotalCents = null,
             menu = catPage.tokens,
             page = catPage.page,
             categoryId = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
             firstContact = false,
         ),
         reply = OrderReply.CartSummary(
@@ -1268,6 +1363,7 @@ internal fun openCart(
             hasMore = catPage.hasMore,
             hasPrevious = catPage.hasPrevious,
         ),
+        effects = extraEffects,
     )
 }
 
@@ -1279,14 +1375,21 @@ internal fun openCartEmptied(
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
     val allCategories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
     if (allCategories.isEmpty()) {
-        return if (state.minorThisSession) {
-            OrderDecision.Reply(
-                next = state.copy(step = OrderStep.START, cart = emptyList(), menu = emptyList(), page = 0, invalidCount = 0, mediaCount = 0),
-                reply = OrderReply.MinorNoItems,
-            )
-        } else {
-            handoffHuman(state.copy(cart = emptyList()), ctx)
-        }
+        return OrderDecision.Reply(
+            next = state.copy(
+                step = OrderStep.START,
+                cart = emptyList(),
+                menu = emptyList(),
+                page = 0,
+                categoryId = null,
+                reviewedTotalCents = null,
+                invalidCount = 0,
+                mediaCount = 0,
+                softErrorCount = 0,
+                firstContact = false,
+            ),
+            reply = if (state.minorThisSession) OrderReply.MinorNoItems else OrderReply.NoItemsAvailable,
+        )
     }
     val pages = paginateMenuItems(allCategories)
     val pageItems = pages[0]
@@ -1299,11 +1402,13 @@ internal fun openCartEmptied(
         next = state.copy(
             step = OrderStep.CATEGORY,
             cart = emptyList(),
+            reviewedTotalCents = null,
             menu = tokens,
             page = 0,
             categoryId = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
             firstContact = false,
         ),
         reply = OrderReply.CartEmptied(
@@ -1319,10 +1424,12 @@ internal fun handoffHuman(state: OrderConversationState, ctx: OrderTurnContext):
     OrderDecision.Reply(
         next = state.copy(
             step = OrderStep.HANDOFF,
+            reviewedTotalCents = null,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         ),
         reply = OrderReply.HandoffHuman(storeDisplayName(ctx.settings)),
         effects = listOf(OrderEffect.MarkAttention(AttentionReason.HUMAN)),
@@ -1333,10 +1440,12 @@ internal fun loopBreaker(state: OrderConversationState, ctx: OrderTurnContext): 
     OrderDecision.Reply(
         next = state.copy(
             step = OrderStep.HANDOFF,
+            reviewedTotalCents = null,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         ),
         reply = OrderReply.LoopBreakerHandoff(storeDisplayName(ctx.settings)),
         effects = listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)),
@@ -1348,7 +1457,7 @@ internal fun invalidForCurrentStep(state: OrderConversationState, ctx: OrderTurn
     if (nextInvalid >= 3) {
         return loopBreaker(state, ctx)
     }
-    val nextState = state.copy(invalidCount = nextInvalid, mediaCount = 0)
+    val nextState = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0)
     return OrderDecision.Reply(
         next = nextState,
         reply = OrderReply.InvalidInput(currentPromptOptions(nextState, ctx)),
@@ -1484,9 +1593,8 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.PAYMENT -> {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
-        val total = when (val quoted = quoteCart(state, ctx, nb?.deliveryFeeCents ?: 0L)) {
-            is CartQuote.Ok -> quoted.quote.totalCents
-            else -> state.subtotalCents
+        val total = nb?.let {
+            (quoteCart(state, ctx, it.deliveryFeeCents) as? CartQuote.Ok)?.quote?.totalCents
         }
         val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer && ctx.settings.accepts(PaymentMethod.PIX)
         val methods = if (pixOnly) listOf(PaymentMethod.PIX) else OrderCheckout.acceptedPaymentMethods(ctx.settings)
@@ -1499,9 +1607,8 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.CHANGE -> {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
-        val total = when (val quoted = quoteCart(state, ctx, nb?.deliveryFeeCents ?: 0L)) {
-            is CartQuote.Ok -> quoted.quote.totalCents
-            else -> state.subtotalCents
+        val total = nb?.let {
+            (quoteCart(state, ctx, it.deliveryFeeCents) as? CartQuote.Ok)?.quote?.totalCents
         }
         OrderReply.AskChange(total)
     }

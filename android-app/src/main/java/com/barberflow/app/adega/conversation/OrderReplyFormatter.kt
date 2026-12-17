@@ -45,6 +45,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Se precisar de ajuda, responda *loja*.",
         )
 
+        OrderReply.NoItemsAvailable -> joinBlocks(
+            "No momento não temos itens disponíveis no cardápio.",
+            "Se precisar de ajuda, responda *loja*.",
+        )
+
         is OrderReply.MainMenu -> {
             val safeName = safe(reply.name)
             val intro = if (reply.expired) {
@@ -170,19 +175,22 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             reply.currentOptions,
         )
 
-        is OrderReply.ChoosePayment -> if (reply.pixOnlyNewClient) {
-            joinBlocks(
-                "${prefix("💳 ")}*Pagamento — primeiro pedido*",
-                "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco antes de sair).",
-                "*Total com entrega:* ${Brl.format(reply.totalCents)}",
-                options(reply),
-            )
-        } else {
-            joinBlocks(
-                "${prefix("💳 ")}*Como você vai pagar?*",
-                "*Total com entrega:* ${Brl.format(reply.totalCents)}",
-                options(reply),
-            )
+        is OrderReply.ChoosePayment -> {
+            val totalLine = reply.totalCents?.let { "*Total com entrega:* ${Brl.format(it)}" }.orEmpty()
+            if (reply.pixOnlyNewClient) {
+                joinBlocks(
+                    "${prefix("💳 ")}*Pagamento — primeiro pedido*",
+                    "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco antes de sair).",
+                    totalLine,
+                    options(reply),
+                )
+            } else {
+                joinBlocks(
+                    "${prefix("💳 ")}*Como você vai pagar?*",
+                    totalLine,
+                    options(reply),
+                )
+            }
         }
 
         is OrderReply.AskChange -> joinBlocks(
@@ -300,6 +308,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         OrderReply.MinorNoItems -> "Se precisar de ajuda, responda *loja*."
+        OrderReply.NoItemsAvailable -> "Se precisar de ajuda, responda *loja*."
         is OrderReply.MainMenu -> MAIN_MENU_OPTIONS
         is OrderReply.ChooseCategory -> joinBlocks(
             numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
@@ -433,8 +442,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             )
         }
 
-        is OrderReply.AskChange ->
+        is OrderReply.AskChange -> if (reply.totalCents != null) {
             "O total do pedido é *${Brl.format(reply.totalCents)}*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
+        } else {
+            "Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
+        }
 
         is OrderReply.ChangeTooLow ->
             "Digite um valor maior (ex.: *${Brl.format(reply.suggestedCents)}*) ou responda *1* para pagar sem troco.\n0️⃣ Menu principal"

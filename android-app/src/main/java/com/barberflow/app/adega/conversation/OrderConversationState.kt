@@ -95,8 +95,10 @@ data class OrderConversationState(
     val addressLocked: Boolean = false,
     val paymentMethod: PaymentMethod? = null,
     val cashChangeForCents: Long? = null,
+    val reviewedTotalCents: Long? = null,
     val invalidCount: Int = 0,
     val mediaCount: Int = 0,
+    val softErrorCount: Int = 0,
     val firstContact: Boolean = false,
     val handoffOutboxId: String? = null,
     val version: Int = CURRENT_VERSION,
@@ -106,8 +108,10 @@ data class OrderConversationState(
         require(cart.size <= MAX_CART_LINES) { "carrinho acima do limite de $MAX_CART_LINES linhas" }
         require(page >= 0) { "página inválida: $page" }
         require(cashChangeForCents == null || Cents.isValid(cashChangeForCents)) { "troco inválido: $cashChangeForCents" }
+        require(reviewedTotalCents == null || Cents.isValid(reviewedTotalCents)) { "total revisado inválido: $reviewedTotalCents" }
         require(invalidCount >= 0) { "invalidCount inválido: $invalidCount" }
         require(mediaCount >= 0) { "mediaCount inválido: $mediaCount" }
+        require(softErrorCount >= 0) { "softErrorCount inválido: $softErrorCount" }
         require(version == CURRENT_VERSION) { "versão não suportada: $version" }
     }
 

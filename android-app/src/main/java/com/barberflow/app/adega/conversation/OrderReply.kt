@@ -62,6 +62,9 @@ sealed interface OrderReply {
     /** Menor de 18 quando a loja não tem itens sem álcool disponíveis (`minor_no_items`). */
     data object MinorNoItems : OrderReply
 
+    /** Nenhuma categoria disponível no cardápio no momento (`no_items_available`). */
+    data object NoItemsAvailable : OrderReply
+
     /** Menu principal (`main_menu`) ou reinício após tempo esgotado (`expired`). */
     data class MainMenu(val name: String, val expired: Boolean = false) : OrderReply
 
@@ -187,13 +190,13 @@ sealed interface OrderReply {
 
     /** Escolha da forma de pagamento (`choose_payment` e `choose_payment_new_client_pix_only`). */
     data class ChoosePayment(
-        val totalCents: Long,
+        val totalCents: Long?,
         val methods: List<PaymentMethod>,
         val pixOnlyNewClient: Boolean = false,
     ) : OrderReply
 
     /** Pergunta do valor para troco em dinheiro (`ask_change`). */
-    data class AskChange(val totalCents: Long) : OrderReply
+    data class AskChange(val totalCents: Long?) : OrderReply
 
     /** Valor de troco menor ou igual ao total do pedido (`change_too_low`). */
     data class ChangeTooLow(

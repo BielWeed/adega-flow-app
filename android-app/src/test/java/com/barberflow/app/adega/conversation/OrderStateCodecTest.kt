@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,8 +69,10 @@ class OrderStateCodecTest {
             addressLocked = true,
             paymentMethod = PaymentMethod.CASH,
             cashChangeForCents = 10000L,
+            reviewedTotalCents = 7470L,
             invalidCount = 2,
             mediaCount = 1,
+            softErrorCount = 1,
             firstContact = true,
             handoffOutboxId = "reply:ev-9",
             version = 1,
@@ -199,5 +202,48 @@ class OrderStateCodecTest {
         assertThrows(IllegalArgumentException::class.java) {
             OrderConversationState(orderKey = "k-31", cart = List(31) { gelo })
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            OrderConversationState(orderKey = "k-rev-neg", reviewedTotalCents = -1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OrderConversationState(orderKey = "k-rev-max", reviewedTotalCents = Cents.MAX + 1L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OrderConversationState(orderKey = "k-soft-neg", softErrorCount = -1)
+        }
+    }
+
+    @Test
+    fun `state without reviewed total decodes`() {
+        val withReviewed = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "legacy-order-key",
+            cart = listOf(heinekenCold),
+            neighborhoodId = "nb-centro",
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 6990L,
+            softErrorCount = 1,
+        )
+        val legacyJson = JSONObject(OrderStateCodec.encode(withReviewed)).apply {
+            remove("reviewedTotalCents")
+            remove("softErrorCount")
+        }.toString()
+
+        var generatorCalled = false
+        val decoded = OrderStateCodec.decode(legacyJson) {
+            generatorCalled = true
+            "unused-key"
+        }
+
+        assertFalse(generatorCalled)
+        assertEquals(OrderStep.REVIEW, decoded.step)
+        assertEquals("legacy-order-key", decoded.orderKey)
+        assertEquals(listOf(heinekenCold), decoded.cart)
+        assertEquals("nb-centro", decoded.neighborhoodId)
+        assertEquals("Rua das Flores, 120", decoded.address)
+        assertEquals(PaymentMethod.PIX, decoded.paymentMethod)
+        assertNull(decoded.reviewedTotalCents)
+        assertEquals(0, decoded.softErrorCount)
     }
 }

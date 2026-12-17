@@ -1100,4 +1100,159 @@ class OrderStateMachineTest {
         assertEquals(1, nextByText.next.page)
         assertEquals(listOf("Categoria 7", "Categoria 8", "Categoria 9"), (nextByText.reply as OrderReply.CartSummary).categoriesFrom4)
     }
+
+    @Test
+    fun `quantity too high three times hands off`() {
+        val ctx = AdegaTestFixture.context()
+        val line = toCartLine(AdegaTestFixture.catalog.offer("p-skol-litrao", "v-skol-1l", Temperature.COLD)!!)
+
+        // 1) Em QUANTITY após AskQuantity: 1ª vez não conta, a partir da 2ª conta e no 3º erro acumulado faz LoopBreakerHandoff
+        val inQty = startState().copy(step = OrderStep.QUANTITY, cart = listOf(line))
+        val q1 = machine.handle(inQty, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, q1.next.step)
+        assertEquals(0, q1.next.invalidCount)
+        assertFalse(q1.unrecognizedInput)
+        assertEquals(OrderReply.QuantityTooHigh(50), q1.reply)
+
+        val q2 = machine.handle(q1.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, q2.next.step)
+        assertEquals(1, q2.next.invalidCount)
+        assertTrue(q2.unrecognizedInput)
+        assertEquals(OrderReply.QuantityTooHigh(50), q2.reply)
+
+        val q3 = machine.handle(q2.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, q3.next.step)
+        assertEquals(2, q3.next.invalidCount)
+        assertTrue(q3.unrecognizedInput)
+        assertEquals(OrderReply.QuantityTooHigh(50), q3.reply)
+
+        val q4 = machine.handle(q3.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, q4.next.step)
+        assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), q4.reply)
+        assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), q4.effects)
+        assertFalse(q4.unrecognizedInput)
+
+        // 2) Vindo de PRODUCT já no teto (50 un): addOfferToCart emite a 1ª QuantityTooHigh; 3x em QUANTITY já faz handoff
+        val maxedLine = line.copy(quantity = 50)
+        val inProduct = startState().copy(
+            step = OrderStep.PRODUCT,
+            cart = listOf(maxedLine),
+            categoryId = AdegaTestFixture.catCervejas.id,
+            menu = listOf("offer:p-skol-litrao|v-skol-1l|COLD"),
+        )
+        val fromProd = machine.handle(inProduct, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, fromProd.next.step)
+        assertEquals(0, fromProd.next.invalidCount)
+        assertFalse(fromProd.unrecognizedInput)
+        assertEquals(OrderReply.QuantityTooHigh(50), fromProd.reply)
+
+        val p1 = machine.handle(fromProd.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        assertEquals(1, p1.next.invalidCount)
+        assertTrue(p1.unrecognizedInput)
+
+        val p2 = machine.handle(p1.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        assertEquals(2, p2.next.invalidCount)
+        assertTrue(p2.unrecognizedInput)
+
+        val p3 = machine.handle(p2.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, p3.next.step)
+        assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), p3.reply)
+        assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), p3.effects)
+
+        // 3) Erro suave nunca zera invalidCount acumulado antes
+        val inv1 = machine.handle(inQty, OrderInput("abc"), ctx) as OrderDecision.Reply
+        assertEquals(1, inv1.next.invalidCount)
+        val softAfterInv = machine.handle(inv1.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(1, softAfterInv.next.invalidCount)
+        assertFalse(softAfterInv.unrecognizedInput)
+        val soft2AfterInv = machine.handle(softAfterInv.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(2, soft2AfterInv.next.invalidCount)
+        assertTrue(soft2AfterInv.unrecognizedInput)
+        val soft3AfterInv = machine.handle(soft2AfterInv.next, OrderInput("99"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, soft3AfterInv.next.step)
+        assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), soft3AfterInv.reply)
+    }
+
+    @Test
+    fun `no visible category answers no items and stays automatic`() {
+        val emptyCatalog = AdegaTestFixture.catalog.copy(
+            products = AdegaTestFixture.catalog.products.map { it.copy(inStock = false) },
+        )
+        val ctxEmpty = AdegaTestFixture.context(catalog = emptyCatalog)
+
+        val decision = machine.handle(
+            startState().copy(step = OrderStep.MAIN_MENU),
+            OrderInput("1"),
+            ctxEmpty,
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.START, decision.next.step)
+        assertEquals(OrderReply.NoItemsAvailable, decision.reply)
+        assertTrue("Não deve marcar atenção nem fazer handoff", decision.effects.isEmpty())
+
+        // Conversa continua automática no próximo turno (não ficou silenciada em HANDOFF)
+        val nextTurn = machine.handle(decision.next, OrderInput("Oi"), ctxEmpty) as OrderDecision.Reply
+        assertEquals(OrderStep.MAIN_MENU, nextTurn.next.step)
+        assertEquals(OrderReply.MainMenu("Rafael", expired = false), nextTurn.reply)
+
+        // Também durante corte de álcool quando a loja só tem bebidas alcoólicas
+        val alcoholOnlyCatalog = CatalogSnapshot(
+            categories = listOf(AdegaTestFixture.catCervejas),
+            products = listOf(AdegaTestFixture.pHeineken),
+            variants = listOf(AdegaTestFixture.vHeinekenFardo),
+        )
+        val ctxCutoffEmpty = AdegaTestFixture.context(
+            catalog = alcoholOnlyCatalog,
+            storeStatus = AdegaTestFixture.cutoffStatus,
+        )
+        val cutoffDecision = machine.handle(
+            startState().copy(step = OrderStep.MAIN_MENU),
+            OrderInput("1"),
+            ctxCutoffEmpty,
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.START, cutoffDecision.next.step)
+        assertEquals(OrderReply.NoItemsAvailable, cutoffDecision.reply)
+        assertTrue(cutoffDecision.effects.isEmpty())
+    }
+
+    @Test
+    fun `payment and change prompts omit total when quote fails`() {
+        val heineken = toCartLine(AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!)
+        val gelo = toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!)
+        val catalogMissingHeineken = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldInStock = false) else it
+            },
+        )
+        val ctxMissing = AdegaTestFixture.context(catalog = catalogMissingHeineken)
+
+        // Em CHANGE com item em falta (Missing), prompt de mídia não pode mostrar state.subtotalCents (R$ 86,90) como total
+        val inChange = startState().copy(
+            step = OrderStep.CHANGE,
+            cart = listOf(heineken, gelo),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.CASH,
+        )
+        val changeMedia = machine.handle(inChange, OrderInput("", MediaKind.AUDIO), ctxMissing) as OrderDecision.Reply
+        val changeReply = changeMedia.reply as OrderReply.MediaNotSupported
+        assertFalse(changeReply.currentOptions.contains("R$ 86,90"))
+        assertFalse(changeReply.currentOptions.contains("O total do pedido é"))
+        assertTrue(changeReply.currentOptions.contains("Digite o valor que vai entregar"))
+
+        // Com cotação válida, mostra o total oficial com taxa (R$ 91,90), nunca apenas o subtotal
+        val changeOk = machine.handle(inChange, OrderInput("", MediaKind.AUDIO), AdegaTestFixture.context()) as OrderDecision.Reply
+        val changeOkReply = changeOk.reply as OrderReply.MediaNotSupported
+        assertTrue(changeOkReply.currentOptions.contains("R$ 91,90"))
+
+        // Em PAYMENT com item em falta (Missing), prompt de inválido não exibe subtotal como total
+        val inPayment = inChange.copy(
+            step = OrderStep.PAYMENT,
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            paymentMethod = null,
+        )
+        val paymentInvalid = machine.handle(inPayment, OrderInput("xyz"), ctxMissing) as OrderDecision.Reply
+        val paymentReply = paymentInvalid.reply as OrderReply.InvalidInput
+        assertFalse(paymentReply.currentOptions.contains("R$ 86,90"))
+        assertTrue(paymentReply.currentOptions.contains("1️⃣ *Pix*"))
+    }
 }

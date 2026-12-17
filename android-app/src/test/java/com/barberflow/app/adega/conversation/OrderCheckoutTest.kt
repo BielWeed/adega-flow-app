@@ -36,6 +36,21 @@ class OrderCheckoutTest {
         quantity = qty,
     )
 
+    private fun defaultReviewedTotal(
+        cart: List<CartLine>,
+        customerBringsDeposit: Boolean?,
+        neighborhoodId: String,
+    ): Long {
+        val subtotal = cart.sumOf { it.lineTotalCents }
+        val deposit = if (customerBringsDeposit == false) {
+            cart.filter { it.hasReturnableDeposit }.sumOf { it.depositUnitCents * it.quantity }
+        } else {
+            0L
+        }
+        val fee = AdegaTestFixture.neighborhoods.firstOrNull { it.id == neighborhoodId }?.deliveryFeeCents ?: 0L
+        return subtotal + deposit + fee
+    }
+
     private fun reviewState(
         cart: List<CartLine> = listOf(heinekenLine(), geloLine()),
         customerBringsDeposit: Boolean? = null,
@@ -43,6 +58,7 @@ class OrderCheckoutTest {
         address: String = "Rua das Flores, 120, portão azul",
         paymentMethod: PaymentMethod = PaymentMethod.CASH,
         cashChangeForCents: Long? = 10_000L,
+        reviewedTotalCents: Long? = defaultReviewedTotal(cart, customerBringsDeposit, neighborhoodId),
         orderKey: String = "ord-key-1",
     ) = OrderConversationState(
         step = OrderStep.REVIEW,
@@ -53,6 +69,7 @@ class OrderCheckoutTest {
         address = address,
         paymentMethod = paymentMethod,
         cashChangeForCents = cashChangeForCents,
+        reviewedTotalCents = reviewedTotalCents,
     )
 
     @Test
@@ -205,8 +222,8 @@ class OrderCheckoutTest {
             dLow.reply,
         )
 
-        // Valor exatamente igual ao total também é rejeitado sem contar erro
-        val dEqual = machine.handle(dLow.next, OrderInput("91,90"), ctx) as OrderDecision.Reply
+        // Valor exatamente igual ao total também é rejeitado sem contar erro na 1ª vez
+        val dEqual = machine.handle(inChange, OrderInput("91,90"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.CHANGE, dEqual.next.step)
         assertEquals(0, dEqual.next.invalidCount)
         assertFalse(dEqual.unrecognizedInput)
@@ -718,5 +735,187 @@ class OrderCheckoutTest {
         assertEquals(OrderStep.HANDOFF, overflowDecision.next.step)
         assertEquals(OrderReply.HandoffHuman("Adega do Zé"), overflowDecision.reply)
         assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.HUMAN)), overflowDecision.effects)
+    }
+
+    @Test
+    fun `fee change between review and confirm never confirms`() {
+        val ctxFee500 = AdegaTestFixture.context()
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "key-fee-change",
+            cart = listOf(heinekenLine()),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+
+        // Revisão exibida com Centro = 500 → total mostrado R$ 69,90
+        val reviewed = machine.handle(inPayment, OrderInput("1"), ctxFee500) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reviewed.next.step)
+        assertEquals(6990L, reviewed.next.reviewedTotalCents)
+        val initialReview = reviewed.reply as OrderReply.Review
+        assertEquals(6990L, initialReview.totalCents)
+
+        // Dono altera a taxa do Centro para R$ 8,00 entre a revisão e o "1"
+        val neighborhoodsFee800 = AdegaTestFixture.neighborhoods.map {
+            if (it.id == AdegaTestFixture.nbCentro.id) it.copy(deliveryFeeCents = 800L) else it
+        }
+        val ctxFee800 = AdegaTestFixture.context(neighborhoods = neighborhoodsFee800)
+
+        // Ao responder "1", o draft leva o total ANTIGO mostrado (6990), nunca o recalculado (7290)
+        val firstPlace = machine.handle(reviewed.next, OrderInput("1"), ctxFee800) as OrderDecision.PlaceOrder
+        assertEquals(6990L, firstPlace.draft.expectedTotalCents)
+
+        // OrderRules recusa com TotalChanged(6990 -> 7290) → PriceChangedConfirm em REVIEW, sem confirmar
+        val rejected = machine.afterOrder(
+            firstPlace.state,
+            firstPlace.draft,
+            CreateOrderResult.Rejected(OrderRejection.TotalChanged(expectedTotalCents = 6990L, currentTotalCents = 7290L)),
+            ctxFee800,
+        )
+        assertEquals(OrderStep.REVIEW, rejected.next.step)
+        assertFalse(rejected.isConfirmation)
+        assertNull(rejected.orderId)
+        assertEquals(7290L, rejected.next.reviewedTotalCents)
+        val updatedReply = rejected.reply as OrderReply.PriceChangedConfirm
+        assertEquals(7290L, updatedReply.review.totalCents)
+        assertEquals(800L, updatedReply.review.deliveryFeeCents)
+
+        // Depois de ver o novo resumo, "1" de novo emite o draft com o total NOVO (7290)
+        val secondPlace = machine.handle(rejected.next, OrderInput("1"), ctxFee800) as OrderDecision.PlaceOrder
+        assertEquals(7290L, secondPlace.draft.expectedTotalCents)
+    }
+
+    @Test
+    fun `confirm without shown review reopens review`() {
+        val ctx = AdegaTestFixture.context()
+        val unshownReview = reviewState(reviewedTotalCents = null, orderKey = "key-unshown")
+
+        val decision = machine.handle(unshownReview, OrderInput("1"), ctx)
+        assertTrue("Sem reviewedTotalCents deve reabrir revisão em vez de emitir PlaceOrder", decision is OrderDecision.Reply)
+        val replyDecision = decision as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, replyDecision.next.step)
+        assertFalse(replyDecision.isConfirmation)
+        assertNull(replyDecision.orderId)
+        assertEquals(9190L, replyDecision.next.reviewedTotalCents)
+        val review = replyDecision.reply as OrderReply.Review
+        assertEquals(9190L, review.totalCents)
+
+        // Agora que a revisão foi exibida, "1" emite PlaceOrder com o total mostrado
+        val place = machine.handle(replyDecision.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        assertEquals(9190L, place.draft.expectedTotalCents)
+    }
+
+    @Test
+    fun `change too low twice counts error`() {
+        val ctx = AdegaTestFixture.context()
+        val inChange = OrderConversationState(
+            step = OrderStep.CHANGE,
+            orderKey = "k-chg-repeat",
+            cart = listOf(heinekenLine(), geloLine()), // total 9190
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.CASH,
+        )
+
+        // 1ª vez: não conta erro
+        val d1 = machine.handle(inChange, OrderInput("50"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, d1.next.step)
+        assertEquals(0, d1.next.invalidCount)
+        assertFalse(d1.unrecognizedInput)
+        assertTrue(d1.reply is OrderReply.ChangeTooLow)
+
+        // 2ª vez seguida: conta como entrada não reconhecida (invalidCount = 1, unrecognizedInput = true)
+        val d2 = machine.handle(d1.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, d2.next.step)
+        assertEquals(1, d2.next.invalidCount)
+        assertTrue(d2.unrecognizedInput)
+        assertTrue(d2.reply is OrderReply.ChangeTooLow)
+
+        // 3ª vez seguida: invalidCount = 2
+        val d3 = machine.handle(d2.next, OrderInput("70"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, d3.next.step)
+        assertEquals(2, d3.next.invalidCount)
+        assertTrue(d3.unrecognizedInput)
+        assertTrue(d3.reply is OrderReply.ChangeTooLow)
+
+        // 4ª vez seguida (3º erro acumulado): LoopBreakerHandoff
+        val d4 = machine.handle(d3.next, OrderInput("80"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, d4.next.step)
+        assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), d4.reply)
+        assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), d4.effects)
+        assertFalse(d4.unrecognizedInput)
+
+        // Vindo de InsufficientCash no afterOrder, a 1ª ChangeTooLow já foi enviada: próxima baixa já conta erro
+        val state = reviewState(orderKey = "key-insuff")
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val rejected = machine.afterOrder(
+            place.state,
+            place.draft,
+            CreateOrderResult.Rejected(OrderRejection.InsufficientCash(totalCents = 9190L, cashChangeForCents = 5000L)),
+            ctx,
+        )
+        assertEquals(OrderStep.CHANGE, rejected.next.step)
+        assertEquals(0, rejected.next.invalidCount)
+        assertFalse(rejected.unrecognizedInput)
+        assertTrue(rejected.reply is OrderReply.ChangeTooLow)
+
+        val repeatAfterReject = machine.handle(rejected.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, repeatAfterReject.next.step)
+        assertEquals(1, repeatAfterReject.next.invalidCount)
+        assertTrue(repeatAfterReject.unrecognizedInput)
+        assertTrue(repeatAfterReject.reply is OrderReply.ChangeTooLow)
+    }
+
+    @Test
+    fun `age not confirmed asks age again`() {
+        val unconfirmedCustomer = AdegaTestFixture.newCustomer(clientId = "c-unconfirmed")
+            .copy(name = "Rafael", nameConfirmed = true, age18ConfirmedAt = null)
+        val ctx = AdegaTestFixture.context(customer = unconfirmedCustomer)
+
+        // 1) Carrinho misto (álcool + gelo): tira álcool, pergunta 18+ sem usar texto de corte de horário
+        val mixedState = reviewState(cart = listOf(heinekenLine(), geloLine()), orderKey = "key-age-mixed")
+        val mixedPlace = machine.handle(mixedState, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val mixedAfter = machine.afterOrder(
+            mixedPlace.state,
+            mixedPlace.draft,
+            CreateOrderResult.Rejected(OrderRejection.AgeNotConfirmed),
+            ctx,
+        )
+        assertEquals(OrderStep.ASK_AGE_18, mixedAfter.next.step)
+        assertEquals(OrderReply.AskAge18("Rafael"), mixedAfter.reply)
+        assertFalse(mixedAfter.reply is OrderReply.AlcoholCutoffMidOrder)
+        assertFalse(mixedAfter.isConfirmation)
+        assertNull(mixedAfter.orderId)
+        assertNull(mixedAfter.next.reviewedTotalCents)
+        assertEquals(1, mixedAfter.next.cart.size)
+        assertFalse(mixedAfter.next.containsAlcohol)
+        assertEquals("p-gelo-filtrado", mixedAfter.next.cart[0].productId)
+
+        // Confirmando 18+ com gelo restante no carrinho → grava ConfirmAge18 e volta ao CART com o item
+        val confirmedMixed = machine.handle(mixedAfter.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, confirmedMixed.next.step)
+        assertEquals(listOf(OrderEffect.ConfirmAge18), confirmedMixed.effects)
+        assertEquals(1, confirmedMixed.next.cart.size)
+
+        // 2) Carrinho só com álcool: tira álcool (fica vazio), pergunta 18+ e ao confirmar volta às categorias
+        val alcoholOnlyState = reviewState(cart = listOf(heinekenLine()), orderKey = "key-age-only")
+        val alcoholOnlyPlace = machine.handle(alcoholOnlyState, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val alcoholOnlyAfter = machine.afterOrder(
+            alcoholOnlyPlace.state,
+            alcoholOnlyPlace.draft,
+            CreateOrderResult.Rejected(OrderRejection.AgeNotConfirmed),
+            ctx,
+        )
+        assertEquals(OrderStep.ASK_AGE_18, alcoholOnlyAfter.next.step)
+        assertEquals(OrderReply.AskAge18("Rafael"), alcoholOnlyAfter.reply)
+        assertTrue(alcoholOnlyAfter.next.cart.isEmpty())
+        assertNull(alcoholOnlyAfter.next.reviewedTotalCents)
+
+        val confirmedEmpty = machine.handle(alcoholOnlyAfter.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CATEGORY, confirmedEmpty.next.step)
+        assertEquals(listOf(OrderEffect.ConfirmAge18), confirmedEmpty.effects)
+        val categories = confirmedEmpty.reply as OrderReply.ChooseCategory
+        assertTrue(categories.categories.contains("Cervejas"))
     }
 }

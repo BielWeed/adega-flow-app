@@ -23,6 +23,7 @@ object OrderStateCodec {
             .put("addressLocked", state.addressLocked)
             .put("invalidCount", state.invalidCount)
             .put("mediaCount", state.mediaCount)
+            .put("softErrorCount", state.softErrorCount)
             .put("firstContact", state.firstContact)
         state.categoryId?.let { root.put("categoryId", it) }
         state.customerBringsDeposit?.let { root.put("customerBringsDeposit", it) }
@@ -30,6 +31,7 @@ object OrderStateCodec {
         state.address?.let { root.put("address", it) }
         state.paymentMethod?.let { root.put("paymentMethod", it.name) }
         state.cashChangeForCents?.let { root.put("cashChangeForCents", it) }
+        state.reviewedTotalCents?.let { root.put("reviewedTotalCents", it) }
         state.handoffOutboxId?.let { root.put("handoffOutboxId", it) }
         return root.toString()
     }
@@ -67,8 +69,10 @@ object OrderStateCodec {
             addressLocked = root.optionalBoolean("addressLocked", false),
             paymentMethod = paymentMethod,
             cashChangeForCents = root.optionalLong("cashChangeForCents"),
+            reviewedTotalCents = root.optionalLong("reviewedTotalCents"),
             invalidCount = root.optionalInt("invalidCount", 0),
             mediaCount = root.optionalInt("mediaCount", 0),
+            softErrorCount = root.optionalInt("softErrorCount", 0),
             firstContact = root.optionalBoolean("firstContact", false),
             handoffOutboxId = root.optionalString("handoffOutboxId"),
             version = version,

@@ -122,10 +122,12 @@ internal object OrderCheckout {
             step = OrderStep.CHANGE,
             paymentMethod = PaymentMethod.CASH,
             cashChangeForCents = null,
+            reviewedTotalCents = null,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 1,
         ),
         reply = OrderReply.ChangeTooLow(
             typedCents = typedCents,
@@ -188,8 +190,10 @@ internal object OrderCheckout {
             addressLocked = false,
             paymentMethod = null,
             cashChangeForCents = null,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
             firstContact = false,
         )
 
@@ -257,14 +261,21 @@ internal object OrderCheckout {
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
         val allCategories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
         if (allCategories.isEmpty()) {
-            return if (state.minorThisSession) {
-                OrderDecision.Reply(
-                    next = state.copy(step = OrderStep.START, menu = emptyList(), page = 0, invalidCount = 0, mediaCount = 0),
-                    reply = OrderReply.MinorNoItems,
-                )
-            } else {
-                handoffHuman(state, ctx)
-            }
+            return OrderDecision.Reply(
+                next = state.copy(
+                    step = OrderStep.START,
+                    cart = emptyList(),
+                    menu = emptyList(),
+                    page = 0,
+                    categoryId = null,
+                    reviewedTotalCents = null,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                    firstContact = false,
+                ),
+                reply = if (state.minorThisSession) OrderReply.MinorNoItems else OrderReply.NoItemsAvailable,
+            )
         }
         val pages = paginateMenuItems(allCategories)
         val pageItems = pages[0]
@@ -280,8 +291,10 @@ internal object OrderCheckout {
                 menu = tokens,
                 page = 0,
                 categoryId = null,
+                reviewedTotalCents = null,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
                 firstContact = false,
             ),
             reply = OrderReply.RepeatNoHistory(
@@ -304,7 +317,7 @@ internal object OrderCheckout {
                 val addr = saved?.first ?: state.address?.takeIf { it.isNotBlank() }
                 if (nb == null || addr == null) {
                     return openNeighborhoods(
-                        state.copy(neighborhoodId = null, address = null, addressLocked = false),
+                        state.copy(neighborhoodId = null, address = null, addressLocked = false, reviewedTotalCents = null),
                         ctx,
                         page = 0,
                         afterLocation = false,
@@ -315,8 +328,10 @@ internal object OrderCheckout {
                     address = addr,
                     hasLocationPin = false,
                     addressLocked = true,
+                    reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 )
                 if (locked.bottleQuantity > 0) {
                     askBottleReturn(locked, ctx)
@@ -331,14 +346,16 @@ internal object OrderCheckout {
                     address = null,
                     hasLocationPin = false,
                     addressLocked = false,
+                    reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 )
                 openNeighborhoods(unlocked, ctx, page = 0, afterLocation = false)
             }
 
             3 -> openCart(
-                state = state.copy(addressLocked = false, invalidCount = 0, mediaCount = 0),
+                state = state.copy(addressLocked = false, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
                 cart = state.cart,
                 ctx = ctx,
                 feedback = "Seu último pedido está no carrinho",
@@ -352,13 +369,13 @@ internal object OrderCheckout {
         if (state.bottleQuantity > 0) {
             return askBottleReturn(state, ctx)
         }
-        return proceedAfterBottle(state.copy(customerBringsDeposit = null), ctx)
+        return proceedAfterBottle(state.copy(customerBringsDeposit = null, reviewedTotalCents = null, softErrorCount = 0), ctx)
     }
 
     fun askBottleReturn(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val depositLines = state.cart.filter { it.hasReturnableDeposit }
         if (depositLines.isEmpty()) {
-            return proceedAfterBottle(state.copy(customerBringsDeposit = null), ctx)
+            return proceedAfterBottle(state.copy(customerBringsDeposit = null, reviewedTotalCents = null, softErrorCount = 0), ctx)
         }
         val totalDeposit = try {
             Cents.sum(depositLines.map { Cents.times(it.depositUnitCents, it.quantity) })
@@ -369,10 +386,12 @@ internal object OrderCheckout {
         return OrderDecision.Reply(
             next = state.copy(
                 step = OrderStep.RETURNABLE_BOTTLE,
+                reviewedTotalCents = null,
                 menu = emptyList(),
                 page = 0,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
             ),
             reply = OrderReply.AskBottleReturn(
                 quantity = state.bottleQuantity,
@@ -392,8 +411,14 @@ internal object OrderCheckout {
             return openCart(state, state.cart, ctx, feedback = "")
         }
         return when (parseMenuNumber(input.text)) {
-            1 -> proceedAfterBottle(state.copy(customerBringsDeposit = true, invalidCount = 0, mediaCount = 0), ctx)
-            2 -> proceedAfterBottle(state.copy(customerBringsDeposit = false, invalidCount = 0, mediaCount = 0), ctx)
+            1 -> proceedAfterBottle(
+                state.copy(customerBringsDeposit = true, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
+                ctx,
+            )
+            2 -> proceedAfterBottle(
+                state.copy(customerBringsDeposit = false, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
+                ctx,
+            )
             else -> invalidForCurrentStep(state, ctx)
         }
     }
@@ -415,10 +440,12 @@ internal object OrderCheckout {
         return OrderDecision.Reply(
             next = state.copy(
                 step = OrderStep.ADDRESS_CHOICE,
+                reviewedTotalCents = null,
                 menu = emptyList(),
                 page = 0,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
             ),
             reply = OrderReply.AddressChoice(
                 savedAddress = savedAddr,
@@ -451,8 +478,10 @@ internal object OrderCheckout {
                     address = savedAddr,
                     hasLocationPin = false,
                     addressLocked = true,
+                    reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 )
                 openPayment(next, ctx)
             }
@@ -463,6 +492,7 @@ internal object OrderCheckout {
                     address = null,
                     hasLocationPin = false,
                     addressLocked = false,
+                    reviewedTotalCents = null,
                 ),
                 ctx,
                 page = 0,
@@ -499,8 +529,10 @@ internal object OrderCheckout {
                 menu = tokens,
                 page = effectivePage,
                 neighborhoodId = null,
+                reviewedTotalCents = null,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
             ),
             reply = OrderReply.ChooseNeighborhood(
                 neighborhoods = pageItems.map { NeighborhoodLine(it.name, it.deliveryFeeCents) },
@@ -547,10 +579,12 @@ internal object OrderCheckout {
                             address = LOCATION_PLACEHOLDER,
                             hasLocationPin = true,
                             addressLocked = false,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         reply = OrderReply.LocationReceivedAskComplement,
                     )
@@ -562,10 +596,12 @@ internal object OrderCheckout {
                             address = null,
                             hasLocationPin = false,
                             addressLocked = false,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         reply = OrderReply.AskAddressText(nb.name),
                     )
@@ -593,8 +629,10 @@ internal object OrderCheckout {
             address = cleaned,
             hasLocationPin = false,
             addressLocked = false,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         return proceedAfterAddressEntry(next, ctx)
     }
@@ -617,8 +655,10 @@ internal object OrderCheckout {
             address = combined,
             hasLocationPin = true,
             addressLocked = false,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         return proceedAfterAddressEntry(next, ctx)
     }
@@ -657,8 +697,10 @@ internal object OrderCheckout {
                     page = 0,
                     paymentMethod = null,
                     cashChangeForCents = null,
+                    reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.ChoosePayment(
                     totalCents = totalCents,
@@ -690,8 +732,10 @@ internal object OrderCheckout {
                 page = 0,
                 paymentMethod = null,
                 cashChangeForCents = null,
+                reviewedTotalCents = null,
                 invalidCount = 0,
                 mediaCount = 0,
+                softErrorCount = 0,
             ),
             reply = OrderReply.ChoosePayment(
                 totalCents = totalCents,
@@ -711,7 +755,14 @@ internal object OrderCheckout {
             return when {
                 state.addressLocked && savedAddressAndNeighborhood(ctx) != null -> openAddressChoice(state, ctx)
                 state.hasLocationPin -> OrderDecision.Reply(
-                    next = state.copy(step = OrderStep.ADDRESS_LOCATION_COMPLEMENT, menu = emptyList(), invalidCount = 0, mediaCount = 0),
+                    next = state.copy(
+                        step = OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+                        reviewedTotalCents = null,
+                        menu = emptyList(),
+                        invalidCount = 0,
+                        mediaCount = 0,
+                        softErrorCount = 0,
+                    ),
                     reply = OrderReply.LocationReceivedAskComplement,
                 )
 
@@ -719,7 +770,14 @@ internal object OrderCheckout {
                     val nb = activeNeighborhood(ctx, state.neighborhoodId)
                     if (nb != null) {
                         OrderDecision.Reply(
-                            next = state.copy(step = OrderStep.ADDRESS_TEXT, menu = emptyList(), invalidCount = 0, mediaCount = 0),
+                            next = state.copy(
+                                step = OrderStep.ADDRESS_TEXT,
+                                reviewedTotalCents = null,
+                                menu = emptyList(),
+                                invalidCount = 0,
+                                mediaCount = 0,
+                                softErrorCount = 0,
+                            ),
                             reply = OrderReply.AskAddressText(nb.name),
                         )
                     } else {
@@ -736,7 +794,10 @@ internal object OrderCheckout {
                 if (!ctx.settings.accepts(PaymentMethod.PIX)) {
                     openPayment(state, ctx)
                 } else {
-                    openReview(state.copy(paymentMethod = PaymentMethod.PIX, cashChangeForCents = null), ctx)
+                    openReview(
+                        state.copy(paymentMethod = PaymentMethod.PIX, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
+                        ctx,
+                    )
                 }
             }
 
@@ -744,7 +805,10 @@ internal object OrderCheckout {
                 if (pixOnly || !ctx.settings.accepts(PaymentMethod.CARD)) {
                     openPayment(state, ctx)
                 } else {
-                    openReview(state.copy(paymentMethod = PaymentMethod.CARD, cashChangeForCents = null), ctx)
+                    openReview(
+                        state.copy(paymentMethod = PaymentMethod.CARD, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
+                        ctx,
+                    )
                 }
             }
 
@@ -752,7 +816,10 @@ internal object OrderCheckout {
                 if (pixOnly || !ctx.settings.accepts(PaymentMethod.CASH)) {
                     openPayment(state, ctx)
                 } else {
-                    openReview(state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null), ctx)
+                    openReview(
+                        state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
+                        ctx,
+                    )
                 }
             }
 
@@ -772,10 +839,12 @@ internal object OrderCheckout {
                             step = OrderStep.CHANGE,
                             paymentMethod = PaymentMethod.CASH,
                             cashChangeForCents = null,
+                            reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
                             invalidCount = 0,
                             mediaCount = 0,
+                            softErrorCount = 0,
                         ),
                         reply = OrderReply.AskChange(totalCents),
                     )
@@ -804,21 +873,57 @@ internal object OrderCheckout {
         }
         return when (val answer = parseCashChange(input.text)) {
             CashAnswer.NoChange ->
-                openReview(state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null), ctx)
+                openReview(
+                    state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
+                    ctx,
+                )
 
             is CashAnswer.Amount -> {
                 if (answer.cents <= totalCents) {
-                    OrderDecision.Reply(
-                        next = state.copy(mediaCount = 0),
-                        reply = OrderReply.ChangeTooLow(
-                            typedCents = answer.cents,
-                            totalCents = totalCents,
-                            suggestedCents = suggestBillCents(totalCents),
-                        ),
-                        unrecognizedInput = false,
-                    )
+                    if (state.softErrorCount >= 1) {
+                        val nextInvalid = state.invalidCount + 1
+                        if (nextInvalid >= 3) {
+                            return loopBreaker(state, ctx)
+                        }
+                        OrderDecision.Reply(
+                            next = state.copy(
+                                reviewedTotalCents = null,
+                                invalidCount = nextInvalid,
+                                mediaCount = 0,
+                                softErrorCount = state.softErrorCount + 1,
+                            ),
+                            reply = OrderReply.ChangeTooLow(
+                                typedCents = answer.cents,
+                                totalCents = totalCents,
+                                suggestedCents = suggestBillCents(totalCents),
+                            ),
+                            unrecognizedInput = true,
+                        )
+                    } else {
+                        OrderDecision.Reply(
+                            next = state.copy(
+                                reviewedTotalCents = null,
+                                mediaCount = 0,
+                                softErrorCount = 1,
+                            ),
+                            reply = OrderReply.ChangeTooLow(
+                                typedCents = answer.cents,
+                                totalCents = totalCents,
+                                suggestedCents = suggestBillCents(totalCents),
+                            ),
+                            unrecognizedInput = false,
+                        )
+                    }
                 } else {
-                    openReview(state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = answer.cents), ctx)
+                    openReview(
+                        state.copy(
+                            paymentMethod = PaymentMethod.CASH,
+                            cashChangeForCents = answer.cents,
+                            reviewedTotalCents = null,
+                            softErrorCount = 0,
+                        ),
+                        ctx,
+                    )
                 }
             }
 
@@ -843,7 +948,7 @@ internal object OrderCheckout {
         val refreshedCart = quoted.refreshedCart
         val quote = quoted.quote
         if (refreshedCart.any { it.hasReturnableDeposit } && state.customerBringsDeposit == null) {
-            return askBottleReturn(state.copy(cart = refreshedCart), ctx)
+            return askBottleReturn(state.copy(cart = refreshedCart, reviewedTotalCents = null), ctx)
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
@@ -859,10 +964,12 @@ internal object OrderCheckout {
         val nextState = state.copy(
             step = OrderStep.REVIEW,
             cart = refreshedCart,
+            reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         val reply: OrderReply = if (changedItems.isNotEmpty() || depositChanged) {
             OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review)
@@ -923,6 +1030,7 @@ internal object OrderCheckout {
         if (state.cart.isEmpty()) {
             return openCategories(state, ctx, page = 0)
         }
+        val reviewedTotal = state.reviewedTotalCents ?: return openReview(state, ctx)
         val nb = ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
@@ -937,7 +1045,7 @@ internal object OrderCheckout {
         val quote = quoted.quote
         val hasDeposit = refreshedCart.any { it.hasReturnableDeposit }
         if (hasDeposit && state.customerBringsDeposit == null) {
-            return askBottleReturn(state.copy(cart = refreshedCart), ctx)
+            return askBottleReturn(state.copy(cart = refreshedCart, reviewedTotalCents = null), ctx)
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
@@ -955,10 +1063,12 @@ internal object OrderCheckout {
                 next = state.copy(
                     step = OrderStep.REVIEW,
                     cart = refreshedCart,
+                    reviewedTotalCents = quote.totalCents,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review),
                 isConfirmation = false,
@@ -985,10 +1095,10 @@ internal object OrderCheckout {
             hasLocationPin = state.hasLocationPin,
             paymentMethod = payment,
             cashChangeForCents = if (payment == PaymentMethod.CASH) changeFor else null,
-            expectedTotalCents = quote.totalCents,
+            expectedTotalCents = reviewedTotal,
         )
         return OrderDecision.PlaceOrder(
-            state = state.copy(cart = refreshedCart, invalidCount = 0, mediaCount = 0),
+            state = state.copy(cart = refreshedCart, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
             draft = draft,
         )
     }
@@ -1004,8 +1114,10 @@ internal object OrderCheckout {
             customerBringsDeposit = null,
             paymentMethod = null,
             cashChangeForCents = null,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         if (remaining.isNotEmpty()) {
             val cartDecision = openCart(
@@ -1168,12 +1280,35 @@ internal object OrderCheckout {
         is OrderRejection.TotalChanged -> handleTotalChanged(state, reason, ctx)
         is OrderRejection.ItemUnavailable -> handleItemUnavailable(state, reason, ctx)
 
-        OrderRejection.AlcoholCutoff,
-        OrderRejection.AgeNotConfirmed,
-        -> {
+        OrderRejection.AlcoholCutoff -> {
             val removed = state.cart.filter { it.isAlcoholic }.map { it.label }
             val remaining = state.cart.filterNot { it.isAlcoholic }
             handleAlcoholCutoff(state, remaining, removed, ctx)
+        }
+
+        OrderRejection.AgeNotConfirmed -> {
+            val remaining = state.cart.filterNot { it.isAlcoholic }
+            OrderDecision.Reply(
+                next = state.copy(
+                    step = OrderStep.ASK_AGE_18,
+                    cart = remaining,
+                    menu = emptyList(),
+                    page = 0,
+                    categoryId = null,
+                    minorThisSession = false,
+                    customerBringsDeposit = null,
+                    paymentMethod = null,
+                    cashChangeForCents = null,
+                    reviewedTotalCents = null,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                    firstContact = remaining.isEmpty(),
+                ),
+                reply = OrderReply.AskAge18(ctx.customer.name),
+                isConfirmation = false,
+                orderId = null,
+            )
         }
 
         is OrderRejection.StoreClosed -> OrderDecision.Reply(
@@ -1200,10 +1335,12 @@ internal object OrderCheckout {
             OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.CART,
+                    reviewedTotalCents = null,
                     menu = catPage.tokens,
                     page = catPage.page,
                     invalidCount = 0,
                     mediaCount = 0,
+                    softErrorCount = 0,
                 ),
                 reply = OrderReply.MinOrderNotMet(
                     minOrderCents = reason.minimumCents,
@@ -1223,6 +1360,7 @@ internal object OrderCheckout {
                 addressLocked = false,
                 paymentMethod = null,
                 cashChangeForCents = null,
+                reviewedTotalCents = null,
             ),
             ctx,
             page = 0,
@@ -1230,32 +1368,21 @@ internal object OrderCheckout {
         )
 
         is OrderRejection.PaymentNotAccepted -> openPayment(
-            state.copy(paymentMethod = null, cashChangeForCents = null),
+            state.copy(paymentMethod = null, cashChangeForCents = null, reviewedTotalCents = null),
             ctx,
             forcePixOnlyNewClient = false,
         )
 
         OrderRejection.PixPrepayRequired -> openPayment(
-            state.copy(paymentMethod = null, cashChangeForCents = null),
+            state.copy(paymentMethod = null, cashChangeForCents = null, reviewedTotalCents = null),
             ctx,
             forcePixOnlyNewClient = true,
         )
 
-        is OrderRejection.InsufficientCash -> OrderDecision.Reply(
-            next = state.copy(
-                step = OrderStep.CHANGE,
-                paymentMethod = PaymentMethod.CASH,
-                cashChangeForCents = null,
-                menu = emptyList(),
-                page = 0,
-                invalidCount = 0,
-                mediaCount = 0,
-            ),
-            reply = OrderReply.ChangeTooLow(
-                typedCents = reason.cashChangeForCents,
-                totalCents = reason.totalCents,
-                suggestedCents = suggestBillCents(reason.totalCents),
-            ),
+        is OrderRejection.InsufficientCash -> changeTooLowDecision(
+            state = state,
+            typedCents = reason.cashChangeForCents,
+            totalCents = reason.totalCents,
         )
 
         OrderRejection.UnknownClient,
@@ -1340,10 +1467,12 @@ internal object OrderCheckout {
         val updatedState = state.copy(
             step = OrderStep.REVIEW,
             cart = refreshedCart,
+            reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         return OrderDecision.Reply(
@@ -1387,10 +1516,12 @@ internal object OrderCheckout {
         val updatedState = state.copy(
             step = OrderStep.REVIEW,
             cart = refreshedCart,
+            reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         return OrderDecision.Reply(
@@ -1452,8 +1583,10 @@ internal object OrderCheckout {
             customerBringsDeposit = null,
             paymentMethod = null,
             cashChangeForCents = null,
+            reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
+            softErrorCount = 0,
         )
         if (remaining.isEmpty()) {
             return openCartEmptied(cleanBase, removedLabel, ctx)
@@ -1478,7 +1611,7 @@ internal object OrderCheckout {
             return loopBreaker(state, ctx)
         }
         return OrderDecision.Reply(
-            next = state.copy(invalidCount = nextInvalid, mediaCount = 0),
+            next = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0),
             reply = specificReply,
             unrecognizedInput = true,
         )
