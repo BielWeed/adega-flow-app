@@ -5,7 +5,7 @@
 ## ESTADO 17/12 tarde (retomada depois do reinício)
 
 - Tarefas 1–5 feitas e testadas. Tarefa 4 = `f5e3beb` (patch do Gemini revisado linha a linha e aplicado; 69 testes `adega.*` verdes, inclusive as 16 da Tarefa 4).
-- Em curso: Tarefa 6 (suíte inteira no SHA final, revisão Opus, `diretor`).
+- Tarefa 6: revisão Opus APROVADO no `6dfd5ef`; `diretor` CORRIGE (A, B, C) → resolvidos em `7696dc2` + notas; falta suíte inteira, re-revisão e re-conferência no SHA final.
 - Equipe: Claude 1 (Tarefa 1) + revisores Opus / Gemini 3 (T2+T5, T3, T4).
 
 ## CONTRATO PUBLICADO (para as Fases 3 e 4)
@@ -181,12 +181,16 @@ DAOs (o que a Tarefa 4 usa): `CatalogDao` — flows e listas de categorias/produ
 
 ## Herança para as outras fases (revisão Opus de `ff168c2`: APROVADO com ressalva)
 
-Corrigido nesta fase: a restauração da cópia de segurança zerava as colunas novas de `clients` e `messaging_bindings` (inclusive `anonymizedAt`), o que "desfazia" o APAGAR — `bcc0766`, teste `AdegaBackupRoundTripTest`.
+Corrigido nesta fase:
+- a restauração da cópia de segurança zerava as colunas novas de `clients` e `messaging_bindings` (inclusive `anonymizedAt`), o que "desfazia" o APAGAR — `bcc0766`, teste `AdegaBackupRoundTripTest`;
+- (achado A do `diretor`) o APAGAR agora limpa o texto (`body`) das mensagens encerradas da conversa no `outbox` (SENT/FAILED/CANCELLED); PENDING e UNCERTAIN ficam — `7696dc2`, dentro do `eraseClient` (a Fase 3 usa o `eraseClient` como APAGAR inteiro e não escreve o seu);
+- (achado B do `diretor`) a consulta da agenda `cancelConfirmationsForAppointment` passou a poupar chaves `|o:` — `7696dc2`. A agenda nunca cria `|o:`, então nada muda para ela.
+Teste dos dois: `EraseOutboxAndAgendaCancelTest`. Controle gravado em `controle-7696dc2.log` (os 3 testes novos falham com os arquivos antigos).
 
 Fica para outras fases (nada disso tem dano hoje, porque nenhum código de produção chama OrderStore/eraseClient ainda):
 1. **Fase 1 (processador)** — religar a conversa a um cliente NOVO no lote seguinte quando o cliente do binding tem `anonymizedAt != null`. Sem isso, quem apagou os dados nunca mais consegue pedir (`UnknownClient`). Hoje não há código nem teste disso em branch nenhuma.
-2. **Fase 3** — a consulta da agenda `cancelConfirmationsForAppointment` (`AppDatabase.kt:253`) cancela também `confirm:…|o:<pedido>`; ao passar a gravar `|o:`, a agenda deve poupar `|o:`.
-3. **Fase 3** — o APAGAR não limpa o texto do `outbox` (respostas já enviadas guardam nome/endereço): zerar o `body` das linhas SENT/FAILED/CANCELLED da conversa, poupando PENDING (a própria resposta "Seus dados foram apagados") e MANUAL_NOTIFY.
+2. ~~Fase 3 — agenda cancelando `|o:`~~ → resolvido aqui (`7696dc2`).
+3. ~~Fase 3 — texto do `outbox` no APAGAR~~ → resolvido aqui (`7696dc2`). Atenção da Fase 1: se ela criar o estado `MANUAL_NOTIFY`, ele NÃO é limpo (a consulta só toca SENT/FAILED/CANCELLED).
 4. **Fase 3** — reusar a mesma `orderKey` depois de o cliente mudar endereço/troco/casco devolve o pedido antigo (`matchesExisting` compara só cliente, pagamento e linhas, como o plano pede): a chave tem de mudar quando o resumo muda.
 5. **Fase 3** — se o APAGAR chegar a fazer `DELETE` físico do cliente, trocar a condição do `moveStatus` (`OrderStore.kt`) para `client == null || anonymizedAt != null`.
 6. **Fase 4 (telas)** — impedir `newNumberPixFirst` ligado sem chave Pix (cliente novo nunca consegue pedir).
