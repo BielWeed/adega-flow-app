@@ -2,12 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-## PAUSA 17/12 ~15:00 (reinício do Claude Code) — onde parou
+## ESTADO 17/12 tarde (retomada depois do reinício)
 
-- Feitas e testadas: Tarefas 1, 2, 3 e 5 (`7082251`, `4633c35`, `83fd40a`, `9403f13`, `cf3947d`), main trazida em `443204f` — 160 testes verdes em `C:\wt\af2` (adega + data + LocalDataTransfer + LocalConversationConfigurationTest).
-- EM VOO: Tarefa 4 delegada ao Gemini (brief `%TEMP%\claude\s\787132900510\scratchpad\gemini-t4.md`, log `...\scratchpad\gemini-t4.log`). A ponte NÃO mexe no projeto: o patch sai em `C:\Users\Gabriel\gemini-copias\<carimbo>\mudancas.patch` (caminho no fim do log). Ao retomar: se o log terminar com "Patch (aplica limpo...)", revisar e `git apply`; se estiver incompleto ou sumido, relançar a ponte com o mesmo brief.
-- Depois da Tarefa 4: suíte no SHA final em `C:\wt\af2` (sincronizar com commit + `git -C C:/wt/af2 checkout -q --detach <sha>`; apagar antes o `14.json` que o build gera lá se a troca reclamar), revisão Opus `bf8ec76..<final>`, `diretor`.
-- Equipe até aqui: Claude 1 (Tarefa 1) + 1 revisor Opus / Gemini 3 (T2+T5, T3, T4 em voo).
+- Tarefas 1–5 feitas e testadas. Tarefa 4 = `f5e3beb` (patch do Gemini revisado linha a linha e aplicado; 69 testes `adega.*` verdes, inclusive as 16 da Tarefa 4).
+- Tarefa 6: revisão Opus APROVADO no `6dfd5ef`; `diretor` CORRIGE (A, B, C) → resolvidos em `7696dc2` + notas; falta suíte inteira, re-revisão e re-conferência no SHA final.
+- Equipe: Claude 1 (Tarefa 1) + revisores Opus / Gemini 3 (T2+T5, T3, T4).
 
 ## CONTRATO PUBLICADO (para as Fases 3 e 4)
 
@@ -137,7 +136,7 @@ DAOs (o que a Tarefa 4 usa): `CatalogDao` — flows e listas de categorias/produ
 - [ ] **Step 4:** `--tests "com.barberflow.app.adega.*" --tests "com.barberflow.app.data.*" --tests "com.barberflow.app.LocalDataTransfer*"` → PASSA.
 - [ ] **Step 5:** Commit `Adega Flow Fase 2 / Tarefa 3: banco 14 com catalogo, loja e pedido ao lado da agenda`.
 
-### Task 4: OrderStore e repositórios Room
+### Task 4: OrderStore e repositórios Room (FEITA — `f5e3beb`)
 
 **Files:**
 - Create: `android-app/src/main/java/com/barberflow/app/adega/data/OrderStore.kt` (`class OrderStore(db: AppDatabase) : OrderRepository`)
@@ -179,3 +178,20 @@ DAOs (o que a Tarefa 4 usa): `CatalogDao` — flows e listas de categorias/produ
 - [ ] **Step 1:** Suíte das classes tocadas em `C:\wt\af2` no SHA final: `--tests "com.barberflow.app.adega.*" --tests "com.barberflow.app.data.*" --tests "com.barberflow.app.LocalDataTransfer*"` + `:android-app:compileDebugKotlin`; colar a saída.
 - [ ] **Step 2:** `revisor` (Opus) sobre o diff `bf8ec76..<SHA final>`: dinheiro, migração, transação, idempotência. Achado que bloqueia volta ao executor; re-revisão no SHA novo.
 - [ ] **Step 3:** `diretor` com o pedido original, esta lista de tarefas e os SHAs → `SEGUE`.
+
+## Herança para as outras fases (revisão Opus de `ff168c2`: APROVADO com ressalva)
+
+Corrigido nesta fase:
+- a restauração da cópia de segurança zerava as colunas novas de `clients` e `messaging_bindings` (inclusive `anonymizedAt`), o que "desfazia" o APAGAR — `bcc0766`, teste `AdegaBackupRoundTripTest`;
+- (achado A do `diretor`) o APAGAR agora limpa o texto (`body`) das mensagens encerradas da conversa no `outbox` (SENT/FAILED/CANCELLED); PENDING e UNCERTAIN ficam — `7696dc2`, dentro do `eraseClient` (a Fase 3 usa o `eraseClient` como APAGAR inteiro e não escreve o seu);
+- (achado B do `diretor`) a consulta da agenda `cancelConfirmationsForAppointment` passou a poupar chaves `|o:` — `7696dc2`. A agenda nunca cria `|o:`, então nada muda para ela.
+Teste dos dois: `EraseOutboxAndAgendaCancelTest`. Controle gravado em `controle-7696dc2.log` (os 3 testes novos falham com os arquivos antigos).
+
+Fica para outras fases (nada disso tem dano hoje, porque nenhum código de produção chama OrderStore/eraseClient ainda):
+1. **Fase 1 (processador)** — religar a conversa a um cliente NOVO no lote seguinte quando o cliente do binding tem `anonymizedAt != null`. Sem isso, quem apagou os dados nunca mais consegue pedir (`UnknownClient`). Hoje não há código nem teste disso em branch nenhuma.
+2. ~~Fase 3 — agenda cancelando `|o:`~~ → resolvido aqui (`7696dc2`).
+3. ~~Fase 3 — texto do `outbox` no APAGAR~~ → resolvido aqui (`7696dc2`). Atenção da Fase 1: se ela criar o estado `MANUAL_NOTIFY`, ele NÃO é limpo (a consulta só toca SENT/FAILED/CANCELLED).
+4. **Fase 3** — reusar a mesma `orderKey` depois de o cliente mudar endereço/troco/casco devolve o pedido antigo (`matchesExisting` compara só cliente, pagamento e linhas, como o plano pede): a chave tem de mudar quando o resumo muda.
+5. **Fase 3** — se o APAGAR chegar a fazer `DELETE` físico do cliente, trocar a condição do `moveStatus` (`OrderStore.kt`) para `client == null || anonymizedAt != null`.
+6. **Fase 4 (telas)** — impedir `newNumberPixFirst` ligado sem chave Pix (cliente novo nunca consegue pedir).
+7. **Fase 5** — cópia de segurança ainda não leva pedidos, cardápio, loja, bairros e turnos.

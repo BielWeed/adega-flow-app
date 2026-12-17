@@ -81,9 +81,14 @@ interface CustomerRepository {
      *   referência vazios, `clientId` e `conversationId` nulos — valores intactos (o caixa não muda);
      * - pedidos EM ANDAMENTO ficam com os dados até a entrega; `moveStatus` os anonimiza ao fechar;
      * - conversas do cliente: `displayLabel = "Conversa"`, `detectedPhone = null`, sessão e menu apagados;
+     *   o `clientId` do binding NÃO é zerado (zerar no meio do lote dispara `StaleBatchException` e
+     *   desfaz o próprio APAGAR);
+     * - texto (`body`) das mensagens já encerradas dessas conversas no `outbox` (SENT/FAILED/CANCELLED)
+     *   vira ""; PENDING (a própria resposta do APAGAR) e UNCERTAIN (em envio) ficam intactas;
      * - evento `CLIENT_ERASED` em `order_events`.
-     * Depois disso o perfil tem `anonymizedAt` e `createOrder` recusa (UnknownClient): a conversa que
-     * voltar a falar nasce com um cliente NOVO (Fase 3 religa o binding).
+     * Depois disso o perfil fica com `anonymizedAt` gravado e `createOrder` recusa (UnknownClient). Quem
+     * religa a conversa a um cliente NOVO é o processador da Fase 1, no lote seguinte, ao ver o
+     * cliente do binding com `anonymizedAt != null`.
      */
     suspend fun eraseClient(clientId: String, now: Long): EraseResult
 }

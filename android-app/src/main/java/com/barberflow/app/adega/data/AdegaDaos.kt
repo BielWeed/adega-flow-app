@@ -153,6 +153,21 @@ interface OrderDao {
 
     @Query("SELECT * FROM order_events ORDER BY occurredAt DESC, id LIMIT 100")
     fun recentEventsFlow(): Flow<List<OrderEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEventIgnore(value: OrderEventEntity): Long
+
+    @Query(
+        "UPDATE orders SET " +
+            "customerNameSnapshot = :removedName, " +
+            "customerPhoneSnapshot = '', " +
+            "deliveryAddress = '', " +
+            "deliveryReference = '', " +
+            "clientId = NULL, " +
+            "conversationId = NULL " +
+            "WHERE clientId = :clientId AND status IN ('DELIVERED', 'CANCELLED')",
+    )
+    suspend fun anonymizeClosedOrdersForClient(clientId: String, removedName: String): Int
 }
 
 @Dao
@@ -186,4 +201,49 @@ interface AdegaCustomerDao {
 
     @Query("UPDATE messaging_bindings SET attentionReason = NULL, attentionAt = NULL WHERE conversationId = :conversationId")
     suspend fun clearAttention(conversationId: String): Int
+
+    @Query(
+        "UPDATE clients SET " +
+            "name = :removedName, " +
+            "phone = '', " +
+            "nameConfirmed = 0, " +
+            "savedAddress = NULL, " +
+            "savedReference = NULL, " +
+            "savedNeighborhoodId = NULL, " +
+            "age18ConfirmedAt = NULL, " +
+            "lgpdNoticeShownAt = NULL, " +
+            "anonymizedAt = :now " +
+            "WHERE id = :clientId",
+    )
+    suspend fun anonymizeClient(clientId: String, removedName: String, now: Long): Int
+
+    @Query(
+        "UPDATE messaging_bindings SET displayLabel = :label, detectedPhone = NULL " +
+            "WHERE clientId = :clientId " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)",
+    )
+    suspend fun anonymizeBindingsForClient(clientId: String, label: String): Int
+
+    /** APAGAR: texto das mensagens já encerradas some; PENDING (a resposta do próprio APAGAR) e UNCERTAIN (em envio) ficam. */
+    @Query(
+        "UPDATE outbox SET body = '' " +
+            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED') AND body != '' " +
+            "AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
+    )
+    suspend fun clearFinishedOutboxBodiesForClient(clientId: String): Int
+
+    @Query(
+        "DELETE FROM conversation_menus " +
+            "WHERE conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)",
+    )
+    suspend fun deleteMenusForClient(clientId: String): Int
+
+    @Query(
+        "DELETE FROM conversation_sessions " +
+            "WHERE clientId = :clientId " +
+            "OR conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId)",
+    )
+    suspend fun deleteSessionsForClient(clientId: String): Int
 }
