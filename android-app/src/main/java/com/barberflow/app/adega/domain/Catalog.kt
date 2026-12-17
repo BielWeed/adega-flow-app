@@ -135,10 +135,12 @@ data class CatalogSnapshot(
             }
         }
         return result.sortedWith(
-            compareBy<MenuOffer>({ it.category.sortOrder }, { it.category.name }, { it.category.id })
-                .thenBy({ it.product.sortOrder }, { it.product.name }, { it.product.id })
-                .thenBy({ it.variant.sortOrder }, { it.variant.label }, { it.variant.id })
-                .thenBy { it.temperature.ordinal },
+            compareBy<MenuOffer>(
+                { it.category.sortOrder }, { it.category.name }, { it.category.id },
+                { it.product.sortOrder }, { it.product.name }, { it.product.id },
+                { it.variant.sortOrder }, { it.variant.label }, { it.variant.id },
+                { it.temperature.ordinal },
+            ),
         )
     }
 
