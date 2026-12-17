@@ -362,6 +362,8 @@ class LocalDataTransferTest {
             styleEmojis = false,
             styleFormal = true,
             styleConcise = false,
+            paymentMode = "PIX",
+            pixKey = "barbearia@exemplo.com",
         )
         val expectedMetrics = ConversationMetricsEntity(
             source = "operational",
@@ -488,6 +490,11 @@ class LocalDataTransferTest {
             "stylePresetId" to 123,
             "stylePresetId" to "INVALIDO",
             "frameTitle" to 99,
+            "paymentMode" to "CARTAO",
+            "paymentMode" to 123,
+            "pixKey" to 99,
+            "pixKey" to "a".repeat(78),
+            "pixKey" to "chave\ninvalida",
         )
         for ((field, value) in prefMutations) {
             val mutated = JSONObject(original)
@@ -532,7 +539,7 @@ class LocalDataTransferTest {
 
         val legacy = JSONObject(LocalDataTransfer(db).exportJson()).put("databaseVersion", 9)
         val row = legacy.getJSONObject("tables").getJSONArray("conversation_preferences").getJSONObject(0)
-        listOf("stylePresetId", "menusOnly", "styleEmojis", "styleFormal", "styleConcise", "frameStyle", "frameTitle")
+        listOf("stylePresetId", "menusOnly", "styleEmojis", "styleFormal", "styleConcise", "frameStyle", "frameTitle", "paymentMode", "pixKey")
             .forEach { row.remove(it) }
 
         val transfer = LocalDataTransfer(db)
@@ -552,6 +559,8 @@ class LocalDataTransferTest {
         assertEquals(defaults.styleConcise, restored.styleConcise)
         assertEquals(defaults.frameStyle, restored.frameStyle)
         assertEquals(defaults.frameTitle, restored.frameTitle)
+        assertEquals(defaults.paymentMode, restored.paymentMode)
+        assertEquals(defaults.pixKey, restored.pixKey)
     }
 
     @Test(timeout = 30_000)
@@ -663,7 +672,7 @@ class LocalDataTransferTest {
         val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
 
         // 1) Versão mais nova do app.
-        val newer = JSONObject(valid).put("databaseVersion", 12).toString()
+        val newer = JSONObject(valid).put("databaseVersion", 13).toString()
         val newerError = runCatching { transfer.restoreJson(newer) }.exceptionOrNull() as? BackupValidationException
         assertNotNull(newerError)
         assertEquals(BackupValidationError.NEWER_APP_VERSION, newerError!!.error)
