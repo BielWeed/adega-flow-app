@@ -9,9 +9,6 @@ import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,7 +99,7 @@ class InboundConversationPortTest {
         OperationalEvent(id, body, time, own)
 
     private fun processor(
-        engine: InboundConversationEngine = AgendaInboundEngine,
+        engine: InboundConversationEngine = FakeInboundEngine(),
         now: () -> Long = { clock },
     ) = OperationalMessageProcessor(db, fake, { true }, now = now, conversationEngine = engine)
 
@@ -119,9 +116,6 @@ class InboundConversationPortTest {
         bindings = ConversationBindings(db)
         db.dao().saveSettings(BotSettingsEntity(paused = true))
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))
         assertTrue(bindings.resume(chat, 0))
@@ -132,7 +126,7 @@ class InboundConversationPortTest {
         context.deleteDatabase("inbound-port-test.db")
     }
 
-    @Test fun `default engine ignores media like before`() = runBlocking<Unit> {
+    @Test fun `engine that does not handle a media kind gets it ignored in silence`() = runBlocking<Unit> {
         val batch = OperationalBatch(
             chat,
             OperationalIdentitySource.SHORTCUT,
@@ -149,7 +143,7 @@ class InboundConversationPortTest {
             ),
         )
 
-        val result = OperationalMessageProcessor(db, fake, { true }, now = { clock }).process(batch)
+        val result = processor(FakeInboundEngine(handles = { false })).process(batch)
 
         assertNull(result)
         assertNull(db.dao().conversation(chat))
