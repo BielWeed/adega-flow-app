@@ -2,12 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-## PAUSA 17/12 ~15:00 (reinício do Claude Code) — onde parou
+## ESTADO 17/12 tarde (retomada depois do reinício)
 
-- Feitas e testadas: Tarefas 1, 2, 3 e 5 (`7082251`, `4633c35`, `83fd40a`, `9403f13`, `cf3947d`), main trazida em `443204f` — 160 testes verdes em `C:\wt\af2` (adega + data + LocalDataTransfer + LocalConversationConfigurationTest).
-- EM VOO: Tarefa 4 delegada ao Gemini (brief `%TEMP%\claude\s\787132900510\scratchpad\gemini-t4.md`, log `...\scratchpad\gemini-t4.log`). A ponte NÃO mexe no projeto: o patch sai em `C:\Users\Gabriel\gemini-copias\<carimbo>\mudancas.patch` (caminho no fim do log). Ao retomar: se o log terminar com "Patch (aplica limpo...)", revisar e `git apply`; se estiver incompleto ou sumido, relançar a ponte com o mesmo brief.
-- Depois da Tarefa 4: suíte no SHA final em `C:\wt\af2` (sincronizar com commit + `git -C C:/wt/af2 checkout -q --detach <sha>`; apagar antes o `14.json` que o build gera lá se a troca reclamar), revisão Opus `bf8ec76..<final>`, `diretor`.
-- Equipe até aqui: Claude 1 (Tarefa 1) + 1 revisor Opus / Gemini 3 (T2+T5, T3, T4 em voo).
+- Tarefas 1–5 feitas e testadas. Tarefa 4 = `f5e3beb` (patch do Gemini revisado linha a linha e aplicado; 69 testes `adega.*` verdes, inclusive as 16 da Tarefa 4).
+- Em curso: Tarefa 6 (suíte inteira no SHA final, revisão Opus, `diretor`).
+- Equipe: Claude 1 (Tarefa 1) + revisores Opus / Gemini 3 (T2+T5, T3, T4).
 
 ## CONTRATO PUBLICADO (para as Fases 3 e 4)
 
@@ -137,7 +136,7 @@ DAOs (o que a Tarefa 4 usa): `CatalogDao` — flows e listas de categorias/produ
 - [ ] **Step 4:** `--tests "com.barberflow.app.adega.*" --tests "com.barberflow.app.data.*" --tests "com.barberflow.app.LocalDataTransfer*"` → PASSA.
 - [ ] **Step 5:** Commit `Adega Flow Fase 2 / Tarefa 3: banco 14 com catalogo, loja e pedido ao lado da agenda`.
 
-### Task 4: OrderStore e repositórios Room
+### Task 4: OrderStore e repositórios Room (FEITA — `f5e3beb`)
 
 **Files:**
 - Create: `android-app/src/main/java/com/barberflow/app/adega/data/OrderStore.kt` (`class OrderStore(db: AppDatabase) : OrderRepository`)
