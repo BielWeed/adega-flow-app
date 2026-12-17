@@ -217,6 +217,10 @@ class OrderStore(private val db: AppDatabase) : OrderRepository {
     override fun observeOrdersSince(fromEpochMs: Long): Flow<List<Order>> =
         db.orders().ordersSinceFlow(fromEpochMs).map { list -> list.map { it.toDomain() } }
 
+    /** Todos os pedidos em andamento (NEW/ACCEPTED/OUT_FOR_DELIVERY), sem janela de dia, mais antigos primeiro. */
+    fun observeOpenOrders(): Flow<List<Order>> =
+        db.orders().openOrdersFlow().map { list -> list.map { it.toDomain() } }
+
     override suspend fun ordersBetween(fromEpochMs: Long, untilEpochMs: Long): List<Order> =
         db.orders().ordersBetween(fromEpochMs, untilEpochMs).map { it.toDomain() }
 
