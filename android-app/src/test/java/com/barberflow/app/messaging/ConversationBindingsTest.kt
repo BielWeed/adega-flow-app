@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
+import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -102,12 +103,8 @@ class ConversationBindingsTest {
         assertTrue(bindings.block(id))
         assertFalse(bindings.resume(id))
     }
-    @Test fun `block cancels pending and session keeps client and bookings and survives 7 day prune`() = runBlocking {
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
-        val start = java.time.Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
-        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk1", "c1", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")))
+    @Test fun `block cancels pending and session keeps client and orders and survives 7 day prune`() = runBlocking {
+        db.orders().insertOrder(testOrderEntity("bk1", 1, "c1", "DELIVERED"))
         bindings.observe(id, "Maria", 10)
         bindings.link(id, "c1")
         bindings.resume(id, 20)
@@ -120,7 +117,7 @@ class ConversationBindingsTest {
         assertNull(db.dao().conversation(id))
         assertEquals("CANCELLED", db.dao().outboxMessage("pending")!!.state)
         assertNotNull(db.dao().client("c1"))
-        assertNotNull(db.dao().appointment("bk1"))
+        assertNotNull(db.orders().order("bk1"))
         assertTrue(bindings.deliverIfCurrent(expected, { true }) { SendResult.Sent } is SendResult.Unavailable)
 
         // Vínculo bloqueado sem cliente sobrevive à limpeza de 7 dias e não ocupa o teto de 100 desconhecidos.
@@ -252,12 +249,8 @@ class ConversationBindingsTest {
         bindings.observe(fresh, "Novo", 20)
         assertNotNull("Contato novo ainda é registrado depois de 100 conversas pausadas", bindings.get(fresh))
     }
-    @Test fun `separate unlinks leaves active clears session menu and pending outbox keeps client and bookings and refuses blocked`() = runBlocking {
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
-        val start = java.time.Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
-        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk1", "c1", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")))
+    @Test fun `separate unlinks leaves active clears session menu and pending outbox keeps client and orders and refuses blocked`() = runBlocking {
+        db.orders().insertOrder(testOrderEntity("bk1", 1, "c1", "DELIVERED"))
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
         assertTrue(bindings.resume(id, 20))
@@ -280,7 +273,7 @@ class ConversationBindingsTest {
         assertEquals("UNCERTAIN", db.dao().outboxMessage("UNCERTAIN")!!.state)
         assertEquals("SENT", db.dao().outboxMessage("SENT")!!.state)
         assertNotNull(db.dao().client("c1"))
-        assertNotNull(db.dao().appointment("bk1"))
+        assertNotNull(db.orders().order("bk1"))
         assertTrue(bindings.deliverIfCurrent(before, { true }) { SendResult.Sent } is SendResult.Unavailable)
 
         // Bloqueada recusa sem alterar estado nem outbox; inexistente recusa.

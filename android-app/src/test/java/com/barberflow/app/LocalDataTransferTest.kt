@@ -1,17 +1,12 @@
 package com.barberflow.app
 
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.agenda.limparPermitirEncaixe
-import com.barberflow.app.agenda.permitirEncaixe
-import com.barberflow.app.agenda.salvarPermitirEncaixe
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
 import com.barberflow.app.messaging.ConversationBindings
@@ -817,75 +812,6 @@ class LocalDataTransferTest {
     }
 
     @Test(timeout = 30_000)
-    fun `erase clears EncaixePrefs preference`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        assertTrue(salvarPermitirEncaixe(context, false))
-        assertFalse(permitirEncaixe(context))
-
-        LocalDataTransfer(db).erase(context)
-
-        assertTrue("Apagar todos os dados deve limpar a preferência de encaixe (voltando ao padrão)", permitirEncaixe(context))
-    }
-
-    @Test(timeout = 30_000)
-    fun `export and restore roundtrip preserves permitirEncaixe and resets to default when absent`() = withDatabase { db ->
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        try {
-            seedBackup(db)
-            val transfer = LocalDataTransfer(db, context = context)
-
-            // 1) Exporta com encaixe desligado -> restaura em aparelho no padrão -> continua desligado.
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            val backupDisabled = transfer.exportJson()
-            val parsedDisabled = JSONObject(backupDisabled)
-            assertEquals(db.openHelper.readableDatabase.version, parsedDisabled.getInt("databaseVersion"))
-            assertFalse(parsedDisabled.getJSONObject("settings").getBoolean("permitirEncaixe"))
-
-            assertTrue(limparPermitirEncaixe(context))
-            assertTrue("Antes de restaurar, aparelho novo começa com encaixe ligado", permitirEncaixe(context))
-            transfer.restoreJson(backupDisabled)
-            assertFalse("Restaurar cópia com encaixe desligado deve manter encaixe desligado", permitirEncaixe(context))
-
-            // 2) Exporta com encaixe ligado -> desliga localmente -> restaura -> volta a ligado.
-            assertTrue(salvarPermitirEncaixe(context, true))
-            val backupEnabled = transfer.exportJson()
-            assertTrue(JSONObject(backupEnabled).getJSONObject("settings").getBoolean("permitirEncaixe"))
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            transfer.restoreJson(backupEnabled)
-            assertTrue("Restaurar cópia com encaixe ligado deve ligar encaixe", permitirEncaixe(context))
-
-            // 3) Cópia antiga sem o campo settings (ou sem permitirEncaixe) volta ao padrão (permitido).
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
-            val legacyWithoutSettings = JSONObject(backupDisabled).apply { remove("settings") }.toString()
-            transfer.restoreJson(legacyWithoutSettings)
-            assertTrue("Restaurar cópia sem campo settings deve voltar encaixe ao padrão", permitirEncaixe(context))
-
-            assertTrue(salvarPermitirEncaixe(context, false))
-            val emptySettings = JSONObject(backupDisabled).put("settings", JSONObject()).toString()
-            transfer.restoreJson(emptySettings)
-            assertTrue("Restaurar cópia com settings vazio deve voltar encaixe ao padrão", permitirEncaixe(context))
-
-            // 4) settings malformado é rejeitado sem tocar na preferência local nem no banco.
-            assertTrue(salvarPermitirEncaixe(context, false))
-            for (badBackup in listOf(
-                JSONObject(backupDisabled).put("settings", "invalido").toString(),
-                JSONObject(backupDisabled).put("settings", JSONObject().put("permitirEncaixe", "nao")).toString(),
-                JSONObject(backupDisabled).put("settings", JSONObject().put("permitirEncaixe", 2)).toString(),
-            )) {
-                val failure = runCatching { transfer.restoreJson(badBackup) }.exceptionOrNull() as? BackupValidationException
-                assertNotNull("Esperava BackupValidationException para settings inválido", failure)
-                assertEquals(BackupValidationError.CORRUPTED_DATA, failure!!.error)
-                assertFalse("Falha de validação não pode alterar permitirEncaixe local", permitirEncaixe(context))
-            }
-        } finally {
-            limparPermitirEncaixe(context)
-        }
-    }
-
-    @Test(timeout = 30_000)
     fun `exportBackupToUri writes full backup JSON even when caller coroutine is cancelled during export`() = withDatabase { db ->
         withTimeout(15_000) {
             seedBackup(db)
@@ -1129,22 +1055,16 @@ class LocalDataTransferTest {
     }
 
     @Test(timeout = 30_000)
-    fun `restoreBackupFromUri maps pre-commit OOM to OUT_OF_MEMORY preserving data and post-commit encaixe OOM to PREFERENCES_CLEANUP_PENDING`() = withDatabase { db ->
+    fun `restoreBackupFromUri maps pre-commit OOM to OUT_OF_MEMORY preserving data and post-commit preferences OOM to PREFERENCES_CLEANUP_PENDING`() = withDatabase { db ->
         val context = ApplicationProvider.getApplicationContext<Context>()
         val targetUri = Uri.parse("content://barberflow.test/document/restore-oom.json")
         try {
             seedBackup(db)
-            assertTrue(salvarPermitirEncaixe(context, false))
-            assertFalse(permitirEncaixe(context))
 
             val backupWithEncaixe = JSONObject(LocalDataTransfer(db, context = context).exportJson()).apply {
                 getJSONObject("tables").getJSONArray("clients").getJSONObject(0).put("name", "Cliente Restaurado")
-                put("settings", JSONObject().put("permitirEncaixe", true))
             }
             val backupWithEncaixeBytes = backupWithEncaixe.toString().toByteArray(Charsets.UTF_8)
-            val backupWithoutEncaixeBytes = JSONObject(backupWithEncaixe.toString()).apply {
-                remove("settings")
-            }.toString().toByteArray(Charsets.UTF_8)
 
             // Lado 1a: OOM ao abrir o arquivo ou durante validação (antes de pausar ou alterar o banco).
             var paused = false
@@ -1165,7 +1085,6 @@ class LocalDataTransferTest {
             assertFalse("OOM na validação não pode pausar o robô", paused)
             assertFalse("OOM na validação não pode limpar preferências", cleared)
             assertEquals("Pessoa fictícia", db.dao().client("client")?.name)
-            assertFalse(permitirEncaixe(context))
             assertFalse(DataMaintenanceLock.isMaintenanceActive)
 
             // Lado 1b: OOM dentro da transação do banco (antes do commit) faz rollback e relata "Nada foi alterado".
@@ -1191,50 +1110,9 @@ class LocalDataTransferTest {
             assertTrue(paused)
             assertFalse("OOM antes do commit não pode limpar preferências", cleared)
             assertEquals("Transação com OOM deve sofrer rollback mantendo os dados antigos", "Pessoa fictícia", db.dao().client("client")?.name)
-            assertFalse("Preferência de encaixe não pode mudar após rollback da transação", permitirEncaixe(context))
             assertFalse(DataMaintenanceLock.isMaintenanceActive)
 
-            // Lado 2a: OOM em salvarPermitirEncaixe (DEPOIS do commit) retorna PREFERENCES_CLEANUP_PENDING, nunca "Nada foi alterado".
-            val failingEncaixeContext = object : ContextWrapper(context) {
-                override fun getApplicationContext(): Context = this
-                override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences {
-                    if (name == "barber_flow_agenda") {
-                        throw OutOfMemoryError("oom ao gravar permitirEncaixe")
-                    }
-                    return super.getSharedPreferences(name, mode)
-                }
-            }
-            var clearedAfterSalvarOom = false
-            val afterSalvarOom = restoreBackupFromUri(
-                context = failingEncaixeContext,
-                db = db,
-                uri = targetUri,
-                openInputStream = { _, _ -> ByteArrayInputStream(backupWithEncaixeBytes) },
-                pauseBeforeWrite = { paused = true },
-                clearPreferences = { clearedAfterSalvarOom = true },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterSalvarOom)
-            assertEquals("Agenda/clientes já foram substituídos no commit", "Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("clearPreferences ainda deve rodar após OOM em salvarPermitirEncaixe", clearedAfterSalvarOom)
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 2b: OOM em limparPermitirEncaixe (backup legado sem settings, DEPOIS do commit) também retorna PREFERENCES_CLEANUP_PENDING.
-            db.dao().saveClient(ClientEntity("client", "Antes Legado", "+5511999999999"))
-            var clearedAfterLimparOom = false
-            val afterLimparOom = restoreBackupFromUri(
-                context = failingEncaixeContext,
-                db = db,
-                uri = targetUri,
-                openInputStream = { _, _ -> ByteArrayInputStream(backupWithoutEncaixeBytes) },
-                pauseBeforeWrite = { paused = true },
-                clearPreferences = { clearedAfterLimparOom = true },
-            )
-            assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterLimparOom)
-            assertEquals("Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("clearPreferences ainda deve rodar após OOM em limparPermitirEncaixe", clearedAfterLimparOom)
-            assertFalse(DataMaintenanceLock.isMaintenanceActive)
-
-            // Lado 2c: OOM em clearPreferences (DEPOIS do commit) continua retornando PREFERENCES_CLEANUP_PENDING.
+            // Lado 2: OOM em clearPreferences (DEPOIS do commit) continua retornando PREFERENCES_CLEANUP_PENDING.
             db.dao().saveClient(ClientEntity("client", "Antes Clear", "+5511999999999"))
             val afterClearOom = restoreBackupFromUri(
                 context = context,
@@ -1246,10 +1124,8 @@ class LocalDataTransferTest {
             )
             assertEquals(RestoreCompletion.PREFERENCES_CLEANUP_PENDING, afterClearOom)
             assertEquals("Cliente Restaurado", db.dao().client("client")?.name)
-            assertTrue("salvarPermitirEncaixe já concluiu antes de clearPreferences falhar", permitirEncaixe(context))
             assertFalse(DataMaintenanceLock.isMaintenanceActive)
         } finally {
-            limparPermitirEncaixe(context)
         }
     }
 

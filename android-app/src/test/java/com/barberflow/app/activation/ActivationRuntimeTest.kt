@@ -40,66 +40,6 @@ class ActivationRuntimeTest {
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, value)
     }
 
-    private fun legacyFiles() = listOf("account.v1", "account.v1.bak", "account.v1.new")
-        .map { File(context.noBackupFilesDir, it) }
-
-    private fun writeLegacy() {
-        for (f in legacyFiles()) f.writeBytes(byteArrayOf(1, 2, 3))
-        context.getSharedPreferences("account_installation", Context.MODE_PRIVATE)
-            .edit().putString("id", "instalacao-antiga").commit()
-    }
-
-    // ---- RF5: migração do APK antigo ----
-
-    @Test fun migration_deletesLegacyAccountFile() = runBlocking {
-        writeLegacy()
-        assertTrue(legacyFiles().all { it.exists() })
-
-        val controller = ActivationRuntime.get(context)
-
-        assertTrue(legacyFiles().none { it.exists() })
-        assertTrue(context.getSharedPreferences("account_installation", Context.MODE_PRIVATE).all.isEmpty())
-        controller.initialize()
-        assertFalse(controller.view().automationAllowed) // robô travado até ativar
-        assertNull(controller.view().problem)
-    }
-
-    @Test fun migration_deletesKeystoreAlias_andOnceDoneDoesNotRepeat() {
-        var calls = 0
-        LegacyAccountMigration.cleanUp(context) { calls++ }
-        assertEquals(1, calls)
-        writeLegacy() // se aparecer de novo depois de limpo, a marca diz que já foi feito
-        LegacyAccountMigration.cleanUp(context) { calls++ }
-        assertEquals(1, calls)
-    }
-
-    @Test fun migration_failureInKeystore_neverCrashes_stillCleansFiles_andRetriesNextTime() {
-        writeLegacy()
-        var calls = 0
-        LegacyAccountMigration.cleanUp(context) { calls++; error("keystore indisponível") }
-        assertEquals(1, calls)
-        assertTrue(legacyFiles().none { it.exists() })
-        // sem a marca, a próxima abertura tenta de novo
-        LegacyAccountMigration.cleanUp(context) { calls++ }
-        assertEquals(2, calls)
-    }
-
-    @Test fun migration_withNothingToClean_isHarmless() {
-        LegacyAccountMigration.cleanUp(context) { }
-        assertTrue(legacyFiles().none { it.exists() })
-    }
-
-    @Test fun migration_undeletableLegacyFile_doesNotBreakGet() {
-        // diretório com o nome do arquivo e conteúdo dentro: File.delete() falha
-        val dir = File(context.noBackupFilesDir, "account.v1")
-        dir.mkdirs()
-        File(dir, "preso").writeText("x")
-        val controller = ActivationRuntime.get(context) // não lança
-        assertNotNull(controller)
-        runBlocking { controller.initialize() }
-        assertFalse(controller.view().automationAllowed)
-    }
-
     // ---- o gate nunca lança (E8) ----
 
     @Test fun get_returnsSameInstance_andUsesRealDeviceCode() = runBlocking {

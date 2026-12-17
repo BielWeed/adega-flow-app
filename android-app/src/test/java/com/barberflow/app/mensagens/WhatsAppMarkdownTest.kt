@@ -2,45 +2,12 @@ package com.barberflow.app.mensagens
 
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import com.barberflow.app.conversation.ConversationStyles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class MensagensPresentationTest {
-
-    @Test
-    fun `stylePresetOptions exposes only the four ready-made styles with clean examples`() {
-        val styles = stylePresetOptions()
-        assertEquals(ConversationStyles.presetIds, styles.map { it.id })
-        assertEquals(listOf("Padrão", "Formal", "Descontraído", "Curto e direto"), styles.map { it.title })
-        styles.forEach { option ->
-            assertTrue(option.title.isNotBlank())
-            assertTrue(option.example.isNotBlank())
-            assertFalse("Exemplo não deve vazar asterisco cru: ${option.example}", option.example.contains('*'))
-        }
-    }
-
-    @Test
-    fun `presetSelectionFor maps the four presets and turns legacy personalizado into padrao`() {
-        val padrao = StylePresetSelection(ConversationStyles.PADRAO, styleEmojis = true, styleFormal = false, styleConcise = false)
-        assertEquals(padrao, presetSelectionFor(ConversationStyles.PADRAO))
-        assertEquals(
-            StylePresetSelection(ConversationStyles.FORMAL, styleEmojis = false, styleFormal = true, styleConcise = false),
-            presetSelectionFor(ConversationStyles.FORMAL),
-        )
-        assertEquals(
-            StylePresetSelection(ConversationStyles.DESCONTRAIDO, styleEmojis = true, styleFormal = false, styleConcise = false),
-            presetSelectionFor(ConversationStyles.DESCONTRAIDO),
-        )
-        assertEquals(
-            StylePresetSelection(ConversationStyles.ENXUTO, styleEmojis = false, styleFormal = false, styleConcise = true),
-            presetSelectionFor(ConversationStyles.ENXUTO),
-        )
-        assertEquals(padrao, presetSelectionFor(ConversationStyles.PERSONALIZADO))
-        assertEquals(padrao, presetSelectionFor("DESCONHECIDO"))
-    }
+class WhatsAppMarkdownTest {
 
     @Test
     fun `parseWhatsAppMarkdown renders bold italic and nested formatting`() {

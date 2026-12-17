@@ -2,7 +2,7 @@ package com.barberflow.app.ui
 
 import androidx.compose.ui.semantics.LiveRegionMode
 import com.barberflow.app.RESTORE_PREFERENCES_CLEANUP_NOTICE
-import com.barberflow.app.ScheduleInputException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +13,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Regras puras da faixa de aviso: tempo de permanência, liveRegion e classificação do `execute`. */
 class FeedbackTest {
@@ -73,33 +72,6 @@ class FeedbackTest {
             execute { "" }
         }
         assertEquals(listOf("Salvo." to FeedbackKind.SUCCESS, "" to FeedbackKind.SUCCESS), shown)
-    }
-
-    @Test fun `execute keeps ScheduleInputException, IllegalArgumentException and generic errors as ERROR`() = runBlocking {
-        val shown = mutableListOf<Pair<String, FeedbackKind>>()
-        for (failure in listOf(
-            ScheduleInputException("Horário inválido."),
-            IllegalArgumentException("bad"),
-            IllegalStateException("boom"),
-        )) {
-            coroutineScope {
-                val execute = operationalExecute(
-                    scope = this,
-                    dispatcher = Dispatchers.Unconfined,
-                    onBusyChange = {},
-                    onFeedback = { text, kind -> shown += text to kind },
-                )
-                execute { throw failure }
-            }
-        }
-        assertEquals(
-            listOf(
-                "Horário inválido." to FeedbackKind.ERROR,
-                "Confira os campos: valores ou intervalo inválidos." to FeedbackKind.ERROR,
-                "Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR,
-            ),
-            shown,
-        )
     }
 
     @Test fun `execute does not turn CancellationException into feedback and resets busy`() = runBlocking {
@@ -194,6 +166,37 @@ class FeedbackTest {
         )
     }
 
+    @Test fun `restore preferences cleanup notice points to Conversas and Ligar o robo without obsolete copy`() {
+        assertTrue(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Conversas / Ligar o robô"))
+        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("teste de mensagens", ignoreCase = true))
+        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Funcionamento", ignoreCase = true))
+    }
+
+    @Test fun `execute keeps IllegalArgumentException and generic errors as ERROR`() = runBlocking {
+        val shown = mutableListOf<Pair<String, FeedbackKind>>()
+        for (failure in listOf(
+            IllegalArgumentException("bad"),
+            IllegalStateException("boom"),
+        )) {
+            coroutineScope {
+                val execute = operationalExecute(
+                    scope = this,
+                    dispatcher = Dispatchers.Unconfined,
+                    onBusyChange = {},
+                    onFeedback = { text, kind -> shown += text to kind },
+                )
+                execute { throw failure }
+            }
+        }
+        assertEquals(
+            listOf(
+                "Confira os campos: valores ou intervalo inválidos." to FeedbackKind.ERROR,
+                "Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR,
+            ),
+            shown,
+        )
+    }
+
     @Test fun `runInsideOverlay routes failures to overlay callback and leaves host feedback empty`() = runBlocking {
         val overlayErrors = mutableListOf<String>()
 
@@ -205,14 +208,6 @@ class FeedbackTest {
         }
         assertEquals("Serviço salvo.", success)
         assertTrue(overlayErrors.isEmpty())
-
-        val onScheduleError = runInsideOverlay(
-            onError = { overlayErrors += it },
-            mainDispatcher = Dispatchers.Unconfined,
-        ) {
-            throw ScheduleInputException("Horário inválido.")
-        }
-        assertEquals("", onScheduleError)
 
         val onNotice = runInsideOverlay(
             onError = { overlayErrors += it },
@@ -232,7 +227,6 @@ class FeedbackTest {
 
         assertEquals(
             listOf(
-                "Horário inválido.",
                 "Aviso interno.",
                 "Não foi possível salvar. Seus dados anteriores foram preservados.",
             ),
@@ -251,12 +245,6 @@ class FeedbackTest {
             cancelled = true
         }
         assertTrue("CancellationException deve ser relançada", cancelled)
-        assertEquals(3, overlayErrors.size)
-    }
-
-    @Test fun `restore preferences cleanup notice points to Conversas and Ligar o robo without obsolete copy`() {
-        assertTrue(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Conversas / Ligar o robô"))
-        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("teste de mensagens", ignoreCase = true))
-        assertFalse(RESTORE_PREFERENCES_CLEANUP_NOTICE.contains("Instalação › Funcionamento", ignoreCase = true))
+        assertEquals(2, overlayErrors.size)
     }
 }

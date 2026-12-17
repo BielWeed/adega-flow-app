@@ -161,10 +161,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             )
             guideWithoutBusiness.doesNotShow("Pronto! O robô está respondendo seus clientes.")
 
-            val hojeWithoutBusiness = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hojeWithoutBusiness.shows("Instale o WhatsApp Business para o robô responder", "Instalar")
-            hojeWithoutBusiness.doesNotShow("Robô respondendo no WhatsApp")
-
             installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE)
             assertTrue(isWhatsAppBusinessInstalled(context))
 
@@ -172,9 +168,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             guideWithBusiness.shows("Pronto! O robô está respondendo seus clientes.")
             guideWithBusiness.doesNotShow("Instalar WhatsApp Business")
 
-            val hojeWithBusiness = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hojeWithBusiness.shows("Robô respondendo no WhatsApp")
-            hojeWithBusiness.doesNotShow("Instale o WhatsApp Business para o robô responder")
         } finally {
             ActivationRuntime.resetForTest()
             settings.setListenerConnected(false)
@@ -256,15 +249,6 @@ class RoboGuiaScreenTest : ShellHarness() {
                 "Feito",
             )
 
-            // 3) Hoje: banner mostra UNSUPPORTED_ANDROID_ROBOT_MESSAGE sem "Robô respondendo" nem botão "Ligar".
-            val hoje = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hoje.shows(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
-            hoje.doesNotShow("Robô respondendo no WhatsApp", "Robô desligado no WhatsApp", "Ligar")
-
-            // 4) Onboarding: mesmo com os outros 4 passos prontos, passo 5 não marca feito nem mostra botão "Ligar o robô".
-            val onboarding = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
-            onboarding.shows("4 de 5 prontos", UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
-            onboarding.doesNotShow("Tudo pronto!", "5 de 5 prontos", "Ligar o robô")
         } finally {
             robotSdkIntProvider = previousSdkProvider
             ActivationRuntime.resetForTest()

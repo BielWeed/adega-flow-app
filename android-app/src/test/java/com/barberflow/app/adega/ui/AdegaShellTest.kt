@@ -5,10 +5,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
-import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
-import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.MainTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Casca em modo Adega: quatro abas próprias, sem orientação inicial da barbearia, voltar volta para Pedidos. */
+/** Casca da adega: quatro abas, voltar volta para Pedidos, estado antigo da barbearia nunca prende o usuário. */
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34])
 class AdegaShellTest : ShellHarness() {
@@ -28,8 +25,6 @@ class AdegaShellTest : ShellHarness() {
         .firstOrNull { it in barLabels }
 
     @Test fun `adega mode shows the four adega tabs`() {
-        finishOnboarding(false)
-        ShellTestActivity.mode = AppMode.ADEGA
         val activity = launch(null)
         activity.shows("Pedidos", "Cardápio", "Clientes", "Adega", "Instalação")
         activity.doesNotShow("Hoje", "Agenda", "Barbearia", "Vamos preparar sua barbearia")
@@ -38,7 +33,6 @@ class AdegaShellTest : ShellHarness() {
     }
 
     @Test fun `adega back from adega tab returns to pedidos`() {
-        ShellTestActivity.mode = AppMode.ADEGA
         val activity = launch(null)
         activity.shows("Pedidos", "Cardápio", "Clientes", "Adega")
 
@@ -61,18 +55,17 @@ class AdegaShellTest : ShellHarness() {
         assertTrue("voltar em Pedidos deve fechar o app", activity.isFinishing)
     }
 
-    @Test fun `adega installation hides barbershop styles and reminders`() {
-        ShellTestActivity.mode = AppMode.ADEGA
+    @Test fun `installation lists only what the adega uses`() {
         val activity = launch(null)
         activity.click("Instalação")
-        activity.shows("Conversas")
-        activity.doesNotShow("Mensagens do robô", "Histórico e lembretes", "Ajuda")
+        activity.shows("Conversas", "Funcionamento", "Cópia de segurança", "Atualizações", "Ajuda")
+        activity.doesNotShow("Mensagens do robô", "Histórico e lembretes")
     }
 
-    @Test fun `adega restored with a barbershop state opens pedidos and back closes`() {
-        ShellTestActivity.mode = AppMode.ADEGA
-        // Estado de antes da Fase 4 (aba Agenda, aba inicial Hoje), como o Android pode devolver.
-        val activity = launch(AppNavigationState(Destination.Tab(MainTab.AGENDA), MainTab.AGENDA))
+    @Test fun `a state saved by the old barbershop app opens pedidos and back closes`() {
+        // Estado salvo de antes da Fase 4 (aba Agenda, aba inicial Hoje, 8 campos), como o Android pode devolver.
+        val saved = listOf<Any>("tab:AGENDA", "", "", "", "AGENDA", "SERVICOS", false, "HOJE")
+        val activity = launch(AppNavigationState.decode(saved))
         assertEquals("Pedidos", activity.selectedBarTab())
         activity.doesNotShow("Vamos preparar sua barbearia")
 

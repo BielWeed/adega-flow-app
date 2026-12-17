@@ -13,7 +13,7 @@ import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
-import com.barberflow.app.ui.shell.AppMode
+import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
@@ -32,8 +32,7 @@ import org.robolectric.annotation.Config
 class CardapioScreenTest : ShellHarness() {
 
     private fun launchCardapio(): ShellTestActivity {
-        ShellTestActivity.mode = AppMode.ADEGA
-        return launch(AppMode.ADEGA.initialState.navigate(Destination.Tab(MainTab.CARDAPIO)))
+        return launch(AppNavigationState().navigate(Destination.Tab(MainTab.CARDAPIO)))
     }
 
     private fun <T> awaitDb(read: suspend () -> T, ok: (T) -> Boolean): T {

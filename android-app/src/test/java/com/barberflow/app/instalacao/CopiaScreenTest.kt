@@ -240,12 +240,7 @@ class CopiaScreenTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val testDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also { db = it }
         val emptyData = AppData(
-            services = emptyList(),
-            professionals = emptyList(),
             clients = emptyList(),
-            appointments = emptyList(),
-            workingHours = emptyList(),
-            timeBlocks = emptyList(),
             messagingBindings = emptyList(),
             botSettings = null,
             zone = ZoneId.of("America/Sao_Paulo"),
@@ -260,7 +255,6 @@ class CopiaScreenTest {
                     busy = CopiaPanelTestActivity.busyState.value,
                     execute = {},
                     navigate = {},
-                    onOpenAppointment = {},
                 ),
                 copia = CopiaActions(
                     restoreUri = null,
@@ -271,9 +265,6 @@ class CopiaScreenTest {
                     onEraseConfirmed = {},
                 ),
                 onBack = { backCalls++ },
-                onboardingNavigate = {},
-                onOpenBarbearia = {},
-                onboardingFinish = {},
                 backBlocked = CopiaPanelTestActivity.busyState.value,
             )
         }
