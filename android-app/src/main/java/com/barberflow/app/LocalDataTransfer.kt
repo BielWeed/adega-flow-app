@@ -8,11 +8,7 @@ import android.util.JsonToken
 import android.util.JsonWriter
 import android.util.MalformedJsonException
 import androidx.room.withTransaction
-import com.barberflow.app.agenda.limparPermitirEncaixe
-import com.barberflow.app.agenda.permitirEncaixe
-import com.barberflow.app.agenda.salvarPermitirEncaixe
 import com.barberflow.app.data.*
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -124,7 +120,6 @@ class LocalDataTransfer(
         internal val bindings: List<MessagingBindingEntity>,
         internal val restoredPreferences: ConversationPreferencesEntity?,
         internal val settings: BotSettingsEntity,
-        internal val permitirEncaixe: Boolean?,
     )
 
     private data class RawAppointment(
@@ -268,9 +263,6 @@ class LocalDataTransfer(
         }
     }
 
-    private fun resolveContext(override: Context?): Context? =
-        override ?: context ?: AppDatabase.appContextFor(db)
-
     /** Explicit export contains customer data; caller must use a user-selected destination. */
     suspend fun exportJson(context: Context? = null): String = exportReport(context).json
 
@@ -290,9 +282,7 @@ class LocalDataTransfer(
      */
     suspend fun exportToStream(output: OutputStream, context: Context? = null): ExportSummary {
         coroutineContext.ensureActive()
-        val targetContext = resolveContext(context)
         return withContext(Dispatchers.IO + NonCancellable) {
-            val encaixeSetting = targetContext?.let { permitirEncaixe(it) }
             val counting = CountingOutputStream(output)
             val buffered = BufferedOutputStream(counting, STREAM_BUFFER_BYTES)
             val restorableRecordCount = db.withTransaction {
@@ -334,11 +324,6 @@ class LocalDataTransfer(
                     writer.endArray()
                 }
                 writer.endObject()
-                if (encaixeSetting != null) {
-                    writer.name("settings").beginObject()
-                    writer.name("permitirEncaixe").value(encaixeSetting)
-                    writer.endObject()
-                }
                 writer.endObject()
                 writer.flush()
                 buffered.flush()
@@ -392,7 +377,6 @@ class LocalDataTransfer(
         context: Context? = null,
         beforeTransactionCommit: () -> Unit = {},
     ): RestoreCompletion = withContext(Dispatchers.IO) {
-        val targetContext = resolveContext(context)
         DataMaintenanceLock.withMaintenance {
             try {
                 db.withTransaction {
@@ -417,27 +401,7 @@ class LocalDataTransfer(
             } catch (oom: OutOfMemoryError) {
                 throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
             }
-            if (targetContext != null) {
-                try {
-                    val restoredPermitirEncaixe = validated.permitirEncaixe
-                    val saved = if (restoredPermitirEncaixe != null) {
-                        salvarPermitirEncaixe(targetContext, restoredPermitirEncaixe)
-                    } else {
-                        limparPermitirEncaixe(targetContext)
-                    }
-                    if (saved) RestoreCompletion.COMPLETE else RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: OutOfMemoryError) {
-                    // The database transaction has already committed. Never claim rollback here.
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                } catch (_: Exception) {
-                    // The database transaction has already committed. Never claim rollback here.
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                }
-            } else {
-                RestoreCompletion.COMPLETE
-            }
+            RestoreCompletion.COMPLETE
         }
     }
 
@@ -479,9 +443,6 @@ class LocalDataTransfer(
             var seenTables = false
             var tablesData: ParsedTables? = null
             var deferredTablesError: BackupValidationException? = null
-            var seenSettings = false
-            var permitirEncaixe: Boolean? = null
-            var deferredSettingsError: BackupValidationException? = null
             val seenRootKeys = HashSet<String>(8)
 
             fun headerKnownInvalid(): Boolean {
@@ -574,25 +535,6 @@ class LocalDataTransfer(
                             }
                         }
                     }
-                    "settings" -> {
-                        seenSettings = true
-                        if (headerKnownInvalid()) {
-                            stream.skipValue()
-                        } else {
-                            try {
-                                permitirEncaixe = readSettings(stream)
-                            } catch (e: BackupValidationException) {
-                                throw e
-                            } catch (e: IllegalArgumentException) {
-                                val wrapped = BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
-                                if (headerKnownValid()) {
-                                    throw wrapped
-                                }
-                                deferredSettingsError = wrapped
-                                finishSkippedPropertyValue(stream)
-                            }
-                        }
-                    }
                     else -> stream.skipValue()
                 }
             }
@@ -634,9 +576,8 @@ class LocalDataTransfer(
             if (!seenTables || parsedTables == null) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
-            deferredSettingsError?.let { throw it }
 
-            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs)
+            return buildValidatedBackup(parsedTables, nowMs)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -828,7 +769,6 @@ class LocalDataTransfer(
 
     private fun buildValidatedBackup(
         parsed: ParsedTables,
-        permitirEncaixe: Boolean?,
         nowMs: Long,
     ): ValidatedBackup {
         val serviceIds = parsed.serviceIds
@@ -900,7 +840,6 @@ class LocalDataTransfer(
             bindings = bindings,
             restoredPreferences = parsed.restoredPreferences,
             settings = parsed.settings ?: BotSettingsEntity(paused = true),
-            permitirEncaixe = permitirEncaixe,
         )
     }
 
@@ -1301,30 +1240,6 @@ class LocalDataTransfer(
         }
     }
 
-    private fun readSettings(stream: JsonStream): Boolean? {
-        if (skipIfNull(stream)) return null
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup settings" }
-        stream.beginObject()
-        var permitirEncaixe: Boolean? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "permitirEncaixe" -> {
-                    permitirEncaixe = if (skipIfNull(stream)) {
-                        null
-                    } else {
-                        if (stream.peek() != JsonToken.BOOLEAN) {
-                            throw IllegalArgumentException("Invalid boolean field: permitirEncaixe")
-                        }
-                        stream.nextBoolean()
-                    }
-                }
-                else -> stream.skipValue()
-            }
-        }
-        stream.endObject()
-        return permitirEncaixe
-    }
-
     private fun skipIfNull(stream: JsonStream): Boolean {
         if (stream.peek() == JsonToken.NULL) {
             stream.nextNull()
@@ -1414,10 +1329,6 @@ class LocalDataTransfer(
             val file = runCatching { db.openHelper.writableDatabase }.getOrNull()
             if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
-            val targetContext = resolveContext(context)
-            if (targetContext != null) {
-                limparPermitirEncaixe(targetContext)
-            }
         }
     }
 }

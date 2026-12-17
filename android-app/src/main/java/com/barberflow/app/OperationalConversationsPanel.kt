@@ -48,8 +48,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.activation.ActivationRuntime
-import com.barberflow.app.barbearia.formatPhone
-import com.barberflow.app.barbearia.sortClientsForDisplay
+import com.barberflow.app.clientes.formatPhone
+import com.barberflow.app.clientes.sortClientsForDisplay
 import com.barberflow.app.conversas.BlockConfirmationDialog
 import com.barberflow.app.conversas.BlockedConversationsSection
 import com.barberflow.app.conversas.ConversasFeedbackBanner

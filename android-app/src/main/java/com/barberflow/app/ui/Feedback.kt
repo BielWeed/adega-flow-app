@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.barberflow.app.ScheduleInputException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +54,6 @@ internal fun parseFeedbackKind(name: String): FeedbackKind =
     FeedbackKind.entries.firstOrNull { it.name == name } ?: FeedbackKind.SUCCESS
 
 internal fun feedbackErrorMessage(error: Exception): String = when (error) {
-    is ScheduleInputException -> error.message ?: "Confira os horários selecionados."
     is com.barberflow.app.BackupValidationException -> error.userMessage
     is IllegalArgumentException -> "Confira os campos: valores ou intervalo inválidos."
     else -> "Não foi possível salvar. Seus dados anteriores foram preservados."
