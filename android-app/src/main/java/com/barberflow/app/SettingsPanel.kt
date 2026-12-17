@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationMetricsEntity
@@ -103,6 +104,7 @@ fun SettingsPanel(
     var presetTouched by rememberSaveable { mutableStateOf(false) }
     var stylePresetId by rememberSaveable { mutableStateOf(ConversationStyles.PADRAO) }
     var exampleDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var robotDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     var paymentTouched by rememberSaveable { mutableStateOf(false) }
     var paymentMode by rememberSaveable { mutableStateOf("BARBEARIA") }
@@ -372,6 +374,12 @@ fun SettingsPanel(
                         label = "Ver exemplo",
                         enabled = canEdit,
                         onClick = { exampleDialogOpen = true },
+                    )
+
+                    MensagensSecondaryButton(
+                        label = "Testar o robô da adega",
+                        enabled = canEdit,
+                        onClick = { robotDialogOpen = true },
                     )
 
                     if (hasUnsavedPreset) {
@@ -834,6 +842,10 @@ fun SettingsPanel(
             },
             onDismiss = { exampleDialogOpen = false },
         )
+    }
+
+    if (robotDialogOpen) {
+        TestarRoboDialog(onDismiss = { robotDialogOpen = false })
     }
 }
 

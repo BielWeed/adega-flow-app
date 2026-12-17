@@ -1,0 +1,307 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.Cents
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
+
+/** Linha já rotulada de um item vendável exibida na lista de produtos. */
+data class OfferLine(
+    val label: String,
+    val unitPriceCents: Long,
+    val hasReturnableDeposit: Boolean = false,
+)
+
+/** Bairro atendido e taxa de entrega em centavos para a lista de bairros. */
+data class NeighborhoodLine(
+    val name: String,
+    val deliveryFeeCents: Long,
+)
+
+/** Variante de cabeçalho e título do resumo do carrinho. */
+enum class CartVariant {
+    /** Adição, atualização de quantidade, remoção ou carrinho aberto normalmente. */
+    NORMAL,
+    /** Repetição de pedido quando parte dos itens ficou indisponível. */
+    REPEAT_PARTIAL,
+    /** Item ficou em falta na tentativa de confirmação do pedido. */
+    OUT_OF_STOCK_CONFIRM,
+    /** Itens restantes após o corte de bebidas alcoólicas no meio do pedido. */
+    CUTOFF,
+}
+
+/** Resumo do casco exibido na revisão e na confirmação do pedido. */
+sealed interface BottleLine {
+    /** Cliente entrega os cascos na troca (sem cobrança). */
+    data class Exchange(val quantity: Int) : BottleLine
+
+    /** Cliente não tem casco e paga o valor dos cascos em centavos. */
+    data class Charge(val quantity: Int, val totalCents: Long) : BottleLine
+}
+
+/**
+ * Modelo semântico de cada mensagem que o robô da adega envia ao cliente.
+ * Separado da formatação para que a máquina de estados permaneça pura e testável.
+ */
+sealed interface OrderReply {
+    /** Boas-vindas do primeiro contato com aviso LGPD e pedido do nome (`ask_name`). */
+    data class AskName(val storeName: String) : OrderReply
+
+    /** Nome rejeitado pela validação (`name_invalid`). */
+    data object NameInvalid : OrderReply
+
+    /** Confirmação de maioridade 18+ após informar o nome (`ask_age_18`). */
+    data class AskAge18(val name: String) : OrderReply
+
+    /** Restrição a itens sem álcool após declarar menos de 18 (`minor_restricted`). */
+    data class MinorRestricted(
+        val categories: List<String>,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Menor de 18 quando a loja não tem itens sem álcool disponíveis (`minor_no_items`). */
+    data object MinorNoItems : OrderReply
+
+    /** Nenhuma categoria disponível no cardápio no momento (`no_items_available`). */
+    data object NoItemsAvailable : OrderReply
+
+    /** Menu principal (`main_menu`) ou reinício após tempo esgotado (`expired`). */
+    data class MainMenu(val name: String, val expired: Boolean = false) : OrderReply
+
+    /**
+     * Lista de categorias do cardápio (`choose_category`), com saudação opcional de primeiro
+     * contato e aviso opcional de corte de bebidas alcoólicas (`alcohol_cutoff_notice`).
+     */
+    data class ChooseCategory(
+        val storeName: String,
+        val categories: List<String>,
+        val firstContactName: String? = null,
+        val alcoholCutoff: String? = null,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /**
+     * Lista de produtos de uma categoria (`choose_product`) ou lista atualizada após um item
+     * escolhido ficar em falta (`item_out_of_stock_select`).
+     */
+    data class ChooseProduct(
+        val categoryName: String,
+        val offers: List<OfferLine>,
+        val outOfStockItem: String? = null,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /**
+     * Resumo do carrinho fundido com as categorias (`cart_summary`, `repeat_partial_out_of_stock`,
+     * `item_out_of_stock_confirm` e restante após corte de álcool).
+     */
+    data class CartSummary(
+        val feedback: String,
+        val cart: List<CartLine>,
+        val minOrderMissingCents: Long = 0L,
+        val minOrderCents: Long = 0L,
+        val categoriesFrom4: List<String> = emptyList(),
+        val removedItems: List<String> = emptyList(),
+        val variant: CartVariant = CartVariant.NORMAL,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Último item removido e carrinho zerado (`cart_emptied`). */
+    data class CartEmptied(
+        val removedItem: String,
+        val categories: List<String>,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Pergunta da quantidade de unidades do último item (`ask_quantity`). */
+    data class AskQuantity(val itemLabel: String) : OrderReply
+
+    /** Entrada não numérica no passo de quantidade (`quantity_invalid`). */
+    data object QuantityInvalid : OrderReply
+
+    /** Quantidade acima do limite configurado por item (`quantity_too_high`). */
+    data class QuantityTooHigh(val max: Int) : OrderReply
+
+    /** Tentativa de fechar pedido abaixo do pedido mínimo (`min_order_not_met`). */
+    data class MinOrderNotMet(
+        val minOrderCents: Long,
+        val missingCents: Long,
+        val cart: List<CartLine>,
+        val categoriesFrom4: List<String>,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Resumo do último pedido com endereço salvo (`repeat_last_order`). */
+    data class RepeatLastOrder(
+        val cart: List<CartLine>,
+        val savedAddress: String,
+        val neighborhood: String,
+        val feeCents: Long,
+    ) : OrderReply
+
+    /** Tentativa de repetir pedido sem histórico anterior (`repeat_no_history`). */
+    data class RepeatNoHistory(
+        val categories: List<String>,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Pergunta única sobre troca de casco (`ask_bottle_return`). */
+    data class AskBottleReturn(
+        val quantity: Int,
+        val items: List<String>,
+        val totalCents: Long,
+    ) : OrderReply
+
+    /** Escolha entre o último endereço salvo ou informar outro (`address_choice`). */
+    data class AddressChoice(
+        val savedAddress: String,
+        val neighborhood: String,
+        val feeCents: Long,
+    ) : OrderReply
+
+    /**
+     * Lista de bairros com taxa (`choose_neighborhood`), ou pedido de bairro após o cliente
+     * enviar localização antes da etapa de endereço (`location_received_need_neighborhood`).
+     */
+    data class ChooseNeighborhood(
+        val neighborhoods: List<NeighborhoodLine>,
+        val afterLocation: Boolean = false,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Pedido de rua, número e referência no bairro escolhido (`ask_address_text`). */
+    data class AskAddressText(val neighborhood: String) : OrderReply
+
+    /** Endereço muito curto ou incompleto (`address_invalid`). */
+    data object AddressInvalid : OrderReply
+
+    /** Localização recebida em `ADDRESS_TEXT` pedindo complemento (`location_received_ask_complement`). */
+    data object LocationReceivedAskComplement : OrderReply
+
+    /** Localização recebida fora dos passos de endereço (`location_noted`). */
+    data class LocationNoted(val currentOptions: String) : OrderReply
+
+    /** Escolha da forma de pagamento (`choose_payment` e `choose_payment_new_client_pix_only`). */
+    data class ChoosePayment(
+        val totalCents: Long?,
+        val methods: List<PaymentMethod>,
+        val pixOnlyNewClient: Boolean = false,
+    ) : OrderReply
+
+    /** Pergunta do valor para troco em dinheiro (`ask_change`). */
+    data class AskChange(val totalCents: Long?) : OrderReply
+
+    /** Valor de troco menor ou igual ao total do pedido (`change_too_low`). */
+    data class ChangeTooLow(
+        val typedCents: Long,
+        val totalCents: Long,
+        val suggestedCents: Long,
+    ) : OrderReply
+
+    /** Entrada não reconhecida como valor no passo de troco (`change_invalid`). */
+    data object ChangeInvalid : OrderReply
+
+    /** Resumo completo antes da confirmação final (`review_order`). */
+    data class Review(
+        val cart: List<CartLine>,
+        val neighborhood: String,
+        val deliveryFeeCents: Long,
+        val addressDisplay: String,
+        val paymentMethod: PaymentMethod,
+        val eta: String,
+        val bottle: BottleLine? = null,
+        val cashChangeForCents: Long? = null,
+    ) : OrderReply {
+        val containsAlcohol: Boolean
+            get() = cart.any { it.isAlcoholic }
+
+        val subtotalCents: Long
+            get() = Cents.sum(cart.map { it.lineTotalCents })
+
+        val totalCents: Long
+            get() = Cents.sum(
+                listOf(
+                    subtotalCents,
+                    (bottle as? BottleLine.Charge)?.totalCents ?: 0L,
+                    deliveryFeeCents,
+                ),
+            )
+    }
+
+    /** Aviso de alteração de preço antes de confirmar com o novo resumo (`price_changed_confirm`). */
+    data class PriceChangedConfirm(
+        val changedItems: List<String>,
+        val review: Review,
+    ) : OrderReply
+
+    /** Confirmação final de pedido gravado (`order_confirmed`). */
+    data class OrderConfirmed(
+        val orderNumber: Int,
+        val name: String,
+        val cart: List<CartLine>,
+        val totalCents: Long,
+        val paymentMethod: PaymentMethod,
+        val addressDisplay: String,
+        val eta: String,
+        val bottle: BottleLine? = null,
+        val cashChangeForCents: Long? = null,
+        val containsAlcohol: Boolean = cart.any { it.isAlcoholic },
+        val pixKey: String? = null,
+        val pixHolder: String? = null,
+    ) : OrderReply
+
+    /** Aviso de loja fechada com horário de funcionamento formatado (`store_closed`). */
+    data class StoreClosed(val openingHours: String = "") : OrderReply
+
+    /** Retirada de itens alcoólicos quando o corte de álcool vira no meio do pedido (`alcohol_cutoff_mid_order`). */
+    data class AlcoholCutoffMidOrder(
+        val cutoff: String,
+        val removed: List<String>,
+        val next: OrderReply? = null,
+    ) : OrderReply
+
+    /** Limite anti-abuso de pedidos simultâneos em andamento (`open_orders_limit`). */
+    data class OpenOrdersLimit(val max: Int) : OrderReply
+
+    /** Resposta ao comando STATUS com pedido encontrado (`order_status`). */
+    data class OrderStatusReply(
+        val orderNumber: Int,
+        val status: OrderStatus,
+        val paymentMethod: PaymentMethod,
+        val totalCents: Long,
+        val eta: String,
+        val deliveredAt: String? = null,
+        val resumeHint: Boolean = false,
+    ) : OrderReply
+
+    /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */
+    data object OrderStatusNone : OrderReply
+
+    /** Aviso para áudio, foto, vídeo, figurinha ou documento fora do caso Pix (`media_not_supported`). */
+    data class MediaNotSupported(val currentOptions: String) : OrderReply
+
+    /** Recebimento de imagem ou documento com pedido Pix aberto (`media_pix_receipt`). */
+    data class MediaPixReceipt(val orderNumber: Int) : OrderReply
+
+    /** Pedido de confirmação antes de apagar dados LGPD (`lgpd_confirm`). */
+    data object LgpdConfirm : OrderReply
+
+    /** Confirmação de exclusão de dados LGPD (`lgpd_deleted`). */
+    data class LgpdDeleted(val openOrderNumber: Int? = null) : OrderReply
+
+    /** Despedida única ao encaminhar a conversa para a loja (`handoff_human`). */
+    data class HandoffHuman(val storeName: String) : OrderReply
+
+    /** Entrada inválida nos erros 1 e 2 reapresentando as opções do passo (`invalid_input`). */
+    data class InvalidInput(val currentOptions: String) : OrderReply
+
+    /** Despedida do corta-loop no 3º erro consecutivo (`loop_breaker_handoff`). */
+    data class LoopBreakerHandoff(val storeName: String) : OrderReply
+}
