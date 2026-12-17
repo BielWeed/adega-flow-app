@@ -47,6 +47,11 @@ class AdegaMoneyTest {
         assertEquals(Cents.MAX, AdegaMoney.parseBrlCents("1.000.000"))
         assertNull(AdegaMoney.parseBrlCents("1.000.001"))
         assertNull(AdegaMoney.parseBrlCents("1.0000"))
+        // Grupo de milhar começando com zero é engano de digitação, não R$ 500.
+        assertNull(AdegaMoney.parseBrlCents("0.500"))
+        assertNull(AdegaMoney.parseBrlCents("0.500,00"))
+        assertEquals(50L, AdegaMoney.parseBrlCents("0.50"))
+        assertEquals(50L, AdegaMoney.parseBrlCents("0,50"))
     }
 
     @Test

@@ -8,10 +8,10 @@ import com.barberflow.app.adega.domain.Cents
  */
 internal object AdegaMoney {
     private val REAIS_PREFIX = Regex("^[Rr]\\$[\\s\\u00A0]*")
-    private val PRICE_WITH_COMMA = Regex("^([0-9]+|[0-9]{1,3}(\\.[0-9]{3})+),([0-9]{1,2})$")
+    private val PRICE_WITH_COMMA = Regex("^([0-9]+|[1-9][0-9]{0,2}(\\.[0-9]{3})+),([0-9]{1,2})$")
     private val PRICE_WITH_DOT = Regex("^([0-9]+)\\.([0-9]{1,2})$")
     private val PRICE_INTEGER = Regex("^[0-9]+$")
-    private val PRICE_THOUSANDS = Regex("^[0-9]{1,3}(\\.[0-9]{3})+$")
+    private val PRICE_THOUSANDS = Regex("^[1-9][0-9]{0,2}(\\.[0-9]{3})+$")
 
     /** Formata centavos não negativos sempre com duas casas ("R$ 1.284,90", "R$ 0,00"). Negativo lança. */
     fun format(cents: Long): String {

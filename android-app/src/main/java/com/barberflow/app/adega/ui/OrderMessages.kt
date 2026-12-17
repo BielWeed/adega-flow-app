@@ -169,6 +169,8 @@ internal object OrderMessages {
         }
         if (cleaned.indexOf('+', startIndex = 1) != -1) return null
         val digits = cleaned.filter { it in '0'..'9' }
+        // "034 99999-0000": o zero de discagem não existe no wa.me e viraria o número de outra pessoa.
+        if (!cleaned.startsWith('+') && digits.startsWith('0')) return null
         return when (digits.length) {
             in 10..11 -> if (cleaned.startsWith('+')) digits else "55$digits"
             in 12..15 -> digits

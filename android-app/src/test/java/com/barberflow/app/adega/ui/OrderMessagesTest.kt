@@ -399,5 +399,7 @@ class OrderMessagesTest {
         assertNull(OrderMessages.waMeDigits("1234567890123456"))
         assertNull(OrderMessages.waMeDigits("90873639526453@lid"))
         assertNull(OrderMessages.waMeDigits("wa:5534999990000"))
+        assertNull(OrderMessages.waMeDigits("034 99999-0000"))
+        assertNull(OrderMessages.waMeDigits("0 34 3211-0000"))
     }
 }
