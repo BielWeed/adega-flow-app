@@ -87,8 +87,9 @@ interface CustomerRepository {
      *   vira ""; PENDING (a própria resposta do APAGAR) e UNCERTAIN (em envio) ficam intactas;
      * - evento `CLIENT_ERASED` em `order_events`.
      * Depois disso o perfil fica com `anonymizedAt` gravado e `createOrder` recusa (UnknownClient). Quem
-     * religa a conversa a um cliente NOVO é o processador da Fase 1, no lote seguinte, ao ver o
-     * cliente do binding com `anonymizedAt != null`.
+     * religa a conversa a um cliente NOVO é o processador da Fase 1, no início do lote seguinte:
+     * ele pergunta ao motor (`InboundConversationEngine.clientRetired`), e o motor da adega
+     * (`OrderInboundEngine`) responde `true` quando o cliente tem `anonymizedAt` gravado.
      */
     suspend fun eraseClient(clientId: String, now: Long): EraseResult
 }
