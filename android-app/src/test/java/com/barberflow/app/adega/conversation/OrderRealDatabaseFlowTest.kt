@@ -148,9 +148,13 @@ class OrderRealDatabaseFlowTest {
             now = clock + (index + 1) * 20_000L
             proc.process(batch("p-$index", body, now))
         }
-        assertTrue(fake.sent.last().second, fake.sent.last().second.contains("R$ 91,90"))
+        assertEquals(untilSummary.size, fake.sent.size)
+        val summary = fake.sent.last().second
+        assertTrue(summary, summary.contains("Confira seu pedido") && summary.contains("R$ 91,90"))
 
-        // O dono muda o preço no app entre o resumo e o "1": o createOrder real relê o cardápio.
+        // O dono muda o preço no app entre o resumo e o "1": o motor relê o cardápio do Room no turno do
+        // "1" e mostra o resumo novo antes de chamar o createOrder (a recusa do próprio createOrder por
+        // preço/total mudado tem teste em OrderStoreTest/OrderRulesTest).
         val catalog = RoomCatalogRepository(db)
         SampleCatalog.adegaDoZe().variants.forEach { variant ->
             assertTrue(catalog.saveVariant(variant.copy(
