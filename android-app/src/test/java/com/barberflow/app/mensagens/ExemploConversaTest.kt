@@ -106,4 +106,17 @@ class ExemploConversaTest {
         assertTrue(baloes[11].texto.contains("*Dia:* 17/12/2026"))
         assertTrue(baloes.last().texto.contains("📅 *Dia:* 17/12/2026"))
     }
+
+    @Test
+    fun `preview shows service price and total value`() {
+        val padrao = exemploConversa(ConversationStyles.PADRAO)
+        assertTrue(padrao[5].texto.contains("1️⃣ Corte — R$ 35 · 30 min"))
+        assertTrue(padrao[5].texto.contains("2️⃣ Barba — R$ 25 · 20 min"))
+        assertTrue(padrao.last().texto.contains("💰 *Valor total:* R$ 35"))
+
+        val formal = exemploConversa(ConversationStyles.FORMAL)
+        assertTrue(formal[5].texto.contains("1️⃣ Corte — R$ 35 · 30 min"))
+        assertTrue(formal.last().texto.contains("*Valor total:* R$ 35"))
+        assertFalse(formal.last().texto.contains("💰"))
+    }
 }

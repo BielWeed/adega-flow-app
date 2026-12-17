@@ -5,6 +5,9 @@ import com.barberflow.app.conversation.MenuChoice
 import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.conversation.MenuSnapshot
 import com.barberflow.app.conversation.MessageTemplates
+import com.barberflow.app.conversation.formatServiceDetail
+import com.barberflow.app.conversation.formatServiceDuration
+import com.barberflow.app.conversation.formatServicePrice
 import com.barberflow.app.conversation.joinBlocks
 import com.barberflow.app.conversation.paginateTimeSlots
 import java.time.LocalDate
@@ -29,12 +32,24 @@ private val EXEMPLO_FULL_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.o
 
 private const val SAMPLE_CLIENT_NAME = "Carlos"
 private const val SAMPLE_SERVICE_NAME = "Corte"
+private const val SAMPLE_SERVICE_PRICE_CENTS = 3500L
+private const val SAMPLE_SERVICE_DURATION_MINUTES = 30
 private const val SAMPLE_PROFESSIONAL_NAME = "João"
 private const val SAMPLE_SELECTED_TIME = "10:30"
 
 private val SAMPLE_SERVICES: List<MenuChoice> = listOf(
-    MenuChoice(id = "cut", label = SAMPLE_SERVICE_NAME, revision = "cut"),
-    MenuChoice(id = "beard", label = "Barba", revision = "beard"),
+    MenuChoice(
+        id = "cut",
+        label = SAMPLE_SERVICE_NAME,
+        revision = "cut",
+        detail = formatServiceDetail(SAMPLE_SERVICE_PRICE_CENTS, SAMPLE_SERVICE_DURATION_MINUTES),
+    ),
+    MenuChoice(
+        id = "beard",
+        label = "Barba",
+        revision = "beard",
+        detail = formatServiceDetail(2500L, 20),
+    ),
 )
 
 private val SAMPLE_TIME_SLOTS: List<String> = listOf(
@@ -89,16 +104,21 @@ fun exemploConversa(
     val dateDisplay = amanha.format(EXEMPLO_FULL_DATE_FORMATTER)
 
     val withEmojis = ConversationStyles.usesDecorativeEmojis(selection.stylePresetId)
+    val samplePrice = formatServicePrice(SAMPLE_SERVICE_PRICE_CENTS)
     val clientValues = mapOf(
         "client" to SAMPLE_CLIENT_NAME,
         "name" to SAMPLE_CLIENT_NAME,
     )
-    val professionalValues = clientValues + mapOf(
-        "service" to SAMPLE_SERVICE_NAME,
-        "professional" to SAMPLE_PROFESSIONAL_NAME,
-    )
+    val professionalValues = clientValues + buildMap {
+        put("service", SAMPLE_SERVICE_NAME)
+        samplePrice?.let { put("price", it) }
+        put("professional", SAMPLE_PROFESSIONAL_NAME)
+    }
     val dateValues = professionalValues + mapOf("date" to dateDisplay)
-    val fullValues = dateValues + mapOf("time" to SAMPLE_SELECTED_TIME)
+    val fullValues = dateValues + buildMap {
+        put("time", SAMPLE_SELECTED_TIME)
+        formatServiceDuration(SAMPLE_SERVICE_DURATION_MINUTES, SAMPLE_SELECTED_TIME)?.let { put("duration", it) }
+    }
 
     val servicesMenu = MenuSnapshot(kind = "SERVICES", items = SAMPLE_SERVICES)
     val dateMenu = MenuSnapshot(
