@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.adega.ui.AdegaScreen
+import com.barberflow.app.adega.ui.CardapioScreen
+import com.barberflow.app.adega.ui.PedidosScreen
 import com.barberflow.app.data.*
 import com.barberflow.app.agenda.NovoAgendamentoScreen
 import com.barberflow.app.agenda.RemarcarSheet
@@ -51,6 +54,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
+import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.AppShell
 import com.barberflow.app.ui.shell.BarbeariaSection
@@ -143,9 +147,13 @@ internal class OperationalDataFlows(
  * Mensagens do WhatsApp exigem consentimento explícito e ativação do aparelho.
  */
 @Composable
-fun OperationalApp(db: AppDatabase, initialState: AppNavigationState? = null) {
+fun OperationalApp(
+    db: AppDatabase,
+    initialState: AppNavigationState? = null,
+    mode: AppMode = AppMode.BARBEARIA,
+) {
     val defaultFlows = remember(db) { OperationalDataFlows.from(db) }
-    OperationalApp(db = db, initialState = initialState, dataFlows = defaultFlows)
+    OperationalApp(db = db, initialState = initialState, dataFlows = defaultFlows, mode = mode)
 }
 
 @Composable
@@ -153,6 +161,7 @@ internal fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
     dataFlows: OperationalDataFlows,
+    mode: AppMode = AppMode.BARBEARIA,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -170,7 +179,12 @@ internal fun OperationalApp(
     val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
     val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
-        mutableStateOf(initialState ?: AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false)))
+        mutableStateOf(
+            initialState ?: when (mode) {
+                AppMode.BARBEARIA -> AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false))
+                AppMode.ADEGA -> mode.initialState
+            },
+        )
     }
     if (dbReadFailed) {
         DatabaseReadErrorScreen(onRetry = { dbReadFailed = false; dbRetry += 1 })
@@ -281,7 +295,10 @@ internal fun OperationalApp(
         }
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
-    val go: (AppNavigationState) -> Unit = { nav = it; clearFeedback() }
+    val go: (AppNavigationState) -> Unit = { next ->
+        nav = if (mode.allows(next.destination)) next else next.navigate(Destination.Tab(mode.home))
+        clearFeedback()
+    }
     // Sair do passo a passo pela barra inferior conclui o primeiro uso; os botões dos passos usam `navigate`/`openBarbeariaSection` e não concluem.
     val onShellStateChange: (AppNavigationState) -> Unit = { next ->
         if (nav.showOnboarding && !next.showOnboarding && next.destination is Destination.Tab) {
@@ -304,7 +321,7 @@ internal fun OperationalApp(
         )
     }
     val finishOnboarding = {
-        if (markOnboardingCompleted()) go(nav.navigate(Destination.Tab(MainTab.HOJE)))
+        if (markOnboardingCompleted()) go(nav.navigate(Destination.Tab(mode.home)))
         else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
     }
     val onboardingCatalogLoaded = servicesOrNull != null &&
@@ -319,7 +336,7 @@ internal fun OperationalApp(
         }
     }
     var onboardingStatusTick by remember { mutableIntStateOf(0) }
-    if (!onboardingCompleted && onboardingProgress?.localSchedulingReady == true) {
+    if (mode == AppMode.BARBEARIA && !onboardingCompleted && onboardingProgress?.localSchedulingReady == true) {
         val lifecycleOwner = LocalLifecycleOwner.current
         DisposableEffect(context) {
             val appContext = context.applicationContext ?: context
@@ -412,7 +429,7 @@ internal fun OperationalApp(
     val tabStates = rememberSaveableStateHolder()
     // Exportar, restaurar ou apagar em andamento: o voltar (Android e seta) não tira o usuário da Cópia de segurança no meio.
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
-    AppShell(state = nav, onStateChange = onShellStateChange, backBlocked = backBlocked) {
+    AppShell(state = nav, onStateChange = onShellStateChange, backBlocked = backBlocked, tabs = mode.tabs) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (nav.showOnboarding) ScreenColumn {
@@ -429,6 +446,9 @@ internal fun OperationalApp(
                     MainTab.AGENDA -> AgendaScreen(db, data, host)
                     MainTab.CLIENTES -> ClientesScreen(db, data, host)
                     MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection, barbeariaSectionRequest)
+                    MainTab.PEDIDOS -> PedidosScreen(db, data, host)
+                    MainTab.CARDAPIO -> CardapioScreen(db, host)
+                    MainTab.ADEGA -> AdegaScreen(db, data, host)
                 } }
                 is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
                 Destination.Bateria -> {
@@ -447,7 +467,7 @@ internal fun OperationalApp(
                         onProximo = openEtapaInstalacao,
                     )
                 }
-                Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
+                Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) }, hiddenItems = mode.hiddenInstallItems)
                 is Destination.InstalacaoItem -> {
                     val etapasPendentes = if (destination.item == InstallItem.ATIVACAO) rememberEtapasPendentes() else emptyList()
                     InstalacaoItemScreen(

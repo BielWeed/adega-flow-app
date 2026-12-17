@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Liquor
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,9 +26,46 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** As quatro abas do dia a dia do barbeiro, na ordem da barra inferior. */
+/** Abas disponíveis na barra inferior (barbearia e adega, compartilhando Clientes). */
 enum class MainTab(val label: String) {
-    HOJE("Hoje"), AGENDA("Agenda"), CLIENTES("Clientes"), BARBEARIA("Barbearia")
+    HOJE("Hoje"),
+    AGENDA("Agenda"),
+    CLIENTES("Clientes"),
+    BARBEARIA("Barbearia"),
+    PEDIDOS("Pedidos"),
+    CARDAPIO("Cardápio"),
+    ADEGA("Adega"),
+}
+
+/** Modo da casca: define as quatro abas da barra inferior e a aba inicial (onde o voltar fecha o app). */
+enum class AppMode(val tabs: List<MainTab>, val home: MainTab) {
+    BARBEARIA(listOf(MainTab.HOJE, MainTab.AGENDA, MainTab.CLIENTES, MainTab.BARBEARIA), MainTab.HOJE),
+    ADEGA(listOf(MainTab.PEDIDOS, MainTab.CARDAPIO, MainTab.CLIENTES, MainTab.ADEGA), MainTab.PEDIDOS),
+    ;
+
+    val initialState: AppNavigationState = AppNavigationState(
+        destination = Destination.Tab(home),
+        origin = home,
+        home = home,
+    )
+
+    /** Itens da Instalação que este modo esconde: na adega, os estilos e os lembretes da barbearia (a aba Adega cuida do estilo). */
+    val hiddenInstallItems: Set<InstallItem>
+        get() = when (this) {
+            BARBEARIA -> emptySet()
+            ADEGA -> setOf(InstallItem.MENSAGENS, InstallItem.HISTORICO)
+        }
+
+    /**
+     * Destino permitido neste modo: aba fora da barra (ex.: a Barbearia pedida pela Ajuda), item escondido da
+     * Instalação ou novo agendamento caem na aba inicial, para nunca deixar o usuário numa tela sem saída pela barra.
+     */
+    fun allows(target: Destination): Boolean = when (target) {
+        is Destination.Tab -> target.tab in tabs
+        is Destination.InstalacaoItem -> target.item !in hiddenInstallItems
+        is Destination.NovoAgendamento -> this == BARBEARIA
+        else -> true
+    }
 }
 
 /** Tudo que é técnico mora em Instalação; cada item abre uma tela própria. */
@@ -62,7 +102,13 @@ sealed interface Destination {
  * Com [backBlocked] o voltar é engolido (ex.: exportando ou restaurando dados): sair no meio não ajudaria.
  */
 @Composable
-fun AppShell(state: AppNavigationState, onStateChange: (AppNavigationState) -> Unit, backBlocked: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun AppShell(
+    state: AppNavigationState,
+    onStateChange: (AppNavigationState) -> Unit,
+    backBlocked: Boolean = false,
+    tabs: List<MainTab> = AppMode.BARBEARIA.tabs,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val back = state.onBack()
     BackHandler(enabled = backBlocked || back != null) { if (!backBlocked) back?.let(onStateChange) }
     val destination = state.destination
@@ -71,7 +117,7 @@ fun AppShell(state: AppNavigationState, onStateChange: (AppNavigationState) -> U
         bottomBar = {
             if (destination is Destination.Tab) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    MainTab.entries.forEach { tab ->
+                    tabs.forEach { tab ->
                         val selected = destination.tab == tab
                         NavigationBarItem(
                             selected = selected,
@@ -95,4 +141,7 @@ private fun MainTab.icon(): ImageVector = when (this) {
     MainTab.AGENDA -> Icons.Outlined.CalendarMonth
     MainTab.CLIENTES -> Icons.Outlined.Person
     MainTab.BARBEARIA -> Icons.Outlined.ContentCut
+    MainTab.PEDIDOS -> Icons.AutoMirrored.Outlined.ReceiptLong
+    MainTab.CARDAPIO -> Icons.AutoMirrored.Outlined.MenuBook
+    MainTab.ADEGA -> Icons.Outlined.Liquor
 }

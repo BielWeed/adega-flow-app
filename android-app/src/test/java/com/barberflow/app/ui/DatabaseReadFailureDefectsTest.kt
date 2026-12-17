@@ -26,9 +26,9 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.AuditEventEntity
 import com.barberflow.app.data.ServiceEntity
 import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CancellationException
@@ -220,7 +220,7 @@ class DatabaseReadFailureDefectsTest {
             "Nada foi apagado. Feche outros apps e tente de novo. Se continuar, reinicie o celular.",
             "Tentar novamente",
         )
-        activity.doesNotShow("PREVISTO NO DIA", *MainTab.entries.map { it.label }.toTypedArray())
+        activity.doesNotShow("PREVISTO NO DIA", *AppMode.BARBEARIA.tabs.map { it.label }.toTypedArray())
         assertEquals(1, attempts.get())
 
         // Tentar novamente enquanto o banco ainda falha recria a coleta e mantém a tela de recuperação sem cair.
@@ -234,7 +234,7 @@ class DatabaseReadFailureDefectsTest {
         activity.click("Tentar novamente")
         awaitCondition { attempts.get() >= 3 }
         assertFalse(activity.isFinishing)
-        activity.shows("PREVISTO NO DIA", *MainTab.entries.map { it.label }.toTypedArray())
+        activity.shows("PREVISTO NO DIA", *AppMode.BARBEARIA.tabs.map { it.label }.toTypedArray())
         activity.doesNotShow("Não deu para abrir seus dados", "Tentar novamente")
 
         activity.click("Barbearia")

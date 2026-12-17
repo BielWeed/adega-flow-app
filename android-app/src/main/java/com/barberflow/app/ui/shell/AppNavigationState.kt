@@ -8,7 +8,7 @@ import androidx.compose.runtime.saveable.Saver
  * morte do processo ([Saver], só tipos simples) e o que o teste exercita sem precisar de tela.
  *
  * Regra do voltar ([onBack], a única fonte dela): novo agendamento -> tela de origem; item da Instalação, Bateria ou
- * RoboGuia -> Instalação; Instalação -> aba de origem; aba que não é a Hoje -> Hoje; Hoje -> `null` (o Android fecha o app).
+ * RoboGuia -> Instalação; Instalação -> aba de origem; aba que não é a [home] -> [home]; [home] -> `null` (o Android fecha o app).
  * Diálogo ou folha aberta fecha antes, por conta do próprio componente.
  */
 data class AppNavigationState(
@@ -17,13 +17,15 @@ data class AppNavigationState(
     val origin: MainTab = MainTab.HOJE,
     val barbeariaSection: BarbeariaSection = BarbeariaSection.SERVICOS,
     val showOnboarding: Boolean = false,
+    /** Aba inicial do modo ativo; voltar de outra aba traz para cá e voltar daqui fecha o app. */
+    val home: MainTab = MainTab.HOJE,
 ) {
     /** Ir para [target]. Fecha a orientação inicial (como trocar de aba sempre fez) e volta a seção da Barbearia ao início. */
     fun navigate(target: Destination): AppNavigationState {
         val from = (destination as? Destination.Tab)?.tab ?: origin
         return when (target) {
-            is Destination.Tab -> AppNavigationState(target, target.tab)
-            else -> AppNavigationState(target, from)
+            is Destination.Tab -> AppNavigationState(target, target.tab, home = home)
+            else -> AppNavigationState(target, from, home = home)
         }
     }
 
@@ -33,12 +35,12 @@ data class AppNavigationState(
 
     /** O estado depois de apertar voltar, ou `null` quando não há para onde voltar dentro do app. */
     fun onBack(): AppNavigationState? = when (val current = destination) {
-        is Destination.NovoAgendamento -> AppNavigationState(Destination.Tab(origin), origin)
-        is Destination.InstalacaoItem -> AppNavigationState(Destination.Instalacao, origin)
-        Destination.Bateria -> AppNavigationState(Destination.Instalacao, origin)
-        Destination.RoboGuia -> AppNavigationState(Destination.Instalacao, origin)
-        Destination.Instalacao -> AppNavigationState(Destination.Tab(origin), origin)
-        is Destination.Tab -> if (current.tab == MainTab.HOJE) null else AppNavigationState()
+        is Destination.NovoAgendamento -> AppNavigationState(Destination.Tab(origin), origin, home = home)
+        is Destination.InstalacaoItem -> AppNavigationState(Destination.Instalacao, origin, home = home)
+        Destination.Bateria -> AppNavigationState(Destination.Instalacao, origin, home = home)
+        Destination.RoboGuia -> AppNavigationState(Destination.Instalacao, origin, home = home)
+        Destination.Instalacao -> AppNavigationState(Destination.Tab(origin), origin, home = home)
+        is Destination.Tab -> if (current.tab == home) null else AppNavigationState(Destination.Tab(home), home, home = home)
     }
 
     /** Só tipos simples (texto e booleano): cabem no Bundle sem Parcelable. */
@@ -54,7 +56,7 @@ data class AppNavigationState(
                 is Destination.NovoAgendamento -> "novo"
             },
             args?.date.orEmpty(), args?.time.orEmpty(), args?.professionalId.orEmpty(),
-            origin.name, barbeariaSection.name, showOnboarding,
+            origin.name, barbeariaSection.name, showOnboarding, home.name,
         )
     }
 
@@ -63,7 +65,7 @@ data class AppNavigationState(
 
         /** Qualquer coisa que não seja reconhecida (versão antiga, lixo) volta ao início em vez de derrubar o app. */
         fun decode(raw: List<*>?): AppNavigationState {
-            if (raw == null || raw.size != 7) return Initial
+            if (raw == null || (raw.size != 7 && raw.size != 8)) return Initial
             val code = raw[0] as? String ?: return Initial
             val date = raw[1] as? String ?: return Initial
             val time = raw[2] as? String ?: return Initial
@@ -71,6 +73,11 @@ data class AppNavigationState(
             val origin = MainTab.entries.firstOrNull { it.name == raw[4] } ?: return Initial
             val section = BarbeariaSection.entries.firstOrNull { it.name == raw[5] } ?: return Initial
             val onboarding = raw[6] as? Boolean ?: return Initial
+            val home = if (raw.size == 8) {
+                MainTab.entries.firstOrNull { it.name == raw[7] } ?: return Initial
+            } else {
+                MainTab.HOJE
+            }
             val destination = when {
                 code == "inst" -> Destination.Instalacao
                 code == "bateria" -> Destination.Bateria
@@ -80,7 +87,7 @@ data class AppNavigationState(
                 code.startsWith("item:") -> InstallItem.entries.firstOrNull { it.name == code.removePrefix("item:") }?.let { Destination.InstalacaoItem(it) }
                 else -> null
             } ?: return Initial
-            return AppNavigationState(destination, origin, section, onboarding)
+            return AppNavigationState(destination, origin, section, onboarding, home)
         }
 
         val Saver: Saver<AppNavigationState, List<Any>> = Saver(save = { it.encode() }, restore = { decode(it) })
