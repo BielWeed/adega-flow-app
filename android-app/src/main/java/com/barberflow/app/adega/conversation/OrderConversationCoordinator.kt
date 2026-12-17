@@ -27,6 +27,13 @@ class OrderInboundEngine(
     override fun handlesMedia(kind: MediaKind): Boolean =
         kind != MediaKind.TEXT && kind != MediaKind.DELETED
 
+    /**
+     * Cliente anonimizado pelo APAGAR (`eraseClient` grava `anonymizedAt`) está aposentado: o
+     * processador religa o chat a um cliente provisório NOVO no início do lote seguinte.
+     */
+    override suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean =
+        db.adegaCustomers().client(clientId)?.anonymizedAt != null
+
     override fun open(
         db: AppDatabase,
         isBlocked: suspend (conversationId: String) -> Boolean,
