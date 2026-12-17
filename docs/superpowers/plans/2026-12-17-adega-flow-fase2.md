@@ -178,3 +178,16 @@ DAOs (o que a Tarefa 4 usa): `CatalogDao` — flows e listas de categorias/produ
 - [ ] **Step 1:** Suíte das classes tocadas em `C:\wt\af2` no SHA final: `--tests "com.barberflow.app.adega.*" --tests "com.barberflow.app.data.*" --tests "com.barberflow.app.LocalDataTransfer*"` + `:android-app:compileDebugKotlin`; colar a saída.
 - [ ] **Step 2:** `revisor` (Opus) sobre o diff `bf8ec76..<SHA final>`: dinheiro, migração, transação, idempotência. Achado que bloqueia volta ao executor; re-revisão no SHA novo.
 - [ ] **Step 3:** `diretor` com o pedido original, esta lista de tarefas e os SHAs → `SEGUE`.
+
+## Herança para as outras fases (revisão Opus de `ff168c2`: APROVADO com ressalva)
+
+Corrigido nesta fase: a restauração da cópia de segurança zerava as colunas novas de `clients` e `messaging_bindings` (inclusive `anonymizedAt`), o que "desfazia" o APAGAR — `bcc0766`, teste `AdegaBackupRoundTripTest`.
+
+Fica para outras fases (nada disso tem dano hoje, porque nenhum código de produção chama OrderStore/eraseClient ainda):
+1. **Fase 1 (processador)** — religar a conversa a um cliente NOVO no lote seguinte quando o cliente do binding tem `anonymizedAt != null`. Sem isso, quem apagou os dados nunca mais consegue pedir (`UnknownClient`). Hoje não há código nem teste disso em branch nenhuma.
+2. **Fase 3** — a consulta da agenda `cancelConfirmationsForAppointment` (`AppDatabase.kt:253`) cancela também `confirm:…|o:<pedido>`; ao passar a gravar `|o:`, a agenda deve poupar `|o:`.
+3. **Fase 3** — o APAGAR não limpa o texto do `outbox` (respostas já enviadas guardam nome/endereço): zerar o `body` das linhas SENT/FAILED/CANCELLED da conversa, poupando PENDING (a própria resposta "Seus dados foram apagados") e MANUAL_NOTIFY.
+4. **Fase 3** — reusar a mesma `orderKey` depois de o cliente mudar endereço/troco/casco devolve o pedido antigo (`matchesExisting` compara só cliente, pagamento e linhas, como o plano pede): a chave tem de mudar quando o resumo muda.
+5. **Fase 3** — se o APAGAR chegar a fazer `DELETE` físico do cliente, trocar a condição do `moveStatus` (`OrderStore.kt`) para `client == null || anonymizedAt != null`.
+6. **Fase 4 (telas)** — impedir `newNumberPixFirst` ligado sem chave Pix (cliente novo nunca consegue pedir).
+7. **Fase 5** — cópia de segurança ainda não leva pedidos, cardápio, loja, bairros e turnos.
