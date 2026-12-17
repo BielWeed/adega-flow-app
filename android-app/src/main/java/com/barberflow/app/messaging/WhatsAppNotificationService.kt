@@ -308,6 +308,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             },
             maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
         )
+        // O MESMO motor decide o que o processador atende e o que o reenvio considera.
+        val engine = ProductionOrderEngine
         val processor = OperationalMessageProcessor(
             db = db,
             adapter = adapter,
@@ -318,6 +320,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             snapshotCurrent = { currentMatches() },
             notificationDismissed = { currentNotification() == null },
             resetBackoffOnEmpty = work.attempt == 0,
+            conversationEngine = engine,
         )
         val result = processor.process(batch)
         return finalizeOperationalAttempt(
@@ -325,7 +328,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             work = work,
             settings = settings,
             canRetry = { authorized() && currentMatches() },
-            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch) },
+            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine) },
         )
     }
 

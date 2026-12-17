@@ -1,5 +1,6 @@
 package com.barberflow.app.conversation
 
+import com.barberflow.app.messaging.AgendaInboundEngine
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -125,6 +126,7 @@ class StyleJourneyTranscriptTest {
                 adapter = fake,
                 enabled = { true },
                 now = { clock },
+                conversationEngine = AgendaInboundEngine,
             ).process(batch)
 
             val note = pendingNote
