@@ -528,7 +528,7 @@ class OperationalConversationsPanelTest : ShellHarness() {
 
             activity.click("Abrir informações do app")
             assertFalse(activity.isFinishing)
-            activity.shows("Não foi possível abrir as informações do app. Abra Configurações › Apps › Barber Flow.")
+            activity.shows("Não foi possível abrir as informações do app. Abra Configurações › Apps › Adega Flow.")
             activity.doesNotShow(
                 "Não foi possível abrir. Abra as Configurações do celular e procure “Acesso a notificações”.",
                 "Abra as Configurações do celular e procure “Acesso a notificações”.",
