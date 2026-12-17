@@ -83,6 +83,8 @@ interface CustomerRepository {
      * - conversas do cliente: `displayLabel = "Conversa"`, `detectedPhone = null`, sessão e menu apagados;
      *   o `clientId` do binding NÃO é zerado (zerar no meio do lote dispara `StaleBatchException` e
      *   desfaz o próprio APAGAR);
+     * - texto (`body`) das mensagens já encerradas dessas conversas no `outbox` (SENT/FAILED/CANCELLED)
+     *   vira ""; PENDING (a própria resposta do APAGAR) e UNCERTAIN (em envio) ficam intactas;
      * - evento `CLIENT_ERASED` em `order_events`.
      * Depois disso o perfil fica com `anonymizedAt` gravado e `createOrder` recusa (UnknownClient). Quem
      * religa a conversa a um cliente NOVO é o processador da Fase 1, no lote seguinte, ao ver o

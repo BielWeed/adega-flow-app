@@ -224,6 +224,15 @@ interface AdegaCustomerDao {
     )
     suspend fun anonymizeBindingsForClient(clientId: String, label: String): Int
 
+    /** APAGAR: texto das mensagens já encerradas some; PENDING (a resposta do próprio APAGAR) e UNCERTAIN (em envio) ficam. */
+    @Query(
+        "UPDATE outbox SET body = '' " +
+            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED') AND body != '' " +
+            "AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
+    )
+    suspend fun clearFinishedOutboxBodiesForClient(clientId: String): Int
+
     @Query(
         "DELETE FROM conversation_menus " +
             "WHERE conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +

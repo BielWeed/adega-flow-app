@@ -187,6 +187,7 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
 
         // Atualiza bindings e remove menus ANTES de apagar conversation_sessions para preservar a união de conversas.
         customers.anonymizeBindingsForClient(clientId, ANONYMIZED_CONVERSATION_LABEL)
+        customers.clearFinishedOutboxBodiesForClient(clientId)
         customers.deleteMenusForClient(clientId)
         customers.deleteSessionsForClient(clientId)
 
