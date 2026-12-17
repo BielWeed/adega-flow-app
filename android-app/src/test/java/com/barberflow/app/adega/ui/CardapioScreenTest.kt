@@ -265,6 +265,46 @@ class CardapioScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `zero price and returnable without deposit are refused, thousands saved`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+        }
+
+        val activity = launchCardapio()
+        activity.shows("Cervejas", "+ Produto")
+        activity.click("+ Produto")
+        activity.shows("Novo produto", "Salvar produto")
+
+        activity.setText("Nome do produto", "Brahma Litrão 1 L")
+        activity.setText("Embalagem", "1 L")
+        activity.setText("Preço natural", "0,00")
+        activity.click("Salvar produto")
+        activity.shows("O preço precisa ser maior que zero.")
+
+        // Revisão Opus T4: casco ligado sem preço gravava R$ 0 e o robô dava o casco de graça.
+        activity.setText("Preço natural", "1.000")
+        activity.click("Retornável")
+        activity.shows("Preço do casco")
+        activity.click("Salvar produto")
+        activity.shows("Informe o preço do casco.")
+        Thread.sleep(100)
+        settle()
+        val before = runBlocking { repo.snapshot() }
+        assertTrue("nada pode ser salvo com casco sem preço", before.products.isEmpty() && before.variants.isEmpty())
+
+        activity.setText("Preço do casco", "8")
+        activity.click("Salvar produto")
+        activity.shows("Produto salvo.")
+
+        val snap = awaitDb({ repo.snapshot() }, { it.variants.size == 1 })
+        val variant = snap.variants.single()
+        assertEquals(100_000L, variant.naturalPriceCents)
+        assertTrue(variant.hasReturnableDeposit)
+        assertEquals(800L, variant.depositPriceCents)
+    }
+
+    @Test
     fun `search finds across categories ignoring accents`() {
         val repo = RoomCatalogRepository(db)
         runBlocking {

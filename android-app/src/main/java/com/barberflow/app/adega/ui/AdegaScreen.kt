@@ -52,6 +52,7 @@ import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
@@ -90,6 +91,8 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var readRetry by remember(db) { mutableIntStateOf(0) }
     var readFailed by remember(db, readRetry) { mutableStateOf(false) }
     val onReadFailure: () -> Unit = { readFailed = true }
+    // "Testar o robô" (Fase 3) mora em Instalação › Mensagens, que a adega esconde; aqui fica ao alcance do dono.
+    var robotDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     val settingsOrNull: StoreSettings? by remember(repo, readRetry) {
         safeDatabaseFlow({ repo.observeSettings() }, onReadFailure)
@@ -356,11 +359,22 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         enabled = enabled,
                         onCheckedChange = { checked -> saveEmojisEnabled(checked) },
                     )
+                    RowDivider()
+                    SettingsValueRow(
+                        title = "Testar o robô",
+                        value = "Conversa de mentira",
+                        enabled = true,
+                        onClick = { robotDialogOpen = true },
+                    )
                 }
 
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (robotDialogOpen) {
+        TestarRoboDialog(onDismiss = { robotDialogOpen = false })
     }
 
     val settings = settingsOrNull

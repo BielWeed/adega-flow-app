@@ -80,6 +80,9 @@ import java.util.UUID
 private const val PRODUCT_NAME_MAX_LENGTH = 80
 private const val VARIANT_LABEL_MAX_LENGTH = 60
 private const val INVALID_PRICE_MESSAGE = "Preço inválido. Ex.: 6,50"
+// Revisão Opus T4: preço 0 faria o robô dar a bebida (ou o casco) de graça.
+private const val ZERO_PRICE_MESSAGE = "O preço precisa ser maior que zero."
+private const val MISSING_DEPOSIT_MESSAGE = "Informe o preço do casco."
 private const val VARIANT_DRAFT_FIELD_COUNT = 10
 
 internal data class ProductVariantDraft(
@@ -239,6 +242,8 @@ private fun validateProductEditForm(
             val parsed = AdegaMoney.parseBrlCents(rawNatural)
             if (parsed == null) {
                 naturalPriceError = INVALID_PRICE_MESSAGE
+            } else if (parsed == 0L) {
+                naturalPriceError = ZERO_PRICE_MESSAGE
             }
             parsed
         }
@@ -255,6 +260,8 @@ private fun validateProductEditForm(
                 val parsed = AdegaMoney.parseBrlCents(rawCold)
                 if (parsed == null) {
                     coldPriceError = INVALID_PRICE_MESSAGE
+                } else if (parsed == 0L) {
+                    coldPriceError = ZERO_PRICE_MESSAGE
                 }
                 parsed
             }
@@ -275,11 +282,15 @@ private fun validateProductEditForm(
         } else {
             val rawDeposit = draft.depositPrice.trim()
             if (rawDeposit.isEmpty()) {
+                depositPriceError = MISSING_DEPOSIT_MESSAGE
                 0L
             } else {
                 val parsed = AdegaMoney.parseBrlCents(rawDeposit)
                 if (parsed == null) {
                     depositPriceError = INVALID_PRICE_MESSAGE
+                    0L
+                } else if (parsed == 0L) {
+                    depositPriceError = ZERO_PRICE_MESSAGE
                     0L
                 } else {
                     parsed

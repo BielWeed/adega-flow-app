@@ -162,6 +162,14 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `test robot row opens the simulator`() {
+        val activity = launchAdega()
+        activity.shows("Testar o robô", "Conversa de mentira")
+        activity.click("Conversa de mentira")
+        activity.shows("Adega do Zé · exemplo", "Fechar")
+    }
+
+    @Test
     fun `pix first cannot be turned on without key`() {
         val repo = RoomStoreRepository(db)
         val activity = launchAdega()
