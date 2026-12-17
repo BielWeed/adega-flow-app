@@ -979,7 +979,7 @@ Não consegui entender sua escolha. Já avisei a *{{store_name}}* para continuar
 
 ## 3. Três conversas completas de exemplo (estilo WhatsApp)
 
-*(17/12/2026 — ajustado ao motor: o nome curto do item é o nome do produto. Ver plano da Fase 3, decisão 1.)*
+*(17/12/2026 — decidido pela sessão-mãe: o botão "Mudar quantidade" mostra o nome do produto exatamente como a adega o cadastrou, sem campo novo nem mudança no banco. Os nomes "(Heineken fardo)" e "(Gelo 5 kg)" eram só ilustração; quem quiser "Heineken fardo" no botão cadastra o produto com esse nome. Nome curto separado só se o teste de campo mostrar falta (pedido para a Fase 5). Ver plano da Fase 3, decisão 1.)*
 
 Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · pedido mínimo **R$ 30,00** · previsão **30 a 45 min**.
 
