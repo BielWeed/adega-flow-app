@@ -930,9 +930,9 @@ internal fun AdegaStoreHoursSheet(
 
             if (hours.isEmpty()) {
                 Text(
-                    text = "Nenhum turno cadastrado ainda.",
+                    text = if (settings.useSchedule) NO_SHIFTS_WARNING else "Nenhum turno cadastrado ainda.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (settings.useSchedule) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Surface(

@@ -33,9 +33,14 @@ internal fun applyPixGuard(before: StoreSettings, after: StoreSettings): PixGuar
     return PixGuardResult(settings = after, notice = null)
 }
 
+internal const val NO_SHIFTS_LABEL = "Fechada · sem turnos"
+internal const val NO_SHIFTS_WARNING = "Sem turnos cadastrados: o robô vai dizer que a adega está fechada o tempo todo."
+
 /** Resume os turnos da loja para a linha de horário da aba Adega. */
 internal fun hoursLabel(useSchedule: Boolean, hours: List<StoreHours>): String {
-    if (!useSchedule || hours.isEmpty()) return "Sem horário"
+    if (!useSchedule) return "Sem horário"
+    // Seguir horário sem turno nenhum = o robô responde "fechada" o tempo todo (revisão Opus T5, M1).
+    if (hours.isEmpty()) return NO_SHIFTS_LABEL
     val distinctRanges = hours.map { it.openMinute to it.closeMinute }.distinct()
     if (distinctRanges.size == 1) {
         val (open, close) = distinctRanges.first()

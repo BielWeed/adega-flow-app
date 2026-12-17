@@ -323,4 +323,76 @@ class AdegaScreenTest : ShellHarness() {
         assertEquals(3050L, afterMin.minOrderCents)
         activity.shows("R$ 30,50")
     }
+
+    @Test
+    fun `schedule on without shifts warns the store looks closed`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.saveSettings(StoreSettings(useSchedule = true)) }
+
+        val activity = launchAdega()
+        activity.shows("Fechada · sem turnos")
+        activity.click("Horário de funcionamento")
+        activity.shows("Sem turnos cadastrados: o robô vai dizer que a adega está fechada o tempo todo.")
+    }
+
+    @Test
+    fun `alcohol cutoff saves stop as end and resume as start`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.shows("Parar álcool a partir de")
+
+        activity.click("Parar álcool a partir de")
+        activity.shows("Parar venda de álcool neste horário")
+        if (activity.toggleState("Parar venda de álcool neste horário") != ToggleableState.On) {
+            activity.click("Parar venda de álcool neste horário")
+        }
+        activity.setText("Parar a partir de (HH:MM)", "22:00")
+        activity.setText("Voltar a vender às (HH:MM)", "08:00")
+        activity.click("Salvar")
+
+        val saved = awaitDb({ repo.settings() }, { it.alcoholCutoffEnabled })
+        assertTrue(saved.alcoholCutoffEnabled)
+        // Vende de 08:00 (início, incluso) até 22:00 (fim, excluso): parar = fim, voltar = início.
+        assertEquals(480, saved.alcoholStartMinute)
+        assertEquals(1320, saved.alcoholEndMinute)
+    }
+
+    @Test
+    fun `neighborhood fee is saved in cents and garbage is refused`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.shows("Bairros e taxas")
+
+        activity.click("Bairros e taxas")
+        activity.click("+ Bairro")
+        activity.shows("Novo bairro", "Nome do bairro", "Taxa de entrega")
+        activity.setText("Nome do bairro", "Centro")
+        activity.setText("Taxa de entrega", "abc")
+        activity.click("Salvar")
+        activity.shows("Valor inválido. Ex.: 7,00")
+        assertTrue(runBlocking { repo.neighborhoods() }.isEmpty())
+
+        activity.setText("Taxa de entrega", "7,50")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.neighborhoods() }, { it.size == 1 })
+        assertEquals("Centro", saved.single().name)
+        assertEquals(750L, saved.single().deliveryFeeCents)
+    }
+
+    @Test
+    fun `delivery time with minimum above maximum is refused`() {
+        val repo = RoomStoreRepository(db)
+        val before = runBlocking { repo.settings() }
+        val activity = launchAdega()
+        activity.shows("Tempo de entrega")
+
+        activity.click("Tempo de entrega")
+        activity.setText("Mínimo (minutos)", "50")
+        activity.setText("Máximo (minutos)", "40")
+        activity.click("Salvar")
+        activity.shows("O máximo precisa ser maior ou igual ao mínimo.")
+        val after = runBlocking { repo.settings() }
+        assertEquals(before.estimatedDeliveryMinMinutes, after.estimatedDeliveryMinMinutes)
+        assertEquals(before.estimatedDeliveryMaxMinutes, after.estimatedDeliveryMaxMinutes)
+    }
 }

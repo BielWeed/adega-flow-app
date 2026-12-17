@@ -64,7 +64,8 @@ class StorePresentationTest {
         }
         assertEquals("17h às 2h", hoursLabel(useSchedule = true, hours = uniform))
         assertEquals("Sem horário", hoursLabel(useSchedule = false, hours = uniform))
-        assertEquals("Sem horário", hoursLabel(useSchedule = true, hours = emptyList()))
+        assertEquals("Fechada · sem turnos", hoursLabel(useSchedule = true, hours = emptyList()))
+        assertEquals("Sem horário", hoursLabel(useSchedule = false, hours = emptyList()))
 
         val withMinutes = listOf(
             StoreHours("h-1", dayOfWeek = 5, openMinute = 17 * 60 + 30, closeMinute = 2 * 60),
