@@ -36,6 +36,12 @@ interface InboundConversationCoordinator {
 interface InboundConversationEngine {
     /** false = o processador ignora esse tipo de mídia em silêncio, como hoje. */
     fun handlesMedia(kind: MediaKind): Boolean
+    /**
+     * true = o cliente do binding foi aposentado (ex.: APAGAR/LGPD anonimizou o cadastro). O processador,
+     * no INÍCIO do lote seguinte, religa a conversa a um cliente provisório NOVO, como faz quando o binding
+     * não tem cliente. Nunca troca o cliente no meio do lote (isso viraria StaleBatchException e desfaria o APAGAR).
+     */
+    suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean = false
     fun open(db: AppDatabase, isBlocked: suspend (conversationId: String) -> Boolean): InboundConversationCoordinator
 }
 

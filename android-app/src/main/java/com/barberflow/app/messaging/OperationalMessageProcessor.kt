@@ -270,7 +270,9 @@ class OperationalMessageProcessor(
                 OperationalQuotaResult.REJECTED ->
                     return@withTransaction TransactionOutcome.Silent("Limite temporário de envio; o robô não respondeu")
             }
-            val activeBinding = if (initialBinding.clientId == null) {
+            val needsNewClient = initialBinding.clientId == null ||
+                conversationEngine.clientRetired(db, initialBinding.clientId)
+            val activeBinding = if (needsNewClient) {
                 val provisionalId = UUID.randomUUID().toString()
                 val provisionalName = batch.displayLabel.trim().take(40).ifBlank { "Cliente WhatsApp" }
                 dao.saveClient(
