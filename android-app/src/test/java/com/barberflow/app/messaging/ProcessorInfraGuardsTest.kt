@@ -14,6 +14,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -260,6 +262,31 @@ class ProcessorInfraGuardsTest {
     }
 
     @Test
+    fun `robot disabled during the confirmation rolls back the order and the event`() = runBlocking<Unit> {
+        reachReview()
+        t += 20_000L
+        val confirm = event("mid-disabled-confirm", "1", time = t)
+        val repliesBefore = fake.sent.size
+
+        // O portão só desliga depois que o pedido foi gravado dentro da transação do turno.
+        assertNull(processor(gate = { orderCount() == 0 }).process(batch(confirm)))
+        assertEquals("o pedido gravado dentro da transação volta atrás", 0, orderCount())
+        assertEquals(OrderStep.REVIEW, step())
+        assertNull(db.dao().outboxMessage("reply:mid-disabled-confirm"))
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+        assertFalse(hasInboundEvent("mid-disabled-confirm"))
+        assertEquals(repliesBefore, fake.sent.size)
+
+        // Com o portão sempre ligado, o mesmo evento fecha exatamente um pedido.
+        assertEquals(SendResult.Sent, processor().process(batch(confirm)))
+        assertEquals(1, orderCount())
+        assertEquals(OrderStep.COMPLETE, step())
+        assertEquals("SENT", db.dao().outboxMessage("reply:mid-disabled-confirm")?.state)
+        assertTrue(hasInboundEvent("mid-disabled-confirm"))
+        assertEquals(repliesBefore + 1, fake.sent.size)
+    }
+
+    @Test
     fun `older batch cannot confirm after a newer event advances the watermark`() = runBlocking<Unit> {
         reachReview()
         t += 20_000L
@@ -459,6 +486,94 @@ class ProcessorInfraGuardsTest {
     }
 
     @Test
+    fun `echo of a confirmation cancelled during send does not pause while owner text pauses`() = runBlocking<Unit> {
+        reachReview()
+        t += 20_000L
+        val confirm = event("confirm-cancel-in-flight", "1", time = t)
+        var confirmationBody: String? = null
+        var cancelledOrderId: String? = null
+        val cancelDuringSend = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                confirmationBody = body
+                val order = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
+                cancelledOrderId = order.id
+                val moved = OrderStore(db).moveStatus(
+                    orderId = order.id,
+                    to = OrderStatus.CANCELLED,
+                    now = t + 100L,
+                    cancelReason = "Cancelado durante o envio",
+                )
+                assertTrue(moved is StatusChangeResult.Moved)
+                return SendResult.Sent
+            }
+        }
+
+        assertEquals(SendResult.Sent, processor(adapter = cancelDuringSend).process(batch(confirm)))
+        val sentConfirmation = requireNotNull(confirmationBody)
+        val orderId = requireNotNull(cancelledOrderId)
+        val cancelledOutbox = requireNotNull(db.dao().outboxMessage("reply:confirm-cancel-in-flight"))
+        assertEquals("CANCELLED", cancelledOutbox.state)
+        assertEquals(1, cancelledOutbox.attempts)
+        assertEquals("confirm:confirm-cancel-in-flight|o:$orderId", cancelledOutbox.deduplicationKey)
+        assertEquals(OrderStatus.CANCELLED, OrderStore(db).order(orderId)?.order?.status)
+
+        // O WhatsApp ecoa a confirmação que já havia saído antes do cancelamento: não pode pausar.
+        t += 1_000L
+        val repliesBeforeEcho = fake.sent.size
+        val echoResult = processor().process(
+            batch(
+                event("echo-cancelled-confirm", sentConfirmation, own = true, time = t - 500L),
+                event("after-cancelled-echo", "Oi", time = t),
+            ),
+        )
+        assertEquals(SendResult.Sent, echoResult)
+        assertFalse("eco de confirmação cancelada durante o envio não pode pausar", bindings.get(chat)!!.paused)
+        assertTrue(hasInboundEvent("echo-cancelled-confirm"))
+        assertEquals(repliesBeforeEcho + 1, fake.sent.size)
+
+        // Controle: mensagem própria diferente (dono escrevendo) pausa a conversa.
+        t += 1_000L
+        val repliesBeforeOwner = fake.sent.size
+        val ownerResult = processor().process(
+            batch(
+                event("owner-after-cancelled-echo", "Cancelei seu pedido porque acabou o estoque", own = true, time = t - 500L),
+                event("client-after-owner-cancel", "Oi", time = t),
+            ),
+        )
+        assertNull(ownerResult)
+        assertTrue("mensagem própria diferente do dono precisa pausar", bindings.get(chat)!!.paused)
+        assertTrue(hasInboundEvent("owner-after-cancelled-echo"))
+        assertEquals(repliesBeforeOwner, fake.sent.size)
+
+        // Controle: linha CANCELLED com attempts > 0 mas sem prefixo confirm: não conta como eco.
+        t += 1_000L
+        assertTrue(bindings.resume(chat, t))
+        assertNotEquals(
+            -1L,
+            db.dao().enqueue(
+                OutboxEntity(
+                    id = "cancelled-non-confirm-attempt",
+                    conversationId = chat,
+                    body = "Resposta comum cancelada",
+                    deduplicationKey = "reply:cancelled-non-confirm-attempt",
+                    state = "CANCELLED",
+                    attempts = 1,
+                ),
+            ),
+        )
+        t += 1_000L
+        val nonConfirmResult = processor().process(
+            batch(
+                event("own-cancelled-non-confirm", "Resposta comum cancelada", own = true, time = t - 500L),
+                event("after-non-confirm", "Oi", time = t),
+            ),
+        )
+        assertNull(nonConfirmResult)
+        assertTrue("linha CANCELLED sem prefixo confirm: não conta como eco", bindings.get(chat)!!.paused)
+        assertEquals(repliesBeforeOwner, fake.sent.size)
+    }
+
+    @Test
     fun `deleted inbound events are ignored while own media still pauses`() = runBlocking<Unit> {
         assertEquals(SendResult.Sent, say("Oi", key = "ask-hi"))
         assertEquals(OrderStep.ASK_NAME, step())
@@ -630,11 +745,15 @@ class ProcessorInfraGuardsTest {
             settings.lastDiagnostic,
         )
 
+        fake.sent.clear()
         val dupA = "wa:" + "3".repeat(64)
         val dupB = "wa:" + "4".repeat(64)
         db.dao().saveClient(ClientEntity("dup-client", "Marcos", ""))
         db.dao().saveMessagingBinding(MessagingBindingEntity(dupA, "Marcos 1", "dup-client", paused = false, lastSeenAt = t - 10))
         db.dao().saveMessagingBinding(MessagingBindingEntity(dupB, "Marcos 2", "dup-client", paused = false, lastSeenAt = t - 10))
+        assertNotEquals(-1L, db.dao().enqueue(OutboxEntity("dup-pending-a", dupA, "Aguarde A", "dup-pending-a")))
+        assertNotEquals(-1L, db.dao().enqueue(OutboxEntity("dup-pending-b", dupB, "Aguarde B", "dup-pending-b")))
+
         t += 1_000L
         assertNull(
             proc().process(
@@ -642,8 +761,29 @@ class ProcessorInfraGuardsTest {
             ),
         )
         assertTrue(bindings.get(dupA)!!.paused)
+        assertEquals("CANCELLED", db.dao().outboxMessage("dup-pending-a")?.state)
+        assertTrue(db.dao().pendingOutboxForConversation(dupA).isEmpty())
+        assertTrue(hasInboundEvent("dup-msg"))
+        assertTrue(fake.sent.isEmpty())
         assertEquals(
             "Cliente ligado a mais de uma conversa; o robô pausou por segurança (Marcos 1)",
+            settings.lastDiagnostic,
+        )
+
+        // A segunda conversa ligada ao mesmo cliente também pausa, cancela sua fila pendente e consome o evento sem enviar.
+        t += 1_000L
+        assertNull(
+            proc().process(
+                OperationalBatch(dupB, OperationalIdentitySource.SHORTCUT, "Marcos 2", listOf(event("dup-msg-b", "Oi"))),
+            ),
+        )
+        assertTrue(bindings.get(dupB)!!.paused)
+        assertEquals("CANCELLED", db.dao().outboxMessage("dup-pending-b")?.state)
+        assertTrue(db.dao().pendingOutboxForConversation(dupB).isEmpty())
+        assertTrue(hasInboundEvent("dup-msg-b"))
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(
+            "Cliente ligado a mais de uma conversa; o robô pausou por segurança (Marcos 2)",
             settings.lastDiagnostic,
         )
     }
@@ -1013,6 +1153,82 @@ class ProcessorInfraGuardsTest {
         for (state in listOf("UNCERTAIN", "SENT", "FAILED")) {
             assertEquals(state, db.dao().outboxMessage(state)!!.state)
         }
+    }
+
+    @Test
+    fun `cancelling an order cancels its pending and uncertain confirmations so dispatch never sends them`() = runBlocking<Unit> {
+        val otherChat = "wa:" + "f".repeat(64)
+        observeAndResume(otherChat, "Outro Cliente")
+        reachReview(chat)
+        reachReview(otherChat)
+
+        // Parte 1: confirmação PENDING (envio anterior indisponível) cancelada pelo dono nunca sai no despacho seguinte.
+        t += 20_000L
+        val repliesBeforePending = fake.sent.size
+        val confirmPending = event("cancel-pending-confirm", "1", time = t)
+        assertTrue(processor(adapter = unavailable).process(batch(confirmPending)) is SendResult.Unavailable)
+        val pendingOrder = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single { it.conversationId == chat }
+        val pendingRow = requireNotNull(db.dao().outboxMessage("reply:cancel-pending-confirm"))
+        assertEquals("PENDING", pendingRow.state)
+        assertEquals("confirm:cancel-pending-confirm|o:${pendingOrder.id}", pendingRow.deduplicationKey)
+        assertEquals(repliesBeforePending, fake.sent.size)
+
+        assertTrue(
+            OrderStore(db).moveStatus(
+                orderId = pendingOrder.id,
+                to = OrderStatus.CANCELLED,
+                now = t + 500L,
+                cancelReason = "Falta de estoque",
+            ) is StatusChangeResult.Moved,
+        )
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:cancel-pending-confirm")?.state)
+        assertTrue(db.dao().pendingConfirmations(chat).isEmpty())
+
+        assertNull(processor(at = t + 1_000L, resetBackoffOnEmpty = true).process(batch(confirmPending)))
+        assertEquals(repliesBeforePending, fake.sent.size)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:cancel-pending-confirm")?.state)
+
+        // Parte 2: confirmação UNCERTAIN (já reivindicada antes de adapter.send) cancelada pelo dono também não sai.
+        t += 20_000L
+        val repliesBeforeUncertain = fake.sent.size
+        val confirmUncertain = event("cancel-uncertain-confirm", "1", time = t)
+        var cancelledWhileUncertain = false
+        val cancelWhenUncertain = processor(
+            snapshotCurrent = {
+                val row = db.dao().outboxMessage("reply:cancel-uncertain-confirm")
+                if (!cancelledWhileUncertain && row?.state == "UNCERTAIN") {
+                    cancelledWhileUncertain = true
+                    val uncertainOrder = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE)
+                        .single { it.conversationId == otherChat }
+                    assertTrue(
+                        OrderStore(db).moveStatus(
+                            orderId = uncertainOrder.id,
+                            to = OrderStatus.CANCELLED,
+                            now = t + 100L,
+                            cancelReason = "Cancelado antes do envio",
+                        ) is StatusChangeResult.Moved,
+                    )
+                }
+                true
+            },
+        )
+
+        assertNull(cancelWhenUncertain.process(batch(confirmUncertain, conversationId = otherChat)))
+        assertTrue("o cancelamento precisava acontecer com a linha em UNCERTAIN", cancelledWhileUncertain)
+        val uncertainOrder = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single { it.conversationId == otherChat }
+        assertEquals(OrderStatus.CANCELLED, uncertainOrder.status)
+        val uncertainRow = requireNotNull(db.dao().outboxMessage("reply:cancel-uncertain-confirm"))
+        assertEquals("CANCELLED", uncertainRow.state)
+        assertEquals(1, uncertainRow.attempts)
+        assertEquals("confirm:cancel-uncertain-confirm|o:${uncertainOrder.id}", uncertainRow.deduplicationKey)
+        assertEquals(repliesBeforeUncertain, fake.sent.size)
+
+        assertNull(
+            processor(at = t + 1_000L, resetBackoffOnEmpty = true)
+                .process(batch(confirmUncertain, conversationId = otherChat)),
+        )
+        assertEquals(repliesBeforeUncertain, fake.sent.size)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:cancel-uncertain-confirm")?.state)
     }
 
     // ---------------------------------------------------------------------------------------------
