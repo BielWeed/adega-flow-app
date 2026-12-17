@@ -1,5 +1,8 @@
 package com.barberflow.app.adega.domain
 
+import java.text.Collator
+import java.util.Locale
+
 /**
  * Temperatura de uma linha do cardápio. `NONE` só existe para produto sem temperatura (gelo, carvão:
  * [Product.temperatureApplies] = false), que usa o preço e o estoque "natural" da variação (D4).
@@ -134,13 +137,17 @@ data class CatalogSnapshot(
                 for (t in temps) offer(product.id, variant.id, t)?.let(result::add)
             }
         }
+        // Nome em ordem pt-BR (sem diferenciar maiúscula nem acento): "Água" antes de "Whisky".
+        val collator = Collator.getInstance(Locale("pt", "BR")).apply { strength = Collator.SECONDARY }
+        val byName = Comparator<String> { a, b -> collator.compare(a, b) }
         return result.sortedWith(
-            compareBy<MenuOffer>(
-                { it.category.sortOrder }, { it.category.name }, { it.category.id },
-                { it.product.sortOrder }, { it.product.name }, { it.product.id },
-                { it.variant.sortOrder }, { it.variant.label }, { it.variant.id },
-                { it.temperature.ordinal },
-            ),
+            compareBy<MenuOffer> { it.category.sortOrder }
+                .thenBy(byName) { it.category.name }.thenBy { it.category.id }
+                .thenBy { it.product.sortOrder }
+                .thenBy(byName) { it.product.name }.thenBy { it.product.id }
+                .thenBy { it.variant.sortOrder }
+                .thenBy(byName) { it.variant.label }.thenBy { it.variant.id }
+                .thenBy { it.temperature.ordinal },
         )
     }
 

@@ -26,6 +26,8 @@ data class StoreSettings(
     val acceptCardOnDelivery: Boolean = true,
     val acceptCash: Boolean = true,
     val pixKey: String = "",
+    /** Nome do titular da chave Pix, mostrado ao cliente ({{pix_holder}} do roteiro). Vazio = não mostra. */
+    val pixHolderName: String = "",
     val newNumberPixFirst: Boolean = false,
     val maxOpenOrdersPerClient: Int = 2,
     val maxUnitsPerItem: Int = 50,
@@ -39,6 +41,7 @@ data class StoreSettings(
         require(estimatedDeliveryMinMinutes in 1..600 && estimatedDeliveryMaxMinutes in 1..600) { "prazo inválido" }
         require(estimatedDeliveryMinMinutes <= estimatedDeliveryMaxMinutes) { "prazo mínimo maior que o máximo" }
         require(pixKey.length <= 77 && pixKey.none { it == '\n' || it == '\r' }) { "chave Pix inválida" }
+        require(pixHolderName.length <= 60 && pixHolderName.none { it == '\n' || it == '\r' }) { "titular do Pix inválido" }
         require(maxOpenOrdersPerClient in 1..20) { "limite de pedidos abertos inválido" }
         require(maxUnitsPerItem in 1..999) { "limite de unidades inválido" }
         require(inactiveClientRetentionDays in 30..3650) { "retenção inválida" }
