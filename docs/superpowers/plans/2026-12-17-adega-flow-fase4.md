@@ -207,3 +207,12 @@ Tela (fiel ao `03-adega.png`): overline = nome da adega em caixa alta (vazio →
 - Itens da Instalação ainda com texto de barbearia ("Mensagens do robô" com 4 estilos, "Histórico e lembretes") — Fase 5.
 - (Recado da sessão-mãe, 17/12) `WhatsAppNotificationService.kt:211` ainda usa `!media`: não afeta nenhuma tela desta fase → Fase 5.
 - (Recado da sessão-mãe) mídia chega como `unrecognizedInput` e `normalizePhone` roda sobre o nome do contato com 10–11 dígitos: só anotado; o `customerPhoneSnapshot` que a Task 3 usa para o `wa.me` pode, por isso, vir de um nome numérico — `waMeDigits` só aceita o formato, não prova que é o número certo.
+- (Fase 3, recado da sessão-mãe) um envio "incerto" é contado como "enviado", e o resumo reaberto perde o destaque "preço atualizado". As duas coisas são da conversa/messaging, que esta fase não pode tocar → Fase 5.
+- O caixa conta o pedido pela hora em que foi **criado** (regra da Fase 2): um pedido feito às 23h e entregue depois das 06h fica no caixa do dia anterior. É decisão de produto, para confirmar com o dono.
+- (Revisão Opus final) Nenhum teste prova que o cartão do caixa some quando a leitura falha. "Novos · 0" continua aparecendo durante a falha ou o carregamento (não é dinheiro; o cartão de erro aparece logo abaixo).
+- O aviso "Não foi possível carregar os pedidos." não some sozinho na virada das 06:00; basta um toque em "Tentar de novo".
+- "Remover embalagem" (que vira `active=false` na mesma transação) não tem teste próprio. O revisor leu a lógica e a julgou limpa.
+- `formatClockTime` está duplicado entre `OrderPresentation` e `OrderMessages`.
+- "Testar o robô" na aba Adega usa o cardápio de exemplo da Fase 3 (`SampleCatalog`), não o que o dono cadastrou. O próprio diálogo avisa disso.
+- A aba Pedidos só recebe pedido real quando o motor da adega for ligado ao WhatsApp (Fase 5).
+- Diferenças em relação aos PNG, decididas: "Avisar cliente" fica desligado com o pedido Aceito (só depois de "Saiu"); o pedido mínimo aparece como "R$ 30" em vez de "R$ 30,00".

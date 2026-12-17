@@ -541,6 +541,27 @@ class PedidosScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `delivered button in sheet moves dispatched order to delivered`() {
+        val created = runBlocking {
+            val order = createAnaCashOrder()
+            val store = OrderStore(db)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            requireNotNull(store.order(order.order.id))
+        }
+
+        val activity = launch(null)
+        activity.shows("SAIU PARA ENTREGA", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.shows("Entregue", "Mandar ao entregador", "Avisar cliente")
+
+        // Diretor da Fase 4, achado C: o botão "Entregue" não tinha prova nenhuma.
+        activity.click("Entregue")
+        val stored = awaitDb({ OrderStore(db).order(created.order.id) }, { it?.order?.status == OrderStatus.DELIVERED })
+        assertEquals(OrderStatus.DELIVERED, stored?.order?.status)
+    }
+
+    @Test
     fun `order detail sheet guards notify until dispatched, shares with courier and cancels with confirmation`() {
         val created = runBlocking {
             val order = createAnaCashOrder()
