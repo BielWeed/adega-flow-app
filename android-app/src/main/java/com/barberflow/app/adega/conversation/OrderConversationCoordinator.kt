@@ -150,11 +150,13 @@ class OrderConversationCoordinator(
                 )
             }
 
-            // (2) Rajada de endereço: anexa complemento ao endereço digitado antes da pergunta de pagamento/troco sair.
-            if ((state.step == OrderStep.PAYMENT || state.step == OrderStep.CHANGE) &&
+            // (2) Rajada de endereço: anexa complemento ao endereço digitado somente enquanto a pergunta
+            // de pagamento nascida daquele turno do endereço ainda estiver PENDING.
+            if (state.step == OrderStep.PAYMENT &&
                 state.address != null &&
                 !state.addressLocked &&
-                !isValidOptionForPaymentOrChange(state, turn.body, normalized)
+                state.addressPromptOutboxId == pendingPrompt.id &&
+                !isValidOptionForPayment(state, turn.body, normalized)
             ) {
                 val addition = turn.body.trim().replace(WHITESPACE_COLLAPSE, " ")
                 if (addition.isNotEmpty()) {
@@ -174,7 +176,8 @@ class OrderConversationCoordinator(
                 )
             }
 
-            // (3) Entrada de texto não efetiva para o passo atual: mantém o prompt pendente sem contar erro.
+            // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
+            // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
             if (!isEffectiveInputForStep(state, turn.body, normalized)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
@@ -184,6 +187,11 @@ class OrderConversationCoordinator(
                 )
             }
         }
+
+        val previousStep = stored?.state?.step
+        val fromTypedAddress = !timedOut &&
+            turn.mediaKind == MediaKind.TEXT &&
+            (previousStep == OrderStep.ADDRESS_TEXT || previousStep == OrderStep.ADDRESS_LOCATION_COMPLEMENT)
 
         // g. Transição normal: cancela prompts antigos não-confirmação e executa o turno.
         dao.cancelSupersededOutbox(turn.conversationId)
@@ -222,11 +230,27 @@ class OrderConversationCoordinator(
             id
         }
 
-        if (outcome.step == OrderStep.HANDOFF && outboxId != null) {
+        val updatedState = when {
+            outcome.step == OrderStep.HANDOFF && outboxId != null ->
+                outcome.state.copy(handoffOutboxId = outboxId, addressPromptOutboxId = null)
+
+            fromTypedAddress &&
+                outcome.step == OrderStep.PAYMENT &&
+                !outcome.state.addressLocked &&
+                outcome.state.address != null &&
+                outboxId != null ->
+                outcome.state.copy(addressPromptOutboxId = outboxId)
+
+            outcome.state.addressPromptOutboxId != null ->
+                outcome.state.copy(addressPromptOutboxId = null)
+
+            else -> null
+        }
+        if (updatedState != null) {
             runner.saveSession(
                 conversationId = turn.conversationId,
                 clientId = turn.clientId,
-                state = outcome.state.copy(handoffOutboxId = outboxId),
+                state = updatedState,
                 now = turn.now,
             )
         }
@@ -245,22 +269,14 @@ class OrderConversationCoordinator(
             isHumanCommand(normalized) ||
             isMenuCommand(normalized)
 
-    private fun isValidOptionForPaymentOrChange(
+    private fun isValidOptionForPayment(
         state: OrderConversationState,
         text: String,
         normalized: String,
     ): Boolean {
         if (isGlobalCommand(normalized) || isBackCommand(normalized)) return true
-        return when (state.step) {
-            OrderStep.PAYMENT -> {
-                val choice = parseMenuNumber(text)
-                choice != null && state.menu.getOrNull(choice - 1) != null
-            }
-
-            OrderStep.CHANGE -> parseCashChange(text) != CashAnswer.Invalid
-
-            else -> false
-        }
+        val choice = parseMenuNumber(text)
+        return choice != null && state.menu.getOrNull(choice - 1) != null
     }
 
     private fun isEffectiveInputForStep(
@@ -279,7 +295,12 @@ class OrderConversationCoordinator(
             OrderStep.COMPLETE,
             -> true
 
-            OrderStep.ASK_AGE_18 -> choice != null && choice in 1..2
+            // Passos que comprometem (18+ e criação/alteração a partir do resumo) não aceitam escolha
+            // numérica enquanto o prompt ainda está PENDING; apenas comandos globais passam acima.
+            OrderStep.ASK_AGE_18,
+            OrderStep.REVIEW,
+            -> false
+
             OrderStep.MAIN_MENU -> choice != null && choice in 1..4
             OrderStep.CATEGORY -> choice != null && state.menu.getOrNull(choice - 1) != null
             OrderStep.PRODUCT -> isBackCommand(normalized) ||
@@ -302,7 +323,6 @@ class OrderConversationCoordinator(
                 (choice != null && state.menu.getOrNull(choice - 1) != null)
 
             OrderStep.CHANGE -> isBackCommand(normalized) || parseCashChange(text) != CashAnswer.Invalid
-            OrderStep.REVIEW -> choice != null && choice in 1..3
             OrderStep.LGPD_CONFIRM -> choice != null && choice in 1..2
             OrderStep.HANDOFF -> false
         }

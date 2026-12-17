@@ -842,9 +842,11 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.CHANGE, state.step)
         assertEquals(OrderReply.AskChange(9190L), r11.reply)
 
-        // #12 100 → REVIEW
+        // #12 100 → REVIEW (exibição do resumo gera nova orderKey)
         val r12 = step("100") as OrderDecision.Reply
         assertEquals(OrderStep.REVIEW, state.step)
+        assertNotEquals("order-14", state.orderKey)
+        val reviewKey = state.orderKey
         val reviewText = formatter.format(r12.reply!!)
         assertTrue(reviewText.contains("*Total:* R$ 91,90"))
         assertTrue(reviewText.contains("*Troco para:* R$ 100,00 (levar R$ 8,10)"))
@@ -852,13 +854,14 @@ class OrderStateMachineTest {
 
         // #13 1 → PlaceOrder → afterOrder(Created #14) → COMPLETE
         val place = step("1") as OrderDecision.PlaceOrder
+        assertEquals(reviewKey, place.draft.orderKey)
         assertEquals(9190L, place.draft.expectedTotalCents)
         assertEquals(10_000L, place.draft.cashChangeForCents)
         val created = AdegaTestFixture.orderFromDraft(place.draft, orderNumber = 14, ctx = ctx())
         val r13 = machine.afterOrder(place.state, place.draft, CreateOrderResult.Created(created), ctx())
         assertEquals(OrderStep.COMPLETE, r13.next.step)
         assertTrue(r13.isConfirmation)
-        assertEquals("order-14", r13.orderId)
+        assertEquals(reviewKey, r13.orderId)
         val confirmedText = formatter.format(r13.reply!!)
         assertTrue(confirmedText.startsWith("✅ *Pedido #14 recebido, Lucas!*"))
         assertTrue(confirmedText.contains("*Total:* R$ 91,90 (Dinheiro)"))

@@ -75,6 +75,7 @@ class OrderStateCodecTest {
             softErrorCount = 1,
             firstContact = true,
             handoffOutboxId = "reply:ev-9",
+            addressPromptOutboxId = "reply:ev-7",
             version = 1,
         )
 
@@ -224,10 +225,12 @@ class OrderStateCodecTest {
             paymentMethod = PaymentMethod.PIX,
             reviewedTotalCents = 6990L,
             softErrorCount = 1,
+            addressPromptOutboxId = "reply:addr-legacy",
         )
         val legacyJson = JSONObject(OrderStateCodec.encode(withReviewed)).apply {
             remove("reviewedTotalCents")
             remove("softErrorCount")
+            remove("addressPromptOutboxId")
         }.toString()
 
         var generatorCalled = false
@@ -245,5 +248,6 @@ class OrderStateCodecTest {
         assertEquals(PaymentMethod.PIX, decoded.paymentMethod)
         assertNull(decoded.reviewedTotalCents)
         assertEquals(0, decoded.softErrorCount)
+        assertNull(decoded.addressPromptOutboxId)
     }
 }

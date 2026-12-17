@@ -732,6 +732,160 @@ class OrderProcessorSafetyTest {
         assertEquals(1, confirmRows.single().attempts)
     }
 
+    @Test
+    fun `double 1 after payment creates no order and sends review`() = runBlocking<Unit> {
+        var t = advanceToAddressText(clock)
+        t += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            processor(now = { t }).process(batch(event("pay-prompt", "Rua B, 45", time = t))),
+        )
+        assertEquals(OrderStep.PAYMENT, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:pay-prompt")?.state)
+
+        val sentBefore = fake.sent.size
+        val t1 = t + 1_000L
+        val t2 = t1 + 500L
+        val result = processor(now = { t2 }).process(
+            batch(
+                event("double-1-a", "1", time = t1),
+                event("double-1-b", "1", time = t2),
+            ),
+        )
+
+        assertEquals(SendResult.Sent, result)
+        assertTrue(adega.allOrders().isEmpty())
+        assertEquals(1, fake.sent.size - sentBefore)
+        assertTrue(fake.sent.last().second.contains("Confira seu pedido antes de confirmar"))
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:double-1-a")?.state)
+        assertNull(db.dao().outboxMessage("reply:double-1-b"))
+        assertTrue(hasInboundEvent("double-1-b"))
+        assertEquals(0, bindings.get(chat)!!.invalidStreak)
+    }
+
+    @Test
+    fun `double 1 on price change creates no order`() = runBlocking<Unit> {
+        var t = advanceToAddressText(clock)
+        for (input in listOf("Rua B, 45", "1")) {
+            t += 1_000L
+            assertEquals(
+                SendResult.Sent,
+                processor(now = { t }).process(batch(event("rev-price-${++eventSeq}", input, time = t))),
+            )
+        }
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertTrue(adega.allOrders().isEmpty())
+
+        // Preço da Heineken gelada sobe de R$ 64,90 para R$ 69,90 (total vai de R$ 69,90 para R$ 74,90).
+        val heinekenVariant = adega.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
+        assertTrue(adega.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
+
+        val sentBefore = fake.sent.size
+        val t1 = t + 1_000L
+        val t2 = t1 + 500L
+        val burst = processor(now = { t2 }).process(
+            batch(
+                event("price-1-a", "1", time = t1),
+                event("price-1-b", "1", time = t2),
+            ),
+        )
+
+        assertEquals(SendResult.Sent, burst)
+        assertTrue(adega.allOrders().isEmpty())
+        assertEquals(1, fake.sent.size - sentBefore)
+        assertTrue(fake.sent.last().second.contains("foi atualizado"))
+        assertTrue(fake.sent.last().second.contains("R$ 74,90"))
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:price-1-a")?.state)
+        assertNull(db.dao().outboxMessage("reply:price-1-b"))
+        assertTrue(hasInboundEvent("price-1-b"))
+
+        // No lote seguinte, com o aviso já SENT, "1" confirma 1 pedido com o preço novo.
+        val t3 = t2 + 1_000L
+        val confirmed = processor(now = { t3 }).process(batch(event("price-1-confirm", "1", time = t3)))
+
+        assertEquals(SendResult.Sent, confirmed)
+        assertEquals(1, adega.allOrders().size)
+        val created = adega.allOrders().single()
+        assertEquals(7490L, created.order.totalCents)
+        assertEquals(6990L, created.items.single().unitPriceCents)
+        assertEquals(OrderStep.COMPLETE, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertTrue(fake.sent.last().second.contains("Pedido #14 recebido"))
+    }
+
+    @Test
+    fun `name then 1 does not confirm age`() = runBlocking<Unit> {
+        val newChat = chatFor(99)
+        val newClientId = "client-new-age"
+        db.dao().saveClient(
+            ClientEntity(
+                id = newClientId,
+                name = "Contato",
+                phone = "",
+                source = "whatsapp",
+                nameConfirmed = false,
+                age18ConfirmedAt = null,
+                lgpdNoticeShownAt = null,
+                createdAt = clock,
+            ),
+        )
+        adega.addCustomer(
+            clientId = newClientId,
+            name = "Contato",
+            phone = "",
+            nameConfirmed = false,
+            age18ConfirmedAt = null,
+            lgpdNoticeShownAt = null,
+            createdAt = clock,
+        )
+        bindings.observe(newChat, "Contato", clock)
+        assertTrue(bindings.link(newChat, newClientId))
+        assertTrue(bindings.resume(newChat, 0))
+
+        val t = clock + 1_000L
+        assertEquals(
+            SendResult.Sent,
+            processor(now = { t }).process(
+                batch(event("age-hi", "Oi", time = t), conversationId = newChat, label = "Contato"),
+            ),
+        )
+        assertEquals(OrderStep.ASK_NAME, RoomOrderSessionStore(db).load(newChat)?.state?.step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:age-hi")?.state)
+
+        val sentBefore = fake.sent.size
+        val t1 = t + 1_000L
+        val t2 = t1 + 500L
+        val burst = processor(now = { t2 }).process(
+            batch(
+                event("age-name", "Lucas", time = t1),
+                event("age-1", "1", time = t2),
+                conversationId = newChat,
+                label = "Contato",
+            ),
+        )
+
+        assertEquals(SendResult.Sent, burst)
+        assertEquals(1, fake.sent.size - sentBefore)
+        assertTrue(fake.sent.last().second.contains("18 anos ou mais"))
+        assertEquals(OrderStep.ASK_AGE_18, RoomOrderSessionStore(db).load(newChat)?.state?.step)
+        assertEquals("Lucas", db.dao().client(newClientId)?.name)
+        assertTrue(db.dao().client(newClientId)!!.nameConfirmed)
+        assertNull(adega.profile(newClientId)?.age18ConfirmedAt)
+        assertEquals("SENT", db.dao().outboxMessage("reply:age-name")?.state)
+        assertNull(db.dao().outboxMessage("reply:age-1"))
+        assertTrue(hasInboundEvent("age-1"))
+
+        // Lote seguinte, já com a pergunta 18+ SENT, confirma maioridade normalmente.
+        val t3 = t2 + 1_000L
+        val confirmedAge = processor(now = { t3 }).process(
+            batch(event("age-1-real", "1", time = t3), conversationId = newChat, label = "Contato"),
+        )
+        assertEquals(SendResult.Sent, confirmedAge)
+        assertEquals(OrderStep.CATEGORY, RoomOrderSessionStore(db).load(newChat)?.state?.step)
+        assertEquals(t3, adega.profile(newClientId)?.age18ConfirmedAt)
+    }
+
     companion object {
         private const val DB_NAME: String = "af3-safety.db"
     }

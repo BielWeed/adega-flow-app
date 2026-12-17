@@ -356,6 +356,81 @@ class OrderConversationCoordinatorTest {
     }
 
     @Test
+    fun `burst after invalid payment answer is not address`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+
+        val addrTurn = coord.process(turn("Rua B, 45", eventId = "addr-inv-1"), preservePendingPrompt = true)
+        assertEquals("reply:addr-inv-1", addrTurn.outboxId)
+        assertEquals("reply:addr-inv-1", RoomOrderSessionStore(db).load(chat)?.state?.addressPromptOutboxId)
+        markSent("reply:addr-inv-1")
+
+        val invalidPayment = coord.process(
+            turn("na entrega", eventId = "pay-inv-1", now = baseNow + 1_000L),
+            preservePendingPrompt = true,
+        )
+        assertFalse(invalidPayment.duplicate)
+        assertTrue(invalidPayment.unrecognizedInput)
+        assertEquals("reply:pay-inv-1", invalidPayment.outboxId)
+        assertTrue(invalidPayment.reply!!.contains("Não consegui entender"))
+        assertNull(RoomOrderSessionStore(db).load(chat)?.state?.addressPromptOutboxId)
+
+        val secondBurst = coord.process(
+            turn("aceita vale?", eventId = "pay-inv-2", now = baseNow + 1_500L),
+            preservePendingPrompt = true,
+        )
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = "reply:pay-inv-1", unrecognizedInput = false),
+            secondBurst,
+        )
+
+        val loaded = requireNotNull(RoomOrderSessionStore(db).load(chat))
+        assertEquals(OrderStep.PAYMENT, loaded.state.step)
+        assertEquals("Rua B, 45", loaded.state.address)
+        assertEquals(1, loaded.state.invalidCount)
+        assertEquals(listOf("reply:pay-inv-1"), db.dao().pendingOutboxForConversation(chat).map { it.id })
+        assertNull(db.dao().outboxMessage("reply:pay-inv-2"))
+    }
+
+    @Test
+    fun `change burst is not glued to address`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+
+        val addrTurn = coord.process(turn("Rua B, 45", eventId = "addr-chg-1"), preservePendingPrompt = true)
+        assertEquals("reply:addr-chg-1", addrTurn.outboxId)
+        markSent("reply:addr-chg-1")
+
+        val askChange = coord.process(
+            turn("4", eventId = "chg-1", now = baseNow + 1_000L),
+            preservePendingPrompt = true,
+        )
+        assertFalse(askChange.duplicate)
+        assertFalse(askChange.unrecognizedInput)
+        assertEquals("reply:chg-1", askChange.outboxId)
+        assertTrue(askChange.reply!!.contains("Troco para quanto?"))
+        assertNull(RoomOrderSessionStore(db).load(chat)?.state?.addressPromptOutboxId)
+
+        val changeBurst = coord.process(
+            turn("troco pra cinquenta", eventId = "chg-2", now = baseNow + 1_500L),
+            preservePendingPrompt = true,
+        )
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = "reply:chg-1", unrecognizedInput = false),
+            changeBurst,
+        )
+
+        val loaded = requireNotNull(RoomOrderSessionStore(db).load(chat))
+        assertEquals(OrderStep.CHANGE, loaded.state.step)
+        assertEquals("Rua B, 45", loaded.state.address)
+        assertEquals(0, loaded.state.invalidCount)
+        assertEquals(listOf("reply:chg-1"), db.dao().pendingOutboxForConversation(chat).map { it.id })
+        assertNull(db.dao().outboxMessage("reply:chg-2"))
+    }
+
+    @Test
     fun `name burst before first prompt is swallowed`() = runBlocking<Unit> {
         seedClient(clientId = "c-new", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
         val coord = coordinator()

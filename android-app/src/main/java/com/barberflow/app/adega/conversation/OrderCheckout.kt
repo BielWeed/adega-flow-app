@@ -14,6 +14,7 @@ import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.paginateMenuItems
+import java.util.UUID
 
 internal const val LOCATION_PLACEHOLDER: String = "Localização na conversa"
 
@@ -750,6 +751,7 @@ internal object OrderCheckout {
         input: OrderInput,
         normalized: String,
         ctx: OrderTurnContext,
+        newOrderKey: () -> String,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
             return when {
@@ -797,6 +799,7 @@ internal object OrderCheckout {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.PIX, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
                         ctx,
+                        newOrderKey,
                     )
                 }
             }
@@ -808,6 +811,7 @@ internal object OrderCheckout {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.CARD, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
                         ctx,
+                        newOrderKey,
                     )
                 }
             }
@@ -819,6 +823,7 @@ internal object OrderCheckout {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
                         ctx,
+                        newOrderKey,
                     )
                 }
             }
@@ -860,6 +865,7 @@ internal object OrderCheckout {
         input: OrderInput,
         normalized: String,
         ctx: OrderTurnContext,
+        newOrderKey: () -> String,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
             return openPayment(state, ctx)
@@ -876,6 +882,7 @@ internal object OrderCheckout {
                 openReview(
                     state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
                     ctx,
+                    newOrderKey,
                 )
 
             is CashAnswer.Amount -> {
@@ -923,6 +930,7 @@ internal object OrderCheckout {
                             softErrorCount = 0,
                         ),
                         ctx,
+                        newOrderKey,
                     )
                 }
             }
@@ -931,7 +939,11 @@ internal object OrderCheckout {
         }
     }
 
-    fun openReview(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+    fun openReview(
+        state: OrderConversationState,
+        ctx: OrderTurnContext,
+        newOrderKey: () -> String = { UUID.randomUUID().toString() },
+    ): OrderDecision.Reply {
         if (state.cart.isEmpty()) {
             return openCategories(state, ctx, page = 0)
         }
@@ -963,6 +975,7 @@ internal object OrderCheckout {
         val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         val nextState = state.copy(
             step = OrderStep.REVIEW,
+            orderKey = newOrderKey(),
             cart = refreshedCart,
             reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
@@ -1010,9 +1023,10 @@ internal object OrderCheckout {
         state: OrderConversationState,
         input: OrderInput,
         ctx: OrderTurnContext,
+        newOrderKey: () -> String,
     ): OrderDecision {
         return when (parseMenuNumber(input.text)) {
-            1 -> emitPlaceOrder(state, ctx)
+            1 -> emitPlaceOrder(state, ctx, newOrderKey)
             2 -> openCart(state, state.cart, ctx, feedback = "")
             3 -> {
                 if (savedAddressAndNeighborhood(ctx) != null) {
@@ -1026,11 +1040,15 @@ internal object OrderCheckout {
         }
     }
 
-    private fun emitPlaceOrder(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision {
+    private fun emitPlaceOrder(
+        state: OrderConversationState,
+        ctx: OrderTurnContext,
+        newOrderKey: () -> String,
+    ): OrderDecision {
         if (state.cart.isEmpty()) {
             return openCategories(state, ctx, page = 0)
         }
-        val reviewedTotal = state.reviewedTotalCents ?: return openReview(state, ctx)
+        val reviewedTotal = state.reviewedTotalCents ?: return openReview(state, ctx, newOrderKey)
         val nb = ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
@@ -1062,6 +1080,7 @@ internal object OrderCheckout {
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.REVIEW,
+                    orderKey = newOrderKey(),
                     cart = refreshedCart,
                     reviewedTotalCents = quote.totalCents,
                     menu = emptyList(),
@@ -1276,8 +1295,8 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
         newOrderKey: () -> String,
     ): OrderDecision.Reply = when (reason) {
-        is OrderRejection.PriceChanged -> handlePriceChanged(state, reason, ctx)
-        is OrderRejection.TotalChanged -> handleTotalChanged(state, reason, ctx)
+        is OrderRejection.PriceChanged -> handlePriceChanged(state, reason, ctx, newOrderKey)
+        is OrderRejection.TotalChanged -> handleTotalChanged(state, reason, ctx, newOrderKey)
         is OrderRejection.ItemUnavailable -> handleItemUnavailable(state, reason, ctx)
 
         OrderRejection.AlcoholCutoff -> {
@@ -1400,6 +1419,7 @@ internal object OrderCheckout {
         state: OrderConversationState,
         reason: OrderRejection.PriceChanged,
         ctx: OrderTurnContext,
+        newOrderKey: () -> String,
     ): OrderDecision.Reply {
         if (!Cents.isValid(reason.currentUnitPriceCents)) {
             return handoffHuman(state, ctx)
@@ -1466,6 +1486,7 @@ internal object OrderCheckout {
 
         val updatedState = state.copy(
             step = OrderStep.REVIEW,
+            orderKey = newOrderKey(),
             cart = refreshedCart,
             reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
@@ -1487,6 +1508,7 @@ internal object OrderCheckout {
         state: OrderConversationState,
         @Suppress("UNUSED_PARAMETER") reason: OrderRejection.TotalChanged,
         ctx: OrderTurnContext,
+        newOrderKey: () -> String,
     ): OrderDecision.Reply {
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
@@ -1515,6 +1537,7 @@ internal object OrderCheckout {
 
         val updatedState = state.copy(
             step = OrderStep.REVIEW,
+            orderKey = newOrderKey(),
             cart = refreshedCart,
             reviewedTotalCents = quote.totalCents,
             menu = emptyList(),

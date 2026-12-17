@@ -33,6 +33,7 @@ object OrderStateCodec {
         state.cashChangeForCents?.let { root.put("cashChangeForCents", it) }
         state.reviewedTotalCents?.let { root.put("reviewedTotalCents", it) }
         state.handoffOutboxId?.let { root.put("handoffOutboxId", it) }
+        state.addressPromptOutboxId?.let { root.put("addressPromptOutboxId", it) }
         return root.toString()
     }
 
@@ -75,6 +76,7 @@ object OrderStateCodec {
             softErrorCount = root.optionalInt("softErrorCount", 0),
             firstContact = root.optionalBoolean("firstContact", false),
             handoffOutboxId = root.optionalString("handoffOutboxId"),
+            addressPromptOutboxId = root.optionalString("addressPromptOutboxId"),
             version = version,
         )
     }

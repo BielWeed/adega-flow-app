@@ -101,6 +101,7 @@ data class OrderConversationState(
     val softErrorCount: Int = 0,
     val firstContact: Boolean = false,
     val handoffOutboxId: String? = null,
+    val addressPromptOutboxId: String? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

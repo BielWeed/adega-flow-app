@@ -13,6 +13,7 @@ import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -917,5 +918,114 @@ class OrderCheckoutTest {
         assertEquals(listOf(OrderEffect.ConfirmAge18), confirmedEmpty.effects)
         val categories = confirmedEmpty.reply as OrderReply.ChooseCategory
         assertTrue(categories.categories.contains("Cervejas"))
+    }
+
+    @Test
+    fun `each shown review gets a new order key`() {
+        val ctx = AdegaTestFixture.context()
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "initial-key",
+            cart = listOf(heinekenLine()),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua A, 10",
+        )
+
+        // 1ª revisão exibida (endereço Rua A, 10) gera orderKey nova diferente da inicial
+        val firstReview = machine.handle(inPayment, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, firstReview.next.step)
+        assertEquals(6990L, firstReview.next.reviewedTotalCents)
+        val firstKey = firstReview.next.orderKey
+        assertNotEquals("initial-key", firstKey)
+
+        // Cliente altera o endereço (3 -> Centro -> Rua B, 200, casa 2 -> Pix)
+        val chooseNb = machine.handle(firstReview.next, OrderInput("3"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, chooseNb.next.step)
+        val askAddr = machine.handle(chooseNb.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_TEXT, askAddr.next.step)
+        val choosePay = machine.handle(askAddr.next, OrderInput("Rua B, 200, casa 2"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, choosePay.next.step)
+
+        // 2ª revisão exibida (endereço diferente) gera outra orderKey
+        val secondReview = machine.handle(choosePay.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, secondReview.next.step)
+        assertEquals(6990L, secondReview.next.reviewedTotalCents)
+        val secondKey = secondReview.next.orderKey
+        assertNotEquals(firstKey, secondKey)
+        assertNotEquals("initial-key", secondKey)
+
+        // O "1" seguinte manda exatamente a chave e o total da última revisão exibida
+        val place = machine.handle(secondReview.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        assertEquals(secondKey, place.draft.orderKey)
+        assertEquals(6990L, place.draft.expectedTotalCents)
+        assertEquals("Rua B, 200, casa 2", place.draft.deliveryAddress)
+
+        // Mudança de preço detectada em emitPlaceOrder também gera nova chave
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 7190L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+        val priceWarning = machine.handle(secondReview.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, priceWarning.next.step)
+        assertTrue(priceWarning.reply is OrderReply.PriceChangedConfirm)
+        val thirdKey = priceWarning.next.orderKey
+        assertNotEquals(secondKey, thirdKey)
+        assertEquals(7690L, priceWarning.next.reviewedTotalCents)
+
+        val placeAfterPrice = machine.handle(priceWarning.next, OrderInput("1"), raisedCtx) as OrderDecision.PlaceOrder
+        assertEquals(thirdKey, placeAfterPrice.draft.orderKey)
+        assertEquals(7690L, placeAfterPrice.draft.expectedTotalCents)
+
+        // Rejeição TotalChanged (taxa mudou) no afterOrder também gera nova chave
+        val higherFeeNeighborhoods = AdegaTestFixture.neighborhoods.map {
+            if (it.id == AdegaTestFixture.nbCentro.id) it.copy(deliveryFeeCents = 800L) else it
+        }
+        val higherFeeCtx = raisedCtx.copy(neighborhoods = higherFeeNeighborhoods)
+        val afterTotalChanged = machine.afterOrder(
+            placeAfterPrice.state,
+            placeAfterPrice.draft,
+            CreateOrderResult.Rejected(OrderRejection.TotalChanged(7690L, 7990L)),
+            higherFeeCtx,
+        )
+        assertEquals(OrderStep.REVIEW, afterTotalChanged.next.step)
+        assertTrue(afterTotalChanged.reply is OrderReply.PriceChangedConfirm)
+        val fourthKey = afterTotalChanged.next.orderKey
+        assertNotEquals(thirdKey, fourthKey)
+        assertEquals(7990L, afterTotalChanged.next.reviewedTotalCents)
+
+        val placeAfterFee = machine.handle(afterTotalChanged.next, OrderInput("1"), higherFeeCtx) as OrderDecision.PlaceOrder
+        assertEquals(fourthKey, placeAfterFee.draft.orderKey)
+        assertEquals(7990L, placeAfterFee.draft.expectedTotalCents)
+
+        // Rejeição PriceChanged no afterOrder também gera nova chave
+        val afterPriceChanged = machine.afterOrder(
+            placeAfterFee.state,
+            placeAfterFee.draft,
+            CreateOrderResult.Rejected(
+                OrderRejection.PriceChanged("p-heineken", "v-heineken-fardo", Temperature.COLD, 7190L, 7490L),
+            ),
+            higherFeeCtx,
+        )
+        assertEquals(OrderStep.REVIEW, afterPriceChanged.next.step)
+        assertTrue(afterPriceChanged.reply is OrderReply.PriceChangedConfirm)
+        val fifthKey = afterPriceChanged.next.orderKey
+        assertNotEquals(fourthKey, fifthKey)
+        assertEquals(8290L, afterPriceChanged.next.reviewedTotalCents)
+
+        val finalCatalog = raisedCatalog.copy(
+            variants = raisedCatalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 7490L) else it
+            },
+        )
+        val placeAfterPriceReject = machine.handle(
+            afterPriceChanged.next,
+            OrderInput("1"),
+            higherFeeCtx.copy(catalog = finalCatalog),
+        ) as OrderDecision.PlaceOrder
+        assertEquals(fifthKey, placeAfterPriceReject.draft.orderKey)
+        assertEquals(8290L, placeAfterPriceReject.draft.expectedTotalCents)
     }
 }
