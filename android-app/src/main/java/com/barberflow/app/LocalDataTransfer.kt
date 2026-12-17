@@ -33,7 +33,7 @@ import kotlin.coroutines.coroutineContext
 enum class BackupValidationError(val userMessage: String) {
     FILE_TOO_LARGE("Arquivo grande demais para restaurar (limite de 25 MB)."),
     TOO_MANY_RECORDS("Esta cópia passa do limite de 60 mil registros e não pode ser restaurada nesta versão."),
-    NOT_BARBER_FLOW("Arquivo não é uma cópia do Barber Flow."),
+    NOT_ADEGA_FLOW("Arquivo não é uma cópia do Adega Flow."),
     NEWER_APP_VERSION("Esta cópia foi feita numa versão mais nova do app."),
     OLDER_UNSUPPORTED_VERSION("Esta cópia é de uma versão antiga demais e não pode ser restaurada."),
     CORRUPTED_DATA("Arquivo de cópia inválido ou corrompido. Nada foi alterado."),
@@ -297,7 +297,7 @@ class LocalDataTransfer(
                 writer.setIndent("  ")
                 var restorableCount = 0L
                 writer.beginObject()
-                writer.name("application").value("Barber Flow")
+                writer.name("application").value("Adega Flow")
                 writer.name("databaseVersion").value(readable.version.toLong())
                 writer.name("exportedAt").value(Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString())
                 writer.name("tables").beginObject()
@@ -445,22 +445,22 @@ class LocalDataTransfer(
     }
 
     private fun parseAndValidateReader(inputReader: Reader): ValidatedBackup {
-        var identifiedBarberFlow = false
+        var identifiedAdegaFlow = false
         try {
             val stream = JsonStream(JsonReader(inputReader))
             val firstToken = try {
                 stream.peek()
             } catch (e: MalformedJsonException) {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW, cause = e)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
             } catch (e: EOFException) {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW, cause = e)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
             } catch (e: java.io.IOException) {
                 // android.util.JsonReader (modo estrito) recusa documento que não começa com { ou [
                 // ("null", número, texto) com IOException simples, não MalformedJsonException.
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW, cause = e)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
             }
             if (firstToken != JsonToken.BEGIN_OBJECT) {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
             }
 
             val nowMs = now().coerceAtLeast(0L)
@@ -482,7 +482,7 @@ class LocalDataTransfer(
 
             fun headerKnownInvalid(): Boolean {
                 val version = databaseVersion
-                return (seenApplication && application != "Barber Flow") ||
+                return (seenApplication && application != "Adega Flow") ||
                     (seenVersion && (versionInvalid || version == null ||
                         version > MAX_SUPPORTED_SCHEMA_VERSION ||
                         version < MIN_SUPPORTED_SCHEMA_VERSION))
@@ -490,7 +490,7 @@ class LocalDataTransfer(
 
             fun headerKnownValid(): Boolean {
                 val version = databaseVersion
-                return seenApplication && application == "Barber Flow" &&
+                return seenApplication && application == "Adega Flow" &&
                     seenVersion && !versionInvalid && version != null &&
                     version in MIN_SUPPORTED_SCHEMA_VERSION..MAX_SUPPORTED_SCHEMA_VERSION
             }
@@ -513,8 +513,8 @@ class LocalDataTransfer(
                         seenApplication = true
                         if (stream.peek() == JsonToken.STRING) {
                             application = stream.nextString()
-                            if (application == "Barber Flow") {
-                                identifiedBarberFlow = true
+                            if (application == "Adega Flow") {
+                                identifiedAdegaFlow = true
                             }
                         } else {
                             stream.skipValue()
@@ -597,14 +597,14 @@ class LocalDataTransfer(
             val trailing = try {
                 stream.peek()
             } catch (e: MalformedJsonException) {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW, cause = e)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
             }
             if (trailing != JsonToken.END_DOCUMENT) {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW)
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
             }
 
-            if (application != "Barber Flow") {
-                throw BackupValidationException(BackupValidationError.NOT_BARBER_FLOW)
+            if (application != "Adega Flow") {
+                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
             }
             val resolvedVersion = if (!seenVersion || versionInvalid) null else databaseVersion
             if (resolvedVersion == null) {
@@ -639,12 +639,12 @@ class LocalDataTransfer(
             throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
         } catch (e: MalformedJsonException) {
             throw BackupValidationException(
-                if (identifiedBarberFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_BARBER_FLOW,
+                if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
                 cause = e,
             )
         } catch (e: EOFException) {
             throw BackupValidationException(
-                if (identifiedBarberFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_BARBER_FLOW,
+                if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
                 cause = e,
             )
         } catch (e: IllegalArgumentException) {

@@ -101,7 +101,7 @@ private const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
 private const val NOTIFICATION_SETTINGS_FALLBACK_MESSAGE =
     "Não foi possível abrir. Abra as Configurações do celular e procure “Acesso a notificações”."
 private const val APP_DETAILS_FALLBACK_MESSAGE =
-    "Não foi possível abrir as informações do app. Abra Configurações › Apps › Barber Flow."
+    "Não foi possível abrir as informações do app. Abra Configurações › Apps › Adega Flow."
 private const val RELATIVE_CLOCK_REFRESH_MS = 30_000L
 
 @Composable

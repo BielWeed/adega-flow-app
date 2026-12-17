@@ -8,6 +8,7 @@ import com.barberflow.app.BuildConfig
 import com.barberflow.app.licensing.LicenseVerifier
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,7 +149,7 @@ class ActivationRuntimeTest {
         assertEquals(ActivationResult.INVALID_CODE, c.activate(keys.issuer().issue(id)))
         assertFalse(c.view().automationAllowed)
         // e o APK carrega a chave de venda, nunca a de teste antiga
-        assertTrue(BuildConfig.LICENSE_KEYS_JSON.contains("bf-venda-2026-12"))
+        assertTrue(BuildConfig.LICENSE_KEYS_JSON.contains("af-venda-2026-12"))
         assertFalse(BuildConfig.LICENSE_KEYS_JSON.contains("bf-teste-2026-09-a"))
         assertFalse(BuildConfig.LICENSE_KEYS_JSON.contains("bf-dev"))
     }
@@ -156,10 +157,46 @@ class ActivationRuntimeTest {
     @Test fun publicKeys_carriesTheBundledSaleKeyAsP256() {
         // A chave de venda embutida no APK chega ao verificador como chave EC P-256 carregada.
         val loaded = ActivationRuntime.publicKeys()
-        assertEquals(setOf("bf-venda-2026-12"), loaded.keys)
-        val key = loaded.getValue("bf-venda-2026-12") as java.security.interfaces.ECPublicKey
+        assertEquals(setOf("af-venda-2026-12"), loaded.keys)
+        val key = loaded.getValue("af-venda-2026-12") as java.security.interfaces.ECPublicKey
         assertEquals(256, key.params.order.bitLength())
         assertEquals(256, key.params.curve.field.fieldSize)
+    }
+
+    @Test fun barberFlowSaleKeyIsNotAccepted() = runBlocking {
+        assertFalse(BuildConfig.LICENSE_KEYS_JSON.contains("bf-venda-2026-12"))
+        val barberFlowKeys = TestKeys(temporary.newFolder("bf"), kid = "bf-venda-2026-12")
+        val c = ActivationRuntime.get(context)
+        c.initialize()
+        val id = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+        assertEquals(ActivationResult.INVALID_CODE, c.activate(barberFlowKeys.issuer().issue(id)))
+        assertFalse(c.view().automationAllowed)
+    }
+
+    @Test fun bundledSaleKey_verifiesCodeIssuedByTheRealSaleTool() = runBlocking {
+        // Ponta a ponta: código emitido em 17/12/2026 pela ferramenta real (`gerar`, chave af-venda-2026-12) para um
+        // aparelho IMPOSSÍVEL: deviceIdFor("0123456789abcdef", "teste:nenhum-app-instalavel"). ":" não vale em nome
+        // de pacote Android, então nenhum app instalado chega a esse id e o código não ativa nada de verdade. Só prova
+        // que a chave pública embutida no APK é o par da chave de venda guardada no cofre do dono.
+        val impossible = DeviceCode.deviceIdFor("0123456789abcdef", "teste:nenhum-app-instalavel")
+        val verified = LicenseVerifier(ActivationRuntime.publicKeys())
+            .verify(REAL_TOOL_CODE_FOR_IMPOSSIBLE_DEVICE, impossible, impossible, Instant.now())
+        assertNotNull(verified)
+        // e o mesmo código NÃO ativa o Adega Flow neste aparelho (mesmo ANDROID_ID, pacote real).
+        val c = ActivationRuntime.get(context)
+        c.initialize()
+        assertTrue(c.activate(REAL_TOOL_CODE_FOR_IMPOSSIBLE_DEVICE) != ActivationResult.ACTIVATED)
+        assertFalse(c.view().automationAllowed)
+    }
+
+    private companion object {
+        const val REAL_TOOL_CODE_FOR_IMPOSSIBLE_DEVICE: String =
+            "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImFmLXZlbmRhLTIwMjYtMTIifQ.eyJ2ZXJzaW9uIjoxLCJsaWNlb" +
+            "nNlSWQiOiIwZWU4MDA4NC1hNzM5LTQwMTAtOWFkMC01NzI3ZmZlMGI3ZTciLCJidXNpbmVzc0lkIjoiM2M5ZTZkYmQtOTI1Z" +
+            "i04YmY4LTk0ZjYtMDAzYTRkN2UzMTNhIiwiZGV2aWNlSWQiOiIzYzllNmRiZC05MjVmLThiZjgtOTRmNi0wMDNhNGQ3ZTMxM" +
+            "2EiLCJwbGFuIjoibGlmZXRpbWUiLCJzdGF0dXMiOiJhY3RpdmUiLCJpc3N1ZWRBdCI6IjIwMjYtMTItMTdUMTc6MDg6MDAuM" +
+            "Dk4OTU1NzAwWiIsImV4cGlyZXNBdCI6bnVsbH0.oIkXFS-Xouw_as0KtvhaTREqDe0TSIKhwwm91A2MOOKQ6TPXfcRq0v_bl" +
+            "kTb4e8w6ZQdIZJyZXqTT-M7nmIA4w"
     }
 
     @Test fun publicKeys_brokenInputIsEmptyNeverThrows() {

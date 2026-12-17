@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
 
 rem ==========================================================================
-rem  Barber Flow - Gerador de Codigo de Ativacao (so o dono usa)
+rem  Adega Flow - Gerador de Codigo de Ativacao (so o dono usa)
 rem  Duplo clique, cole o codigo do aparelho que o barbeiro mandou, e pronto:
 rem  o codigo de ativacao fica copiado, e so colar no WhatsApp dele.
 rem  (Texto sem acento de proposito: o cmd do Windows se atrapalha com acento
@@ -11,7 +11,7 @@ rem   dentro de arquivo .bat. Os acentos do nome do cliente funcionam.)
 rem ==========================================================================
 
 set "ROOT=%~dp0"
-set "VAULT=%USERPROFILE%\Documents\BarberFlow-Licencas"
+set "VAULT=%USERPROFILE%\Documents\AdegaFlow-Licencas"
 set "TOOL_HOME=%VAULT%\bin"
 set "TOOL_LIB=%TOOL_HOME%\lib"
 set "JBR_HOME=C:\Program Files\Android\Android Studio\jbr"
@@ -47,7 +47,7 @@ exit /b 1
 
 :java_ok
 
-rem ---- 2. Instalar a ferramenta em BarberFlow-Licencas\bin; se o projeto tiver uma versao diferente, atualizar ----
+rem ---- 2. Instalar a ferramenta em AdegaFlow-Licencas\bin; se o projeto tiver uma versao diferente, atualizar ----
 set "REPO_TOOL=%ROOT%license-tool\build\install\license-tool"
 if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
 rem Sem build no projeto: usa a que ja esta instalada.
@@ -68,7 +68,7 @@ goto :tool_ok
 echo Preparando a ferramenta pela primeira vez. Isso demora um pouco, aguarde...
 if exist "%ROOT%gradlew.bat" goto :tool_build
 echo.
-echo Nao achei o gradlew.bat ao lado deste arquivo. Abra este arquivo a partir da pasta do projeto barber-flow.
+echo Nao achei o gradlew.bat ao lado deste arquivo. Abra este arquivo a partir da pasta do projeto adega-bot.
 echo.
 pause
 exit /b 1
@@ -97,7 +97,7 @@ exit /b 1
 
 rem ---- 3. Perguntar o codigo do aparelho e o nome do cliente ----
 echo ==================================================
-echo   Barber Flow - Gerador de Codigo de Ativacao
+echo   Adega Flow - Gerador de Codigo de Ativacao
 echo ==================================================
 echo.
 
@@ -123,7 +123,7 @@ exit /b 2
 
 rem ---- 4. Gerar. A saida (so o codigo de ativacao) vai para um arquivo temporario ----
 :run_tool
-set "OUT_FILE=%TEMP%\bf-ativacao-%RANDOM%-%RANDOM%.tmp"
+set "OUT_FILE=%TEMP%\af-ativacao-%RANDOM%-%RANDOM%.tmp"
 echo.
 if defined CLIENTE goto :run_with_client
 "%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar "%DEVICE_CODE%" > "%OUT_FILE%"

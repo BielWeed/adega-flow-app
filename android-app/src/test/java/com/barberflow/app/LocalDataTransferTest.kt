@@ -727,8 +727,8 @@ class LocalDataTransferTest {
         )) {
             val wrongError = runCatching { transfer.restoreJson(wrong) }.exceptionOrNull() as? BackupValidationException
             assertNotNull("Esperava BackupValidationException para: $wrong", wrongError)
-            assertEquals(BackupValidationError.NOT_BARBER_FLOW, wrongError!!.error)
-            assertEquals("Arquivo não é uma cópia do Barber Flow.", wrongError.userMessage)
+            assertEquals(BackupValidationError.NOT_ADEGA_FLOW, wrongError!!.error)
+            assertEquals("Arquivo não é uma cópia do Adega Flow.", wrongError.userMessage)
         }
 
         // 3) Arquivo grande demais (> 25 MB) na leitura do stream e no restoreJson.
@@ -748,6 +748,21 @@ class LocalDataTransferTest {
         assertTrue(recordsError.userMessage.contains("60 mil"))
 
         // Nenhum dado local foi tocado.
+        assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
+    }
+
+    @Test(timeout = 30_000)
+    fun `backup exported by Barber Flow is refused`() = withDatabase { db ->
+        seedBackup(db)
+        val transfer = LocalDataTransfer(db)
+        val valid = transfer.exportJson()
+        val snapshotBefore = JSONObject(valid).getJSONObject("tables").toString()
+
+        val barberFlowBackup = JSONObject(valid).put("application", "Barber Flow").toString()
+        val error = runCatching { transfer.restoreJson(barberFlowBackup) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para cópia do Barber Flow", error)
+        assertEquals(BackupValidationError.NOT_ADEGA_FLOW, error!!.error)
+        assertEquals("Arquivo não é uma cópia do Adega Flow.", error.userMessage)
         assertEquals(snapshotBefore, JSONObject(transfer.exportJson()).getJSONObject("tables").toString())
     }
 
@@ -907,7 +922,7 @@ class LocalDataTransferTest {
                 assertFalse("Exportação bem-sucedida não deve apagar o arquivo criado", deleted)
                 assertTrue("Arquivo exportado não pode ficar com 0 bytes após cancelamento da Activity", outFile.length() > 0L)
                 val parsed = JSONObject(outFile.readText(Charsets.UTF_8))
-                assertEquals("Barber Flow", parsed.getString("application"))
+                assertEquals("Adega Flow", parsed.getString("application"))
                 assertEquals("Pessoa fictícia", parsed.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
             } finally {
                 outFile.delete()
@@ -919,7 +934,7 @@ class LocalDataTransferTest {
     fun `exportBackupToUri never opens or deletes existing backup when database read fails`() = withDatabase { db ->
         seedBackup(db)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val existingContent = """{"application":"Barber Flow","existing":"copia-antiga"}"""
+        val existingContent = """{"application":"Adega Flow","existing":"copia-antiga"}"""
         val existingFile = File(context.cacheDir, "existing-backup-${System.nanoTime()}.json")
         existingFile.writeText(existingContent, Charsets.UTF_8)
         val existingUri = Uri.fromFile(existingFile)
@@ -1003,7 +1018,7 @@ class LocalDataTransferTest {
             assertTrue(supportsRestore)
             assertEquals(tempsBefore, stagedTempFiles())
             val replaced = JSONObject(existingFile.readText(Charsets.UTF_8))
-            assertEquals("Barber Flow", replaced.getString("application"))
+            assertEquals("Adega Flow", replaced.getString("application"))
             assertEquals("Pessoa fictícia", replaced.getJSONObject("tables").getJSONArray("clients").getJSONObject(0).getString("name"))
         } finally {
             existingFile.delete()
@@ -1349,7 +1364,7 @@ class LocalDataTransferTest {
         // Fixture no formato exato de JSONObject.toString(2) da 0.5.5 (com barra escapada e sem campo settings).
         val legacyFixture = """
             {
-              "application": "Barber Flow",
+              "application": "Adega Flow",
               "databaseVersion": 12,
               "exportedAt": "2026-09-16T12:00:00Z",
               "tables": {
@@ -1405,7 +1420,7 @@ class LocalDataTransferTest {
         // Cópia produzida pelo novo JsonWriter mantém exatamente a estrutura lida pelo JSONObject da 0.5.5.
         val exported = transfer.exportJson()
         val parsed = JSONObject(exported)
-        assertEquals("Barber Flow", parsed.getString("application"))
+        assertEquals("Adega Flow", parsed.getString("application"))
         assertEquals(14, parsed.getInt("databaseVersion"))
         assertTrue(parsed.getString("exportedAt").isNotBlank())
         val tables = parsed.getJSONObject("tables")
@@ -1421,8 +1436,8 @@ class LocalDataTransferTest {
         val transfer = LocalDataTransfer(db)
         val snapshotBefore = JSONObject(transfer.exportJson()).getJSONObject("tables").toString()
 
-        // 1) Stream sintético válido do Barber Flow que ultrapassa 25 MB sem precisar alocar 25 MB em RAM.
-        val prefix = """{"application":"Barber Flow","databaseVersion":12,"exportedAt":"2026-09-16T12:00:00Z","tables":{"outbox":[""".toByteArray(Charsets.UTF_8)
+        // 1) Stream sintético válido do Adega Flow que ultrapassa 25 MB sem precisar alocar 25 MB em RAM.
+        val prefix = """{"application":"Adega Flow","databaseVersion":12,"exportedAt":"2026-09-16T12:00:00Z","tables":{"outbox":[""".toByteArray(Charsets.UTF_8)
         val chunk = """{"id":"o","body":"${"x".repeat(4000)}"},""".toByteArray(Charsets.UTF_8)
         val oversizedStream = object : InputStream() {
             private var emitted = 0L
@@ -1617,7 +1632,7 @@ class LocalDataTransferTest {
         // 2) Cópia v12 sem priceCents (e com appointments ANTES de services no JSON) preenche do serviço da própria cópia.
         val legacyAppointmentsFirst = """
             {
-              "application": "Barber Flow",
+              "application": "Adega Flow",
               "databaseVersion": 12,
               "exportedAt": "2026-09-16T12:00:00Z",
               "tables": {
