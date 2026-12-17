@@ -232,3 +232,23 @@
 - [ ] **Step 2:** `revisor` (Opus) sobre o diff `e9441a3..<SHA final>`: dinheiro (totais, troco, casco, nunca confirmar sem `Created`), idempotência da confirmação, travas anti-ban (despedida, silêncio, rajada, sem resposta fora de hora), textos contra o roteiro. Achado que bloqueia volta ao executor; re-revisão no SHA novo.
 - [ ] **Step 3:** `diretor` com o pedido da sessão-mãe, esta lista de tarefas, os SHAs e os pontos de encaixe → `SEGUE`.
 - [ ] **Step 4:** Levar a branch curta para a branch da sessão (`git merge --ff-only adega-f3-curta`), bilhete na pasta de notas do grupo com SHAs e pontos de encaixe.
+
+---
+
+## PAUSA 17/12/2026 ~15:10 (reinício do Claude Code) — onde parou
+
+**Feito e testado (branch `adega-f3-curta` em `C:\wt\af3`):** T1 `8568ef9` (estado + codec, 6 testes verdes), T2 `868f748` (formatter, 55 testes verdes), `0505be6` (MediaKind byte a byte da Fase 1). T1+T2 ainda SEM revisor.
+
+**Em voo na hora da pausa (refazer se não tiver resultado):**
+- Gemini T3 — pedido `scratchpad/af3/t3.md`, saída `scratchpad/af3/t3.out` (scratchpad = `C:\Users\Gabriel\AppData\Local\Temp\claude\s\462850194884\scratchpad`). Se `t3.out` não terminar com o patch, relançar.
+- Revisor sonnet de T1+T2 (fidelidade dos textos ao roteiro §2/§3) — relançar.
+- Pedido da T4 já escrito: `scratchpad/af3/t4.md` (o teste de transcrição LÊ o roteiro §3).
+
+**Ao retomar, nesta ordem:**
+1. `git merge refs/heads/claude/adega-fase2-dominio-4d6a97` (5 acréscimos ao contrato, abaixo) e, na T5, `git merge adega-f1-curta` (porta real já commitada em `ae7e47c` — sem dublê; `open(db, isBlocked)` chama `isBlocked` antes de qualquer transição).
+2. Ajustar T3 (patch do Gemini) e os pedidos T4/T5 aos acréscimos:
+   - **APAGAR** chama `CustomerRepository.eraseClient(clientId, now): EraseResult` (`Erased(anonymizedOrders, openOrdersKept)` | `NotFound`). A Fase 3 NÃO apaga por conta própria: `OrderCustomerWrites.erase` sai; `EraseCustomer` vira chamada a `eraseClient`; `LgpdDeleted` usa `openOrdersKept`.
+   - **Pix com titular** (`StoreSettings.pixHolderName = ""`): a decisão 2 cai. Texto do roteiro com `({{pix_holder}})`; titular vazio → sem parênteses. Roteiro §3 NÃO muda na linha da chave Pix.
+   - **Total** = só `OrderRules.quote(lines, customerBringsDeposit, deliveryFeeCents): OrderQuote?` em PAYMENT, CHANGE e REVIEW (somar por fora → `TotalChanged` na confirmação). `quote == null` → tratar como estouro (passar à loja).
+   - `createOrder` grava telefone = `profile.phone` ou `detectedPhone` do binding: o coordenador continua só chamando `setDetectedPhone`.
+   - Ordem do cardápio por Collator pt-BR: nenhuma assinatura muda; conferir a ordem esperada nos testes.
