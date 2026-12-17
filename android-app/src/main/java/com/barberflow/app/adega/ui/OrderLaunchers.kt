@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val ECHO_RECORD_FAILED_WARNING =
-    "Mande o texto sem mudar nada, senão o robô pausa esta conversa."
+    "Não deu para avisar o robô: ele vai pausar esta conversa quando você mandar."
 internal const val WHATSAPP_BUSINESS_MISSING_MESSAGE =
     "WhatsApp Business não encontrado neste celular."
 

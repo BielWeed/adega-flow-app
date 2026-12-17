@@ -73,6 +73,7 @@ import com.barberflow.app.adega.domain.StoreStatus
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
+import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.today.formatTodayDateHeader
@@ -83,7 +84,6 @@ import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -144,32 +144,33 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     val zone = ZoneId.systemDefault()
     val businessDate = CashierDay.businessDate(nowEpochMs, zone)
-    val ordersFlow = remember(orderStore, businessDate, zone) {
+    // Falha de leitura nunca vira "sem pedidos": mostra aviso com "Tentar de novo" (revisão Opus T3, I1).
+    var readRetry by remember(orderStore) { mutableIntStateOf(0) }
+    var readFailed by remember(orderStore, readRetry) { mutableStateOf(false) }
+    val onReadFailure: () -> Unit = { readFailed = true }
+    val ordersFlow = remember(orderStore, businessDate, zone, readRetry) {
         val fromEpochMs = ordersBoardFrom(nowEpochMs, zone)
-        combine(
-            orderStore.observeOpenOrders(),
-            orderStore.observeOrdersSince(fromEpochMs),
-        ) { openOrders, todayOrders ->
-            (openOrders + todayOrders).distinctBy { it.id }
-        }.catch { error ->
-            if (error is CancellationException) throw error
-            if (error !is Exception) throw error
-        }
+        safeDatabaseFlow(
+            {
+                combine(
+                    orderStore.observeOpenOrders(),
+                    orderStore.observeOrdersSince(fromEpochMs),
+                ) { openOrders, todayOrders ->
+                    (openOrders + todayOrders).distinctBy { it.id }
+                }
+            },
+            onReadFailure,
+        )
     }
-    val orders by ordersFlow.collectAsState(initial = emptyList())
+    val ordersOrNull: List<Order>? by ordersFlow.collectAsState(initial = null)
+    val orders = ordersOrNull.orEmpty()
 
-    val storeSettings by remember(storeRepo) {
-        storeRepo.observeSettings().catch { error ->
-            if (error is CancellationException) throw error
-            if (error !is Exception) throw error
-        }
+    val storeSettings by remember(storeRepo, readRetry) {
+        safeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
     }.collectAsState(initial = StoreSettings())
 
-    val storeHours by remember(storeRepo) {
-        storeRepo.observeHours().catch { error ->
-            if (error is CancellationException) throw error
-            if (error !is Exception) throw error
-        }
+    val storeHours by remember(storeRepo, readRetry) {
+        safeDatabaseFlow({ storeRepo.observeHours() }, onReadFailure)
     }.collectAsState(initial = emptyList())
 
     val storeStatus = remember(storeSettings, storeHours, nowEpochMs, zone) {
@@ -239,7 +240,18 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
         }
 
-        if (board.queue.isEmpty()) {
+        if (readFailed) {
+            item(key = "read-error") {
+                OrdersReadErrorCard(
+                    onRetry = {
+                        readFailed = false
+                        readRetry += 1
+                    },
+                )
+            }
+        } else if (ordersOrNull == null) {
+            // Carregando: nada a mostrar ainda (não confundir com "nenhum pedido").
+        } else if (board.queue.isEmpty()) {
             item(key = "empty-queue") {
                 EmptyOrdersCard()
             }
@@ -631,6 +643,39 @@ private fun OrdersSectionHeader(
         }
     }
 }
+
+@Composable
+private fun OrdersReadErrorCard(onRetry: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = ORDERS_READ_FAILED_MESSAGE,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Tentar de novo")
+            }
+        }
+    }
+}
+
+internal const val ORDERS_READ_FAILED_MESSAGE = "Não foi possível carregar os pedidos."
 
 @Composable
 private fun EmptyOrdersCard() {

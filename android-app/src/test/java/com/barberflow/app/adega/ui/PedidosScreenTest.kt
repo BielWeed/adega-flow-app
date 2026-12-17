@@ -326,6 +326,21 @@ class PedidosScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `read failure shows retry instead of empty queue`() {
+        val created = runBlocking { createAnaCashOrder() }
+        db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'QUEBRADO' WHERE id = ?", arrayOf<Any>(created.order.id))
+
+        val activity = launch(null)
+        activity.shows(ORDERS_READ_FAILED_MESSAGE, "Tentar de novo")
+        activity.doesNotShow("Nenhum pedido em andamento")
+
+        db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'NEW' WHERE id = ?", arrayOf<Any>(created.order.id))
+        activity.click("Tentar de novo")
+        activity.shows("Ana Paula", "Aceitar")
+        activity.doesNotShow(ORDERS_READ_FAILED_MESSAGE)
+    }
+
+    @Test
     fun `accept moves order to accepted`() {
         val created = runBlocking { createAnaCashOrder() }
 
@@ -356,7 +371,11 @@ class PedidosScreenTest : ShellHarness() {
 
         activity.click("Aceitar")
         activity.shows("ACEITO")
-        settle()
+        // Espera o host.execute (IO) terminar antes de afirmar o silêncio (revisão Opus T3, M2).
+        repeat(10) {
+            Thread.sleep(30)
+            settle()
+        }
 
         val stored = runBlocking { OrderStore(db).order(created.order.id) }
         assertEquals(OrderStatus.ACCEPTED, stored?.order?.status)
