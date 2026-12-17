@@ -186,6 +186,8 @@ internal fun OperationalApp(
             },
         )
     }
+    // O Android pode devolver um estado salvo que este modo não mostra (antigo, danificado): volta ao início do modo.
+    mode.normalize(nav).let { fixed -> if (fixed != nav) nav = fixed }
     if (dbReadFailed) {
         DatabaseReadErrorScreen(onRetry = { dbReadFailed = false; dbRetry += 1 })
         return
@@ -296,7 +298,7 @@ internal fun OperationalApp(
     }
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
     val go: (AppNavigationState) -> Unit = { next ->
-        nav = if (mode.allows(next.destination)) next else next.navigate(Destination.Tab(mode.home))
+        nav = mode.normalize(if (mode.allows(next.destination)) next else next.navigate(Destination.Tab(mode.home)))
         clearFeedback()
     }
     // Sair do passo a passo pela barra inferior conclui o primeiro uso; os botões dos passos usam `navigate`/`openBarbeariaSection` e não concluem.

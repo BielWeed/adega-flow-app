@@ -6,6 +6,9 @@ import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
 import com.barberflow.app.ui.shell.AppMode
+import com.barberflow.app.ui.shell.AppNavigationState
+import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.MainTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,6 +66,18 @@ class AdegaShellTest : ShellHarness() {
         val activity = launch(null)
         activity.click("Instalação")
         activity.shows("Conversas")
-        activity.doesNotShow("Mensagens do robô", "Histórico e lembretes")
+        activity.doesNotShow("Mensagens do robô", "Histórico e lembretes", "Ajuda")
+    }
+
+    @Test fun `adega restored with a barbershop state opens pedidos and back closes`() {
+        ShellTestActivity.mode = AppMode.ADEGA
+        // Estado de antes da Fase 4 (aba Agenda, aba inicial Hoje), como o Android pode devolver.
+        val activity = launch(AppNavigationState(Destination.Tab(MainTab.AGENDA), MainTab.AGENDA))
+        assertEquals("Pedidos", activity.selectedBarTab())
+        activity.doesNotShow("Vamos preparar sua barbearia")
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        assertTrue("voltar em Pedidos deve fechar o app, sem ficar preso", activity.isFinishing)
     }
 }

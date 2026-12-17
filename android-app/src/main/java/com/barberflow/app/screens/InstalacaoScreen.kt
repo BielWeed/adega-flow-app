@@ -262,7 +262,7 @@ internal fun InstalacaoScreen(
 
     Column(Modifier.fillMaxSize()) {
         SubHeader("Instalação", onBack) {
-            OutlinedButton(
+            if (InstallItem.AJUDA !in hiddenItems) OutlinedButton(
                 onClick = { onOpen(InstallItem.AJUDA) },
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = CircleShape,

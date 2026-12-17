@@ -53,7 +53,8 @@ enum class AppMode(val tabs: List<MainTab>, val home: MainTab) {
     val hiddenInstallItems: Set<InstallItem>
         get() = when (this) {
             BARBEARIA -> emptySet()
-            ADEGA -> setOf(InstallItem.MENSAGENS, InstallItem.HISTORICO)
+            // A Ajuda de hoje é a orientação inicial da barbearia: na adega ela some até existir a orientação da adega.
+            ADEGA -> setOf(InstallItem.MENSAGENS, InstallItem.HISTORICO, InstallItem.AJUDA)
         }
 
     /**
@@ -64,7 +65,20 @@ enum class AppMode(val tabs: List<MainTab>, val home: MainTab) {
         is Destination.Tab -> target.tab in tabs
         is Destination.InstalacaoItem -> target.item !in hiddenInstallItems
         is Destination.NovoAgendamento -> this == BARBEARIA
-        else -> true
+        Destination.Instalacao, Destination.Bateria, Destination.RoboGuia -> true
+    }
+
+    /**
+     * Estado que este modo aceita mostrar. Um estado restaurado pelo Android (de antes da Fase 4, danificado ou de
+     * outro modo) com destino proibido, aba de origem fora da barra, outra aba inicial ou a orientação da barbearia
+     * na adega volta ao [initialState] — senão o voltar podia ficar preso entre a aba inicial errada e a certa.
+     */
+    fun normalize(state: AppNavigationState): AppNavigationState {
+        val valid = state.home == home &&
+            allows(state.destination) &&
+            state.origin in tabs &&
+            !(this == ADEGA && state.showOnboarding)
+        return if (valid) state else initialState
     }
 }
 

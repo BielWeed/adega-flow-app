@@ -242,5 +242,28 @@ class AppNavigationStateTest {
         assertTrue(AppMode.ADEGA.allows(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         for (item in InstallItem.entries) assertTrue(AppMode.BARBEARIA.allows(Destination.InstalacaoItem(item)))
         assertTrue(AppMode.BARBEARIA.allows(tab(MainTab.BARBEARIA)))
+        assertFalse(AppMode.ADEGA.allows(Destination.InstalacaoItem(InstallItem.AJUDA)))
+    }
+
+    @Test fun `adega normalizes restored barbershop or damaged state to its start`() {
+        val legacyAgenda = AppNavigationState.decode(
+            listOf<Any>("tab:${MainTab.AGENDA.name}", "", "", "", MainTab.AGENDA.name, BarbeariaSection.SERVICOS.name, false),
+        )
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(legacyAgenda))
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(AppNavigationState.Initial))
+        // Aba permitida mas com a aba inicial da barbearia: o voltar ficaria preso; volta ao início da adega.
+        val wrongHome = AppNavigationState(tab(MainTab.CLIENTES), MainTab.CLIENTES, home = MainTab.HOJE)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(wrongHome))
+        val onboarding = AppMode.ADEGA.initialState.copy(showOnboarding = true)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(onboarding))
+        val instalacaoFromBarbearia = AppNavigationState(Destination.Instalacao, MainTab.BARBEARIA, home = MainTab.PEDIDOS)
+        assertEquals(AppMode.ADEGA.initialState, AppMode.ADEGA.normalize(instalacaoFromBarbearia))
+
+        val valid = AppMode.ADEGA.initialState.navigate(tab(MainTab.CARDAPIO)).navigate(Destination.Instalacao)
+        assertEquals(valid, AppMode.ADEGA.normalize(valid))
+        // A barbearia continua aceitando o próprio estado antigo, inclusive com a orientação inicial.
+        assertEquals(legacyAgenda, AppMode.BARBEARIA.normalize(legacyAgenda))
+        val barberOnboarding = AppNavigationState(showOnboarding = true)
+        assertEquals(barberOnboarding, AppMode.BARBEARIA.normalize(barberOnboarding))
     }
 }
