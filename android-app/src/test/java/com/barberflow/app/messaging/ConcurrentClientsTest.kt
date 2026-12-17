@@ -165,6 +165,7 @@ class ConcurrentClientsTest {
         now = { timestamp },
         onDispatch = onDispatch,
         settings = settings,
+        conversationEngine = AgendaInboundEngine,
     ).process(singleBatch(chat, label, eventKey, body, timestamp))
 
     private suspend fun sendThroughOperationalPipeline(
@@ -528,7 +529,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("c4-a-rapid-2", "2", tA2, own = false),
                     ),
                 )
-                val batchResult = OperationalMessageProcessor(db, adapter, { true }, now = { tA2 }).process(combinedBatch)
+                val batchResult = OperationalMessageProcessor(db, adapter, { true }, now = { tA2 }, conversationEngine = AgendaInboundEngine).process(combinedBatch)
                 assertEquals(SendResult.Sent, batchResult)
                 assertEquals("COMPLETE", db.dao().conversation(chatA)?.step)
                 val bookingsA = db.dao().appointments().first().filter { it.clientId == "c4-client-a" }
@@ -1167,6 +1168,7 @@ class ConcurrentClientsTest {
                             now = System::currentTimeMillis,
                             onDispatch = { expectedBinding = it },
                             settings = settings,
+                            conversationEngine = AgendaInboundEngine,
                         )
                         val result = processor.process(batch)
                         if (result != null) settings.recordOperationalResult(result)
@@ -1336,7 +1338,7 @@ class ConcurrentClientsTest {
                 val ev2 = OperationalEvent("t44-ts-2", "1", sameTs, own = false)
                 val ev3 = OperationalEvent("t44-ts-3", "1", sameTs, own = false)
 
-                fun proc() = OperationalMessageProcessor(db, adapter, { true }, now = { sameTs })
+                fun proc() = OperationalMessageProcessor(db, adapter, { true }, now = { sameTs }, conversationEngine = AgendaInboundEngine)
                 fun batchOf(vararg events: OperationalEvent) = OperationalBatch(
                     identityHash = chat,
                     identitySource = OperationalIdentitySource.SHORTCUT,
@@ -1371,7 +1373,7 @@ class ConcurrentClientsTest {
                 val resumeTs = sameTs + 100L
                 assertTrue(bindings.resume(chat, resumeTs))
                 assertNull(
-                    OperationalMessageProcessor(db, adapter, { true }, now = { resumeTs + 10L })
+                    OperationalMessageProcessor(db, adapter, { true }, now = { resumeTs + 10L }, conversationEngine = AgendaInboundEngine)
                         .process(batchOf(OperationalEvent("t44-ts-boundary", "oi", resumeTs, own = false))),
                 )
                 assertEquals(3, adapter.repliesFor(chat).size)
@@ -1401,7 +1403,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("t44-c6-book-thanks", "obrigado", tb2, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tb2 }).process(bookBatch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tb2 }, conversationEngine = AgendaInboundEngine).process(bookBatch))
                 val bookAppointment = db.dao().appointments().first().single { it.clientId == "t44-c6-book" && it.status == "CONFIRMED" }
                 val bookConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-book-confirm"))
                 assertEquals("SENT", bookConfirmRow.state)
@@ -1428,7 +1430,7 @@ class ConcurrentClientsTest {
                 val unavailableAdapter = object : MessagingAdapter {
                     override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("Notificação indisponível")
                 }
-                val firstConfirmAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tr1 }).process(
+                val firstConfirmAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tr1 }, conversationEngine = AgendaInboundEngine).process(
                     singleBatch(chatRetry, "Cliente Retry", "t44-c6-retry-confirm", "1", tr1),
                 )
                 assertTrue(firstConfirmAttempt is SendResult.Unavailable)
@@ -1447,7 +1449,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("t44-c6-retry-ok", "ok", tr2, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tr2 }).process(followUpBatch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tr2 }, conversationEngine = AgendaInboundEngine).process(followUpBatch))
                 assertEquals("SENT", db.dao().outboxMessage("reply:t44-c6-retry-confirm")?.state)
                 val retryNewReplies = adapter.repliesFor(chatRetry).drop(retryRepliesBefore)
                 assertEquals(2, retryNewReplies.size)
@@ -1478,7 +1480,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("t44-c6-cancel-ok", "ok", tc2, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tc2 }).process(cancelBatch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tc2 }, conversationEngine = AgendaInboundEngine).process(cancelBatch))
                 assertEquals("CANCELLED", db.dao().appointment("t44-c6-cancel-bk")?.status)
                 val cancelConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-cancel-confirm"))
                 assertEquals("SENT", cancelConfirmRow.state)
@@ -1514,7 +1516,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("t44-c6-resched-valeu", "valeu", trs2, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { trs2 }).process(reschedBatch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { trs2 }, conversationEngine = AgendaInboundEngine).process(reschedBatch))
                 assertEquals(epochMs(wednesday, "12:00"), db.dao().appointment("t44-c6-resched-bk")?.startsAtEpochMs)
                 val reschedConfirmRow = requireNotNull(db.dao().outboxMessage("reply:t44-c6-resched-confirm"))
                 assertEquals("SENT", reschedConfirmRow.state)
@@ -1567,6 +1569,7 @@ class ConcurrentClientsTest {
                     enabled = { !settings.paused },
                     now = { tcl2 },
                     settings = settings,
+                    conversationEngine = AgendaInboundEngine,
                 ).process(closeBatch)
                 if (closeResult != null) settings.recordOperationalResult(closeResult)
                 assertEquals(SendResult.Sent, closeResult)
@@ -1600,7 +1603,7 @@ class ConcurrentClientsTest {
                 assertEquals("REVIEW", db.dao().conversation(chatLater)?.step)
 
                 val t1 = nextTimestamp()
-                val failedAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }).process(
+                val failedAttempt = OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }, conversationEngine = AgendaInboundEngine).process(
                     singleBatch(chatLater, "Cliente B1 A", "t45-b1-a-confirm", "1", t1),
                 )
                 assertTrue(failedAttempt is SendResult.Unavailable)
@@ -1614,7 +1617,7 @@ class ConcurrentClientsTest {
 
                 val repliesBeforeHi = adapter.repliesFor(chatLater).size
                 val tDaysLater = t1 + 2 * 86_400_000L
-                val laterResult = OperationalMessageProcessor(db, adapter, { true }, now = { tDaysLater }).process(
+                val laterResult = OperationalMessageProcessor(db, adapter, { true }, now = { tDaysLater }, conversationEngine = AgendaInboundEngine).process(
                     singleBatch(chatLater, "Cliente B1 A", "t45-b1-a-hi", "oi", tDaysLater),
                 )
                 assertEquals(SendResult.Sent, laterResult)
@@ -1638,7 +1641,7 @@ class ConcurrentClientsTest {
 
                 val t3 = nextTimestamp()
                 assertTrue(
-                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t3 }).process(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t3 }, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(chatStale, "Cliente B1 B", "t45-b1-b-confirm", "1", t3),
                     ) is SendResult.Unavailable,
                 )
@@ -1658,7 +1661,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("t45-b1-b-hi", "oi", tAfter5Min, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tAfter5Min }).process(staleBatch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { tAfter5Min }, conversationEngine = AgendaInboundEngine).process(staleBatch))
                 assertEquals("CANCELLED", db.dao().outboxMessage("reply:t45-b1-b-confirm")?.state)
                 assertEquals("SENT", db.dao().outboxMessage("reply:t45-b1-b-hi")?.state)
                 assertTrue(db.dao().pendingConfirmations(chatStale).isEmpty())
@@ -1686,7 +1689,7 @@ class ConcurrentClientsTest {
                 assertEquals(SendResult.Sent, sendSingle(chatResume, "Cliente Resume", "t45-res-slot", slot1000))
                 val tResumeConfirm = nextTimestamp()
                 assertTrue(
-                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tResumeConfirm }).process(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tResumeConfirm }, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(chatResume, "Cliente Resume", "t45-res-confirm", "1", tResumeConfirm),
                     ) is SendResult.Unavailable,
                 )
@@ -1702,7 +1705,7 @@ class ConcurrentClientsTest {
                 val tPostResume = resumeAt + 1_000L
                 assertEquals(
                     SendResult.Sent,
-                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostResume }).process(
+                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostResume }, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(chatResume, "Cliente Resume", "t45-res-hi", "oi", tPostResume),
                     ),
                 )
@@ -1721,7 +1724,7 @@ class ConcurrentClientsTest {
                 assertEquals(SendResult.Sent, sendSingle(chatRelink, "Cliente Antigo", "t45-rel-slot", slot1030))
                 val tRelinkConfirm = nextTimestamp()
                 assertTrue(
-                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tRelinkConfirm }).process(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { tRelinkConfirm }, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(chatRelink, "Cliente Antigo", "t45-rel-confirm", "1", tRelinkConfirm),
                     ) is SendResult.Unavailable,
                 )
@@ -1737,7 +1740,7 @@ class ConcurrentClientsTest {
                 val tPostRelink = relinkAt + 1_000L
                 assertEquals(
                     SendResult.Sent,
-                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostRelink }).process(
+                    OperationalMessageProcessor(db, adapter, { true }, now = { tPostRelink }, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(chatRelink, "Cliente Novo", "t45-rel-hi", "oi", tPostRelink),
                     ),
                 )
@@ -1772,7 +1775,7 @@ class ConcurrentClientsTest {
                 assertEquals(SendResult.Sent, sendSingle(sharedChat, "Cliente Isolado 1", "t45-iso-slot", slot1000))
                 val t1 = nextTimestamp()
                 assertTrue(
-                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }, settings = settings).process(
+                    OperationalMessageProcessor(db, unavailableAdapter, { true }, now = { t1 }, settings = settings, conversationEngine = AgendaInboundEngine).process(
                         singleBatch(sharedChat, "Cliente Isolado 1", "e1", "1", t1),
                     ) is SendResult.Unavailable,
                 )
@@ -1807,7 +1810,7 @@ class ConcurrentClientsTest {
                     )
                     assertEquals(
                         SendResult.Sent,
-                        OperationalMessageProcessor(db2, adapter2, { true }, now = { t2b }, settings = settings).process(batch2),
+                        OperationalMessageProcessor(db2, adapter2, { true }, now = { t2b }, settings = settings, conversationEngine = AgendaInboundEngine).process(batch2),
                     )
                     // "e1" in db2 is a normal greeting superseded by "e2"; no leaked state may treat "reply:e1" as protected.
                     assertEquals("CANCELLED", db2.dao().outboxMessage("reply:e1")?.state)
@@ -1838,7 +1841,7 @@ class ConcurrentClientsTest {
                         OperationalEvent("e2", "1", t2, own = false),
                     ),
                 )
-                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { t2 }).process(batch))
+                assertEquals(SendResult.Sent, OperationalMessageProcessor(db, adapter, { true }, now = { t2 }, conversationEngine = AgendaInboundEngine).process(batch))
                 assertEquals("CANCELLED", db.dao().outboxMessage("reply:e1")?.state)
                 assertEquals("SENT", db.dao().outboxMessage("reply:e2")?.state)
                 assertEquals(1, adapter.repliesFor(sharedChat).size)
@@ -1880,6 +1883,7 @@ class ConcurrentClientsTest {
                             enteredPacing.complete(Unit)
                             maintenanceWaiting.await()
                         },
+                        conversationEngine = AgendaInboundEngine,
                     ).process(confirmBatch)
                 }
 

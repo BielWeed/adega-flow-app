@@ -531,9 +531,8 @@ class OperationalNotificationParserTest {
         val cases = listOf(
             "+55 34 99999-0000" to "5534999990000",
             "\u202A+55 34 99999-0000\u202C" to "5534999990000",
-            "(34) 99999-0000" to "5534999990000",
-            "(34) 9999-0000" to "553499990000",
-            "55 34 99999-0000" to "5534999990000",
+            "+55 (34) 99999-0000" to "5534999990000",
+            "+55 34 9999-0000" to "553499990000",
         )
         for ((name, expected) in cases) {
             val batch = requireBatch(
@@ -542,6 +541,20 @@ class OperationalNotificationParserTest {
             assertEquals("Expected $expected for name '$name'", expected, batch.detectedPhone)
             assertEquals("Phone must not affect identityHash", baseline.identityHash, batch.identityHash)
         }
+    }
+
+    @Test fun contactNameWithOnlyDigitsIsNotAPhone() {
+        val batch = requireBatch(
+            notification(listOf(message("oi", 1000L, person("34999990000", "peer"))), shortcut = "90873639526453@lid"),
+        )
+        assertNull(batch.detectedPhone)
+    }
+
+    @Test fun contactNameInStrictE164FormatIsAPhone() {
+        val batch = requireBatch(
+            notification(listOf(message("oi", 1000L, person("+55 34 99999-0000", "peer"))), shortcut = "90873639526453@lid"),
+        )
+        assertEquals("5534999990000", batch.detectedPhone)
     }
 
     @Test fun `tel uri yields phone`() {
@@ -560,10 +573,32 @@ class OperationalNotificationParserTest {
             ),
         )
         assertEquals("5534999990000", upperUri.detectedPhone)
+
+        val localTelUri = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Cliente", "peer", uri = "tel:34999990000"))),
+                shortcut = "chat",
+            ),
+        )
+        assertEquals("5534999990000", localTelUri.detectedPhone)
     }
 
     @Test fun `names that are not phones yield null`() {
-        val nonPhones = listOf("Bar 3499", "190", "Joao", "+1 23", "123456789012", "34+999990000")
+        val nonPhones = listOf(
+            "Bar 3499",
+            "190",
+            "Joao",
+            "+1 23",
+            "123456789012",
+            "34+999990000",
+            "34999990000",
+            "5534999990000",
+            "(34) 99999-0000",
+            "(34) 9999-0000",
+            "55 34 99999-0000",
+            "+1 415 555-1234",
+            "+55 34 99999.0000",
+        )
         for (name in nonPhones) {
             val batch = requireBatch(
                 notification(listOf(message("oi", 1000L, person(name, "peer"))), shortcut = "chat"),

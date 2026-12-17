@@ -4,6 +4,7 @@ import android.os.Build
 import com.barberflow.app.data.DataMaintenanceLock
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.data.AppDatabase
@@ -11,6 +12,11 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
 import java.util.UUID
+
+internal fun processorHandles(
+    event: OperationalEvent,
+    engine: InboundConversationEngine,
+): Boolean = !event.media || engine.handlesMedia(event.mediaKind)
 
 class OperationalMessageProcessor(
     private val db: AppDatabase,
@@ -30,8 +36,8 @@ class OperationalMessageProcessor(
     private val resetBackoffOnEmpty: Boolean = false,
     // Pass by name only: Android API level (defaults to Build.VERSION.SDK_INT).
     private val sdkInt: Int = Build.VERSION.SDK_INT,
-    // Pass by name only: conversation engine that handles routable inbound turns (defaults to the agenda engine).
-    private val conversationEngine: InboundConversationEngine = AgendaInboundEngine,
+    // Pass by name only: conversation engine that handles routable inbound turns (defaults to the order engine).
+    private val conversationEngine: InboundConversationEngine = ProductionOrderEngine,
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(batch: OperationalBatch): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
@@ -519,7 +525,7 @@ class OperationalMessageProcessor(
     }
 
     private fun routable(event: OperationalEvent): Boolean =
-        !event.media || conversationEngine.handlesMedia(event.mediaKind)
+        processorHandles(event, conversationEngine)
 
     private fun recordSilence(batch: OperationalBatch, reason: String) {
         val label = batch.displayLabel.trim().ifBlank { "Conversa" }

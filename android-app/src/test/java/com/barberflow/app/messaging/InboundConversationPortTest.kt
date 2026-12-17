@@ -149,7 +149,13 @@ class InboundConversationPortTest {
             ),
         )
 
-        val result = OperationalMessageProcessor(db, fake, { true }, now = { clock }).process(batch)
+        val result = OperationalMessageProcessor(
+            db,
+            fake,
+            { true },
+            now = { clock },
+            conversationEngine = AgendaInboundEngine,
+        ).process(batch)
 
         assertNull(result)
         assertNull(db.dao().conversation(chat))

@@ -29,7 +29,7 @@ class OperationalMessageProcessorTest {
     private val fake = FakeMessagingAdapter()
     private fun event(id: String, body: String = "oi", own: Boolean = false, time: Long = clock) = OperationalEvent(id, body, time, own)
     private fun batch(vararg events: OperationalEvent) = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", events.toList())
-    private fun processor(gate: suspend () -> Boolean = { true }) = OperationalMessageProcessor(db, fake, gate, now = { clock })
+    private fun processor(gate: suspend () -> Boolean = { true }) = OperationalMessageProcessor(db, fake, gate, now = { clock }, conversationEngine = AgendaInboundEngine)
     private fun hasInboundEvent(eventKey: String): Boolean =
         db.openHelper.writableDatabase.query(
             SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(eventKey)),
@@ -57,15 +57,15 @@ class OperationalMessageProcessorTest {
             override suspend fun send(conversationId: String, body: String) = SendResult.Unavailable("No current action")
         }
         val snapshot = batch(event("retry-start"))
-        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, { time }).process(snapshot) is SendResult.Unavailable)
+        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, { time }, conversationEngine = AgendaInboundEngine).process(snapshot) is SendResult.Unavailable)
         assertEquals("PENDING", db.dao().outboxMessage("reply:retry-start")!!.state)
         val session = db.dao().conversation(chat)!!
         db.close()
         db = open()
         bindings = ConversationBindings(db)
-        assertNull(OperationalMessageProcessor(db, fake, { true }, { time }).process(snapshot))
+        assertNull(OperationalMessageProcessor(db, fake, { true }, { time }, conversationEngine = AgendaInboundEngine).process(snapshot))
         time += 1000
-        assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, { time }).process(snapshot))
+        assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, { time }, conversationEngine = AgendaInboundEngine).process(snapshot))
         assertEquals(session, db.dao().conversation(chat))
         assertEquals(1, db.dao().outboxMessages().size)
         assertEquals(2, db.dao().outboxMessage("reply:retry-start")!!.attempts)
@@ -239,7 +239,7 @@ class OperationalMessageProcessorTest {
         val newChat = "wa:" + "c".repeat(64)
         val longLabel = "Contato Muito Longo Que Passa Facilmente De Quarenta Caracteres"
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun send(id: String, body: String) = OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, longLabel, listOf(OperationalEvent(id, body, t, false)))
 
         assertEquals(SendResult.Sent, proc().process(send("m1", "Oi")))
@@ -287,7 +287,7 @@ class OperationalMessageProcessorTest {
     @Test fun `blocked conversation ignores messages and unblock resumes on next message`() = runBlocking {
         val blockedChat = "wa:" + "d".repeat(64)
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun send(id: String, body: String, at: Long = t) =
             OperationalBatch(blockedChat, OperationalIdentitySource.SHORTCUT, "Contato", listOf(OperationalEvent(id, body, at, false)))
 
@@ -318,7 +318,7 @@ class OperationalMessageProcessorTest {
         suspend fun sendTo(target: String, label: String, body: String): SendResult? {
             t += 1_000L
             val batch = OperationalBatch(target, OperationalIdentitySource.SHORTCUT, label, listOf(OperationalEvent("ev-${seq++}", body, t, false)))
-            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(batch)
         }
 
         // Conversa A se apresenta e agenda 10:00 (opção 2 do menu de horários).
@@ -343,7 +343,7 @@ class OperationalMessageProcessorTest {
     @Test fun `own message pauses automatic conversation and resume returns it to robot`() = runBlocking {
         val autoChat = "wa:" + "1".repeat(64)
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun send(id: String, body: String, own: Boolean = false) =
             OperationalBatch(autoChat, OperationalIdentitySource.SHORTCUT, "Pedro", listOf(OperationalEvent(id, body, t, own)))
 
@@ -370,7 +370,7 @@ class OperationalMessageProcessorTest {
 
     @Test fun `three consecutive invalid messages pause conversation and valid choice resets streak`() = runBlocking {
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun send(id: String, body: String) = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(OperationalEvent(id, body, t, false)))
 
         assertEquals(SendResult.Sent, proc().process(send("s0", "oi")))
@@ -410,7 +410,7 @@ class OperationalMessageProcessorTest {
         suspend fun sendTo(target: String, label: String, body: String): SendResult? {
             t += 1_000L
             val batch = OperationalBatch(target, OperationalIdentitySource.SHORTCUT, label, listOf(OperationalEvent("lim-${seq++}", body, t, false)))
-            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(batch)
         }
 
         // Cliente WhatsApp se identifica e marca 2 horários futuros pelo número.
@@ -440,7 +440,7 @@ class OperationalMessageProcessorTest {
         suspend fun sendBody(body: String): SendResult? {
             t += 1_000L
             val batch = OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(OperationalEvent("thanks-${seq++}", body, t, false)))
-            return OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch)
+            return OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(batch)
         }
 
         listOf("oi", "1", "1", "1", "1", "1", "1").forEach {
@@ -539,6 +539,7 @@ class OperationalMessageProcessorTest {
             enabled = { true },
             now = { clock },
             snapshotCurrent = { activeEvents == batch1.events },
+            conversationEngine = AgendaInboundEngine,
         ).process(batch1)
 
         assertNull("Snapshot desatualizado deve abortar sem efeito", firstResult)
@@ -556,6 +557,7 @@ class OperationalMessageProcessorTest {
             enabled = { true },
             now = { clock },
             snapshotCurrent = { activeEvents == batch2.events },
+            conversationEngine = AgendaInboundEngine,
         ).process(batch2)
 
         assertEquals(SendResult.Sent, secondResult)
@@ -583,6 +585,7 @@ class OperationalMessageProcessorTest {
             enabled = { true },
             now = { clock },
             snapshotCurrent = { db.dao().appointments().first().isEmpty() },
+            conversationEngine = AgendaInboundEngine,
         ).process(batch(confirmEvent))
 
         assertNull(staleDuringTx)
@@ -615,7 +618,7 @@ class OperationalMessageProcessorTest {
             )
             assertEquals(
                 SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { ahead }, settings = settings)
+                OperationalMessageProcessor(db, fake, { true }, now = { ahead }, settings = settings, conversationEngine = AgendaInboundEngine)
                     .process(batch(event("ahead-hi", "oi", time = ahead))),
             )
             assertEquals(1, fake.sent.size)
@@ -624,7 +627,7 @@ class OperationalMessageProcessorTest {
             val afterFix = clock + 5_000L
             assertEquals(
                 SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { afterFix }, settings = settings)
+                OperationalMessageProcessor(db, fake, { true }, now = { afterFix }, settings = settings, conversationEngine = AgendaInboundEngine)
                     .process(batch(event("after-clock-fix", "oi", time = afterFix))),
             )
             assertEquals(2, fake.sent.size)
@@ -895,7 +898,7 @@ class OperationalMessageProcessorTest {
             setListenerConnected(true)
         }
         try {
-            val proc = OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings)
+            val proc = OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings, conversationEngine = AgendaInboundEngine)
             assertEquals(SendResult.Sent, proc.process(batch(event("m1", "oi", time = clock - 2))))
             assertNull(
                 proc.process(
@@ -926,7 +929,7 @@ class OperationalMessageProcessorTest {
         }
         try {
             fun proc(gate: suspend () -> Boolean = { true }) =
-                OperationalMessageProcessor(db, fake, gate, now = { clock }, settings = settings)
+                OperationalMessageProcessor(db, fake, gate, now = { clock }, settings = settings, conversationEngine = AgendaInboundEngine)
 
             // Relógio adiantado
             assertNull(proc().process(batch(event("ahead", "oi", time = clock + 1_000L))))
@@ -980,7 +983,7 @@ class OperationalMessageProcessorTest {
         }
         try {
             var t = clock
-            fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, settings = settings)
+            fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, settings = settings, conversationEngine = AgendaInboundEngine)
             fun send(id: String, body: String) =
                 OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(OperationalEvent(id, body, t, false)))
 
@@ -1032,8 +1035,9 @@ class OperationalMessageProcessorTest {
             now = { t },
             replyPacing = ReplyPacing { snapshotValid = false },
             snapshotCurrent = { snapshotValid },
+            conversationEngine = AgendaInboundEngine,
         )
-        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun newBatch(vararg evs: OperationalEvent) =
             OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, "Contato Novo", evs.toList())
 
@@ -1094,8 +1098,9 @@ class OperationalMessageProcessorTest {
             now = { t },
             replyPacing = ReplyPacing { snapshotValid = false },
             snapshotCurrent = { snapshotValid },
+            conversationEngine = AgendaInboundEngine,
         )
-        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun newBatch(vararg evs: OperationalEvent) =
             OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, "Contato Novo", evs.toList())
 
@@ -1136,6 +1141,7 @@ class OperationalMessageProcessorTest {
             now = { t },
             replyPacing = ReplyPacing { snapshotValid = false },
             snapshotCurrent = { snapshotValid },
+            conversationEngine = AgendaInboundEngine,
         )
         val balloons = listOf("oi", "tudo bem?", "queria marcar", "corte", "amanhã")
         val accumulated = mutableListOf<OperationalEvent>()
@@ -1186,7 +1192,7 @@ class OperationalMessageProcessorTest {
     @Test fun `repeated invalid replies after prompt is sent still trigger loop breaker`() = runBlocking {
         val newChat = "wa:" + "0".repeat(64)
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun send(id: String, body: String) =
             OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, "Novo Cliente", listOf(OperationalEvent(id, body, t, own = false)))
 
@@ -1226,8 +1232,9 @@ class OperationalMessageProcessorTest {
             now = { t },
             replyPacing = ReplyPacing { snapshotValid = false },
             snapshotCurrent = { snapshotValid },
+            conversationEngine = AgendaInboundEngine,
         )
-        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
 
         val askEvent = OperationalEvent("cmd-ask", "Oi", t, own = false)
         snapshotValid = true
@@ -1264,7 +1271,7 @@ class OperationalMessageProcessorTest {
         // 1) Foto em ASK_NAME não vira nome, não conta streak e fica marcada como vista.
         val newChat = "wa:" + "e".repeat(64)
         var t = clock
-        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine)
         fun sendTo(target: String, label: String, vararg evs: OperationalEvent) =
             OperationalBatch(target, OperationalIdentitySource.SHORTCUT, label, evs.toList())
 
@@ -1426,6 +1433,7 @@ class OperationalMessageProcessorTest {
                 enabled = { false },
                 now = { clientAt1002 },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             )
             val result = disabledProcessor.process(
                 batch(
@@ -1452,6 +1460,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { clientAt1003 },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             )
             assertEquals(
                 SendResult.Sent,
@@ -1475,7 +1484,7 @@ class OperationalMessageProcessorTest {
         }
         val t1 = clock
         val evConfirm = event("e1-confirm", "1", time = t1)
-        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, now = { t1 }).process(batch(evConfirm)) is SendResult.Unavailable)
+        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, now = { t1 }, conversationEngine = AgendaInboundEngine).process(batch(evConfirm)) is SendResult.Unavailable)
         val afterFirst = requireNotNull(db.dao().outboxMessage("reply:e1-confirm"))
         assertEquals("PENDING", afterFirst.state)
         assertEquals(1, afterFirst.attempts)
@@ -1488,7 +1497,7 @@ class OperationalMessageProcessorTest {
         val repliesBefore = fake.sent.size
         assertEquals(
             SendResult.Sent,
-            OperationalMessageProcessor(db, fake, { true }, now = { t2 }).process(batch(evConfirm, evMedia)),
+            OperationalMessageProcessor(db, fake, { true }, now = { t2 }, conversationEngine = AgendaInboundEngine).process(batch(evConfirm, evMedia)),
         )
         assertEquals("SENT", db.dao().outboxMessage("reply:e1-confirm")?.state)
         assertEquals(repliesBefore + 1, fake.sent.size)
@@ -1507,7 +1516,7 @@ class OperationalMessageProcessorTest {
         assertEquals("REVIEW", db.dao().conversation(chat2)?.step)
 
         val evConfirm2 = event("e1-confirm-2", "1", time = t1)
-        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, now = { t1 }).process(batch2(evConfirm2)) is SendResult.Unavailable)
+        assertTrue(OperationalMessageProcessor(db, unavailable, { true }, now = { t1 }, conversationEngine = AgendaInboundEngine).process(batch2(evConfirm2)) is SendResult.Unavailable)
         assertEquals(t1 + 1_000L, db.dao().outboxMessage("reply:e1-confirm-2")?.nextAttemptAt)
 
         val repliesBefore2 = fake.sent.size
@@ -1519,6 +1528,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { t2 },
                 resetBackoffOnEmpty = true,
+                conversationEngine = AgendaInboundEngine,
             ).process(batch2(evConfirm2)),
         )
         assertEquals("SENT", db.dao().outboxMessage("reply:e1-confirm-2")?.state)
@@ -1540,6 +1550,7 @@ class OperationalMessageProcessorTest {
             enabled = { true },
             now = { clock },
             snapshotCurrent = { db.dao().outboxMessage("reply:e3-confirm")?.state != "UNCERTAIN" },
+            conversationEngine = AgendaInboundEngine,
         )
         assertNull(racingProcessor.process(batch(evConfirm)))
         assertEquals(repliesBefore, fake.sent.size)
@@ -1583,6 +1594,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { at },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             )
 
             val r1 = procAt(t2).process(combined)
@@ -1633,7 +1645,7 @@ class OperationalMessageProcessorTest {
 
             val repliesBefore = fake.sent.size
             assertNull(
-                OperationalMessageProcessor(db, fake, { true }, now = { t2 + 7_000L }, settings = settings)
+                OperationalMessageProcessor(db, fake, { true }, now = { t2 + 7_000L }, settings = settings, conversationEngine = AgendaInboundEngine)
                     .process(combined),
             )
             assertEquals(repliesBefore, fake.sent.size)
@@ -1672,6 +1684,7 @@ class OperationalMessageProcessorTest {
                 },
                 snapshotCurrent = { snapshotValid },
                 notificationDismissed = { dismissed },
+                conversationEngine = AgendaInboundEngine,
             )
             assertNull(dismissedProc.process(batch(event("e2-confirm", "1", time = clock))))
             assertEquals(1, db.dao().appointments().first().size)
@@ -1704,6 +1717,7 @@ class OperationalMessageProcessorTest {
                 replyPacing = ReplyPacing { snapshotValidB = false },
                 snapshotCurrent = { snapshotValidB },
                 notificationDismissed = { false },
+                conversationEngine = AgendaInboundEngine,
             )
             assertNull(newBalloonProc.process(batchB(event("e2-confirm-b", "1", time = clock))))
             assertEquals("PENDING", db.dao().outboxMessage("reply:e2-confirm-b")?.state)
@@ -1735,7 +1749,7 @@ class OperationalMessageProcessorTest {
             )
 
             assertNull(
-                OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings)
+                OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings, conversationEngine = AgendaInboundEngine)
                     .process(incoming),
             )
             assertNull(bindings.get(newChat))
@@ -1748,7 +1762,7 @@ class OperationalMessageProcessorTest {
             // API 27 (Android 8.1) também recusa sem criar dados.
             settings.diagnostic("Nenhum evento")
             assertNull(
-                OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings, sdkInt = 27)
+                OperationalMessageProcessor(db, fake, { true }, now = { clock }, settings = settings, sdkInt = 27, conversationEngine = AgendaInboundEngine)
                     .process(incoming),
             )
             assertNull(bindings.get(newChat))
@@ -1781,6 +1795,7 @@ class OperationalMessageProcessorTest {
                 enabled = { !settings.paused },
                 now = { clock },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             )
             assertNull(pausedProc.process(batch(event("n2a-while-paused", "oi", time = clock))))
             assertEquals(MessagingSettings.FAILURE_PAUSE_DIAGNOSTIC, settings.lastDiagnostic)
@@ -1809,6 +1824,7 @@ class OperationalMessageProcessorTest {
                 },
                 snapshotCurrent = { snapshotValid },
                 notificationDismissed = { dismissed },
+                conversationEngine = AgendaInboundEngine,
             )
             assertNull(dismissedProc.process(batch(event("n2b-confirm", "1", time = clock))))
             val expectedWarning =
@@ -1830,6 +1846,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { clock + 1_000L },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             ).process(
                 OperationalBatch(
                     otherChat,
@@ -1885,6 +1902,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { clock - 3 },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             ).process(batch(event("race-confirm", "1", time = clock - 3)))
 
             assertEquals(SendResult.Sent, dispatchResult)
@@ -1902,6 +1920,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { clock - 1 },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             ).process(
                 batch(
                     event("race-echo", sentConfirmationBody, own = true, time = clock - 2),
@@ -1922,6 +1941,7 @@ class OperationalMessageProcessorTest {
                 enabled = { true },
                 now = { clock },
                 settings = settings,
+                conversationEngine = AgendaInboundEngine,
             ).process(
                 batch(
                     event("race-barber-msg", "Oi, precisei cancelar seu horário", own = true, time = clock),

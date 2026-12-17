@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -206,9 +207,10 @@ internal suspend fun finalizeOperationalAttempt(
 internal suspend fun findOperationalPendingRetryAt(
     db: AppDatabase,
     batch: OperationalBatch,
+    engine: InboundConversationEngine = ProductionOrderEngine,
 ): Long? {
     val batchOutboxIds = batch.events.asSequence()
-        .filter { !it.own && !it.media }
+        .filter { !it.own && processorHandles(it, engine) }
         .map { "reply:${it.eventKey}" }
         .toSet()
     if (batchOutboxIds.isEmpty()) return null

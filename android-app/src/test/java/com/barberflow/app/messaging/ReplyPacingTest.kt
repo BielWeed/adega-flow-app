@@ -125,6 +125,7 @@ class ReplyPacingTest {
             now = { clock },
             settings = settings,
             replyPacing = pacing,
+            conversationEngine = AgendaInboundEngine,
         )
 
         assertEquals(SendResult.Sent, processor.process(batch(event("pace-1", "oi"))))
@@ -152,7 +153,7 @@ class ReplyPacingTest {
         listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
             assertEquals(
                 SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-$idx", body)),
+                OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(stepBatch("prep-$idx", body)),
             )
         }
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
@@ -172,6 +173,7 @@ class ReplyPacingTest {
             now = { tThanks },
             settings = settings,
             replyPacing = ReplyPacing { pacingCalls++ },
+            conversationEngine = AgendaInboundEngine,
         ).process(combined)
 
         assertEquals(SendResult.Sent, result)
@@ -189,7 +191,7 @@ class ReplyPacingTest {
         listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
             assertEquals(
                 SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-stale-$idx", body)),
+                OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(stepBatch("prep-stale-$idx", body)),
             )
         }
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
@@ -220,6 +222,7 @@ class ReplyPacingTest {
             settings = settings,
             replyPacing = ReplyPacing { pacingCalls++ },
             snapshotCurrent = { currentMatches },
+            conversationEngine = AgendaInboundEngine,
         ).process(combined)
 
         assertEquals(SendResult.Sent, result)
@@ -245,7 +248,7 @@ class ReplyPacingTest {
         listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
             assertEquals(
                 SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-pause-$idx", body)),
+                OperationalMessageProcessor(db, fake, { true }, now = { t }, conversationEngine = AgendaInboundEngine).process(stepBatch("prep-pause-$idx", body)),
             )
         }
         assertEquals("REVIEW", db.dao().conversation(chat)?.step)
@@ -273,6 +276,7 @@ class ReplyPacingTest {
             now = { tThanks },
             settings = settings,
             replyPacing = ReplyPacing { pacingCalls++ },
+            conversationEngine = AgendaInboundEngine,
         ).process(combined)
 
         assertEquals(SendResult.Sent, result)
@@ -296,6 +300,7 @@ class ReplyPacingTest {
                 pacingCalls++
                 settings.paused = true
             },
+            conversationEngine = AgendaInboundEngine,
         )
 
         assertNull(processor.process(batch(event("pause-during-wait", "oi"))))
@@ -320,6 +325,7 @@ class ReplyPacingTest {
                 blockPacingCalls++
                 assertTrue(bindings.block(chat))
             },
+            conversationEngine = AgendaInboundEngine,
         )
 
         assertNull(blockProcessor.process(batch(event("block-during-wait", "oi"))))
@@ -349,6 +355,7 @@ class ReplyPacingTest {
                 val current = requireNotNull(db.dao().conversation(humanChat))
                 db.dao().saveConversation(current.copy(step = "HUMAN", paused = true))
             },
+            conversationEngine = AgendaInboundEngine,
         )
 
         assertNull(humanProcessor.process(batch(event("human-during-wait", "oi"), conversationId = humanChat)))
@@ -411,7 +418,7 @@ class ReplyPacingTest {
                 "Cliente",
                 listOf(OperationalEvent("prep-confirm-$idx", body, prepTime, own = false)),
             )
-            assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, now = { prepTime }).process(prep))
+            assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, now = { prepTime }, conversationEngine = AgendaInboundEngine).process(prep))
         }
         assertEquals("REVIEW", db.dao().conversation(realChat)?.step)
 
@@ -455,6 +462,7 @@ class ReplyPacingTest {
                 currentTime += waited
                 pacingElapsedMs += waited
             },
+            conversationEngine = AgendaInboundEngine,
         )
 
         val result = processor.process(confirmBatch)

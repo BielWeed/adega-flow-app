@@ -243,9 +243,22 @@ object OperationalNotificationParser {
             normalizePhone(trimmedUri.substring(TEL_URI_PREFIX.length))?.let { return it }
         }
         if (peerName != null) {
-            normalizePhone(peerName)?.let { return it }
+            normalizeContactNamePhone(peerName)?.let { return it }
         }
         return null
+    }
+
+    private fun normalizeContactNamePhone(raw: String): String? {
+        val cleaned = raw
+            .filterNot { it == '\u200E' || it == '\u200F' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            .trim { it.isWhitespace() || Character.isSpaceChar(it) }
+        if (!cleaned.startsWith('+') || cleaned.indexOf('+', startIndex = 1) != -1) return null
+        val remainder = cleaned.filterNot {
+            it == '+' || it == '-' || it == '(' || it == ')' || it.isWhitespace() || Character.isSpaceChar(it)
+        }
+        if (remainder.length !in 12..13 || !remainder.startsWith("55")) return null
+        if (!remainder.all { it in '0'..'9' }) return null
+        return remainder
     }
 
     private fun normalizePhone(raw: String): String? {

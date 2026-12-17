@@ -41,7 +41,7 @@ class ManualNotifyEchoTest {
         OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", events.toList())
 
     private fun processor(gate: suspend () -> Boolean = { true }) =
-        OperationalMessageProcessor(db, fake, gate, now = { clock })
+        OperationalMessageProcessor(db, fake, gate, now = { clock }, conversationEngine = AgendaInboundEngine)
 
     private fun hasInboundEvent(eventKey: String): Boolean =
         db.openHelper.writableDatabase.query(

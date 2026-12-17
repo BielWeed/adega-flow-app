@@ -3,10 +3,6 @@ package com.barberflow.app.adega.conversation
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.adega.data.OrderStore
-import com.barberflow.app.adega.data.RoomCatalogRepository
-import com.barberflow.app.adega.data.RoomCustomerRepository
-import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -52,13 +48,8 @@ class OrderEraseRelinkTest {
     private var keySeq = 0
 
     private fun engine(): OrderInboundEngine = OrderInboundEngine { database ->
-        OrderTurnRunner(
-            catalog = RoomCatalogRepository(database),
-            store = RoomStoreRepository(database),
-            orders = OrderStore(database),
-            customers = RoomCustomerRepository(database),
-            writes = RoomOrderCustomerWrites(database),
-            sessions = RoomOrderSessionStore(database, newOrderKey = { "k-${++keySeq}" }),
+        roomOrderTurnRunner(
+            db = database,
             storeStatus = DefaultStoreStatusProvider,
             newOrderKey = { "k-${++keySeq}" },
         )
