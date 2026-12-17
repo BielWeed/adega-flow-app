@@ -30,13 +30,15 @@ class OperationalMessageProcessor(
     private val resetBackoffOnEmpty: Boolean = false,
     // Pass by name only: Android API level (defaults to Build.VERSION.SDK_INT).
     private val sdkInt: Int = Build.VERSION.SDK_INT,
+    // Pass by name only: conversation engine that handles routable inbound turns (defaults to the agenda engine).
+    private val conversationEngine: InboundConversationEngine = AgendaInboundEngine,
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(batch: OperationalBatch): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
         val currentTime = now()
         if (!batch.identityHash.matches(IDENTITY_HASH_REGEX)) return@withLock null
         if (currentTime < 0) {
-            if (batch.events.any { !it.own && !it.media }) {
+            if (batch.events.any { !it.own && routable(it) }) {
                 recordSilence(batch, "Horário do aparelho inválido; o robô não respondeu")
             }
             return@withLock null
@@ -46,7 +48,7 @@ class OperationalMessageProcessor(
             }
         ) return@withLock null
         if (batch.events.any { it.timestamp <= 0 || it.timestamp > currentTime }) {
-            if (settings != null && batch.events.any { !it.own && !it.media && !isEventSeen(it.eventKey) }) {
+            if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
                 val reason = if (batch.events.any { it.timestamp > currentTime }) {
                     "Mensagem com horário adiantado em relação ao relógio; o robô não respondeu"
                 } else {
@@ -58,14 +60,14 @@ class OperationalMessageProcessor(
         }
         val events = batch.events.filter { currentTime - it.timestamp <= 300_000 }.sortedBy { it.timestamp }
         if (events.isEmpty()) {
-            if (settings != null && batch.events.any { !it.own && !it.media && !isEventSeen(it.eventKey) }) {
+            if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
                 recordSilence(batch, "Mensagem com mais de 5 minutos; o robô não responde mensagens antigas")
             }
             return@withLock null
         }
         if (!snapshotCurrent()) return@withLock null
         if (!isAndroidSupportedForRobot(sdkInt)) {
-            if (settings != null && events.any { !it.own && !it.media && !isEventSeen(it.eventKey) }) {
+            if (settings != null && events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
                 recordSilence(batch, UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
             }
             return@withLock null
@@ -81,7 +83,7 @@ class OperationalMessageProcessor(
                 dao.cancelPendingOutbox(batch.identityHash)
                 var newInbound = false
                 for (event in events) {
-                    if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L && !event.own && !event.media) {
+                    if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L && !event.own && routable(event)) {
                         newInbound = true
                     }
                 }
@@ -108,7 +110,7 @@ class OperationalMessageProcessor(
                             ) {
                                 ownSeen = true
                             }
-                        } else if (!event.media) {
+                        } else if (routable(event)) {
                             newInbound = true
                         }
                     }
@@ -164,7 +166,7 @@ class OperationalMessageProcessor(
             val eligibleInbound = mutableListOf<OperationalEvent>()
             for (event in inboundInWindow) {
                 if (event.eventKey in seenInboundKeys) continue
-                if (event.media) {
+                if (!routable(event)) {
                     ignoredInbound += event
                     continue
                 }
@@ -183,7 +185,7 @@ class OperationalMessageProcessor(
             }
             if (eligibleInbound.isEmpty()) {
                 val existingClient = initialBinding.clientId ?: return@withTransaction TransactionOutcome.Nothing
-                val inboundEvents = inboundInWindow.filter { !it.media }
+                val inboundEvents = inboundInWindow.filter { routable(it) }
                 val latestInbound = inboundEvents.lastOrNull() ?: return@withTransaction TransactionOutcome.Nothing
                 if (latestInbound.timestamp != initialBinding.lastProcessedAt) return@withTransaction TransactionOutcome.Nothing
                 val batchOutboxIds = inboundEvents.asSequence().map { "reply:${it.eventKey}" }.toSet()
@@ -289,7 +291,7 @@ class OperationalMessageProcessor(
             } else initialBinding
             val clientId = requireNotNull(activeBinding.clientId)
             val generation = activeBinding.automationSince
-            val coordinator = PersistentConversationCoordinator(db, operational = true) { id ->
+            val coordinator = conversationEngine.open(db) { id ->
                 if (!snapshotCurrent()) throw StaleBatchException()
                 blocked(id, clientId, generation)
             }
@@ -307,11 +309,15 @@ class OperationalMessageProcessor(
                     continue
                 }
                 val result = coordinator.process(
-                    event.eventKey,
-                    batch.identityHash,
-                    clientId,
-                    event.body,
-                    currentTime,
+                    InboundTurn(
+                        eventId = event.eventKey,
+                        conversationId = batch.identityHash,
+                        clientId = clientId,
+                        body = event.body,
+                        mediaKind = event.mediaKind,
+                        now = currentTime,
+                        detectedPhone = batch.detectedPhone,
+                    ),
                     preservePendingPrompt = true,
                 )
                 if (!result.duplicate && result.reply != null) {
@@ -355,7 +361,7 @@ class OperationalMessageProcessor(
                 return@withTransaction TransactionOutcome.Silent(reason)
             }
             val batchOutboxIds = events.asSequence()
-                .filter { !it.own && !it.media && it.timestamp > generation }
+                .filter { !it.own && routable(it) && it.timestamp > generation }
                 .map { "reply:${it.eventKey}" }
                 .toSet()
             val eligibleConfirmations = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
@@ -503,6 +509,9 @@ class OperationalMessageProcessor(
         }
     }
 
+    private fun routable(event: OperationalEvent): Boolean =
+        !event.media || conversationEngine.handlesMedia(event.mediaKind)
+
     private fun recordSilence(batch: OperationalBatch, reason: String) {
         val label = batch.displayLabel.trim().ifBlank { "Conversa" }
         settings?.diagnostic("$reason ($label)")
@@ -534,6 +543,7 @@ class OperationalMessageProcessor(
             // even though the message already went out; recognize its own echo so the chat is not paused as human.
             val echoCandidate = row.state == "SENT" ||
                 row.state == "UNCERTAIN" ||
+                row.state == ManualNotifyEcho.STATE ||
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
                     row.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX))
