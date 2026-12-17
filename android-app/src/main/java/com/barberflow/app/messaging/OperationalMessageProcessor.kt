@@ -534,6 +534,7 @@ class OperationalMessageProcessor(
             // even though the message already went out; recognize its own echo so the chat is not paused as human.
             val echoCandidate = row.state == "SENT" ||
                 row.state == "UNCERTAIN" ||
+                row.state == ManualNotifyEcho.STATE ||
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
                     row.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX))
