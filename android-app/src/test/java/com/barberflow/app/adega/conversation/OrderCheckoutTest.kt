@@ -1,0 +1,601 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderItem
+import com.barberflow.app.adega.domain.OrderRejection
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.OrderWithItems
+import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.StoreClosedReason
+import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.messaging.MediaKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OrderCheckoutTest {
+    private var keyCounter = 0
+    private val machine = OrderStateMachine { "chk-${++keyCounter}" }
+
+    private fun heinekenLine(qty: Int = 1, priceCents: Long = 6490L) = toCartLine(
+        AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!,
+        quantity = qty,
+    ).copy(unitPriceCents = priceCents)
+
+    private fun geloLine(qty: Int = 1) = toCartLine(
+        AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!,
+        quantity = qty,
+    )
+
+    private fun litraoLine(qty: Int = 3) = toCartLine(
+        AdegaTestFixture.catalog.offer("p-skol-litrao", "v-skol-1l", Temperature.COLD)!!,
+        quantity = qty,
+    )
+
+    private fun reviewState(
+        cart: List<CartLine> = listOf(heinekenLine(), geloLine()),
+        customerBringsDeposit: Boolean? = null,
+        neighborhoodId: String = AdegaTestFixture.nbCentro.id,
+        address: String = "Rua das Flores, 120, portão azul",
+        paymentMethod: PaymentMethod = PaymentMethod.CASH,
+        cashChangeForCents: Long? = 10_000L,
+        orderKey: String = "ord-key-1",
+    ) = OrderConversationState(
+        step = OrderStep.REVIEW,
+        orderKey = orderKey,
+        cart = cart,
+        customerBringsDeposit = customerBringsDeposit,
+        neighborhoodId = neighborhoodId,
+        address = address,
+        paymentMethod = paymentMethod,
+        cashChangeForCents = cashChangeForCents,
+    )
+
+    @Test
+    fun `bottle question only with deposit items`() {
+        val ctx = AdegaTestFixture.context()
+
+        // Sem casco → pula direto para NEIGHBORHOOD (sem endereço salvo)
+        val noDepositCart = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "k-1",
+            cart = listOf(heinekenLine()),
+        )
+        val dNoDeposit = machine.handle(noDepositCart, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, dNoDeposit.next.step)
+        assertTrue(dNoDeposit.reply is OrderReply.ChooseNeighborhood)
+
+        // Com casco → pergunta RETURNABLE_BOTTLE e cobra apenas se responder "2"
+        val withDepositCart = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "k-2",
+            cart = listOf(litraoLine(3)),
+        )
+        val dBottle = machine.handle(withDepositCart, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, dBottle.next.step)
+        assertEquals(OrderReply.AskBottleReturn(3, listOf("Skol Litrão 1 L"), 1500L), dBottle.reply)
+
+        val dNoBottle = machine.handle(dBottle.next, OrderInput("2"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, dNoBottle.next.step)
+        assertEquals(false, dNoBottle.next.customerBringsDeposit)
+        assertEquals(1500L, dNoBottle.next.depositCents)
+    }
+
+    @Test
+    fun `saved address offers reuse`() {
+        val customer = AdegaTestFixture.confirmedCustomer(
+            name = "Mariana",
+            savedAddress = "Av. Brasil, 450, ap 32",
+            savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        val ctx = AdegaTestFixture.context(customer = customer)
+        val cartState = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "k-addr",
+            cart = listOf(heinekenLine()),
+        )
+
+        val dChoice = machine.handle(cartState, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_CHOICE, dChoice.next.step)
+        assertEquals(
+            OrderReply.AddressChoice("Av. Brasil, 450, ap 32", "Vila Nova", 700L),
+            dChoice.reply,
+        )
+
+        val dUseSaved = machine.handle(dChoice.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, dUseSaved.next.step)
+        assertEquals("Av. Brasil, 450, ap 32", dUseSaved.next.address)
+        assertEquals(AdegaTestFixture.nbVilaNova.id, dUseSaved.next.neighborhoodId)
+        assertTrue(dUseSaved.next.addressLocked)
+        val payReply = dUseSaved.reply as OrderReply.ChoosePayment
+        assertEquals(7190L, payReply.totalCents)
+
+        // Se o bairro salvo estiver inativo, cai direto em NEIGHBORHOOD
+        val inactiveNeighborhoods = AdegaTestFixture.neighborhoods.map {
+            if (it.id == AdegaTestFixture.nbVilaNova.id) it.copy(active = false) else it
+        }
+        val dInactive = machine.handle(
+            cartState,
+            OrderInput("1"),
+            ctx.copy(neighborhoods = inactiveNeighborhoods),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, dInactive.next.step)
+    }
+
+    @Test
+    fun `location in address text asks complement`() {
+        val ctx = AdegaTestFixture.context()
+        val inAddress = OrderConversationState(
+            step = OrderStep.ADDRESS_TEXT,
+            orderKey = "k-loc",
+            cart = listOf(heinekenLine()),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+        )
+
+        val dPin = machine.handle(inAddress, OrderInput("📍", MediaKind.LOCATION), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_LOCATION_COMPLEMENT, dPin.next.step)
+        assertTrue(dPin.next.hasLocationPin)
+        assertEquals(LOCATION_PLACEHOLDER, dPin.next.address)
+        assertEquals(OrderReply.LocationReceivedAskComplement, dPin.reply)
+
+        val dComp = machine.handle(dPin.next, OrderInput("Casa 48, portão azul"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, dComp.next.step)
+        assertEquals("Localização na conversa — Casa 48, portão azul", dComp.next.address)
+        assertTrue(dComp.next.hasLocationPin)
+        assertFalse(dComp.next.addressLocked)
+    }
+
+    @Test
+    fun `location before neighborhood asks neighborhood`() {
+        val ctx = AdegaTestFixture.context()
+
+        // Em NEIGHBORHOOD → guarda pin e reapresenta bairros com afterLocation = true
+        val inNb = OrderConversationState(
+            step = OrderStep.NEIGHBORHOOD,
+            orderKey = "k-loc-nb",
+            cart = listOf(heinekenLine()),
+            menu = listOf("nb:nb-centro", "nb:nb-vila-nova"),
+        )
+        val dNb = machine.handle(inNb, OrderInput("📍", MediaKind.LOCATION), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, dNb.next.step)
+        assertTrue(dNb.next.hasLocationPin)
+        val nbReply = dNb.reply as OrderReply.ChooseNeighborhood
+        assertTrue(nbReply.afterLocation)
+
+        // Depois de escolher o bairro, vai direto para complemento (pula ADDRESS_TEXT)
+        val dAfterNb = machine.handle(dNb.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_LOCATION_COMPLEMENT, dAfterNb.next.step)
+        assertEquals(OrderReply.LocationReceivedAskComplement, dAfterNb.reply)
+
+        // Em passo anterior (CART) → LocationNoted mantendo o passo e guardando o pin
+        val inCart = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "k-loc-cart",
+            cart = listOf(heinekenLine()),
+            menu = listOf("cat:cat-cervejas"),
+        )
+        val dNoted = machine.handle(inCart, OrderInput("📍", MediaKind.LOCATION), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, dNoted.next.step)
+        assertTrue(dNoted.next.hasLocationPin)
+        assertTrue(dNoted.reply is OrderReply.LocationNoted)
+    }
+
+    @Test
+    fun `change too low explains without counting error`() {
+        val ctx = AdegaTestFixture.context()
+        val inChange = OrderConversationState(
+            step = OrderStep.CHANGE,
+            orderKey = "k-chg",
+            cart = listOf(heinekenLine(), geloLine()), // subtotal 8690 + taxa Centro 500 = 9190
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.CASH,
+        )
+
+        val dLow = machine.handle(inChange, OrderInput("50"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, dLow.next.step)
+        assertEquals(0, dLow.next.invalidCount)
+        assertFalse(dLow.unrecognizedInput)
+        assertEquals(
+            OrderReply.ChangeTooLow(typedCents = 5_000L, totalCents = 9_190L, suggestedCents = 10_000L),
+            dLow.reply,
+        )
+
+        // Valor exatamente igual ao total também é rejeitado sem contar erro
+        val dEqual = machine.handle(dLow.next, OrderInput("91,90"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CHANGE, dEqual.next.step)
+        assertEquals(0, dEqual.next.invalidCount)
+        assertFalse(dEqual.unrecognizedInput)
+
+        // Sugestões de nota para faixas diferentes
+        assertEquals(2_000L, OrderCheckout.suggestBillCents(1_500L))
+        assertEquals(5_000L, OrderCheckout.suggestBillCents(2_000L))
+        assertEquals(10_000L, OrderCheckout.suggestBillCents(9_190L))
+        assertEquals(20_000L, OrderCheckout.suggestBillCents(10_000L))
+        assertEquals(25_000L, OrderCheckout.suggestBillCents(20_000L))
+        assertEquals(25_000L, OrderCheckout.suggestBillCents(21_500L))
+        assertEquals(30_000L, OrderCheckout.suggestBillCents(25_000L))
+    }
+
+    @Test
+    fun `only accepted payment methods listed`() {
+        val settingsCashAndCardOnly = AdegaTestFixture.settings.copy(
+            acceptPix = false,
+            acceptCardOnDelivery = true,
+            acceptCash = true,
+        )
+        val ctx = AdegaTestFixture.context(settings = settingsCashAndCardOnly)
+        val inAddr = OrderConversationState(
+            step = OrderStep.ADDRESS_TEXT,
+            orderKey = "k-pay",
+            cart = listOf(heinekenLine()),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+        )
+
+        val dPay = machine.handle(inAddr, OrderInput("Rua A, 100, casa"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, dPay.next.step)
+        val reply = dPay.reply as OrderReply.ChoosePayment
+        assertFalse(reply.pixOnlyNewClient)
+        assertEquals(listOf(PaymentMethod.CARD, PaymentMethod.CASH), reply.methods)
+        assertEquals(listOf("pay:CARD", "pay:CASH", "pay:CASH_CHANGE"), dPay.next.menu)
+
+        // "1" escolhe Cartão (e não Pix)
+        val dCard = machine.handle(dPay.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, dCard.next.step)
+        assertEquals(PaymentMethod.CARD, dCard.next.paymentMethod)
+    }
+
+    @Test
+    fun `pix only for new client when switch on`() {
+        val settings = AdegaTestFixture.settings.copy(newNumberPixFirst = true)
+        val inAddr = OrderConversationState(
+            step = OrderStep.ADDRESS_TEXT,
+            orderKey = "k-pix-new",
+            cart = listOf(heinekenLine()),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+        )
+
+        val ctxNew = AdegaTestFixture.context(settings = settings, isNewCustomer = true)
+        val dNew = machine.handle(inAddr, OrderInput("Rua A, 100, casa"), ctxNew) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, dNew.next.step)
+        val newReply = dNew.reply as OrderReply.ChoosePayment
+        assertTrue(newReply.pixOnlyNewClient)
+        assertEquals(listOf(PaymentMethod.PIX), newReply.methods)
+        assertEquals(listOf("pay:PIX"), dNew.next.menu)
+
+        // Cliente recorrente vê todas as formas normalmente
+        val ctxOld = AdegaTestFixture.context(settings = settings, isNewCustomer = false)
+        val dOld = machine.handle(inAddr, OrderInput("Rua A, 100, casa"), ctxOld) as OrderDecision.Reply
+        val oldReply = dOld.reply as OrderReply.ChoosePayment
+        assertFalse(oldReply.pixOnlyNewClient)
+        assertEquals(listOf(PaymentMethod.PIX, PaymentMethod.CARD, PaymentMethod.CASH), oldReply.methods)
+    }
+
+    @Test
+    fun `review then confirm emits draft with shown total`() {
+        val ctx = AdegaTestFixture.context()
+        // 3 litrões (3270) + sem casco (1500) + entrega Centro (500) = 5270
+        val state = reviewState(
+            cart = listOf(litraoLine(3)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua A, 10, portão verde",
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            orderKey = "key-total-check",
+        )
+
+        val decision = machine.handle(state, OrderInput("1"), ctx)
+        assertTrue("REVIEW 1 nunca confirma direto; deve emitir PlaceOrder", decision is OrderDecision.PlaceOrder)
+        val place = decision as OrderDecision.PlaceOrder
+        assertEquals("key-total-check", place.draft.orderKey)
+        assertEquals(5270L, place.draft.expectedTotalCents)
+        assertEquals(false, place.draft.customerBringsDeposit)
+        assertEquals(10_000L, place.draft.cashChangeForCents)
+        assertEquals(1, place.draft.items.size)
+        assertEquals(1090L, place.draft.items[0].expectedUnitPriceCents)
+        assertEquals(3, place.draft.items[0].quantity)
+    }
+
+    @Test
+    fun `price changed shows new review and never confirms`() {
+        val ctx = AdegaTestFixture.context()
+        val state = reviewState(orderKey = "key-price")
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        assertEquals(9190L, place.draft.expectedTotalCents)
+
+        val updatedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 6990L) else it
+            },
+        )
+        val result = CreateOrderResult.Rejected(
+            OrderRejection.PriceChanged(
+                productId = "p-heineken",
+                variantId = "v-heineken-fardo",
+                temperature = Temperature.COLD,
+                expectedUnitPriceCents = 6490L,
+                currentUnitPriceCents = 6990L,
+            ),
+        )
+        val after = machine.afterOrder(
+            place.state,
+            place.draft,
+            result,
+            ctx.copy(catalog = updatedCatalog),
+        )
+        assertEquals(OrderStep.REVIEW, after.next.step)
+        assertFalse(after.isConfirmation)
+        assertNull(after.orderId)
+        val priceReply = after.reply as OrderReply.PriceChangedConfirm
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), priceReply.changedItems)
+        assertEquals(9690L, priceReply.review.totalCents)
+        assertEquals(6990L, after.next.cart[0].unitPriceCents)
+
+        // Agora, ao mandar "1" novamente, o novo draft já usa o preço novo (9690)
+        val secondPlace = machine.handle(after.next, OrderInput("1"), ctx.copy(catalog = updatedCatalog)) as OrderDecision.PlaceOrder
+        assertEquals(9690L, secondPlace.draft.expectedTotalCents)
+        assertEquals(6990L, secondPlace.draft.items[0].expectedUnitPriceCents)
+    }
+
+    @Test
+    fun `item unavailable removes line`() {
+        val ctx = AdegaTestFixture.context()
+        val state = reviewState(cart = listOf(heinekenLine(), geloLine()))
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+
+        val result = CreateOrderResult.Rejected(
+            OrderRejection.ItemUnavailable("p-heineken", "v-heineken-fardo", Temperature.COLD),
+        )
+        val after = machine.afterOrder(place.state, place.draft, result, ctx)
+        assertEquals(OrderStep.CART, after.next.step)
+        assertFalse(after.isConfirmation)
+        assertEquals(1, after.next.cart.size)
+        assertEquals("p-gelo-filtrado", after.next.cart[0].productId)
+        val summary = after.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.OUT_OF_STOCK_CONFIRM, summary.variant)
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), summary.removedItems)
+        assertEquals(800L, summary.minOrderMissingCents)
+
+        // Quando era o único item do carrinho → esvazia e vai para CATEGORY (CartEmptied)
+        val singleState = reviewState(cart = listOf(heinekenLine()))
+        val singlePlace = machine.handle(singleState, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val emptied = machine.afterOrder(singlePlace.state, singlePlace.draft, result, ctx)
+        assertEquals(OrderStep.CATEGORY, emptied.next.step)
+        assertTrue(emptied.next.cart.isEmpty())
+        assertTrue(emptied.reply is OrderReply.CartEmptied)
+    }
+
+    @Test
+    fun `already created confirms same order`() {
+        val ctx = AdegaTestFixture.context()
+        val state = reviewState(orderKey = "idempotent-key")
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val orderWithItems = AdegaTestFixture.orderFromDraft(place.draft, orderNumber = 22, ctx = ctx)
+
+        val first = machine.afterOrder(place.state, place.draft, CreateOrderResult.Created(orderWithItems), ctx)
+        val second = machine.afterOrder(place.state, place.draft, CreateOrderResult.AlreadyCreated(orderWithItems), ctx)
+
+        assertEquals(OrderStep.COMPLETE, first.next.step)
+        assertEquals(OrderStep.COMPLETE, second.next.step)
+        assertTrue(first.isConfirmation)
+        assertTrue(second.isConfirmation)
+        assertEquals("idempotent-key", first.orderId)
+        assertEquals(first.orderId, second.orderId)
+        assertEquals(first.reply, second.reply)
+    }
+
+    @Test
+    fun `unexpected rejection hands off`() {
+        val ctx = AdegaTestFixture.context()
+        val state = reviewState(orderKey = "key-err")
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+
+        val unexpectedReasons = listOf(
+            OrderRejection.UnknownClient,
+            OrderRejection.InvalidDraft("deliveryAddress"),
+            OrderRejection.EmptyCart,
+            OrderRejection.TooManyLines(31, 30),
+            OrderRejection.InvalidQuantity("p-heineken", "v-heineken-fardo", 99, 50),
+            OrderRejection.DepositAnswerMissing,
+            OrderRejection.AmountOverflow,
+            OrderRejection.OrderKeyConflict,
+        )
+        for (reason in unexpectedReasons) {
+            val after = machine.afterOrder(place.state, place.draft, CreateOrderResult.Rejected(reason), ctx)
+            assertEquals("Esperado HANDOFF para $reason", OrderStep.HANDOFF, after.next.step)
+            assertEquals(OrderReply.HandoffHuman("Adega do Zé"), after.reply)
+            assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.HUMAN)), after.effects)
+            assertFalse(after.isConfirmation)
+            assertNull(after.orderId)
+        }
+    }
+
+    @Test
+    fun `repeat uses today price and drops missing`() {
+        val customer = AdegaTestFixture.confirmedCustomer(
+            name = "Mariana",
+            savedAddress = "Av. Brasil, 450, ap 32",
+            savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        // Último pedido tinha Heineken (preço antigo 5500) + Brahma (hoje em falta)
+        val oldOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(id = "ord-old", orderNumber = 8, status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "i-1",
+                    orderId = "ord-old",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 1,
+                    unitPriceCents = 5500L,
+                    lineTotalCents = 5500L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+                OrderItem(
+                    id = "i-2",
+                    orderId = "ord-old",
+                    productId = "p-brahma",
+                    variantId = "v-brahma-fardo",
+                    productNameSnapshot = "Brahma",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 1,
+                    unitPriceCents = 4490L,
+                    lineTotalCents = 4490L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+            ),
+        )
+        val catalogWithoutBrahma = AdegaTestFixture.catalog.copy(
+            products = AdegaTestFixture.catalog.products.map {
+                if (it.id == "p-brahma") it.copy(inStock = false) else it
+            },
+        )
+        val ctx = AdegaTestFixture.context(
+            catalog = catalogWithoutBrahma,
+            customer = customer,
+            lastOrder = oldOrder,
+        )
+
+        val decision = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep"),
+            OrderInput("2"),
+            ctx,
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, decision.next.step)
+        assertEquals(1, decision.next.cart.size)
+        // Preço de HOJE (6490), não o preço antigo (5500)
+        assertEquals(6490L, decision.next.cart[0].unitPriceCents)
+        val reply = decision.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.REPEAT_PARTIAL, reply.variant)
+        assertEquals(listOf("Brahma 350 ml (fardo c/ 12) · gelada"), reply.removedItems)
+    }
+
+    @Test
+    fun `repeat without history goes to categories`() {
+        val ctx = AdegaTestFixture.context(lastOrder = null)
+        val decision = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-nohist"),
+            OrderInput("2"),
+            ctx,
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CATEGORY, decision.next.step)
+        val reply = decision.reply as OrderReply.RepeatNoHistory
+        assertEquals(5, reply.categories.size)
+        assertEquals("cat:cat-cervejas", decision.next.menu[0])
+    }
+
+    @Test
+    fun `apagar with open order keeps order line`() {
+        val openOrder = AdegaTestFixture.sampleOrder(orderNumber = 14, status = OrderStatus.OUT_FOR_DELIVERY)
+        val ctx = AdegaTestFixture.context(openOrders = listOf(openOrder))
+        val inCart = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "k-lgpd",
+            cart = listOf(heinekenLine()),
+        )
+
+        val confirmPrompt = machine.handle(inCart, OrderInput("apagar meus dados"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.LGPD_CONFIRM, confirmPrompt.next.step)
+        assertEquals(OrderReply.LgpdConfirm, confirmPrompt.reply)
+
+        val erased = machine.handle(confirmPrompt.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.START, erased.next.step)
+        assertEquals(OrderReply.LgpdDeleted(openOrderNumber = 14), erased.reply)
+        assertEquals(listOf(OrderEffect.EraseCustomer), erased.effects)
+    }
+
+    @Test
+    fun `afterOrder translates operational rejections to expected steps`() {
+        val ctx = AdegaTestFixture.context()
+        val state = reviewState(orderKey = "key-ops")
+        val place = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        val draft: OrderDraft = place.draft
+
+        val cutoff = machine.afterOrder(place.state, draft, CreateOrderResult.Rejected(OrderRejection.AlcoholCutoff), ctx)
+        assertEquals(OrderStep.CART, cutoff.next.step)
+        assertTrue(cutoff.reply is OrderReply.AlcoholCutoffMidOrder)
+        assertEquals(1, cutoff.next.cart.size)
+        assertFalse(cutoff.next.containsAlcohol)
+
+        val closed = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.StoreClosed(StoreClosedReason.MANUALLY_CLOSED)),
+            ctx,
+        )
+        assertEquals(OrderStep.START, closed.next.step)
+        assertTrue(closed.reply is OrderReply.StoreClosed)
+
+        val tooMany = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.TooManyOpenOrders(open = 2, max = 2)),
+            ctx,
+        )
+        assertEquals(OrderStep.MAIN_MENU, tooMany.next.step)
+        assertEquals(OrderReply.OpenOrdersLimit(2), tooMany.reply)
+
+        val belowMin = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.BelowMinimum(subtotalCents = 2200L, minimumCents = 3000L)),
+            ctx,
+        )
+        assertEquals(OrderStep.CART, belowMin.next.step)
+        val minReply = belowMin.reply as OrderReply.MinOrderNotMet
+        assertEquals(800L, minReply.missingCents)
+
+        val nbGone = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.NeighborhoodUnavailable(AdegaTestFixture.nbCentro.id)),
+            ctx,
+        )
+        assertEquals(OrderStep.NEIGHBORHOOD, nbGone.next.step)
+
+        val pixReq = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.PixPrepayRequired),
+            ctx,
+        )
+        assertEquals(OrderStep.PAYMENT, pixReq.next.step)
+        assertTrue((pixReq.reply as OrderReply.ChoosePayment).pixOnlyNewClient)
+
+        val lowCash = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.InsufficientCash(totalCents = 9190L, cashChangeForCents = 5000L)),
+            ctx,
+        )
+        assertEquals(OrderStep.CHANGE, lowCash.next.step)
+        assertTrue(lowCash.reply is OrderReply.ChangeTooLow)
+
+        val totalChanged = machine.afterOrder(
+            place.state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.TotalChanged(expectedTotalCents = 9190L, currentTotalCents = 9390L)),
+            ctx,
+        )
+        assertEquals(OrderStep.REVIEW, totalChanged.next.step)
+        val totalReply = totalChanged.reply as OrderReply.PriceChangedConfirm
+        assertEquals(9390L, totalReply.review.totalCents)
+    }
+}
