@@ -206,7 +206,7 @@ tasks.withType<Test>().configureEach {
     // 16/12/2026 23h: com 779 testes, 1 GB também encheu no CI (OutOfMemoryError + estouro dos 15 min). Um JVM
     // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
     maxHeapSize = "2g"
-    forkEvery = 50
+    forkEvery = 25
     systemProperty("robolectric.logging.enabled", "true")
     testLogging {
         events("started", "passed", "skipped", "failed")
