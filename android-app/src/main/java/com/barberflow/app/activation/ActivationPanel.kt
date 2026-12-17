@@ -44,7 +44,7 @@ import kotlinx.coroutines.withContext
 
 /** Texto mostrado depois de tentar ativar. Função pura: os textos são congelados em teste. */
 internal fun activationMessage(result: ActivationResult): String = when (result) {
-    ActivationResult.ACTIVATED -> "Pronto! Barber Flow ativado neste aparelho."
+    ActivationResult.ACTIVATED -> "Pronto! Adega Flow ativado neste aparelho."
     ActivationResult.INVALID_CODE -> "Código inválido. Confira se copiou o código inteiro."
     ActivationResult.WRONG_DEVICE -> "Este código é de outro aparelho. Mande o código deste aparelho para quem te vendeu."
     ActivationResult.NO_DEVICE_ID -> "Não foi possível ler o código deste aparelho."
@@ -60,7 +60,7 @@ internal fun activationProblemMessage(problem: ActivationProblem): String = when
 }
 
 /** Mensagem enviada pelo WhatsApp: só o código do aparelho (nunca o código de ativação). */
-internal fun deviceShareText(deviceCode: String): String = "Código do meu aparelho (Barber Flow): $deviceCode"
+internal fun deviceShareText(deviceCode: String): String = "Código do meu aparelho (Adega Flow): $deviceCode"
 
 internal const val ACTIVATION_NO_DEVICE_CODE_HINT =
     "Sem o código deste aparelho, não dá para ativar agora. Feche e abra o app de novo ou reinicie o celular."
@@ -136,7 +136,7 @@ fun ActivationPanel(
                     }
                 }) { Text("Enviar pelo WhatsApp") }
             }
-            Text("Mande este código para quem te vendeu o Barber Flow. Ele devolve o código de ativação.")
+            Text("Mande este código para quem te vendeu o Adega Flow. Ele devolve o código de ativação.")
         }
 
         if (!state.activated && deviceCode != null) {
@@ -208,7 +208,7 @@ fun ActivationPanel(
             }
         }
 
-        Text("Instale o Barber Flow no perfil principal do celular (fora de Apps Duplos ou Segundo Espaço).")
+        Text("Instale o Adega Flow no perfil principal do celular (fora de Apps Duplos ou Segundo Espaço).")
         Text("Guarde o código de ativação: se reinstalar o app neste celular, ele vale de novo.")
     }
 }

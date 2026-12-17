@@ -6,7 +6,7 @@ internal const val PREFS_BATERIA = "barber_flow_bateria"
 internal const val KEY_PASSO2_FEITO = "passo2_feito"
 internal const val KEY_PASSO3_FEITO = "passo3_feito"
 internal const val ERRO_ABRIR_AJUSTE_BATERIA =
-    "Não foi possível abrir o ajuste. Abra Configurações › Apps › Barber Flow."
+    "Não foi possível abrir o ajuste. Abra Configurações › Apps › Adega Flow."
 
 /** Grupo de fabricante usado para adaptar o passo 2 do guia de bateria. */
 enum class Marca { XIAOMI, SAMSUNG, OUTRA }
@@ -96,12 +96,12 @@ fun escolherTelaPasso2(m: Marca, tentarAbrir: (TelaAjustePasso2) -> Boolean): Te
 fun textosDoPasso2(m: Marca, telaAberta: TelaAjustePasso2?): Pair<String, String> = when (m) {
     Marca.XIAOMI -> when (telaAberta) {
         TelaAjustePasso2.INFORMACOES_APP, TelaAjustePasso2.NENHUMA ->
-            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Barber Flow iniciar sozinho."
+            "Deixar iniciar sozinho" to "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho."
         null, TelaAjustePasso2.AUTOSTART ->
-            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Barber Flow."
+            "Deixar iniciar sozinho" to "Na tela que abrir, ligue o Adega Flow."
     }
-    Marca.SAMSUNG -> "Tirar da lista de apps em suspensão" to "Em Bateria, deixe o Barber Flow como Sem restrições."
-    Marca.OUTRA -> "Deixar rodar em segundo plano" to "Em Bateria, escolha Sem restrições para o Barber Flow."
+    Marca.SAMSUNG -> "Tirar da lista de apps em suspensão" to "Em Bateria, deixe o Adega Flow como Sem restrições."
+    Marca.OUTRA -> "Deixar rodar em segundo plano" to "Em Bateria, escolha Sem restrições para o Adega Flow."
 }
 
 /** Título e explicação padrão do passo 2 conforme a marca do aparelho. */

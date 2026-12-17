@@ -49,7 +49,7 @@ class NotificationObservationTest {
     }
     @Test fun `own sender diagnostic agrees with parser normalization`() {
         val value = Notification.Builder(context, "test").setStyle(
-            Notification.MessagingStyle("Loja").addMessage("teste barber flow", 1000, " Loja ")
+            Notification.MessagingStyle("Loja").addMessage("teste adega flow", 1000, " Loja ")
         ).build()
         val parsed = NotificationParser.parse("com.whatsapp.w4b", "key", value, 1000)
         assertNull(parsed)
@@ -73,8 +73,8 @@ class NotificationObservationTest {
             assertFalse(observed.contains("segredo"))
             assertFalse(observed.contains("Contato"))
             assertTrue(preferences.getLong("notification_observed_at", 0) > 0)
-            controller.get().onNotificationPosted(notification("teste barber flow", pkg = "com.whatsapp"))
-            controller.get().onNotificationPosted(notification("teste barber flow", summary = true))
+            controller.get().onNotificationPosted(notification("teste adega flow", pkg = "com.whatsapp"))
+            controller.get().onNotificationPosted(notification("teste adega flow", summary = true))
             assertEquals(observed, preferences.getString("notification_observation", ""))
             awaitBackgroundReply()
         } finally { controller.destroy() }
@@ -84,7 +84,7 @@ class NotificationObservationTest {
         preferences.edit().clear().commit()
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
-            controller.get().onNotificationPosted(notification("teste barber flow"))
+            controller.get().onNotificationPosted(notification("teste adega flow"))
             assertTrue(preferences.getString("notification_observation", "")!!.contains("Comando reconhecido: sim"))
             val empty = StatusBarNotification("com.whatsapp.w4b", "com.whatsapp.w4b", 2, null, 0, 0, 0, Notification(), Process.myUserHandle(), 1000)
             controller.get().onNotificationPosted(empty)

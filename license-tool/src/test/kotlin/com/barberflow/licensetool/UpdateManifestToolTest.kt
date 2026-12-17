@@ -29,7 +29,7 @@ class UpdateManifestToolTest {
     val tempFolder = TemporaryFolder()
 
     private val fixedNow: Instant = Instant.parse("2026-12-16T15:00:00Z")
-    private val releaseUrl = "https://github.com/BielWeed/bgod/releases/download/v0.5.0/android-app-release.apk"
+    private val releaseUrl = "https://github.com/BielWeed/adega-flow/releases/download/v0.5.0/android-app-release.apk"
 
     private fun writeAgpMetadata(
         file: File,
@@ -486,7 +486,7 @@ class UpdateManifestToolTest {
                     "atualizacao-manifesto",
                     "--apk", apk.absolutePath,
                     "--metadata", metadata.absolutePath,
-                    "--url", "http://github.com/BielWeed/bgod/releases/download/v0.5.0/app.apk",
+                    "--url", "http://github.com/BielWeed/adega-flow/releases/download/v0.5.0/app.apk",
                     "--saida", output.absolutePath,
                     "--pasta", dir.absolutePath,
                 ),

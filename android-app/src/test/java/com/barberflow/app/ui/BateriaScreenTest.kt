@@ -82,7 +82,7 @@ class BateriaScreenTest : ShellHarness() {
             activity.shows(
                 "Seu celular: Xiaomi",
                 "Deixar iniciar sozinho",
-                "Na tela que abrir, ligue o Barber Flow.",
+                "Na tela que abrir, ligue o Adega Flow.",
                 "Abrir ajuste",
             )
 
@@ -91,13 +91,13 @@ class BateriaScreenTest : ShellHarness() {
             assertEquals(2, tried.size)
             assertEquals("com.miui.securitycenter", tried[0].component?.packageName)
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, tried[1].action)
-            activity.shows("Toque em Bateria (ou Início automático) e permita o Barber Flow iniciar sozinho.")
-            activity.doesNotShow("Na tela que abrir, ligue o Barber Flow.")
+            activity.shows("Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.")
+            activity.doesNotShow("Na tela que abrir, ligue o Adega Flow.")
 
             controller!!.pause(); settle()
             controller!!.resume(); settle()
             activity.shows(
-                "Toque em Bateria (ou Início automático) e permita o Barber Flow iniciar sozinho.",
+                "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
                 "Já fiz",
                 "Abrir de novo",
             )
@@ -131,7 +131,7 @@ class BateriaScreenTest : ShellHarness() {
             assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, tried[0].action)
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, tried[1].action)
             assertEquals("package:${context.packageName}", tried[1].dataString)
-            activity.doesNotShow("Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Barber Flow.")
+            activity.doesNotShow("Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow.")
 
             // 2) Ambos os intents lançam SecurityException: app segue de pé e mostra a orientação manual.
             tried.clear()
@@ -143,7 +143,7 @@ class BateriaScreenTest : ShellHarness() {
             activity.click("Conferir configurações de bateria")
             assertFalse(activity.isFinishing)
             assertEquals(2, tried.size)
-            activity.shows("Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Barber Flow.")
+            activity.shows("Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow.")
         } finally {
             settingsActivityLauncher = previousLauncher
         }

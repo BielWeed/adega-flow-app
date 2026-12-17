@@ -257,7 +257,7 @@ fun BateriaScreen(
                     GuiaStepCard(
                         number = 3,
                         title = "Travar na tela de recentes",
-                        explanation = "Abra os apps recentes, segure o Barber Flow e toque no cadeado.",
+                        explanation = "Abra os apps recentes, segure o Adega Flow e toque no cadeado.",
                         state = estadoPasso3,
                         errorMessage = null,
                         illustration = { highlighted ->

@@ -1,4 +1,4 @@
-# Barber Flow — por onde continuar
+# Adega Flow — por onde continuar
 
 Escrito em 15/12/2026. O texto antigo deste arquivo (modelo com servidor, login e assinatura
 mensal) foi trocado por este. A versão anterior continua no histórico do git
@@ -10,8 +10,8 @@ mensal) foi trocado por este. A versão anterior continua no histórico do git
 - O app abre direto na agenda. O **robô do WhatsApp** só liga depois que o app é **ativado**.
 - Ativar = o barbeiro manda o **código do aparelho** dele para você, e você devolve um **código de
   ativação**. Esse código só funciona **naquele celular** e vale para sempre.
-- Quem emite os códigos é só você, com a **pasta de chaves** `BarberFlow-Licencas`
-  (`C:\Users\Gabriel\Documents\BarberFlow-Licencas`). Essa pasta **nunca** vai para o git, para o
+- Quem emite os códigos é só você, com a **pasta de chaves** `AdegaFlow-Licencas`
+  (`C:\Users\Gabriel\Documents\AdegaFlow-Licencas`). Essa pasta **nunca** vai para o git, para o
   WhatsApp nem para a internet.
 
 ## Receita 1 — vender: gerar o código de ativação
@@ -21,16 +21,16 @@ mensal) foi trocado por este. A versão anterior continua no histórico do git
    lista, "Ativar o aparelho", também leva lá) e toca em **Enviar pelo WhatsApp** (ou **Copiar**).
    Isso manda para você o código do aparelho dele, parecido com
    `GR9T-PAS9-3J6K-Q96N-01C6-M800-V8QA`.
-3. No seu computador, abra a pasta do projeto `barber-flow` e dê **duplo clique** em
-   `Gerar-Codigo-de-Ativacao.bat`.
+3. No seu computador, abra a pasta do projeto `adega-bot` e dê **duplo clique** em
+   `Gerar-Codigo-Adega-Flow.bat`.
 4. Na janela preta: cole o código do aparelho e aperte **Enter**. Depois digite o nome do cliente
    (pode deixar em branco) e aperte **Enter**.
 5. Aparece **"PRONTO! O codigo de ativacao foi COPIADO"**. Abra o WhatsApp do barbeiro, cole
    (**Ctrl + V**) e envie. É um texto longo, e está certo ser longo.
 6. O barbeiro copia a mensagem, abre **Instalação › Ativação**, toca em **Colar** e depois em **Ativar**. Pode
    colar a mensagem inteira, com "Pronto, tá liberado" junto: o app acha o código sozinho. Deve
-   aparecer **"Pronto! Barber Flow ativado neste aparelho."**
-7. Cada código emitido fica anotado em `BarberFlow-Licencas\registro.csv` (data, cliente, código
+   aparecer **"Pronto! Adega Flow ativado neste aparelho."**
+7. Cada código emitido fica anotado em `AdegaFlow-Licencas\registro.csv` (data, cliente, código
    do aparelho e código de ativação).
 
 Se aparecer **"Este código é de outro aparelho"**: o código de ativação foi feito para outro
@@ -41,21 +41,21 @@ e demora alguns segundos. É normal.
 
 ## Receita 2 — montar o APK de venda
 
-No PowerShell, dentro da pasta do projeto `barber-flow`:
+No PowerShell, dentro da pasta do projeto `adega-bot`:
 
 ```powershell
 $env:JAVA_HOME = 'C:/Program Files/Android/Android Studio/jbr'
 $env:ANDROID_HOME = 'C:/Users/Gabriel/Documents/android_RN14/android'
-$env:BARBER_FLOW_RELEASE_DIR = "$env:USERPROFILE\Documents\BarberFlow-Licencas"
+$env:ADEGA_FLOW_RELEASE_DIR = "$env:USERPROFILE\Documents\AdegaFlow-Licencas"
 .\gradlew.bat --no-daemon --max-workers=1 :android-app:assembleRelease
 ```
 
 O APK pronto fica em `android-app\build\outputs\apk\release\android-app-release.apk`. É esse arquivo
 que você manda para o barbeiro.
 
-- Sem a linha do `BARBER_FLOW_RELEASE_DIR`, o Gradle **para** com a mensagem "Para gerar o APK de
-  venda, defina BARBER_FLOW_RELEASE_DIR...". É a trava de segurança: nunca sai APK de venda sem a
-  sua assinatura.
+- Sem a linha do `ADEGA_FLOW_RELEASE_DIR`, o Gradle **para** com a mensagem "Para gerar o APK de
+  venda, defina ADEGA_FLOW_RELEASE_DIR..." (e também recusa se apontar para `BarberFlow-Licencas`).
+  É a trava de segurança: nunca sai APK de venda sem a sua assinatura.
 - O APK de venda é assinado com o `release.keystore` da pasta de chaves. **Todas as atualizações
   futuras** precisam ser assinadas com ele, senão o Android recusa atualizar por cima.
 
@@ -70,7 +70,7 @@ contrário também). Para vender, sempre peça o código **depois** de instalar 
 
 ## Receita 3 — backup da pasta de chaves no pen drive (faça hoje)
 
-**Perder a pasta `BarberFlow-Licencas` = não conseguir mais emitir códigos de ativação e nem
+**Perder a pasta `AdegaFlow-Licencas` = não conseguir mais emitir códigos de ativação e nem
 atualizar o app dos clientes.** Não existe segunda cópia em lugar nenhum. Faça pelo menos uma cópia
 em pen drive e guarde em local seguro (não deixe o pen drive plugado e não mande a pasta por
 WhatsApp, e-mail ou nuvem).
@@ -84,8 +84,8 @@ WhatsApp, e-mail ou nuvem).
 2. Copiar a pasta inteira (troque `E:` pela letra do seu pen drive):
 
    ```powershell
-   $origem  = "$env:USERPROFILE\Documents\BarberFlow-Licencas"
-   $destino = "E:\BarberFlow-Licencas"
+   $origem  = "$env:USERPROFILE\Documents\AdegaFlow-Licencas"
+   $destino = "E:\AdegaFlow-Licencas"
    New-Item -ItemType Directory -Force $destino | Out-Null
    Copy-Item -Recurse -Force "$origem\*" $destino
    ```
@@ -114,8 +114,8 @@ WhatsApp, e-mail ou nuvem).
 
 - Ativação offline por código (venda única) no app, com a tela **Instalação › Ativação** no lugar da
   antiga aba Conta; o app abre sem login.
-- Ferramenta do dono (`Gerar-Codigo-de-Ativacao.bat`) e a pasta de chaves criadas; a chave pública
-  de venda (`bf-venda-2026-12`) está em `android-app/licensing-keys.json`.
+- Ferramenta do dono (`Gerar-Codigo-Adega-Flow.bat`) e a pasta de chaves criadas; a chave pública
+  de venda (`af-venda-2026-12`) está em `android-app/licensing-keys.json`.
 - A chave pública de teste antiga (`bf-teste-2026-09-a`) está **aposentada**: o build recusa
   qualquer APK que a contenha.
 - Provado no emulador em 15/12: atualização do app antigo (com conta) por cima, sem perder a
@@ -129,7 +129,7 @@ WhatsApp, e-mail ou nuvem).
    `adb install -r` do debug novo (nunca desinstalar nem limpar dados), abrir **Instalação › Ativação**, gerar
    o código com o `.bat` a partir do código do aparelho que aparece NESSE app, e ativar. Conferir
    também que o app abre sem login (a conta antiga some sozinha).
-2. **Backup do código do app:** o pen drive salva a pasta `BarberFlow-Licencas` (chave, selo e
+2. **Backup do código do app:** o pen drive salva a pasta `AdegaFlow-Licencas` (chave, selo e
    ferramenta), o que basta para continuar emitindo códigos. Código do app: GitHub em dia (CI verde
    em bdd1371, 16/12/2026).
 3. Pendências de produto que continuam valendo desde setembro (nenhuma depende de servidor):
@@ -160,5 +160,4 @@ $env:ANDROID_HOME = 'C:/Users/Gabriel/Documents/android_RN14/android'
 - Quem desenvolve testa no **emulador** (`Pixel_3a_API_34_extension_level_7_x86_64`).
 - Documentos de referência: o desenho em `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`
   e o plano em `docs/superpowers/plans/2026-12-15-ativacao-offline.md`.
-- Repositório: `https://github.com/BielWeed/bgod.git`, branch de trabalho
-  `codex/jornada-navegacao`. Nada foi integrado na `main` nem publicado.
+- Repositório: sem repositório remoto (de propósito).

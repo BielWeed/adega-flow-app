@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 class MessagingSafetyTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     @Before fun reset() { context.getSharedPreferences("messaging_safety", 0).edit().clear().commit() }
-    private fun event(id: String = "event", chat: String = "chat") = IncomingMessage(id, chat, "Cliente", "teste barber flow", 1000)
+    private fun event(id: String = "event", chat: String = "chat") = IncomingMessage(id, chat, "Cliente", "teste adega flow", 1000)
 
     @Test fun `default paused and consent disabled`() {
         val settings = MessagingSettings(context)
@@ -538,7 +538,7 @@ class MessagingSafetyTest {
         TestReplyProcessor(MessagingSettings(context), adapter) { 100000L }.process(event())
         assertEquals(1, adapter.sent.size)
         assertFalse(settings.lastDiagnostic.contains("Cliente"))
-        assertFalse(settings.lastDiagnostic.contains("teste barber flow"))
+        assertFalse(settings.lastDiagnostic.contains("teste adega flow"))
     }
 
     @Test fun `only explicit test command replies and replies cannot cascade`() = runTest {
