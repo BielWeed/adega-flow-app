@@ -1,7 +1,12 @@
 package com.barberflow.app.messaging
 
-import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.data.AppDatabase
+
+/**
+ * Prefixo da chave de deduplicação das confirmações de pedido na caixa de saída (`confirm:<evento>...`).
+ * O processador usa para saber que a confirmação não é "resposta do robô" comum.
+ */
+internal const val CONFIRMATION_DEDUP_PREFIX: String = "confirm:"
 
 data class InboundTurn(
     val eventId: String,
@@ -25,7 +30,7 @@ data class InboundTurnResult(
  * - claim the turn itself with `dao.insertEvent(InboundEventEntity(turn.eventId, turn.now))` and, when that
  *   returns -1 (already seen), change nothing and return `duplicate = true`;
  * - call `isBlocked(conversationId)` before any transition and stop when it is true;
- * - enqueue outbox rows only as `PENDING`: the reply as `reply:<eventId>` (agenda confirmations use the
+ * - enqueue outbox rows only as `PENDING`: the reply as `reply:<eventId>` (order confirmations use the
  *   `confirm:` deduplication prefix); the processor decides what is dispatched and when.
  * The processor never claims the event for the engine.
  */
@@ -43,37 +48,4 @@ interface InboundConversationEngine {
      */
     suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean = false
     fun open(db: AppDatabase, isBlocked: suspend (conversationId: String) -> Boolean): InboundConversationCoordinator
-}
-
-object AgendaInboundEngine : InboundConversationEngine {
-    override fun handlesMedia(kind: MediaKind): Boolean = false
-
-    override fun open(
-        db: AppDatabase,
-        isBlocked: suspend (conversationId: String) -> Boolean,
-    ): InboundConversationCoordinator =
-        AgendaInboundCoordinator(
-            PersistentConversationCoordinator(db, operational = true, pauseGate = isBlocked),
-        )
-}
-
-private class AgendaInboundCoordinator(
-    private val coordinator: PersistentConversationCoordinator,
-) : InboundConversationCoordinator {
-    override suspend fun process(turn: InboundTurn, preservePendingPrompt: Boolean): InboundTurnResult {
-        val result = coordinator.process(
-            eventId = turn.eventId,
-            conversationId = turn.conversationId,
-            clientId = turn.clientId,
-            text = turn.body,
-            now = turn.now,
-            preservePendingPrompt = preservePendingPrompt,
-        )
-        return InboundTurnResult(
-            duplicate = result.duplicate,
-            reply = result.reply,
-            outboxId = result.outboxId,
-            unrecognizedInput = result.unrecognizedInput,
-        )
-    }
 }

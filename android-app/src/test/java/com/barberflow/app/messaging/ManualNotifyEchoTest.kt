@@ -7,9 +7,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,7 +38,7 @@ class ManualNotifyEchoTest {
         OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", events.toList())
 
     private fun processor(gate: suspend () -> Boolean = { true }) =
-        OperationalMessageProcessor(db, fake, gate, now = { clock }, conversationEngine = AgendaInboundEngine)
+        OperationalMessageProcessor(db, fake, gate, now = { clock })
 
     private fun hasInboundEvent(eventKey: String): Boolean =
         db.openHelper.writableDatabase.query(
@@ -56,9 +53,6 @@ class ManualNotifyEchoTest {
         bindings = ConversationBindings(db)
         db.dao().saveSettings(BotSettingsEntity(paused = true))
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))
         assertTrue(bindings.resume(chat, 0))

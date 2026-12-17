@@ -76,7 +76,6 @@ import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
-import com.barberflow.app.today.formatTodayDateHeader
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.TabHeader

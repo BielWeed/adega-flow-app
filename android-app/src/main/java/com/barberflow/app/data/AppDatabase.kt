@@ -5,11 +5,6 @@ import android.content.Context
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
-import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
-import java.util.UUID
 import com.barberflow.app.adega.data.AdegaCustomerDao
 import com.barberflow.app.adega.data.CatalogDao
 import com.barberflow.app.adega.data.CategoryEntity
@@ -38,13 +33,6 @@ data class AppointmentEntity(
     val status: String,
     @ColumnInfo(defaultValue = "0") val priceCents: Long = 0,
 )
-
-/**
- * Preço efetivo em centavos de um agendamento: usa o valor congelado no momento da marcação
- * (`priceCents > 0`) e, quando não há preço gravado (`0`), cai no preço atual do serviço.
- */
-fun effectivePriceCents(appointment: AppointmentEntity, service: ServiceEntity?): Long =
-    if (appointment.priceCents > 0L) appointment.priceCents else (service?.priceCents ?: 0L).coerceAtLeast(0L)
 
 @Entity(tableName = "reminders", foreignKeys = [ForeignKey(entity = AppointmentEntity::class,
     parentColumns = ["id"], childColumns = ["appointmentId"], onDelete = ForeignKey.CASCADE)],
@@ -123,12 +111,12 @@ data class MessagingBindingEntity(
 
 @Entity(tableName = "services")
 data class ServiceEntity(@PrimaryKey val id: String, val name: String, val durationMinutes: Int, val priceCents: Long, val active: Boolean = true) {
-    init { com.barberflow.app.domain.Service(id, name, durationMinutes, priceCents) }
+    init { require(id.isNotBlank()); require(name.isNotBlank()); require(durationMinutes in 1..1440); require(priceCents >= 0) }
 }
 
 @Entity(tableName = "professionals")
 data class ProfessionalEntity(@PrimaryKey val id: String, val name: String, val active: Boolean = true) {
-    init { com.barberflow.app.domain.Professional(id, name, active) }
+    init { require(id.isNotBlank()); require(name.isNotBlank()) }
 }
 
 @Entity(tableName = "clients")
@@ -426,223 +414,6 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("INSERT OR IGNORE INTO services (id, name, durationMinutes, priceCents, active) SELECT serviceId, 'Serviço importado (preço a definir) ' || serviceId, MAX(MAX(1, MIN(1440, CAST((endsAtEpochMs - startsAtEpochMs + 59999) / 60000 AS INTEGER)))), 0, 1 FROM appointments GROUP BY serviceId")
                 // Working hours remain empty: the owner must explicitly configure availability.
             }
-        }
-    }
-}
-
-class LocalConversationSettings(private val db: AppDatabase) {
-    suspend fun save(timeoutMinutes: Int, greeting: String, invalidInput: String) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(current.copy(timeoutMinutes = timeoutMinutes, greeting = greeting.trim(), invalidInput = invalidInput.trim()))
-    }
-    suspend fun setMetricsConsent(enabled: Boolean) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        if (!enabled || !current.metricsConsent) db.dao().clearConversationMetrics()
-        db.dao().saveConversationPreferences(current.copy(metricsConsent = enabled))
-    }
-    /** Service preset is a formatting choice: it never touches pause, messaging safety or license state. */
-    suspend fun saveServicePreset(menusOnly: Boolean, stylePresetId: String, styleEmojis: Boolean, styleFormal: Boolean,
-        styleConcise: Boolean) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(current.copy(menusOnly = menusOnly, stylePresetId = stylePresetId.trim().uppercase(),
-            styleEmojis = styleEmojis, styleFormal = styleFormal, styleConcise = styleConcise))
-    }
-    suspend fun savePayment(paymentMode: String, pixKey: String) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        val normalizedMode = paymentMode.trim().uppercase(Locale.ROOT)
-        val nextKey = if (normalizedMode == "BARBEARIA") current.pixKey else pixKey.trim()
-        db.dao().saveConversationPreferences(current.copy(paymentMode = normalizedMode, pixKey = nextKey))
-    }
-    suspend fun resetDefaults() = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(
-            ConversationPreferencesEntity(
-                metricsConsent = current.metricsConsent,
-                paymentMode = current.paymentMode,
-                pixKey = current.pixKey,
-            ),
-        )
-    }
-}
-
-private const val REMINDER_KEY_CLIENT_PREFIX = "c:"
-private const val REMINDER_KEY_HASH_ONLY_PREFIX = "ch:"
-private const val REMINDER_KEY_MAX_LENGTH = 128
-
-private fun formatScopedReminderKey(clientId: String, digest: String): String {
-    if (clientId.isBlank()) return "$REMINDER_KEY_HASH_ONLY_PREFIX$digest"
-    val prefix = "$REMINDER_KEY_CLIENT_PREFIX${clientId.length}:$clientId:"
-    return when {
-        prefix.length + digest.length <= REMINDER_KEY_MAX_LENGTH -> "$prefix$digest"
-        prefix.length + 32 <= REMINDER_KEY_MAX_LENGTH -> "$prefix${digest.substring(0, 32)}"
-        else -> "$REMINDER_KEY_HASH_ONLY_PREFIX$digest"
-    }
-}
-
-/**
- * Escopa a chave de idempotência do lembrete pelo cliente atual do agendamento sem reescrever chaves
- * antigas e respeitando o limite de 128 caracteres do índice único `reminders.requestKey`.
- * Quando cabe no limite, inclui o `clientId` com prefixo de tamanho para o histórico continuar
- * mostrando para qual cliente o lembrete foi criado mesmo depois de trocar o cliente.
- */
-internal fun scopedReminderRequestKey(requestKey: String, clientId: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("${clientId.length}:$clientId:${requestKey.length}:$requestKey".toByteArray(Charsets.UTF_8))
-        .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
-    return formatScopedReminderKey(clientId, digest)
-}
-
-/**
- * Escopa a chave de idempotência pelo cliente e pelo início atual do agendamento (`startsAtEpochMs`),
- * permitindo recriar um lembrete no mesmo vencimento depois de remarcar o horário sem perder o
- * `clientId` reconhecido por [reminderClientIdFromRequestKey] nem ultrapassar 128 caracteres.
- */
-internal fun scopedReminderRequestKey(
-    requestKey: String,
-    clientId: String,
-    appointmentStartsAtEpochMs: Long,
-): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("s:$appointmentStartsAtEpochMs:${clientId.length}:$clientId:${requestKey.length}:$requestKey".toByteArray(Charsets.UTF_8))
-        .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
-    return formatScopedReminderKey(clientId, digest)
-}
-
-/** Extrai o `clientId` gravado por [scopedReminderRequestKey], ou `null` para chaves legadas. */
-internal fun reminderClientIdFromRequestKey(requestKey: String): String? {
-    if (!requestKey.startsWith(REMINDER_KEY_CLIENT_PREFIX)) return null
-    val firstColon = REMINDER_KEY_CLIENT_PREFIX.length - 1
-    val secondColon = requestKey.indexOf(':', startIndex = firstColon + 1)
-    if (secondColon <= firstColon + 1) return null
-    val len = requestKey.substring(firstColon + 1, secondColon).toIntOrNull() ?: return null
-    if (len <= 0) return null
-    val clientStart = secondColon + 1
-    val clientEnd = clientStart + len
-    if (clientEnd >= requestKey.length || requestKey[clientEnd] != ':') return null
-    val digest = requestKey.substring(clientEnd + 1)
-    if ((digest.length != 64 && digest.length != 32) || !digest.all { it in '0'..'9' || it in 'a'..'f' }) return null
-    return requestKey.substring(clientStart, clientEnd).takeIf { it.isNotBlank() }
-}
-
-class ReminderStore(private val db: AppDatabase) {
-    /** A reminder is only a local operator task. No alarm or outbound message is scheduled. */
-    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long): ReminderEntity? = db.withTransaction {
-        if (appointmentId.isBlank() || dueAtEpochMs <= 0 || now < 0 || requestKey.isBlank() || requestKey.length > 128) return@withTransaction null
-        val dao = db.dao()
-        val appointment = dao.appointment(appointmentId) ?: return@withTransaction null
-        val scopedKey = scopedReminderRequestKey(requestKey, appointment.clientId, appointment.startsAtEpochMs)
-        dao.reminderByKey(scopedKey)?.let { existing ->
-            return@withTransaction existing.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-        }
-        // Chaves legadas (sem startsAtEpochMs ou sem clientId): só reaproveitam enquanto pendentes;
-        // encerrados antigos não bloqueiam remarcação nem troca de cliente.
-        val legacyClientKey = scopedReminderRequestKey(requestKey, appointment.clientId)
-        dao.reminderByKey(legacyClientKey)?.let { legacy ->
-            if (legacy.status == "PENDING") {
-                return@withTransaction legacy.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-            }
-        }
-        dao.reminderByKey(requestKey)?.let { legacy ->
-            if (legacy.status == "PENDING") {
-                return@withTransaction legacy.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-            }
-        }
-        if (appointment.status != "CONFIRMED" || appointment.startsAtEpochMs <= now || dueAtEpochMs <= now || dueAtEpochMs > appointment.startsAtEpochMs)
-            return@withTransaction null
-        ReminderEntity(UUID.randomUUID().toString(), appointmentId, dueAtEpochMs, "PENDING", scopedKey, appointment.startsAtEpochMs).also { dao.insertReminder(it) }
-    }
-    suspend fun markDone(id: String): Boolean = finish(id, "DONE")
-    suspend fun cancel(id: String): Boolean = finish(id, "CANCELLED")
-    private suspend fun finish(id: String, target: String): Boolean = db.withTransaction {
-        val current = db.dao().reminder(id) ?: return@withTransaction false
-        if (current.status == target) return@withTransaction true
-        if (current.status != "PENDING") return@withTransaction false
-        db.dao().finishReminder(id, target) == 1
-    }
-}
-
-data class ChangeClientResult(
-    val changed: Boolean,
-    val cancelledPendingReminders: Int = 0,
-) {
-    val cancelledPendingReminder: Boolean get() = cancelledPendingReminders > 0
-}
-
-class BookingStore(private val db: AppDatabase, private val now: () -> Long = System::currentTimeMillis) {
-    suspend fun reserve(value: AppointmentEntity): Boolean = db.withTransaction {
-        if (value.startsAtEpochMs >= value.endsAtEpochMs || value.status != "CONFIRMED" || value.priceCents < 0L) return@withTransaction false
-        val existing = db.dao().appointment(value.id)
-        if (existing != null) {
-            val expected = if (value.priceCents == 0L) value.copy(priceCents = existing.priceCents) else value
-            return@withTransaction existing == expected
-        }
-        if (!eligible(value)) return@withTransaction false
-        if (db.dao().overlapCount(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) false
-        else {
-            val servicePrice = db.dao().service(value.serviceId)?.priceCents ?: 0L
-            val toInsert = if (value.priceCents > 0L) value else value.copy(priceCents = servicePrice)
-            db.dao().insertAppointment(toInsert)
-            db.dao().insertAuditEvent(AuditEventEntity("book:${toInsert.id}", "BOOKED", toInsert.id, now()))
-            true
-        }
-    }
-    suspend fun cancel(id: String): Boolean = db.withTransaction {
-        val current = db.dao().appointment(id) ?: return@withTransaction false
-        if (current.status == "CANCELLED") return@withTransaction true
-        if (current.status != "CONFIRMED") return@withTransaction false
-        db.dao().updateAppointment(current.copy(status = "CANCELLED"))
-        db.dao().cancelPendingReminders(id)
-        // A confirmation still waiting to go out (or in flight) would now describe a cancelled slot.
-        db.dao().cancelConfirmationsForAppointment(current.clientId, id)
-        db.dao().insertAuditEvent(AuditEventEntity("cancel:$id", "CANCELLED", id, now()))
-        true
-    }
-
-    /** Persist the operation ID in the caller when retrying after process death. */
-    suspend fun reschedule(id: String, start: Long, end: Long, operationId: String = "$id:$start:$end"): Boolean = db.withTransaction {
-        if (operationId.isBlank()) return@withTransaction false
-        val operation = BookingOperationEntity(operationId, id, start, end)
-        db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
-        val current = db.dao().appointment(id) ?: return@withTransaction false
-        if (current.status != "CONFIRMED") return@withTransaction false
-        val next = current.copy(startsAtEpochMs = start, endsAtEpochMs = end)
-        if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
-        db.dao().updateAppointment(next)
-        db.dao().recordOperation(operation)
-        db.dao().cancelPendingReminders(id)
-        db.dao().cancelConfirmationsForAppointment(current.clientId, id)
-        db.dao().insertAuditEvent(AuditEventEntity("reschedule:$operationId", "RESCHEDULED", id, now()))
-        true
-    }
-
-    suspend fun changeClient(appointmentId: String, newClientId: String): ChangeClientResult = db.withTransaction {
-        if (appointmentId.isBlank() || newClientId.isBlank()) return@withTransaction ChangeClientResult(changed = false)
-        val current = db.dao().appointment(appointmentId) ?: return@withTransaction ChangeClientResult(changed = false)
-        if (current.status != "CONFIRMED") return@withTransaction ChangeClientResult(changed = false)
-        if (db.dao().client(newClientId) == null) return@withTransaction ChangeClientResult(changed = false)
-        if (current.clientId == newClientId) return@withTransaction ChangeClientResult(changed = true)
-        db.dao().updateAppointment(current.copy(clientId = newClientId))
-        val cancelledReminders = db.dao().cancelPendingReminders(appointmentId)
-        db.dao().cancelConfirmationsForAppointment(current.clientId, appointmentId)
-        ChangeClientResult(changed = true, cancelledPendingReminders = cancelledReminders)
-    }
-
-    private suspend fun eligible(value: AppointmentEntity, bookedDurationMs: Long? = null): Boolean {
-        if (value.id.isBlank() || value.startsAtEpochMs >= value.endsAtEpochMs) return false
-        val dao = db.dao()
-        val service = dao.service(value.serviceId) ?: return false
-        if (!service.active || dao.professional(value.professionalId)?.active != true || dao.client(value.clientId) == null) return false
-        if (value.endsAtEpochMs - value.startsAtEpochMs != (bookedDurationMs ?: service.durationMinutes * 60_000L)) return false
-        if (dao.blocked(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) return false
-        val zone = try { ZoneId.of(dao.settingsValue()?.timezone ?: "America/Sao_Paulo") } catch (_: java.time.DateTimeException) { return false }
-        val date = Instant.ofEpochMilli(value.startsAtEpochMs).atZone(zone).toLocalDate()
-        return com.barberflow.app.agenda.mergedWorkingHourEpochRanges(
-            dao.workingHoursFor(value.professionalId, date.dayOfWeek.value),
-            value.professionalId,
-            date,
-            zone,
-        ).any { (from, until) ->
-            value.startsAtEpochMs >= from && value.endsAtEpochMs <= until
         }
     }
 }

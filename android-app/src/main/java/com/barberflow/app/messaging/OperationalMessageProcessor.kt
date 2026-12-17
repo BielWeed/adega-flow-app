@@ -6,7 +6,6 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.conversation.OutboxDispatcher
-import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
@@ -205,7 +204,7 @@ class OperationalMessageProcessor(
                         ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 }
                         ?: dao.pendingOutboxForConversation(batch.identityHash)
                             .lastOrNull {
-                                !it.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX) &&
+                                !it.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX) &&
                                     it.id in batchOutboxIds &&
                                     it.attempts < 3
                             }
@@ -561,7 +560,7 @@ class OperationalMessageProcessor(
                 row.state == ManualNotifyEcho.STATE ||
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
-                    row.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX))
+                    row.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
             echoCandidate && normalizeBody(row.body) == normalized
         }
     }

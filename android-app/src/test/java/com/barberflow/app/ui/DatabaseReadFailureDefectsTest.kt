@@ -18,18 +18,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.HistoryDataFlows
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
-import com.barberflow.app.OperationsHistoryPanel
 import com.barberflow.app.data.AppDatabase
-import com.barberflow.app.data.AuditEventEntity
-import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.safeDatabaseFlow
-import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.ScreenColumn
+import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.app.ui.theme.BarberTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flow
@@ -186,62 +182,6 @@ class DatabaseReadFailureDefectsTest {
     }
 
     @Test
-    fun `D1 database SQLiteException shows recovery screen without crashing and retry with healthy database returns to app`() {
-        runBlocking {
-            db.dao().saveService(ServiceEntity("s1", "Corte Clássico", 30, 4_000L))
-        }
-        val shouldFail = AtomicBoolean(true)
-        val attempts = AtomicInteger(0)
-        val flows = OperationalDataFlows(
-            services = {
-                attempts.incrementAndGet()
-                if (shouldFail.get()) {
-                    flow { throw SQLiteException("file is not a database") }
-                } else {
-                    db.dao().services()
-                }
-            },
-            professionals = { db.dao().professionals() },
-            clients = { db.dao().clients() },
-            appointments = { db.dao().appointments() },
-            workingHours = { db.dao().workingHours() },
-            timeBlocks = { db.dao().timeBlocks() },
-            messagingBindings = { db.dao().messagingBindings() },
-            settings = { db.dao().settings() },
-        )
-
-        val activity = launch {
-            OperationalApp(db = db, initialState = AppNavigationState(), dataFlows = flows)
-        }
-
-        assertFalse("erro do SQLite não pode fechar o app", activity.isFinishing)
-        activity.shows(
-            "Não deu para abrir seus dados",
-            "Nada foi apagado. Feche outros apps e tente de novo. Se continuar, reinicie o celular.",
-            "Tentar novamente",
-        )
-        activity.doesNotShow("PREVISTO NO DIA", *AppMode.BARBEARIA.tabs.map { it.label }.toTypedArray())
-        assertEquals(1, attempts.get())
-
-        // Tentar novamente enquanto o banco ainda falha recria a coleta e mantém a tela de recuperação sem cair.
-        activity.click("Tentar novamente")
-        awaitCondition { attempts.get() >= 2 }
-        assertFalse(activity.isFinishing)
-        activity.shows("Não deu para abrir seus dados", "Tentar novamente")
-
-        // Quando o banco volta a responder, "Tentar novamente" retorna ao app normal com os dados reais.
-        shouldFail.set(false)
-        activity.click("Tentar novamente")
-        awaitCondition { attempts.get() >= 3 }
-        assertFalse(activity.isFinishing)
-        activity.shows("PREVISTO NO DIA", *AppMode.BARBEARIA.tabs.map { it.label }.toTypedArray())
-        activity.doesNotShow("Não deu para abrir seus dados", "Tentar novamente")
-
-        activity.click("Barbearia")
-        activity.shows("Corte Clássico")
-    }
-
-    @Test
     fun `D1 InstalacaoScreen survives conversations SQLiteException and safeDatabaseFlow rethrows CancellationException`() {
         var failures = 0
         runBlocking {
@@ -286,61 +226,53 @@ class DatabaseReadFailureDefectsTest {
     }
 
     @Test
-    fun `D2 OperationsHistoryPanel hides content cards on read failure and restores them after retry`() {
+    fun `D1 database SQLiteException shows recovery screen without crashing and retry with healthy database returns to app`() {
         runBlocking {
-            db.dao().insertAuditEvent(AuditEventEntity("e1", "BOOKED", null, System.currentTimeMillis()))
+            db.dao().saveClient(ClientEntity("c1", "Maria Recuperada", "34991234567"))
         }
         val shouldFail = AtomicBoolean(true)
-        val flows = HistoryDataFlows(
-            appointments = { db.dao().appointments() },
-            displayReminders = { db.dao().displayReminders() },
-            auditEvents = {
+        val attempts = AtomicInteger(0)
+        val flows = OperationalDataFlows(
+            clients = {
+                attempts.incrementAndGet()
                 if (shouldFail.get()) {
-                    flow { throw SQLiteException("disk I/O error") }
+                    flow { throw SQLiteException("file is not a database") }
                 } else {
-                    db.dao().auditEvents()
+                    db.dao().clients()
                 }
             },
-            clients = { db.dao().clients() },
+            messagingBindings = { db.dao().messagingBindings() },
             settings = { db.dao().settings() },
         )
 
         val activity = launch {
-            ScreenColumn {
-                OperationsHistoryPanel(db = db, dataFlows = flows)
-            }
+            OperationalApp(db = db, initialState = AppNavigationState(), dataFlows = flows)
         }
 
-        assertFalse(activity.isFinishing)
+        assertFalse("erro do SQLite não pode fechar o app", activity.isFinishing)
         activity.shows(
-            "Lembretes e histórico",
-            "Não deu para ler os lembretes agora. Nada foi alterado.",
-            "Tentar de novo",
+            "Não deu para abrir seus dados",
+            "Nada foi apagado. Feche outros apps e tente de novo. Se continuar, reinicie o celular.",
+            "Tentar novamente",
         )
-        activity.doesNotShow(
-            "Lembretes de hoje e próximos",
-            "Nenhum lembrete agora.",
-            "Novo lembrete",
-            "Escolher horário",
-            "Criar lembrete",
-            "Histórico",
-            "Nenhum registro ainda",
-            "Nenhum registro ainda.",
-        )
-        assertTrue(
-            "com falha de leitura o histórico não pode exibir 'Nenhum registro ainda'; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("Nenhum registro ainda", ignoreCase = true) },
-        )
+        activity.doesNotShow(*MainTab.entries.map { it.label }.toTypedArray())
+        assertEquals(1, attempts.get())
 
+        // Tentar novamente enquanto o banco ainda falha recria a coleta e mantém a tela de recuperação sem cair.
+        activity.click("Tentar novamente")
+        awaitCondition { attempts.get() >= 2 }
+        assertFalse(activity.isFinishing)
+        activity.shows("Não deu para abrir seus dados", "Tentar novamente")
+
+        // Quando o banco volta a responder, "Tentar novamente" retorna ao app normal com os dados reais.
         shouldFail.set(false)
-        activity.click("Tentar de novo")
-        activity.shows(
-            "Lembretes de hoje e próximos",
-            "Nenhum lembrete agora.",
-            "Novo lembrete",
-            "Histórico",
-            "1 registro · toque para ver",
-        )
-        activity.doesNotShow("Não deu para ler os lembretes agora. Nada foi alterado.", "Tentar de novo")
+        activity.click("Tentar novamente")
+        awaitCondition { attempts.get() >= 3 }
+        assertFalse(activity.isFinishing)
+        activity.shows(*MainTab.entries.map { it.label }.toTypedArray())
+        activity.doesNotShow("Não deu para abrir seus dados", "Tentar novamente")
+
+        activity.click("Clientes")
+        activity.shows("Maria Recuperada")
     }
 }

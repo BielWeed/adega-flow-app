@@ -53,7 +53,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -88,32 +87,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.room.withTransaction
-import com.barberflow.app.barbearia.ClientStatusLabel
-import com.barberflow.app.barbearia.EMPTY_CLIENT_STATUS
-import com.barberflow.app.barbearia.buildClientStatuses
-import com.barberflow.app.barbearia.buildClientVisitSummary
-import com.barberflow.app.barbearia.filterClients
-import com.barberflow.app.barbearia.findDuplicateClientByPhone
-import com.barberflow.app.barbearia.formatDuplicatePhoneWarning
-import com.barberflow.app.barbearia.formatPhone
-import com.barberflow.app.barbearia.isValidClientPhone
-import com.barberflow.app.barbearia.nameInitials
-import com.barberflow.app.barbearia.shouldTintClientAvatar
-import com.barberflow.app.barbearia.sortClientsForDisplay
+import com.barberflow.app.clientes.filterClients
+import com.barberflow.app.clientes.findDuplicateClientByPhone
+import com.barberflow.app.clientes.formatDuplicatePhoneWarning
+import com.barberflow.app.clientes.formatPhone
+import com.barberflow.app.clientes.isValidClientPhone
+import com.barberflow.app.clientes.nameInitials
+import com.barberflow.app.clientes.sortClientsForDisplay
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.TabHeader
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-private const val CLOCK_REFRESH_MS = 30_000L
 private val CLIENTS_LIST_HORIZONTAL_PADDING = 24.dp
 private val CLIENT_ROW_PADDING = 16.dp
 private val CLIENTS_CARD_CORNER_RADIUS = 16.dp
@@ -126,9 +115,6 @@ private val CLIENTS_CARD_SHAPE_BOTTOM = RoundedCornerShape(
     bottomStart = CLIENTS_CARD_CORNER_RADIUS,
     bottomEnd = CLIENTS_CARD_CORNER_RADIUS,
 )
-
-@Volatile
-internal var clientesNowEpochMs: () -> Long = System::currentTimeMillis
 
 internal fun canDismissClientesSheet(busy: Boolean): Boolean = !busy
 
@@ -154,20 +140,6 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var clientSaveError by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicateClientId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                nowEpochMs = clientesNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
-            }
-        }
-    }
-
-    val statuses = remember(data.appointments, data.zone, nowEpochMs) {
-        buildClientStatuses(data.appointments, nowEpochMs, data.zone)
-    }
     val filteredClients = remember(clients, query) { filterClients(clients, query) }
 
     val editingStillExists = remember(clients, editingClientId) {
@@ -188,8 +160,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val rowWidth = (maxWidth - CLIENTS_LIST_HORIZONTAL_PADDING * 2 - CLIENT_ROW_PADDING * 2).coerceAtLeast(0.dp)
-        val stackStatus = rowWidth.value / fontScale.coerceAtLeast(1f) < 200f
-        val statusMaxWidth = (rowWidth * 0.38f).coerceAtLeast(72.dp)
+        val narrowRow = rowWidth.value / fontScale.coerceAtLeast(1f) < 200f
 
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
@@ -242,7 +213,6 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 ) { index, client ->
                     val isFirst = index == 0
                     val isLast = index == filteredClients.lastIndex
-                    val status = statuses[client.id] ?: EMPTY_CLIENT_STATUS
                     val formattedPhone = remember(client.phone) { formatPhone(client.phone) }
                     Column(
                         modifier = Modifier
@@ -265,9 +235,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         ClientRow(
                             client = client,
                             formattedPhone = formattedPhone,
-                            status = status,
-                            stackStatus = stackStatus,
-                            statusMaxWidth = statusMaxWidth,
+                            narrowRow = narrowRow,
                             onClick = {
                                 editingClientId = client.id
                                 formName = client.name
@@ -307,9 +275,6 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             skipPartiallyExpanded = true,
             confirmValueChange = { target -> target != SheetValue.Hidden || canDismissClientesSheet(busyNow) },
         )
-        val editingSummary = remember(editingClientId, data.appointments, data.zone, nowEpochMs) {
-            editingClientId?.let { buildClientVisitSummary(it, data.appointments, nowEpochMs, data.zone) }
-        }
         val duplicateClient = duplicateClientId?.let { id -> clients.find { it.id == id } }
         fun saveFormClient() {
             val trimmedName = formName.trim()
@@ -380,13 +345,6 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() },
                     )
-                    if (editingSummary != null) {
-                        Text(
-                            text = editingSummary.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (editingSummary.hasUpcoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
 
                 OutlinedTextField(
@@ -746,22 +704,11 @@ private fun Modifier.groupedClientsCardItem(
 private fun ClientRow(
     client: ClientEntity,
     formattedPhone: String,
-    status: ClientStatusLabel,
-    stackStatus: Boolean,
-    statusMaxWidth: Dp,
+    narrowRow: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val initials = remember(client.name) { nameInitials(client.name) }
-    val statusColor = if (status.isToday) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val statusStyle = MaterialTheme.typography.bodySmall.copy(
-        fontSize = 13.sp,
-        fontWeight = if (status.isToday) FontWeight.Medium else FontWeight.Normal,
-    )
 
     Row(
         modifier = modifier
@@ -772,18 +719,11 @@ private fun ClientRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val tintAvatar = shouldTintClientAvatar(status)
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(
-                    if (tintAvatar) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -792,11 +732,7 @@ private fun ClientRow(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                color = if (tintAvatar) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -810,36 +746,15 @@ private fun ClientRow(
                 text = client.name,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = if (stackStatus) 2 else 1,
+                maxLines = if (narrowRow) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = formattedPhone.ifEmpty { "Sem telefone" },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (stackStatus) 2 else 1,
+                maxLines = if (narrowRow) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-            if (stackStatus && status.text.isNotEmpty()) {
-                Text(
-                    text = status.text,
-                    style = statusStyle,
-                    color = statusColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        if (!stackStatus && status.text.isNotEmpty()) {
-            Text(
-                text = status.text,
-                style = statusStyle,
-                color = statusColor,
-                maxLines = 2,
-                textAlign = TextAlign.End,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = statusMaxWidth),
             )
         }
     }

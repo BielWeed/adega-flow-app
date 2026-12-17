@@ -27,8 +27,8 @@ data class DiagnosticSnapshot(
     val safety: DiagnosticSafetySnapshot,
     val schemaVersion: Int,
     val totalClients: Long,
-    /** All stored appointments, including cancelled appointments. */
-    val totalAppointments: Long,
+    /** All stored orders, including cancelled orders. */
+    val totalOrders: Long,
     val outbox: DiagnosticOutboxCounts,
 ) {
     /** Explicit allowlist: no record, label, ID, raw state, diagnostic text or account content is serialized. */
@@ -46,7 +46,7 @@ data class DiagnosticSnapshot(
             .put("licenseAllowed", safety.licenseAllowed))
         .put("totals", JSONObject()
             .put("clients", totalClients)
-            .put("appointmentsIncludingCancelled", totalAppointments))
+            .put("ordersIncludingCancelled", totalOrders))
         .put("outbox", JSONObject()
             .put("pending", outbox.pending)
             .put("sent", outbox.sent)
@@ -67,7 +67,7 @@ object DiagnosticReport {
                 val clients = sqlite.query("SELECT COUNT(*) FROM clients").use { cursor ->
                     check(cursor.moveToFirst()); cursor.getLong(0)
                 }
-                val appointments = sqlite.query("SELECT COUNT(*) FROM appointments").use { cursor ->
+                val orders = sqlite.query("SELECT COUNT(*) FROM orders").use { cursor ->
                     check(cursor.moveToFirst()); cursor.getLong(0)
                 }
                 // Fixed SQL returns numbers only. Unexpected status values never cross this boundary.
@@ -86,7 +86,7 @@ object DiagnosticReport {
                     DiagnosticOutboxCounts(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2),
                         cursor.getLong(3), cursor.getLong(4), cursor.getLong(5))
                 }
-                DiagnosticSnapshot(safety, sqlite.version, clients, appointments, outbox)
+                DiagnosticSnapshot(safety, sqlite.version, clients, orders, outbox)
             }
         }
     }

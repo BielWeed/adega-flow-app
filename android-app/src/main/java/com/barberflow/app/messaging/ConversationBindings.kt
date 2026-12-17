@@ -109,7 +109,7 @@ class ConversationBindings(private val db: AppDatabase) {
         )
         true
     }
-    /** Blocks this conversation without deleting the customer record or existing appointments. */
+    /** Blocks this conversation without deleting the customer record or existing orders. */
     suspend fun block(id: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(blocked = true, paused = true, invalidStreak = 0))

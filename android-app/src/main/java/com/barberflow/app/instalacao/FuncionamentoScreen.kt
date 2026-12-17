@@ -349,12 +349,12 @@ internal fun FuncionamentoPanel(
                     val chosenZoneId = selectedZoneId.trim()
                     execute {
                         val validZone = ZoneId.of(chosenZoneId)
-                        val adjustedBlocks = saveBusinessTimezone(db, validZone)
+                        saveBusinessTimezone(db, validZone)
                         withContext(Dispatchers.Main) {
                             timezoneTouched = false
                             selectedZoneId = validZone.id
                         }
-                        formatTimezoneSaveMessage(adjustedBlocks)
+                        formatTimezoneSaveMessage(0)
                     }
                 },
             )

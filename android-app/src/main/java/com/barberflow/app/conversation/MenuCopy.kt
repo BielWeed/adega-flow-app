@@ -71,8 +71,3 @@ internal fun <T> paginateMenuItems(items: List<T>): List<List<T>> {
     }
     return pages
 }
-
-/**
- * Paginates an ordered list of free time slots keeping at most 10 numbered options (1️⃣…🔟) per page.
- */
-internal fun paginateTimeSlots(allSlots: List<String>): List<List<String>> = paginateMenuItems(allSlots)

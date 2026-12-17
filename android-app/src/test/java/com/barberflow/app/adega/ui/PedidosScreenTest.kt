@@ -32,7 +32,6 @@ import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
-import com.barberflow.app.ui.shell.AppMode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -105,7 +104,6 @@ class PedidosScreenTest : ShellHarness() {
     @Before
     fun seedAdega() = runBlocking<Unit> {
         pedidosNowEpochMs = { fixedNow }
-        ShellTestActivity.mode = AppMode.ADEGA
 
         db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = zone.id))
 

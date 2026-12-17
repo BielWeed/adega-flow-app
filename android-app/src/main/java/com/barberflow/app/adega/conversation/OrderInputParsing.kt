@@ -80,7 +80,7 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
 
 /**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.
- * Mesmo padrão usado pelo coordenador em `PersistentConversationCoordinator`.
+ * Mesmo padrão que a antiga coordenadora da agenda usava.
  */
 internal fun normalizeCommand(text: String): String =
     Normalizer.normalize(text.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)

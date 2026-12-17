@@ -25,8 +25,6 @@ object ActivationRuntime {
         instance?.let { return it }
         return try {
             val app = context.applicationContext ?: context
-            // Só na primeira criação do processo; melhor esforço, nunca lança.
-            runCatching { LegacyAccountMigration.cleanUp(app) }
             newController(app, LicenseVerifier(publicKeys())).also { instance = it }
         } catch (_: Exception) {
             // Não guarda: a próxima chamada tenta construir de novo.

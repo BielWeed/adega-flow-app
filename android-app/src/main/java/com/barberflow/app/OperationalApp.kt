@@ -2,7 +2,6 @@ package com.barberflow.app
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,26 +24,18 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.adega.ui.AdegaScreen
 import com.barberflow.app.adega.ui.CardapioScreen
 import com.barberflow.app.adega.ui.PedidosScreen
 import com.barberflow.app.data.*
-import com.barberflow.app.agenda.NovoAgendamentoScreen
-import com.barberflow.app.agenda.RemarcarSheet
 import com.barberflow.app.instalacao.BateriaScreen
 import com.barberflow.app.instalacao.EtapaInstalacao
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.instalacao.RoboGuiaScreen
 import com.barberflow.app.instalacao.rememberEtapasPendentes
-import com.barberflow.app.screens.AgendaScreen
-import com.barberflow.app.screens.BarbeariaScreen
 import com.barberflow.app.screens.ClientesScreen
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.CopiaActions
-import com.barberflow.app.screens.HojeScreen
 import com.barberflow.app.screens.InstalacaoItemScreen
 import com.barberflow.app.screens.InstalacaoScreen
 import com.barberflow.app.screens.ScreenHost
@@ -54,10 +45,8 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
-import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.AppShell
-import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
@@ -88,9 +77,9 @@ internal const val EXPORT_ERROR_MESSAGE =
 internal const val EXPORT_OUT_OF_MEMORY_MESSAGE =
     "Faltou memória no celular para fazer a cópia. Feche outros apps e tente novamente. Seus dados locais permanecem disponíveis."
 internal const val RESTORE_COMPLETE_MESSAGE =
-    "Catálogo e agenda restaurados. Automação pausada; respostas antigas não serão reenviadas."
+    "Dados restaurados. Automação pausada; respostas antigas não serão reenviadas."
 internal const val RESTORE_PREFERENCES_CLEANUP_NOTICE =
-    "Catálogo e agenda restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
+    "Dados restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
 internal const val ERASE_COMPLETE_MESSAGE =
     "Dados excluídos. Automação pausada e consentimento removido."
 internal const val ERASE_PREFERENCES_CLEANUP_NOTICE =
@@ -117,23 +106,13 @@ internal fun <T> safeDatabaseFlow(
 }
 
 internal class OperationalDataFlows(
-    val services: () -> Flow<List<ServiceEntity>>,
-    val professionals: () -> Flow<List<ProfessionalEntity>>,
     val clients: () -> Flow<List<ClientEntity>>,
-    val appointments: () -> Flow<List<AppointmentEntity>>,
-    val workingHours: () -> Flow<List<WorkingHoursEntity>>,
-    val timeBlocks: () -> Flow<List<TimeBlockEntity>>,
     val messagingBindings: () -> Flow<List<MessagingBindingEntity>>,
     val settings: () -> Flow<BotSettingsEntity?>,
 ) {
     companion object {
         fun from(db: AppDatabase): OperationalDataFlows = OperationalDataFlows(
-            services = { db.dao().services() },
-            professionals = { db.dao().professionals() },
             clients = { db.dao().clients() },
-            appointments = { db.dao().appointments() },
-            workingHours = { db.dao().workingHours() },
-            timeBlocks = { db.dao().timeBlocks() },
             messagingBindings = { db.dao().messagingBindings() },
             settings = { db.dao().settings() },
         )
@@ -150,10 +129,9 @@ internal class OperationalDataFlows(
 fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
-    mode: AppMode = AppMode.BARBEARIA,
 ) {
     val defaultFlows = remember(db) { OperationalDataFlows.from(db) }
-    OperationalApp(db = db, initialState = initialState, dataFlows = defaultFlows, mode = mode)
+    OperationalApp(db = db, initialState = initialState, dataFlows = defaultFlows)
 }
 
 @Composable
@@ -161,7 +139,6 @@ internal fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
     dataFlows: OperationalDataFlows,
-    mode: AppMode = AppMode.BARBEARIA,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -169,41 +146,17 @@ internal fun OperationalApp(
     var dbReadFailed by remember(db, dataFlows) { mutableStateOf(false) }
     var dbRetry by remember(db, dataFlows) { mutableIntStateOf(0) }
     val onDbFailure: () -> Unit = { dbReadFailed = true }
-    val servicesOrNull: List<ServiceEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.services, onDbFailure) }.collectAsState(initial = null)
-    val professionalsOrNull: List<ProfessionalEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.professionals, onDbFailure) }.collectAsState(initial = null)
     val clientsOrNull: List<ClientEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.clients, onDbFailure) }.collectAsState(initial = null)
-    val appointmentsOrNull: List<AppointmentEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.appointments, onDbFailure) }.collectAsState(initial = null)
-    val workingHoursOrNull: List<WorkingHoursEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.workingHours, onDbFailure) }.collectAsState(initial = null)
-    val timeBlocksOrNull: List<TimeBlockEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.timeBlocks, onDbFailure) }.collectAsState(initial = null)
     val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
     val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
-    val onboardingPreferences = remember { context.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE) }
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
-        mutableStateOf(
-            initialState ?: when (mode) {
-                AppMode.BARBEARIA -> AppNavigationState(showOnboarding = !onboardingPreferences.getBoolean("completed", false))
-                AppMode.ADEGA -> mode.initialState
-            },
-        )
+        mutableStateOf(initialState ?: AppNavigationState.Initial)
     }
-    // O Android pode devolver um estado salvo que este modo não mostra (antigo, danificado): volta ao início do modo.
-    mode.normalize(nav).let { fixed -> if (fixed != nav) nav = fixed }
     if (dbReadFailed) {
         DatabaseReadErrorScreen(onRetry = { dbReadFailed = false; dbRetry += 1 })
         return
     }
-    val services = servicesOrNull.orEmpty()
-    val professionals = professionalsOrNull.orEmpty()
     val clients = clientsOrNull.orEmpty()
-    val appointments = appointmentsOrNull.orEmpty()
-    val workingHours = workingHoursOrNull.orEmpty()
-    val timeBlocks = timeBlocksOrNull.orEmpty()
-    val appointmentsLoaded = appointmentsOrNull != null &&
-        servicesOrNull != null &&
-        professionalsOrNull != null &&
-        clientsOrNull != null &&
-        workingHoursOrNull != null &&
-        timeBlocksOrNull != null
     val messagingBindings = messagingBindingsOrNull.orEmpty()
     val zone = remember(botSettings?.timezone) { runCatching { ZoneId.of(botSettings?.timezone ?: "America/Sao_Paulo") }.getOrDefault(ZoneId.of("America/Sao_Paulo")) }
     var feedback by rememberSaveable { mutableStateOf("") }
@@ -231,7 +184,6 @@ internal fun OperationalApp(
     var busy by remember { mutableStateOf(false) }
     // Em texto (e não Uri) para sobreviver à rotação enquanto o diálogo de restaurar está aberto.
     var restoreUriText by rememberSaveable { mutableStateOf<String?>(null) }
-    var appointmentActionsId by rememberSaveable { mutableStateOf<String?>(null) }
     val executeInFlight = remember { AtomicBoolean(false) }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUriText = uri?.toString() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -282,37 +234,12 @@ internal fun OperationalApp(
         onFeedback = showFeedback,
         inFlight = executeInFlight,
     )
-    var barbeariaSectionRequest by rememberSaveable { mutableIntStateOf(0) }
-    var onboardingCompleted by remember(onboardingPreferences) {
-        mutableStateOf(onboardingPreferences.getBoolean("completed", false))
-    }
-    val markOnboardingCompleted: () -> Boolean = {
-        if (onboardingPreferences.getBoolean("completed", false)) {
-            onboardingCompleted = true
-            true
-        } else {
-            onboardingPreferences.edit().putBoolean("completed", true).commit().also { saved ->
-                if (saved) onboardingCompleted = true
-            }
-        }
-    }
-    // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez); a orientação inicial fecha dentro do estado.
+    // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez).
     val go: (AppNavigationState) -> Unit = { next ->
-        nav = mode.normalize(if (mode.allows(next.destination)) next else next.navigate(Destination.Tab(mode.home)))
+        nav = next
         clearFeedback()
     }
-    // Sair do passo a passo pela barra inferior conclui o primeiro uso; os botões dos passos usam `navigate`/`openBarbeariaSection` e não concluem.
-    val onShellStateChange: (AppNavigationState) -> Unit = { next ->
-        if (nav.showOnboarding && !next.showOnboarding && next.destination is Destination.Tab) {
-            markOnboardingCompleted()
-        }
-        go(next)
-    }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
-    val openBarbeariaSection: (BarbeariaSection) -> Unit = { section ->
-        barbeariaSectionRequest += 1
-        go(nav.openBarbearia(section))
-    }
     val openEtapaInstalacao: (EtapaInstalacao) -> Unit = { etapa ->
         navigate(
             when (etapa) {
@@ -322,70 +249,15 @@ internal fun OperationalApp(
             },
         )
     }
-    val finishOnboarding = {
-        if (markOnboardingCompleted()) go(nav.navigate(Destination.Tab(mode.home)))
-        else showFeedback("Não foi possível salvar a conclusão. Você pode continuar usando as abas.", FeedbackKind.ERROR)
-    }
-    val onboardingCatalogLoaded = servicesOrNull != null &&
-        professionalsOrNull != null &&
-        workingHoursOrNull != null &&
-        clientsOrNull != null
-    val onboardingProgress = remember(onboardingCatalogLoaded, services, professionals, workingHours, clients) {
-        if (onboardingCatalogLoaded) {
-            OnboardingProgress.from(services, professionals, workingHours, clients)
-        } else {
-            null
-        }
-    }
-    var onboardingStatusTick by remember { mutableIntStateOf(0) }
-    if (mode == AppMode.BARBEARIA && !onboardingCompleted && onboardingProgress?.localSchedulingReady == true) {
-        val lifecycleOwner = LocalLifecycleOwner.current
-        DisposableEffect(context) {
-            val appContext = context.applicationContext ?: context
-            val messagingPrefs = appContext.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-                scope.launch { onboardingStatusTick += 1 }
-            }
-            messagingPrefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { messagingPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
-        LaunchedEffect(context, lifecycleOwner, nav, onboardingProgress, onboardingStatusTick) {
-            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                val status = try {
-                    readOnboardingRuntimeStatus(context)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (onboardingProgress.allStepsReady(status)) {
-                    val saved = withContext(Dispatchers.IO) {
-                        onboardingPreferences.edit().putBoolean("completed", true).commit()
-                    }
-                    if (saved) onboardingCompleted = true
-                }
-            }
-        }
-    }
     val data = AppData(
-        services = services,
-        professionals = professionals,
         clients = clients,
-        appointments = appointments,
-        workingHours = workingHours,
-        timeBlocks = timeBlocks,
         messagingBindings = messagingBindings,
         botSettings = botSettings,
         zone = zone,
-        servicesLoaded = servicesOrNull != null,
-        professionalsLoaded = professionalsOrNull != null,
         clientsLoaded = clientsOrNull != null,
-        appointmentsLoaded = appointmentsOrNull != null,
-        workingHoursLoaded = workingHoursOrNull != null,
-        timeBlocksLoaded = timeBlocksOrNull != null,
         messagingBindingsLoaded = messagingBindingsOrNull != null,
     )
-    val host = ScreenHost(busy = busy, execute = execute, navigate = navigate, onOpenAppointment = { appointmentActionsId = it })
+    val host = ScreenHost(busy = busy, execute = execute, navigate = navigate)
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = { export.launch("adega-flow-dados.json") },
@@ -427,32 +299,20 @@ internal fun OperationalApp(
         },
     )
     val destination = nav.destination
-    // Cada aba guarda o próprio estado (filtro, dia, Dia/Semana) quando o usuário sai para outra tela e volta.
+    // Cada aba guarda o próprio estado (filtro, rolagem, folhas) quando o usuário sai para outra tela e volta.
     val tabStates = rememberSaveableStateHolder()
     // Exportar, restaurar ou apagar em andamento: o voltar (Android e seta) não tira o usuário da Cópia de segurança no meio.
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
-    AppShell(state = nav, onStateChange = onShellStateChange, backBlocked = backBlocked, tabs = mode.tabs) {
+    AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (nav.showOnboarding) ScreenColumn {
-                OnboardingPanel(
-                    db,
-                    onNavigate = navigate,
-                    onOpenBarbearia = openBarbeariaSection,
-                    onFinish = finishOnboarding,
-                    onAllStepsDone = { markOnboardingCompleted() },
-                )
-            } else when (destination) {
+            when (destination) {
                 is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
-                    MainTab.HOJE -> HojeScreen(db, data, host)
-                    MainTab.AGENDA -> AgendaScreen(db, data, host)
                     MainTab.CLIENTES -> ClientesScreen(db, data, host)
-                    MainTab.BARBEARIA -> BarbeariaScreen(db, data, host, nav.barbeariaSection, barbeariaSectionRequest)
                     MainTab.PEDIDOS -> PedidosScreen(db, data, host)
                     MainTab.CARDAPIO -> CardapioScreen(db, host)
                     MainTab.ADEGA -> AdegaScreen(db, data, host)
                 } }
-                is Destination.NovoAgendamento -> NovoAgendamentoScreen(db, data, host, destination, onBack = { nav.onBack()?.let(go) })
                 Destination.Bateria -> {
                     val etapasPendentes = rememberEtapasPendentes()
                     BateriaScreen(
@@ -469,13 +329,12 @@ internal fun OperationalApp(
                         onProximo = openEtapaInstalacao,
                     )
                 }
-                Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) }, hiddenItems = mode.hiddenInstallItems)
+                Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
                 is Destination.InstalacaoItem -> {
                     val etapasPendentes = if (destination.item == InstallItem.ATIVACAO) rememberEtapasPendentes() else emptyList()
                     InstalacaoItemScreen(
                         item = destination.item, db = db, data = data, host = host, copia = copia,
                         onBack = { if (!backBlocked) nav.onBack()?.let(go) },
-                        onboardingNavigate = navigate, onOpenBarbearia = openBarbeariaSection, onboardingFinish = finishOnboarding,
                         etapasPendentes = etapasPendentes, onProximoEtapa = openEtapaInstalacao,
                         backBlocked = backBlocked,
                     )
@@ -493,16 +352,6 @@ internal fun OperationalApp(
                 )
             }
         }
-    }
-    appointmentActionsId?.let { id ->
-        RemarcarSheet(
-            db = db,
-            data = data,
-            host = host,
-            appointmentId = id,
-            onDismiss = { appointmentActionsId = null },
-            appointmentsLoaded = appointmentsLoaded,
-        )
     }
 }
 

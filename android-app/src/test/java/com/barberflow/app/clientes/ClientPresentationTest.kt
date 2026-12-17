@@ -1,0 +1,346 @@
+package com.barberflow.app.clientes
+
+import com.barberflow.app.data.ClientEntity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClientPresentationTest {
+    @Test
+    fun `normalizeSearchText strips accents casing and outer whitespace`() {
+        assertEquals("joao pedro", normalizeSearchText("  João Pedro  "))
+        assertEquals("andre souza", normalizeSearchText("ANDRÉ SOUZA"))
+        assertEquals("tiago goncalves", normalizeSearchText("Tiago Gonçalves"))
+        assertEquals("erico muller", normalizeSearchText("Érico Müller"))
+    }
+
+    @Test
+    fun `filterClients matches names ignoring accents and case and matches phones by digits`() {
+        val clients = listOf(
+            ClientEntity("1", "André Souza", "+5534998112020"),
+            ClientEntity("2", "João Pedro", "(34) 99123-4567"),
+            ClientEntity("3", "Tiago Gonçalves", "34997023344"),
+            ClientEntity("4", "Bruno Lima", ""),
+        )
+
+        assertEquals(clients, filterClients(clients, ""))
+        assertEquals(clients, filterClients(clients, "   "))
+
+        assertEquals(listOf("2"), filterClients(clients, "joao").map { it.id })
+        assertEquals(listOf("2"), filterClients(clients, "JOÃO").map { it.id })
+        assertEquals(listOf("1"), filterClients(clients, "andre").map { it.id })
+        assertEquals(listOf("3"), filterClients(clients, "goncalves").map { it.id })
+
+        assertEquals(listOf("2"), filterClients(clients, "99123").map { it.id })
+        assertEquals(listOf("2"), filterClients(clients, "34991234567").map { it.id })
+        assertEquals(listOf("1"), filterClients(clients, "(34) 99811-2020").map { it.id })
+        assertEquals(listOf("3"), filterClients(clients, "99702-3344").map { it.id })
+
+        assertTrue(filterClients(clients, "zzz").isEmpty())
+        assertTrue(filterClients(clients, "9999999").isEmpty())
+    }
+
+    @Test
+    fun `formatPhone handles Brazilian formats country code empty and non-BR numbers`() {
+        assertEquals("(34) 99123-4567", formatPhone("34991234567"))
+        assertEquals("(34) 99123-4567", formatPhone("+5534991234567"))
+        assertEquals("(34) 99123-4567", formatPhone("5534991234567"))
+        assertEquals("(34) 99123-4567", formatPhone("(34) 99123-4567"))
+        assertEquals("(34) 3212-4567", formatPhone("3432124567"))
+        assertEquals("(34) 3212-4567", formatPhone("+553432124567"))
+        assertEquals("99123-4567", formatPhone("991234567"))
+        assertEquals("3212-4567", formatPhone("32124567"))
+        assertEquals("", formatPhone(""))
+        assertEquals("", formatPhone("   "))
+        assertEquals("+1 202 555 0143", formatPhone("+1 202 555 0143"))
+        assertEquals("1234", formatPhone(" 1234 "))
+        assertEquals("ramal 12345678", formatPhone("ramal 12345678"))
+    }
+
+    @Test
+    fun `isValidClientPhone allows empty and 8 to 15 digits without letters and rejects invalid inputs`() {
+        assertTrue(isValidClientPhone(""))
+        assertTrue(isValidClientPhone("   "))
+        assertTrue(isValidClientPhone("32124567"))
+        assertTrue(isValidClientPhone("3212-4567"))
+        assertTrue(isValidClientPhone("(34) 99123-4567"))
+        assertTrue(isValidClientPhone("+55 34 99123-4567"))
+        assertTrue(isValidClientPhone("123456789012345"))
+
+        assertFalse(isValidClientPhone("1"))
+        assertFalse(isValidClientPhone("1234567"))
+        assertFalse(isValidClientPhone("1234567890123456"))
+        assertFalse(isValidClientPhone("---"))
+        assertFalse(isValidClientPhone("() - +"))
+        assertFalse(isValidClientPhone("abc"))
+        assertFalse(isValidClientPhone("3499123456a"))
+        assertFalse(isValidClientPhone("ramal 12345678"))
+    }
+
+    @Test
+    fun `nameInitials builds one or two uppercase initials`() {
+        assertEquals("AS", nameInitials("André Souza"))
+        assertEquals("JP", nameInitials("João Pedro"))
+        assertEquals("PS", nameInitials("Pedro da Silva"))
+        assertEquals("M", nameInitials("Maria"))
+        assertEquals("R", nameInitials("Rafael", maxChars = 1))
+        assertEquals("B", nameInitials("Bruno Lima", maxChars = 1))
+        assertEquals("?", nameInitials("   "))
+    }
+
+    @Test
+    fun `nameInitials skips emojis and punctuation by code point and falls back to question mark`() {
+        assertEquals("J", nameInitials("💈 João"))
+        assertEquals("JS", nameInitials("João 💈 Silva"))
+        assertEquals("?", nameInitials("💈"))
+        assertEquals("J", nameInitials("💈João"))
+        assertEquals("JS", nameInitials("💈João 🔥Silva"))
+        assertEquals("AM", nameInitials("✂️ Ana Maria"))
+        assertEquals("?", nameInitials("💈🔥"))
+        assertEquals("?", nameInitials("---"))
+        assertEquals("J", nameInitials("💈 João", maxChars = 1))
+        assertEquals("51", nameInitials("+55 11"))
+        assertEquals("𐐏S", nameInitials("𐐷 Silva"))
+    }
+
+    @Test
+    fun `findDuplicateClientByPhone ignores mask and DDI 55 skips empty phones and respects edit state`() {
+        val maria = ClientEntity("c1", "Maria", "(34) 99123-4567")
+        val joao = ClientEntity("c2", "João", "+5534998112020")
+        val fixo = ClientEntity("c3", "Barbearia Fixo", "(34) 3212-4567")
+        val ddd55 = ClientEntity("c4", "Sulista", "(55) 99123-4567")
+        val semTel = ClientEntity("c5", "Sem Telefone", "")
+        val clients = listOf(maria, joao, fixo, ddd55, semTel)
+
+        // Salvo sem DDI bate com consulta/entrada com DDI 55 (13 dígitos) e com máscara
+        assertEquals(maria, findDuplicateClientByPhone("+55 34 99123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("+5534991234567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("5534991234567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("34991234567", clients))
+
+        // Salvo com DDI 55 bate com entrada sem DDI
+        assertEquals(joao, findDuplicateClientByPhone("(34) 99811-2020", clients))
+        assertEquals(joao, findDuplicateClientByPhone("34998112020", clients))
+
+        // Fixo (10 dígitos / 12 com DDI 55)
+        assertEquals(fixo, findDuplicateClientByPhone("+55 34 3212-4567", clients))
+        assertEquals(fixo, findDuplicateClientByPhone("553432124567", clients))
+
+        // DDD 55 (11 dígitos) só tira o DDI quando tiver 12/13 dígitos
+        assertEquals(ddd55, findDuplicateClientByPhone("+55 (55) 99123-4567", clients))
+        assertNull(findDuplicateClientByPhone("(55) 99999-0000", clients))
+
+        // Telefone vazio não compara com ninguém
+        assertNull(findDuplicateClientByPhone("", clients))
+        assertNull(findDuplicateClientByPhone("   ", clients))
+
+        // Edição: nunca compara consigo mesmo; se não mudou o telefone, não avisa nem se pai e filho dividirem número
+        val filho = ClientEntity("c6", "Filho da Maria", "34991234567")
+        val withShared = clients + filho
+        assertNull(findDuplicateClientByPhone("(34) 99123-4567", clients, excludeClientId = maria.id))
+        assertNull(
+            findDuplicateClientByPhone(
+                phone = "(34) 99123-4567",
+                clients = withShared,
+                excludeClientId = filho.id,
+                originalPhone = filho.phone,
+            ),
+        )
+        assertEquals(
+            joao,
+            findDuplicateClientByPhone(
+                phone = "(34) 99811-2020",
+                clients = withShared,
+                excludeClientId = filho.id,
+                originalPhone = filho.phone,
+            ),
+        )
+
+        assertEquals("Já existe um cliente com esse telefone: Maria.", formatDuplicatePhoneWarning(" Maria "))
+    }
+
+    @Test
+    fun `filterClients matches phones with or without Brazilian DDI 55 in both directions`() {
+        val semDdi = ClientEntity("c1", "João Pedro", "(34) 99123-4567")
+        val comDdi = ClientEntity("c2", "André Souza", "+5534998112020")
+        val fixoSemDdi = ClientEntity("c3", "Carlos Fixo", "(34) 3212-4567")
+        val ddd55 = ClientEntity("c4", "Lucas RS", "(55) 99123-4567")
+        val clients = listOf(semDdi, comDdi, fixoSemDdi, ddd55)
+
+        // Salvo sem DDI achado por busca com +55
+        assertEquals(listOf("c1"), filterClients(clients, "+55 34 99123-4567").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "+5534991234567").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "5534991234567").map { it.id })
+        assertEquals(listOf("c3"), filterClients(clients, "+55 34 3212-4567").map { it.id })
+        assertEquals(listOf("c4"), filterClients(clients, "+55 55 99123-4567").map { it.id })
+
+        // Inverso: salvo com +55 achado por busca sem DDI
+        assertEquals(listOf("c2"), filterClients(clients, "(34) 99811-2020").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "34998112020").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "+55 34 99811-2020").map { it.id })
+    }
+
+    @Test
+    fun `findDuplicateClientByPhone matches trunk zero, missing ninth digit, and no-DDD phones while rejecting different numbers`() {
+        val maria = ClientEntity("c1", "Maria", "(34) 99123-4567")
+        val brunoSem9 = ClientEntity("c2", "Bruno", "(34) 8812-3456")
+        val carlosTronco = ClientEntity("c3", "Carlos", "034 97654-3210")
+        val fixo = ClientEntity("c4", "Barbearia Fixo", "(34) 3212-4567")
+        val semDdd = ClientEntity("c5", "Pedro Local", "96111-2222")
+        val fixoSemDdd = ClientEntity("c6", "Fixo Local", "3344-5566")
+        val ddd55 = ClientEntity("c7", "Lucas RS", "(55) 99123-4567")
+        val estrangeiro = ClientEntity("c8", "John", "+1 202 555 0143")
+        val gratis = ClientEntity("c9", "SAC", "0800 123 4567")
+        val clients = listOf(maria, brunoSem9, carlosTronco, fixo, semDdd, fixoSemDdd, ddd55, estrangeiro, gratis)
+
+        // Zero de tronco antes do DDD (com ou sem DDI 55, celular ou fixo)
+        assertEquals(maria, findDuplicateClientByPhone("034 99123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("(034) 99123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("+55 034 99123-4567", clients))
+        assertEquals(fixo, findDuplicateClientByPhone("034 3212-4567", clients))
+        assertEquals(fixo, findDuplicateClientByPhone("+55 034 3212-4567", clients))
+        assertEquals(carlosTronco, findDuplicateClientByPhone("(34) 97654-3210", clients))
+        assertEquals(ddd55, findDuplicateClientByPhone("055 99123-4567", clients))
+
+        // Celular sem o 9º dígito (iniciando em 6..9) em ambas as direções
+        assertEquals(maria, findDuplicateClientByPhone("34 9123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("034 9123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("+55 34 9123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("+55 034 9123-4567", clients))
+        assertEquals(brunoSem9, findDuplicateClientByPhone("(34) 98812-3456", clients))
+        assertEquals(brunoSem9, findDuplicateClientByPhone("+55 34 98812-3456", clients))
+        assertEquals(carlosTronco, findDuplicateClientByPhone("34 7654-3210", clients))
+        assertEquals(semDdd, findDuplicateClientByPhone("(34) 6111-2222", clients))
+
+        // Número sem DDD (8–9 dígitos) compara com o final do outro em ambas as direções
+        assertEquals(maria, findDuplicateClientByPhone("99123-4567", clients))
+        assertEquals(maria, findDuplicateClientByPhone("9123-4567", clients))
+        assertEquals(brunoSem9, findDuplicateClientByPhone("98812-3456", clients))
+        assertEquals(brunoSem9, findDuplicateClientByPhone("8812-3456", clients))
+        assertEquals(fixo, findDuplicateClientByPhone("3212-4567", clients))
+        assertEquals(semDdd, findDuplicateClientByPhone("(34) 96111-2222", clients))
+        assertEquals(semDdd, findDuplicateClientByPhone("+55 34 6111-2222", clients))
+        assertEquals(fixoSemDdd, findDuplicateClientByPhone("(34) 3344-5566", clients))
+
+        // Edição reformatando o próprio telefone equivalente não gera falso aviso mesmo com número compartilhado
+        val filho = ClientEntity("c10", "Filho", "034 9123-4567")
+        assertNull(
+            findDuplicateClientByPhone(
+                phone = "(34) 99123-4567",
+                clients = clients + filho,
+                excludeClientId = filho.id,
+                originalPhone = filho.phone,
+            ),
+        )
+
+        // Estrangeiro igual continua detectado
+        assertEquals(estrangeiro, findDuplicateClientByPhone("+1 (202) 555-0143", clients))
+
+        // Números realmente diferentes NÃO batem
+        assertNull(findDuplicateClientByPhone("(11) 99123-4567", clients))
+        assertNull(findDuplicateClientByPhone("(34) 99123-4568", clients))
+        assertNull(findDuplicateClientByPhone("(34) 98123-4567", clients))
+        assertNull(findDuplicateClientByPhone("(34) 93212-4567", clients))
+        assertNull(findDuplicateClientByPhone("(34) 93344-5566", clients))
+        assertNull(findDuplicateClientByPhone("(34) 5812-3456", clients))
+        assertNull(findDuplicateClientByPhone("+1 202 555 0144", clients))
+        assertNull(findDuplicateClientByPhone("(12) 02555-0143", clients))
+        assertNull(findDuplicateClientByPhone("2555-0143", clients))
+        assertNull(findDuplicateClientByPhone("0800 123 4568", clients))
+        assertNull(findDuplicateClientByPhone("001234567", clients))
+
+        // normalizedPhoneDigits mantém o comportamento existente sem alterar persistência ou outros usos
+        assertEquals("034991234567", normalizedPhoneDigits("034 99123-4567"))
+        assertEquals("3491234567", normalizedPhoneDigits("34 9123-4567"))
+        assertEquals("34991234567", normalizedPhoneDigits("+55 34 99123-4567"))
+    }
+
+    @Test
+    fun `filterClients and phoneMatchesDigitQuery handle partial +55, trunk zero, ninth digit and no-DDD without false matches`() {
+        val maria = ClientEntity("c1", "Maria", "(34) 99123-4567")
+        val brunoSem9 = ClientEntity("c2", "Bruno", "(34) 8812-3456")
+        val carlosTronco = ClientEntity("c3", "Carlos", "034 97654-3210")
+        val fixo = ClientEntity("c4", "Barbearia Fixo", "(34) 3212-4567")
+        val ddd55 = ClientEntity("c5", "Lucas RS", "(55) 99123-4567")
+        val outroDddCom34NoMeio = ClientEntity("c6", "Rafael SP", "(11) 95534-9910")
+        val semDdd = ClientEntity("c7", "Pedro Local", "96111-2222")
+        val estrangeiro = ClientEntity("c8", "John", "+1 202 555 0143")
+        val clients = listOf(maria, brunoSem9, carlosTronco, fixo, ddd55, outroDddCom34NoMeio, semDdd, estrangeiro)
+
+        // Busca parcial começando com "+55"
+        assertEquals(listOf("c1"), filterClients(clients, "+55 34 991").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "+55 34 9123").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "+55 034 991").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "+55 34 988").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "+55 34 8812").map { it.id })
+        assertEquals(listOf("c5"), filterClients(clients, "+55 55 991").map { it.id })
+        assertEquals(listOf("c1", "c2", "c3", "c4"), filterClients(clients, "+55 34").map { it.id })
+
+        // Zero de tronco
+        assertEquals(listOf("c1"), filterClients(clients, "034 99123-4567").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "034 991").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "034 9123-4567").map { it.id })
+        assertEquals(listOf("c4"), filterClients(clients, "034 3212-4567").map { it.id })
+        assertEquals(listOf("c1", "c2", "c3", "c4"), filterClients(clients, "034").map { it.id })
+        assertEquals(listOf("c3"), filterClients(clients, "(34) 97654-3210").map { it.id })
+
+        // Celular com e sem o 9º dígito
+        assertEquals(listOf("c1"), filterClients(clients, "34 9123-4567").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "34 9123").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "34 8812-3456").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "34 98812-3456").map { it.id })
+        assertEquals(listOf("c2"), filterClients(clients, "98812").map { it.id })
+        assertEquals(listOf("c3"), filterClients(clients, "34 7654-3210").map { it.id })
+
+        // Número sem DDD em ambas as direções
+        assertEquals(listOf("c7"), filterClients(clients, "(34) 96111-2222").map { it.id })
+        assertEquals(listOf("c7"), filterClients(clients, "+55 34 6111-2222").map { it.id })
+        assertEquals(listOf("c7"), filterClients(clients, "6111-2222").map { it.id })
+        assertEquals(listOf("c1", "c5"), filterClients(clients, "9123-4567").map { it.id })
+
+        // Busca por DDD 55 sem "+" não é confundida com DDI
+        assertEquals(listOf("c5"), filterClients(clients, "55 991").map { it.id })
+
+        // Números realmente diferentes NÃO batem
+        assertTrue(filterClients(clients, "+55 11 99123").isEmpty())
+        assertTrue(filterClients(clients, "(34) 93212-4567").isEmpty())
+        assertTrue(filterClients(clients, "(34) 99123-4568").isEmpty())
+        assertFalse(phoneMatchesDigitQuery("(34) 3212-4567", "(34) 93212-4567"))
+        assertFalse(phoneMatchesDigitQuery("(34) 93212-4567", "(34) 3212-4567"))
+        assertFalse(phoneMatchesDigitQuery("(34) 99123-4567", "(11) 99123-4567"))
+        assertFalse(phoneMatchesDigitQuery("+1 202 555 0143", "+55 12 02"))
+        assertFalse(phoneMatchesDigitQuery("(34) 99123-4567", "+1 34 991"))
+        assertTrue(phoneMatchesDigitQuery("+1 202 555 0143", "+1 202"))
+    }
+
+    @Test
+    fun `sortClientsForDisplay orders Brazilian Portuguese names ignoring case and grouping accents`() {
+        val sqliteBinaryOrder = listOf(
+            ClientEntity("1", "Carlos", ""),
+            ClientEntity("2", "Zélia", ""),
+            ClientEntity("3", "ana", ""),
+            ClientEntity("4", "Átila", ""),
+            ClientEntity("5", "Érico", ""),
+        )
+
+        val sorted = sortClientsForDisplay(sqliteBinaryOrder)
+        assertEquals(
+            listOf("ana", "Átila", "Carlos", "Érico", "Zélia"),
+            sorted.map { it.name },
+        )
+
+        // Lista vazia e unitária continuam estáveis; espaços e desempates são determinísticos
+        assertTrue(sortClientsForDisplay(emptyList()).isEmpty())
+        assertEquals(listOf("Zélia"), sortClientsForDisplay(listOf(ClientEntity("1", "Zélia", ""))).map { it.name })
+        val tieBreak = sortClientsForDisplay(
+            listOf(
+                ClientEntity("b", "Átila", ""),
+                ClientEntity("a", "Atila", ""),
+                ClientEntity("c", "  ana", ""),
+            ),
+        )
+        assertEquals(listOf("c", "a", "b"), tieBreak.map { it.id })
+    }
+}
