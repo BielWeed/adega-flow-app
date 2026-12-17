@@ -259,3 +259,5 @@
 3. `Review.subtotalCents/totalCents/containsAlcohol` como parâmetros deixam `copy(cart=…)` incoerente → viram calculados (com o total vindo de `OrderRules.quote`, ver acima).
 4. `*` em nome de loja/produto/categoria/bairro quebra o negrito → passar por `whatsappBold` (`ConversationReplyFormatter.kt:36`).
 Anotados (sem bloquear): singular "1 unidade"/"1 pedido", texto reserva de `PriceChangedConfirm` vazio e título "*Seu carrinho atualizado:*" no CUTOFF são textos novos → entram na nota de desvios.
+
+**Gemini T3 TERMINOU antes do reinício: NÃO relançar.** Patch (7 arquivos: OrderTurnContext, OrderStateMachine, OrderCheckout, OrderInputParsing + 3 testes), ainda NÃO aplicado nem revisado: `C:\Users\Gabriel\gemini-copias\20261217175907-f7ff55\mudancas.patch` → `git -C "C:/wt/af3" apply <patch>`, testar, ajustar aos 5 acréscimos da Fase 2 e às 4 ressalvas, commitar, revisor Opus.
