@@ -50,8 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -72,10 +74,12 @@ import com.barberflow.app.barbearia.parsePriceCents
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.data.ServiceEntity
+import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.SubHeader
 import com.barberflow.app.ui.shell.TabHeader
+import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -106,10 +110,13 @@ internal fun BarbeariaScreen(
     var serviceNameError by rememberSaveable { mutableStateOf(false) }
     var serviceDurationError by rememberSaveable { mutableStateOf(false) }
     var servicePriceError by rememberSaveable { mutableStateOf(false) }
+    var serviceSheetError by rememberSaveable { mutableStateOf<String?>(null) }
+    var serviceSheetNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
     var newProSheetOpen by rememberSaveable { mutableStateOf(false) }
     var newProName by rememberSaveable { mutableStateOf("") }
     var newProNameError by rememberSaveable { mutableStateOf(false) }
+    var newProSaveError by rememberSaveable { mutableStateOf<String?>(null) }
 
     var selectedProfessionalId by rememberSaveable { mutableStateOf<String?>(null) }
     var editProName by rememberSaveable { mutableStateOf("") }
@@ -122,7 +129,10 @@ internal fun BarbeariaScreen(
         if (sectionRequest > handledSectionRequest) {
             selectedProfessionalId = null
             serviceSheetOpen = false
+            serviceSheetError = null
+            serviceSheetNotice = null
             newProSheetOpen = false
+            newProSaveError = null
             handledSectionRequest = sectionRequest
             pendingInitialScroll = true
         }
@@ -141,6 +151,8 @@ internal fun BarbeariaScreen(
         if (data.servicesLoaded && serviceSheetOpen && editingServiceId != null && editingService == null) {
             serviceSheetOpen = false
             editingServiceId = null
+            serviceSheetError = null
+            serviceSheetNotice = null
         }
     }
 
@@ -238,6 +250,8 @@ internal fun BarbeariaScreen(
                     serviceNameError = false
                     serviceDurationError = false
                     servicePriceError = false
+                    serviceSheetError = null
+                    serviceSheetNotice = null
                     serviceSheetOpen = true
                 },
             )
@@ -271,6 +285,8 @@ internal fun BarbeariaScreen(
                                     serviceNameError = false
                                     serviceDurationError = false
                                     servicePriceError = false
+                                    serviceSheetError = null
+                                    serviceSheetNotice = null
                                     serviceSheetOpen = true
                                 },
                             )
@@ -288,6 +304,7 @@ internal fun BarbeariaScreen(
                 onAction = {
                     newProName = ""
                     newProNameError = false
+                    newProSaveError = null
                     newProSheetOpen = true
                 },
                 modifier = Modifier.onGloballyPositioned {
@@ -411,7 +428,13 @@ internal fun BarbeariaScreen(
     if (serviceSheetOpen && !hasPendingSectionRequest) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { if (!host.busy) serviceSheetOpen = false },
+            onDismissRequest = {
+                if (!host.busy) {
+                    serviceSheetOpen = false
+                    serviceSheetError = null
+                    serviceSheetNotice = null
+                }
+            },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -437,6 +460,8 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         serviceName = it
                         if (serviceNameError && it.isNotBlank()) serviceNameError = false
+                        serviceSheetError = null
+                        serviceSheetNotice = null
                     },
                     label = { Text("Nome do serviço") },
                     singleLine = true,
@@ -456,6 +481,8 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         serviceDuration = it
                         if (serviceDurationError && parseDurationMinutes(it) != null) serviceDurationError = false
+                        serviceSheetError = null
+                        serviceSheetNotice = null
                     },
                     label = { Text("Duração em minutos") },
                     singleLine = true,
@@ -475,6 +502,8 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         servicePrice = it
                         if (servicePriceError && parsePriceCents(it) != null) servicePriceError = false
+                        serviceSheetError = null
+                        serviceSheetNotice = null
                     },
                     label = { Text("Preço em reais") },
                     prefix = { Text("R$ ") },
@@ -502,10 +531,21 @@ internal fun BarbeariaScreen(
                                 role = Role.Switch,
                                 onValueChange = { active ->
                                     val targetId = editingService.id
+                                    serviceSheetError = null
+                                    serviceSheetNotice = null
                                     host.execute {
-                                        val latest = dao.service(targetId) ?: editingService
-                                        dao.saveService(latest.copy(active = active))
-                                        "Serviço atualizado. Agendamentos existentes foram preservados."
+                                        runInsideOverlay(onError = {
+                                            serviceSheetNotice = null
+                                            serviceSheetError = it
+                                        }) {
+                                            val latest = dao.service(targetId) ?: editingService
+                                            dao.saveService(latest.copy(active = active))
+                                            withContext(Dispatchers.Main) {
+                                                serviceSheetError = null
+                                                serviceSheetNotice = "Serviço atualizado. Agendamentos existentes foram preservados."
+                                            }
+                                            ""
+                                        }
                                     }
                                 },
                             ),
@@ -536,6 +576,24 @@ internal fun BarbeariaScreen(
                     }
                 }
 
+                val sheetError = serviceSheetError?.takeIf { it.isNotBlank() }
+                val sheetNotice = serviceSheetNotice?.takeIf { it.isNotBlank() }
+                if (sheetError != null) {
+                    Text(
+                        text = sheetError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                } else if (sheetNotice != null) {
+                    Text(
+                        text = sheetNotice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BarberColors.OkText,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+
                 Button(
                     enabled = !host.busy,
                     onClick = {
@@ -545,24 +603,33 @@ internal fun BarbeariaScreen(
                         serviceNameError = trimmedName.isEmpty()
                         serviceDurationError = parsedDuration == null
                         servicePriceError = parsedCents == null
+                        serviceSheetError = null
+                        serviceSheetNotice = null
                         if (trimmedName.isNotEmpty() && parsedDuration != null && parsedCents != null) {
                             val existingId = editingServiceId
                             val targetId = existingId ?: UUID.randomUUID().toString()
                             host.execute {
-                                // Editar não pode reativar um serviço que o dono desativou: preserva o `active` do banco.
-                                val active = existingId?.let { dao.service(it)?.active } ?: true
-                                dao.saveService(ServiceEntity(targetId, trimmedName, parsedDuration, parsedCents, active))
-                                withContext(Dispatchers.Main) {
-                                    serviceSheetOpen = false
-                                    editingServiceId = null
-                                    serviceName = ""
-                                    serviceDuration = "30"
-                                    servicePrice = "30,00"
-                                    serviceNameError = false
-                                    serviceDurationError = false
-                                    servicePriceError = false
+                                runInsideOverlay(onError = {
+                                    serviceSheetNotice = null
+                                    serviceSheetError = it
+                                }) {
+                                    // Editar não pode reativar um serviço que o dono desativou: preserva o `active` do banco.
+                                    val active = existingId?.let { dao.service(it)?.active } ?: true
+                                    dao.saveService(ServiceEntity(targetId, trimmedName, parsedDuration, parsedCents, active))
+                                    withContext(Dispatchers.Main) {
+                                        serviceSheetOpen = false
+                                        editingServiceId = null
+                                        serviceName = ""
+                                        serviceDuration = "30"
+                                        servicePrice = "30,00"
+                                        serviceNameError = false
+                                        serviceDurationError = false
+                                        servicePriceError = false
+                                        serviceSheetError = null
+                                        serviceSheetNotice = null
+                                    }
+                                    "Serviço salvo."
                                 }
-                                "Serviço salvo."
                             }
                         }
                     },
@@ -577,7 +644,11 @@ internal fun BarbeariaScreen(
 
                 TextButton(
                     enabled = !host.busy,
-                    onClick = { serviceSheetOpen = false },
+                    onClick = {
+                        serviceSheetOpen = false
+                        serviceSheetError = null
+                        serviceSheetNotice = null
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("Cancelar", style = MaterialTheme.typography.labelLarge)
@@ -591,7 +662,12 @@ internal fun BarbeariaScreen(
     if (newProSheetOpen && !hasPendingSectionRequest) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { if (!host.busy) newProSheetOpen = false },
+            onDismissRequest = {
+                if (!host.busy) {
+                    newProSheetOpen = false
+                    newProSaveError = null
+                }
+            },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -617,6 +693,7 @@ internal fun BarbeariaScreen(
                     onValueChange = {
                         newProName = it
                         if (newProNameError && it.isNotBlank()) newProNameError = false
+                        newProSaveError = null
                     },
                     label = { Text("Nome do profissional") },
                     singleLine = true,
@@ -631,21 +708,34 @@ internal fun BarbeariaScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                newProSaveError?.takeIf { it.isNotBlank() }?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                }
+
                 Button(
                     enabled = !host.busy,
                     onClick = {
                         val trimmed = newProName.trim()
+                        newProSaveError = null
                         if (trimmed.isEmpty()) {
                             newProNameError = true
                         } else {
                             host.execute {
-                                dao.saveProfessional(ProfessionalEntity(UUID.randomUUID().toString(), trimmed, active = true))
-                                withContext(Dispatchers.Main) {
-                                    newProSheetOpen = false
-                                    newProName = ""
-                                    newProNameError = false
+                                runInsideOverlay(onError = { newProSaveError = it }) {
+                                    dao.saveProfessional(ProfessionalEntity(UUID.randomUUID().toString(), trimmed, active = true))
+                                    withContext(Dispatchers.Main) {
+                                        newProSheetOpen = false
+                                        newProName = ""
+                                        newProNameError = false
+                                        newProSaveError = null
+                                    }
+                                    "Profissional salvo. Toque nele para configurar o expediente."
                                 }
-                                "Profissional salvo. Toque nele para configurar o expediente."
                             }
                         }
                     },
@@ -657,7 +747,10 @@ internal fun BarbeariaScreen(
 
                 TextButton(
                     enabled = !host.busy,
-                    onClick = { newProSheetOpen = false },
+                    onClick = {
+                        newProSheetOpen = false
+                        newProSaveError = null
+                    },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Text("Cancelar", style = MaterialTheme.typography.labelLarge)
