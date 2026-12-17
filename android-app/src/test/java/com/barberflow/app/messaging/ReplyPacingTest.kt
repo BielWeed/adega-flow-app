@@ -189,7 +189,7 @@ class ReplyPacingTest {
             replyPacing = ReplyPacing {
                 humanPacingCalls++
                 val current = requireNotNull(db.dao().conversation(humanChat))
-                db.dao().saveConversation(current.copy(step = "HUMAN", paused = true))
+                db.dao().saveConversation(current.copy(step = "HUMAN"))
             },
         )
 

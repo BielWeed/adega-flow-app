@@ -499,7 +499,7 @@ class InstalacaoLogicTest {
             MessagingBindingEntity(id, "Contato $id", clientId, paused, 0L)
 
         fun session(id: String, step: String) =
-            ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0L, "k")
+            ConversationSessionEntity(id, "c", step, 0L, "k")
 
         assertEquals(ConversationCounts(0, 0, 0), summarizeConversations(emptyList(), emptyList()))
         assertEquals("Nenhuma conversa ainda", formatConversationCounts(ConversationCounts(0, 0, 0)))
@@ -533,7 +533,7 @@ class InstalacaoLogicTest {
             MessagingBindingEntity(id, "Contato $id", clientId, paused, 0L, blocked = blocked)
 
         fun session(id: String, step: String) =
-            ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0L, "k")
+            ConversationSessionEntity(id, "c", step, 0L, "k")
 
         val onlyBlocked = summarizeConversations(
             bindings = listOf(

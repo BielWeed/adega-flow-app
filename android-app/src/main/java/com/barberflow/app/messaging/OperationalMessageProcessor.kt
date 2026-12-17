@@ -242,7 +242,7 @@ class OperationalMessageProcessor(
                 }
             }
             val initialSession = dao.conversation(batch.identityHash)
-            if (initialSession?.paused == true || initialSession?.step == "HUMAN") {
+            if (initialSession?.step == "HUMAN") {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
@@ -315,7 +315,7 @@ class OperationalMessageProcessor(
             for (event in eligibleInbound) {
                 if (externallyBlocked(batch.identityHash, clientId, generation)) throw StaleBatchException()
                 val session = dao.conversation(batch.identityHash)
-                if (loopPaused || session?.paused == true || session?.step == "HUMAN") {
+                if (loopPaused || session?.step == "HUMAN") {
                     // Handoff or loop breaker is an intentional transition, not a stale external snapshot. Preserve it and consume history.
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     dao.cancelPendingOutbox(batch.identityHash)
@@ -365,7 +365,7 @@ class OperationalMessageProcessor(
             )
             dao.saveMessagingBinding(savedBinding)
             val finalSession = dao.conversation(batch.identityHash)
-            if (savedBinding.paused || finalSession?.paused == true || finalSession?.step == "HUMAN") {
+            if (savedBinding.paused || finalSession?.step == "HUMAN") {
                 dao.cancelPendingOutbox(batch.identityHash)
                 val reason = when {
                     loopPaused -> "O cliente mandou mensagens que o robô não entendeu; a conversa precisa de você"
@@ -594,7 +594,7 @@ class OperationalMessageProcessor(
     private suspend fun blocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
         if (externallyBlocked(conversationId, expectedClient, generation)) return true
         val session = db.dao().conversation(conversationId)
-        return session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")
+        return session != null && (session.clientId != expectedClient || session.step == "HUMAN")
     }
 
     private suspend fun externallyBlocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
@@ -615,7 +615,7 @@ class OperationalMessageProcessor(
         if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
             dao.client(expectedClient) == null || dao.bindingsForClient(expectedClient).any { it.conversationId != conversationId }) return true
         val session = dao.conversation(conversationId)
-        return session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")
+        return session != null && (session.clientId != expectedClient || session.step == "HUMAN")
     }
 
     private suspend fun evaluateDispatchGate(
@@ -645,7 +645,7 @@ class OperationalMessageProcessor(
             return DispatchGate.Cancel("Cliente ligado a mais de uma conversa; o robô pausou por segurança")
         }
         val session = dao.conversation(row.conversationId)
-        if (session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")) {
+        if (session != null && (session.clientId != expectedClient || session.step == "HUMAN")) {
             val reason = if (session.clientId != expectedClient) {
                 "Vínculo da conversa mudou; o robô não respondeu"
             } else {

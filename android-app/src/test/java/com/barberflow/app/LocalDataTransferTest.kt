@@ -32,11 +32,9 @@ import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ConversationMetricsEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
-import com.barberflow.app.data.MessageTemplateEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.MessagingSettings
@@ -252,14 +250,9 @@ class LocalDataTransferTest {
             BotSettingsEntity(paused = true, timezone = "America/Manaus"),
             targetDb.dao().settingsValue(),
         )
-        val defaults = ConversationPreferencesEntity()
         val restoredPrefs = requireNotNull(targetDb.dao().conversationPreferences())
         assertEquals(45, restoredPrefs.timeoutMinutes)
         assertEquals("ENXUTO", restoredPrefs.stylePresetId)
-        assertFalse(restoredPrefs.styleEmojis)
-        assertFalse(restoredPrefs.metricsConsent)
-        assertEquals(defaults.greeting, restoredPrefs.greeting)
-        assertEquals(defaults.invalidInput, restoredPrefs.invalidInput)
 
         val restoredBinding = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
         assertEquals("cli-1", restoredBinding.clientId)
@@ -654,8 +647,6 @@ class LocalDataTransferTest {
             state = OrderConversationState(orderKey = "ord-em-curso"),
             now = baseNow,
         )
-        db.templates().save(MessageTemplateEntity("greeting", "Oi"))
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 4L))
 
         assertEquals(1, countTableRows(db, "inbound_events"))
         assertEquals(1, countTableRows(db, "outbox"))
@@ -668,8 +659,6 @@ class LocalDataTransferTest {
         assertEquals(0, countTableRows(db, "outbox"))
         assertEquals(0, countTableRows(db, "conversation_sessions"))
         assertEquals(0, countTableRows(db, "conversation_menus"))
-        assertEquals(0, countTableRows(db, "message_templates"))
-        assertEquals(0, countTableRows(db, "conversation_metrics"))
     }
 
     @Test
@@ -732,10 +721,6 @@ class LocalDataTransferTest {
     @Test
     fun conversationMetricsNotExported() = withDatabase { db ->
         seedRichAdega(db)
-        db.dao().saveConversationMetrics(
-            ConversationMetricsEntity("operational", started = 9L, completed = 6L, failed = 2L, human = 1L),
-        )
-        db.dao().saveConversationPreferences(ConversationPreferencesEntity(metricsConsent = true))
 
         val exported = LocalDataTransfer(db, now = { baseNow }).exportJson()
         val tables = JSONObject(exported).getJSONObject("tables")
@@ -755,6 +740,12 @@ class LocalDataTransferTest {
         assertFalse(tables.has("local_audit_events"))
         assertEquals(14, tables.length())
 
+        val prefsRow = tables.getJSONArray("conversation_preferences").getJSONObject(0)
+        assertEquals(
+            setOf("singleton", "timeoutMinutes", "stylePresetId"),
+            prefsRow.keys().asSequence().toSet(),
+        )
+
         // Mesmo que um arquivo editado tente incluir conversation_metrics, é recusado.
         val injected = JSONObject(exported)
         injected.getJSONObject("tables").put("conversation_metrics", JSONArray())
@@ -762,6 +753,17 @@ class LocalDataTransferTest {
             .exceptionOrNull() as? BackupValidationException
         assertNotNull(error)
         assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+
+        // Cópia editada com coluna removida em conversation_preferences também é recusada.
+        val extraPrefColumn = JSONObject(exported)
+        extraPrefColumn.getJSONObject("tables")
+            .getJSONArray("conversation_preferences")
+            .getJSONObject(0)
+            .put("frameStyle", "CLASSICA")
+        val prefError = runCatching { LocalDataTransfer(db).restoreJson(extraPrefColumn.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(prefError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, prefError!!.error)
     }
 
     @Test
@@ -776,13 +778,6 @@ class LocalDataTransferTest {
             state = OrderConversationState(orderKey = "ord-sess"),
             now = baseNow,
         )
-        db.templates().save(MessageTemplateEntity("greeting", "Oi"))
-        db.dao().saveConversationMetrics(ConversationMetricsEntity("operational", started = 1L))
-        if ("services" in listUserTables(db)) {
-            db.openHelper.writableDatabase.execSQL(
-                "INSERT INTO services (id, name, durationMinutes, priceCents, active) VALUES ('svc-old', 'Legado', 30, 1000, 1)",
-            )
-        }
 
         LocalDataTransfer(db).erase()
 
@@ -1133,9 +1128,7 @@ class LocalDataTransferTest {
         db.dao().saveConversationPreferences(
             ConversationPreferencesEntity(
                 timeoutMinutes = 45,
-                metricsConsent = true,
                 stylePresetId = "ENXUTO",
-                styleEmojis = false,
             ),
         )
 

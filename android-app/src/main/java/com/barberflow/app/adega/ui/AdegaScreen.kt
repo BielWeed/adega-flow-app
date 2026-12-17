@@ -167,7 +167,6 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 db.dao().saveConversationPreferences(
                     current.copy(
                         stylePresetId = if (enabled) ConversationStyles.PADRAO else ConversationStyles.ENXUTO,
-                        styleEmojis = enabled,
                     ),
                 )
             }

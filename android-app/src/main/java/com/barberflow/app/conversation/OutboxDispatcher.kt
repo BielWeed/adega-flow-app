@@ -23,7 +23,7 @@ class OutboxDispatcher(
             if (DataMaintenanceLock.isMaintenanceActive) return@withTransaction null
             val item = dao.outboxMessage(id) ?: return@withTransaction null
             val conversation = dao.conversation(item.conversationId)
-            if (pauseGate(item.conversationId) || deferGate(item.conversationId) || conversation?.paused == true || conversation?.step == "HUMAN") {
+            if (pauseGate(item.conversationId) || deferGate(item.conversationId) || conversation?.step == "HUMAN") {
                 return@withTransaction null
             }
             if (dao.claimOutbox(id, now()) != 1) return@withTransaction null
@@ -35,7 +35,7 @@ class OutboxDispatcher(
             return null
         }
         val conversation = db.dao().conversation(message.conversationId)
-        if (pauseGate(message.conversationId) || conversation?.paused == true || conversation?.step == "HUMAN") {
+        if (pauseGate(message.conversationId) || conversation?.step == "HUMAN") {
             db.dao().finishOutbox(id, "CANCELLED")
             return null
         }

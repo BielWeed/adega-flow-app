@@ -97,13 +97,8 @@ class ConversasPresentationTest {
                 conversationId = "wa:5",
                 clientId = "c5",
                 step = "HUMAN",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = true,
                 updatedAt = 600,
-                bookingKey = "bk5",
+                orderKey = "bk5",
             ),
         )
 

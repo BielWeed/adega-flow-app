@@ -645,13 +645,8 @@ class OrderStoreTest {
                 conversationId = "wa:conv-1",
                 clientId = "cli-1",
                 step = "CART",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = false,
                 updatedAt = baseNow,
-                bookingKey = "bk-1",
+                orderKey = "bk-1",
             ),
         )
         db.menus().save(ConversationMenuEntity("wa:conv-1", "CATEGORIES", "[]", baseNow))
@@ -661,13 +656,8 @@ class OrderStoreTest {
                 conversationId = "wa:conv-session-only",
                 clientId = "cli-1",
                 step = "CART",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = false,
                 updatedAt = baseNow,
-                bookingKey = "bk-2",
+                orderKey = "bk-2",
             ),
         )
         db.menus().save(ConversationMenuEntity("wa:conv-session-only", "CATEGORIES", "[]", baseNow))
@@ -696,13 +686,8 @@ class OrderStoreTest {
                 conversationId = "wa:conv-2",
                 clientId = "cli-2",
                 step = "IDLE",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = false,
                 updatedAt = baseNow,
-                bookingKey = "bk-other",
+                orderKey = "bk-other",
             ),
         )
         db.menus().save(ConversationMenuEntity("wa:conv-2", "CATEGORIES", "[]", baseNow))

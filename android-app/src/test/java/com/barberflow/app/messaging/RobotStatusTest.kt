@@ -55,7 +55,7 @@ class RobotStatusTest {
     @Test fun `status counts separate needs-you from blocked and never alert on unlinked or blocked`() {
         fun binding(id: String, client: String?, paused: Boolean, blocked: Boolean = false, streak: Int = 0) =
             MessagingBindingEntity(id, "x", client, paused, 0, blocked = blocked, invalidStreak = streak)
-        fun session(id: String, step: String) = ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0, "k")
+        fun session(id: String, step: String) = ConversationSessionEntity(id, "c", step, 0, "k")
         val bindings = listOf(
             binding("a", null, paused = false),                      // livre (sem alerta)
             binding("b", "c1", paused = true),                       // você assumiu -> needsYou
@@ -76,7 +76,7 @@ class RobotStatusTest {
         val tookOver = active.copy(paused = true)
         val loopPaused = active.copy(paused = true, invalidStreak = 3)
         val blocked = active.copy(blocked = true, paused = true)
-        val humanSession = ConversationSessionEntity(active.conversationId, "c1", "HUMAN", null, null, null, null, false, 1, "k")
+        val humanSession = ConversationSessionEntity(active.conversationId, "c1", "HUMAN", 1, "k")
 
         assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(active, null))
         assertEquals(ConversationDisplayState.OWNER_TOOK_OVER, conversationDisplayState(tookOver, null))

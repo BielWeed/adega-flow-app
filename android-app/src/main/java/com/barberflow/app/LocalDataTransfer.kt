@@ -134,12 +134,6 @@ class LocalDataTransfer(
             "bot_settings",
         )
 
-        // Tabelas que ainda podem existir antes do banco v1 selado e saem quando o schema v1 entrar.
-        private val RESTORE_OPTIONAL_WIPE_TABLES = listOf(
-            "message_templates",
-            "conversation_metrics",
-        )
-
         /** Lê o arquivo de cópia respeitando o teto de 25 MB antes de qualquer alteração local. */
         fun readBackupStream(input: InputStream): String = try {
             input.use { stream ->
@@ -452,14 +446,8 @@ class LocalDataTransfer(
                     val currentTombstones = customers.erasedClients()
 
                     // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
-                    val existingTables = queryUserTables(writable).toSet()
                     for (name in RESTORE_REQUIRED_WIPE_TABLES) {
                         writable.execSQL("DELETE FROM ${quoteIdentifier(name)}")
-                    }
-                    for (name in RESTORE_OPTIONAL_WIPE_TABLES) {
-                        if (name in existingTables) {
-                            writable.execSQL("DELETE FROM ${quoteIdentifier(name)}")
-                        }
                     }
 
                     validated.categories.forEach { catalog.upsertCategory(it) }
@@ -1639,59 +1627,21 @@ class LocalDataTransfer(
         val defaults = ConversationPreferencesEntity()
         var singleton: Long? = null
         var timeoutMinutes = defaults.timeoutMinutes
-        var greeting = defaults.greeting
-        var invalidInput = defaults.invalidInput
-        var metricsConsent = defaults.metricsConsent
-        var menusOnly = defaults.menusOnly
         var stylePresetId = defaults.stylePresetId
-        var styleEmojis = defaults.styleEmojis
-        var styleFormal = defaults.styleFormal
-        var styleConcise = defaults.styleConcise
-        var frameStyle = defaults.frameStyle
-        var frameTitle = defaults.frameTitle
-        var paymentMode = defaults.paymentMode
-        var pixKey = defaults.pixKey
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "timeoutMinutes" -> if (!skipIfNull(stream)) timeoutMinutes = readStrictInt(stream, "timeoutMinutes")
-                "greeting" -> if (!skipIfNull(stream)) greeting = readStrictString(stream, "greeting")
-                "invalidInput" -> if (!skipIfNull(stream)) invalidInput = readStrictString(stream, "invalidInput")
-                "metricsConsent" -> if (!skipIfNull(stream)) metricsConsent = readStrictFlag(stream, "metricsConsent")
-                "menusOnly" -> if (!skipIfNull(stream)) menusOnly = readStrictFlag(stream, "menusOnly")
                 "stylePresetId" -> if (!skipIfNull(stream)) stylePresetId = readStrictString(stream, "stylePresetId")
-                "styleEmojis" -> if (!skipIfNull(stream)) styleEmojis = readStrictFlag(stream, "styleEmojis")
-                "styleFormal" -> if (!skipIfNull(stream)) styleFormal = readStrictFlag(stream, "styleFormal")
-                "styleConcise" -> if (!skipIfNull(stream)) styleConcise = readStrictFlag(stream, "styleConcise")
-                "frameStyle" -> if (!skipIfNull(stream)) frameStyle = readStrictString(stream, "frameStyle")
-                "frameTitle" -> if (!skipIfNull(stream)) frameTitle = readStrictString(stream, "frameTitle", allowBlank = true)
-                "paymentMode" -> if (!skipIfNull(stream)) paymentMode = readStrictString(stream, "paymentMode")
-                "pixKey" -> if (!skipIfNull(stream)) pixKey = readStrictString(stream, "pixKey", allowBlank = true)
-                else -> stream.skipValue()
+                else -> throw IllegalArgumentException("Invalid conversation preferences column")
             }
         }
         stream.endObject()
         require(requireField(singleton, "singleton") == 1L) { "Invalid conversation preferences identity" }
-        // Consentimento de métricas é ato do aparelho (LGPD) e nunca é importado da cópia.
         return ConversationPreferencesEntity(
             singleton = 1,
             timeoutMinutes = timeoutMinutes,
-            greeting = greeting,
-            invalidInput = invalidInput,
-            metricsConsent = metricsConsent,
-            menusOnly = menusOnly,
             stylePresetId = stylePresetId,
-            styleEmojis = styleEmojis,
-            styleFormal = styleFormal,
-            styleConcise = styleConcise,
-            frameStyle = frameStyle,
-            frameTitle = frameTitle,
-            paymentMode = paymentMode,
-            pixKey = pixKey,
-        ).copy(
-            metricsConsent = false,
-            greeting = defaults.greeting,
-            invalidInput = defaults.invalidInput,
         )
     }
 

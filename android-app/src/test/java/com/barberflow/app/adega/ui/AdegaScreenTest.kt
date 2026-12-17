@@ -238,19 +238,17 @@ class AdegaScreenTest : ShellHarness() {
         activity.click("Mensagens com emojis")
         val disabled = awaitDb(
             { db.dao().conversationPreferences() },
-            { it != null && it.stylePresetId == "ENXUTO" && !it.styleEmojis },
+            { it != null && it.stylePresetId == "ENXUTO" },
         )
         assertEquals("ENXUTO", disabled?.stylePresetId)
-        assertEquals(false, disabled?.styleEmojis)
 
         activity.awaitEnabled("Mensagens com emojis")
         activity.click("Mensagens com emojis")
         val enabled = awaitDb(
             { db.dao().conversationPreferences() },
-            { it != null && it.stylePresetId == "PADRAO" && it.styleEmojis },
+            { it != null && it.stylePresetId == "PADRAO" },
         )
         assertEquals("PADRAO", enabled?.stylePresetId)
-        assertEquals(true, enabled?.styleEmojis)
     }
 
     @Test

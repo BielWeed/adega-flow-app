@@ -273,7 +273,6 @@ class OrderConversationCoordinatorTest {
 
         val session = requireNotNull(db.dao().conversation(chat))
         assertEquals("MAIN_MENU", session.step)
-        assertFalse(session.paused)
         assertEquals(RoomOrderSessionStore.MENU_KIND_ORDER_STATE, db.menus().get(chat)?.kind)
     }
 
@@ -533,13 +532,8 @@ class OrderConversationCoordinatorTest {
                 conversationId = chat,
                 clientId = "c-1",
                 step = "SERVICE",
-                service = "cut",
-                professional = null,
-                date = null,
-                time = null,
-                paused = false,
                 updatedAt = oldTime,
-                bookingKey = "agenda-key",
+                orderKey = "agenda-key",
             ),
         )
         db.menus().save(ConversationMenuEntity(chat, "SERVICES", """{"items":[]}""", oldTime))

@@ -14,9 +14,6 @@ import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_MARKET_URI
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PLAY_WEB_URI
@@ -212,9 +209,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             runBlocking {
                 activationController.initialize()
                 assertEquals(ActivationResult.ACTIVATED, activationController.activate(keys.issuer().issue(deviceId)))
-                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60))
                 db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
             }
             ActivationRuntime.setForTest(activationController)

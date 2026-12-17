@@ -84,7 +84,7 @@ class InboundConversationPortTest {
                 // Real engines persist the session with the turn's client on every turn.
                 db.dao().saveConversation(
                     ConversationSessionEntity(
-                        turn.conversationId, turn.clientId, "ORDER", null, null, null, null, false, turn.now, turn.eventId,
+                        turn.conversationId, turn.clientId, "ORDER", turn.now, turn.eventId,
                     ),
                 )
                 if (turn.body.trim().uppercase() == "APAGAR") {

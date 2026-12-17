@@ -214,13 +214,8 @@ class OpenOrdersAndEraseNotifyTest {
                 conversationId = chatMariaSessionOnly,
                 clientId = "cli-maria",
                 step = "CART",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = false,
                 updatedAt = baseNow,
-                bookingKey = "bk-session-only",
+                orderKey = "bk-session-only",
             ),
         )
 

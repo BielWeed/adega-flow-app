@@ -58,7 +58,7 @@ class ConversationBindings(private val db: AppDatabase) {
         if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
         if (current.clientId == clientId) return@withTransaction true
         val session = db.dao().conversation(id)
-        val keepPaused = current.paused || session?.paused == true || session?.step == "HUMAN"
+        val keepPaused = current.paused || session?.step == "HUMAN"
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
         db.menus().delete(id)
@@ -141,7 +141,7 @@ class ConversationBindings(private val db: AppDatabase) {
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
-            current.automationSince != expected.automationSince || session?.paused == true || session?.step == "HUMAN" ||
+            current.automationSince != expected.automationSince || session?.step == "HUMAN" ||
             clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()
