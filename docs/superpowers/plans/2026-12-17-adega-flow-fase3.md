@@ -252,3 +252,10 @@
    - **Total** = só `OrderRules.quote(lines, customerBringsDeposit, deliveryFeeCents): OrderQuote?` em PAYMENT, CHANGE e REVIEW (somar por fora → `TotalChanged` na confirmação). `quote == null` → tratar como estouro (passar à loja).
    - `createOrder` grava telefone = `profile.phone` ou `detectedPhone` do binding: o coordenador continua só chamando `setDetectedPhone`.
    - Ordem do cardápio por Collator pt-BR: nenhuma assinatura muda; conferir a ordem esperada nos testes.
+
+**Revisor de T1+T2 voltou antes do reinício: APROVADO** (57 + 6 testes verdes; textos batem com o roteiro; nenhum teste copiou errado). Não relançar. Ressalvas a fechar junto com a T3:
+1. `CartSummary`/`MinOrderNotMet` sem `hasMore`/`hasPrevious`: loja com 8+ categorias perde as de trás e o 11 sai `*11.*`. Acrescentar paginação (Ver mais = 4 + tamanho).
+2. Troco negativo em `changeLine` quando o preço sobe depois do troco informado: a máquina revalida `cashChangeForCents > total` ao refazer a revisão e volta a `CHANGE`; formatter omite "levar" se ≤ 0.
+3. `Review.subtotalCents/totalCents/containsAlcohol` como parâmetros deixam `copy(cart=…)` incoerente → viram calculados (com o total vindo de `OrderRules.quote`, ver acima).
+4. `*` em nome de loja/produto/categoria/bairro quebra o negrito → passar por `whatsappBold` (`ConversationReplyFormatter.kt:36`).
+Anotados (sem bloquear): singular "1 unidade"/"1 pedido", texto reserva de `PriceChangedConfirm` vazio e título "*Seu carrinho atualizado:*" no CUTOFF são textos novos → entram na nota de desvios.
