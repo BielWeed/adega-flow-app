@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
 import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.domain.OrderItem
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.ui.AdegaMoney
 import com.barberflow.app.conversas.safeConversationName
@@ -46,6 +47,8 @@ internal data class OrderNotice(
     val clientName: String,
     val totalCents: Long,
     val neighborhoodName: String,
+    /** Embalagens cuja contagem chegou a 0 com este pedido (ex.: `"Heineken Lata 350 ml"`). */
+    val soldOutItems: List<String> = emptyList(),
 )
 
 /** Lê o que falta no banco (já gravado) e entrega o aviso. Nunca lança, para nada daqui derrubar o robô. */
@@ -83,10 +86,16 @@ internal object OwnerNoticeDelivery {
     }
 
     private suspend fun deliverOrder(context: Context, db: AppDatabase, orderId: String, kind: OrderNoticeKind) {
-        val order = OrderStore(db).order(orderId)?.order ?: return
+        val orderWithItems = OrderStore(db).order(orderId) ?: return
+        val order = orderWithItems.order
         // O pedido pode ter mudado de novo entre a gravação e agora: avisa só o estado que ainda é verdade.
         val expected = if (kind == OrderNoticeKind.CANCELLED) OrderStatus.CANCELLED else OrderStatus.NEW
         if (order.status != expected) return
+        val soldOutItems = if (kind == OrderNoticeKind.CREATED) {
+            soldOutLabelsForOrder(db, orderWithItems.items)
+        } else {
+            emptyList()
+        }
         OrderAlerts(context).raise(
             OrderNotice(
                 kind = kind,
@@ -95,8 +104,31 @@ internal object OwnerNoticeDelivery {
                 clientName = order.customerNameSnapshot.trim().ifBlank { "Cliente" },
                 totalCents = order.totalCents,
                 neighborhoodName = order.neighborhoodName.trim(),
+                soldOutItems = soldOutItems,
             ),
         )
+    }
+
+    private suspend fun soldOutLabelsForOrder(db: AppDatabase, items: List<OrderItem>): List<String> {
+        val catalogDao = db.catalog()
+        val seenVariants = HashSet<String>()
+        val labels = ArrayList<String>()
+        for (item in items) {
+            val variantId = item.variantId ?: continue
+            if (!seenVariants.add(variantId)) continue
+            val variant = catalogDao.variant(variantId) ?: continue
+            if (variant.stockCount == 0) {
+                val product = item.productNameSnapshot.trim()
+                val variantLabel = item.variantLabelSnapshot.trim()
+                val fullLabel = when {
+                    product.isNotEmpty() && variantLabel.isNotEmpty() -> "$product $variantLabel"
+                    product.isNotEmpty() -> product
+                    else -> variantLabel
+                }
+                if (fullLabel.isNotEmpty()) labels += fullLabel
+            }
+        }
+        return labels
     }
 
     /** Apagar os dados ou restaurar uma cópia: nenhum aviso de cliente ou pedido pode ficar na bandeja. Nunca lança. */
@@ -223,9 +255,24 @@ internal class OrderAlerts(
             OrderNoticeKind.CANCELLED -> "Pedido cancelado"
         }
 
+        fun soldOutLine(itemLabel: String): String = "$itemLabel acabou — o robô parou de vender"
+
         fun text(notice: OrderNotice): String = when (notice.kind) {
-            OrderNoticeKind.CREATED ->
-                "Pedido #${notice.orderNumber}" + notice.neighborhoodName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            OrderNoticeKind.CREATED -> {
+                val base = "Pedido #${notice.orderNumber}" +
+                    notice.neighborhoodName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                if (notice.soldOutItems.isEmpty()) {
+                    base
+                } else {
+                    buildString {
+                        append(base)
+                        for (item in notice.soldOutItems) {
+                            append('\n')
+                            append(soldOutLine(item))
+                        }
+                    }
+                }
+            }
             OrderNoticeKind.CANCELLED -> "Pedido #${notice.orderNumber} foi cancelado."
         }
     }

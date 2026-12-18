@@ -20,7 +20,18 @@ object AppMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /**
+     * 2 -> 3: contagem de estoque por embalagem (`product_variants.stockCount` e `product_variants.stockSetAt`).
+     * `NULL` em ambos = contagem desligada (as variações já existentes continuam se comportando igual a antes).
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "product_variants", "stockCount", "INTEGER")
+            addColumnIfMissing(db, "product_variants", "stockSetAt", "INTEGER")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
     private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, type: String) {
         val exists = db.query("PRAGMA table_info(`$table`)").use { cursor ->

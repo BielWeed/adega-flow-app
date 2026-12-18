@@ -158,7 +158,7 @@ class FreshInstallDatabaseTest {
         val createdItems = activeDb.orders().items(createdId)
         assertEquals(2, createdItems.size)
         val readableBeforeClose = activeDb.openHelper.readableDatabase
-        assertEquals(2, readableBeforeClose.version)
+        assertEquals(3, readableBeforeClose.version)
         assertTrue("Esperava arquivo físico adega-flow.db em ${expectedDbFile.absolutePath}", expectedDbFile.exists())
         assertEquals("adega-flow.db", expectedDbFile.name)
         assertEquals("adega-flow.db", File(requireNotNull(readableBeforeClose.path)).name)
@@ -168,7 +168,7 @@ class FreshInstallDatabaseTest {
         val reopened = openProductionDatabase()
         assertNotSame(activeDb, reopened)
         assertEquals("adega-flow.db", reopened.openHelper.databaseName)
-        assertEquals(2, reopened.openHelper.readableDatabase.version)
+        assertEquals(3, reopened.openHelper.readableDatabase.version)
 
         val persistedOrder = reopened.orders().order(createdId)
         assertNotNull(persistedOrder)
@@ -183,7 +183,7 @@ class FreshInstallDatabaseTest {
         val db = openProductionDatabase()
         assertEquals("adega-flow.db", db.openHelper.databaseName)
         val readable = db.openHelper.readableDatabase
-        assertEquals(2, readable.version)
+        assertEquals(3, readable.version)
         val dbFile = context.getDatabasePath("adega-flow.db")
         assertTrue("Esperava arquivo físico adega-flow.db em ${dbFile.absolutePath}", dbFile.exists())
         assertEquals("adega-flow.db", File(requireNotNull(readable.path)).name)

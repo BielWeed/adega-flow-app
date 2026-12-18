@@ -49,7 +49,10 @@ internal fun isStoreRegistered(settings: StoreSettingsEntity?): Boolean =
 internal suspend fun storeRegistered(db: AppDatabase): Boolean =
     isStoreRegistered(db.store().settings())
 
-class RoomCatalogRepository(private val db: AppDatabase) : CatalogRepository {
+class RoomCatalogRepository(
+    private val db: AppDatabase,
+    private val now: () -> Long = System::currentTimeMillis,
+) : CatalogRepository {
     override fun observeCatalog(): Flow<CatalogSnapshot> {
         val dao = db.catalog()
         return combine(
@@ -85,12 +88,33 @@ class RoomCatalogRepository(private val db: AppDatabase) : CatalogRepository {
         true
     }
 
-    override suspend fun saveVariant(variant: ProductVariant): Boolean = db.withTransaction {
-        val dao = db.catalog()
-        if (dao.product(variant.productId) == null) return@withTransaction false
-        dao.upsertVariant(variant.toEntity())
-        true
-    }
+    override suspend fun saveVariant(variant: ProductVariant): Boolean =
+        save(variant, stockCountSeenKnown = false, stockCountSeen = null)
+
+    override suspend fun saveVariant(variant: ProductVariant, stockCountSeen: Int?): Boolean =
+        save(variant, stockCountSeenKnown = true, stockCountSeen = stockCountSeen)
+
+    /**
+     * "Estoque acabando": `stockSetAt` só anda quando a dona mudou a contagem. Desligar (`null`) zera os dois. Se a
+     * contagem enviada é a que quem editou LEU (`stockCountSeen`), o gravado agora vence (ver [CatalogRepository]).
+     * Sem `stockCountSeen`, "o que ele leu" é o que está gravado: diferente do gravado = a dona digitou.
+     */
+    private suspend fun save(variant: ProductVariant, stockCountSeenKnown: Boolean, stockCountSeen: Int?): Boolean =
+        db.withTransaction {
+            val dao = db.catalog()
+            if (dao.product(variant.productId) == null) return@withTransaction false
+            val existing = dao.variant(variant.id)
+            val seen = if (stockCountSeenKnown) stockCountSeen else existing?.stockCount
+            val sent = variant.stockCount
+            val kept = existing?.stockCount
+            val (count, setAt) = when {
+                sent == null -> null to null
+                kept != null && sent == seen -> kept to (existing?.stockSetAt ?: now().coerceAtLeast(0L))
+                else -> sent to now().coerceAtLeast(0L)
+            }
+            dao.upsertVariant(variant.toEntity().copy(stockCount = count, stockSetAt = setAt))
+            true
+        }
 
     override suspend fun setProductInStock(productId: String, inStock: Boolean): Boolean =
         db.catalog().setProductInStock(productId, inStock) > 0
