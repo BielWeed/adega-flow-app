@@ -19,9 +19,16 @@ data class OperationalEvent(
     val own: Boolean,
     val media: Boolean = false,
     val mediaKind: MediaKind = if (media) MediaKind.OTHER else MediaKind.TEXT,
+    /**
+     * `true` quando [media] vem SÓ do texto (marcador do WhatsApp como "📍 Localização") e a notificação não trouxe
+     * anexo (nem mime, nem uri). Texto assim pode ser o eco de uma resposta do robô que começa com o marcador; um anexo
+     * de verdade (`false`, o padrão seguro) nunca é eco.
+     */
+    val mediaFromBodyOnly: Boolean = false,
 ) {
     init {
         require((mediaKind == MediaKind.TEXT) == !media)
+        require(!mediaFromBodyOnly || media)
     }
 }
 data class OperationalBatch(
@@ -46,6 +53,7 @@ object OperationalNotificationParser {
         val own: Boolean,
         val media: Boolean,
         val mediaKind: MediaKind,
+        val mediaFromBodyOnly: Boolean,
     )
 
     private const val PREFIX_PHOTO = "\uD83D\uDCF7"    // 📷 Foto
@@ -163,12 +171,12 @@ object OperationalNotificationParser {
                 peerUri = person?.uri
                 peerName = person?.name?.toString()
             }
-            parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind)
+            parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
         }
         val source = if (shortcut != null) OperationalIdentitySource.SHORTCUT else peers.singleOrNull()?.first ?: return null
         val value = shortcut ?: peers.single().second
         val conversation = "wa:" + digest(packageName, profileSerial.toString(), source.name, value)
-        val events = parsed.sortedBy { it.timestamp }.map { (body, timestamp, own, media, mediaKind) ->
+        val events = parsed.sortedBy { it.timestamp }.map { (body, timestamp, own, media, mediaKind, mediaFromBodyOnly) ->
             OperationalEvent(
                 digest(conversation, timestamp.toString(), own.toString(), body),
                 body,
@@ -176,6 +184,7 @@ object OperationalNotificationParser {
                 own,
                 media,
                 mediaKind,
+                mediaFromBodyOnly,
             )
         }.distinctBy { it.eventKey }
         val phone = if (hasPeerMessage) detectedPhone(shortcut, peerUri, peerName) else null
