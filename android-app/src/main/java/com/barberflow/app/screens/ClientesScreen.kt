@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.domain.EraseResult
+import com.barberflow.app.clientes.clientPhoneErrorText
 import com.barberflow.app.clientes.filterClients
 import com.barberflow.app.clientes.findDuplicateClientByPhone
 import com.barberflow.app.clientes.formatClientSavedAddress
@@ -570,7 +571,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     supportingText = if (phoneError) {
                         {
                             Text(
-                                text = "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.",
+                                text = clientPhoneErrorText(formPhone),
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
                             )
                         }
