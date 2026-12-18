@@ -1,9 +1,14 @@
 package com.barberflow.app.adega.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,12 +17,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -48,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -60,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +95,65 @@ private const val INVALID_PRICE_MESSAGE = "Preço inválido. Ex.: 6,50"
 // Revisão Opus T4: preço 0 faria o robô dar a bebida (ou o casco) de graça.
 private const val ZERO_PRICE_MESSAGE = "O preço precisa ser maior que zero."
 private const val MISSING_DEPOSIT_MESSAGE = "Informe o preço do casco."
-private const val VARIANT_DRAFT_FIELD_COUNT = 10
+private const val MISSING_STOCK_COUNT_MESSAGE = "Diga quantas ainda tem."
+private const val STOCK_HELP_TEXT =
+    "Cada pedido do robô desconta na hora. No zero ele para de vender esta embalagem."
+private const val COPY_NAME_SUFFIX = " (cópia)"
+private const val VARIANT_DRAFT_FIELD_COUNT = 13
+// Contagem nunca é negativa, então -1 representa "sem leitura" no estado salvo da folha.
+private const val STOCK_SEEN_NONE = -1
+private const val STOCK_COUNT_MAX_DIGITS = 6
+private val STOCK_COUNT_DIGITS = Regex("^[0-9]+$")
+
+internal data class PackagingPreset(
+    val chipLabel: String,
+    val fillValue: String,
+)
+
+internal val PACKAGING_PRESETS: List<PackagingPreset> = listOf(
+    PackagingPreset("Unidade", "Unidade"),
+    PackagingPreset("Lata", "Lata"),
+    PackagingPreset("Long neck", "Long neck"),
+    PackagingPreset("Garrafa", "Garrafa"),
+    PackagingPreset("Fardo 6", "Fardo com 6"),
+    PackagingPreset("Fardo 12", "Fardo com 12"),
+    PackagingPreset("Fardo 15", "Fardo com 15"),
+    PackagingPreset("Caixa 24", "Caixa com 24"),
+)
+
+internal fun copiedProductName(originalName: String): String {
+    val trimmed = originalName.trim()
+    val maxBase = PRODUCT_NAME_MAX_LENGTH - COPY_NAME_SUFFIX.length
+    val base = if (trimmed.length <= maxBase) trimmed else trimmed.take(maxBase).trimEnd()
+    return "$base$COPY_NAME_SUFFIX"
+}
+
+internal fun parseStockCountInput(raw: String): Int? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || !STOCK_COUNT_DIGITS.matches(trimmed)) return null
+    return trimmed.toIntOrNull()?.takeIf { it in 0..ProductVariant.MAX_STOCK_COUNT }
+}
+
+private fun formatMaxStockCount(): String {
+    val digits = ProductVariant.MAX_STOCK_COUNT.toString()
+    if (digits.length <= 3) return digits
+    return buildString(digits.length + digits.length / 3) {
+        val firstGroup = digits.length % 3
+        if (firstGroup > 0) {
+            append(digits, 0, firstGroup)
+            append('.')
+        }
+        var index = firstGroup
+        while (index < digits.length) {
+            if (index > firstGroup) append('.')
+            append(digits, index, index + 3)
+            index += 3
+        }
+    }
+}
+
+private fun invalidStockCountMessage(): String =
+    "Informe um número entre 0 e ${formatMaxStockCount()}."
 
 internal data class ProductVariantDraft(
     val id: String,
@@ -96,6 +166,13 @@ internal data class ProductVariantDraft(
     val hasReturnableDeposit: Boolean = false,
     val depositPrice: String = "",
     val sortOrder: Int = 0,
+    val trackStock: Boolean = false,
+    val stockCountText: String = "",
+    /**
+     * Contagem que a folha LEU ao abrir (null = desligada ou embalagem nova). Congelada: o catálogo muda ao vivo quando
+     * o robô vende com a folha aberta, e é esta leitura que diz ao repositório "o número enviado é o que eu vi".
+     */
+    val stockCountSeen: Int? = null,
 )
 
 private data class VariantFieldErrors(
@@ -103,6 +180,7 @@ private data class VariantFieldErrors(
     val naturalPriceError: String? = null,
     val coldPriceError: String? = null,
     val depositPriceError: String? = null,
+    val stockCountError: String? = null,
     val rowError: String? = null,
 ) {
     val hasAny: Boolean
@@ -110,6 +188,7 @@ private data class VariantFieldErrors(
             naturalPriceError != null ||
             coldPriceError != null ||
             depositPriceError != null ||
+            stockCountError != null ||
             rowError != null
 }
 
@@ -144,6 +223,9 @@ private val ProductVariantDraftListSaver: Saver<List<ProductVariantDraft>, Array
                 add(item.hasReturnableDeposit)
                 add(item.depositPrice)
                 add(item.sortOrder)
+                add(item.trackStock)
+                add(item.stockCountText)
+                add(item.stockCountSeen ?: STOCK_SEEN_NONE)
             }
         }
     },
@@ -161,6 +243,9 @@ private val ProductVariantDraftListSaver: Saver<List<ProductVariantDraft>, Array
                 hasReturnableDeposit = chunk[7] as? Boolean ?: false,
                 depositPrice = chunk[8] as? String ?: "",
                 sortOrder = chunk[9] as? Int ?: 0,
+                trackStock = chunk[10] as? Boolean ?: false,
+                stockCountText = chunk[11] as? String ?: "",
+                stockCountSeen = (chunk[12] as? Int)?.takeIf { it != STOCK_SEEN_NONE },
             )
         }
     },
@@ -179,7 +264,7 @@ private fun newVariantDraft(sortOrder: Int, defaultLabel: String = ""): ProductV
         sortOrder = sortOrder,
     )
 
-private fun ProductVariant.toDraft(): ProductVariantDraft = ProductVariantDraft(
+internal fun ProductVariant.toDraft(): ProductVariantDraft = ProductVariantDraft(
     id = id,
     isExisting = true,
     label = label,
@@ -190,11 +275,30 @@ private fun ProductVariant.toDraft(): ProductVariantDraft = ProductVariantDraft(
     hasReturnableDeposit = hasReturnableDeposit,
     depositPrice = if (hasReturnableDeposit && depositPriceCents > 0L) AdegaMoney.inputText(depositPriceCents) else "",
     sortOrder = sortOrder,
+    trackStock = stockCount != null,
+    stockCountText = stockCount?.toString().orEmpty(),
+    stockCountSeen = stockCount,
+)
+
+private fun ProductVariant.toCopiedDraft(temperatureApplies: Boolean): ProductVariantDraft = ProductVariantDraft(
+    id = UUID.randomUUID().toString(),
+    isExisting = false,
+    label = label,
+    naturalPrice = naturalPriceCents?.let(AdegaMoney::inputText).orEmpty(),
+    coldPrice = if (temperatureApplies) coldPriceCents?.let(AdegaMoney::inputText).orEmpty() else "",
+    naturalInStock = true,
+    coldInStock = true,
+    hasReturnableDeposit = hasReturnableDeposit,
+    depositPrice = if (hasReturnableDeposit && depositPriceCents > 0L) AdegaMoney.inputText(depositPriceCents) else "",
+    sortOrder = sortOrder,
+    trackStock = false,
+    stockCountText = "",
 )
 
 private fun validateProductEditForm(
     productId: String,
     existing: Product?,
+    copyFrom: Product?,
     defaultSortOrder: Int,
     rawName: String,
     categoryId: String,
@@ -298,11 +402,29 @@ private fun validateProductEditForm(
             }
         }
 
+        var stockCountError: String? = null
+        val stockCount: Int? = if (!draft.trackStock) {
+            null
+        } else {
+            val rawStock = draft.stockCountText.trim()
+            if (rawStock.isEmpty()) {
+                stockCountError = MISSING_STOCK_COUNT_MESSAGE
+                null
+            } else {
+                val parsed = parseStockCountInput(rawStock)
+                if (parsed == null) {
+                    stockCountError = invalidStockCountMessage()
+                }
+                parsed
+            }
+        }
+
         val errors = VariantFieldErrors(
             labelError = labelError,
             naturalPriceError = naturalPriceError,
             coldPriceError = coldPriceError,
             depositPriceError = depositPriceError,
+            stockCountError = stockCountError,
             rowError = rowError,
         )
         if (errors.hasAny) {
@@ -321,6 +443,7 @@ private fun validateProductEditForm(
                     depositPriceCents = if (draft.hasReturnableDeposit) depositCents else 0L,
                     active = true,
                     sortOrder = index,
+                    stockCount = stockCount,
                 ),
             )
         }
@@ -339,7 +462,7 @@ private fun validateProductEditForm(
         id = productId,
         categoryId = categoryId,
         name = trimmedName,
-        description = existing?.description.orEmpty(),
+        description = existing?.description ?: copyFrom?.description.orEmpty(),
         isCombo = isCombo,
         isAlcoholic = isAlcoholic,
         temperatureApplies = temperatureApplies,
@@ -352,6 +475,16 @@ private fun validateProductEditForm(
         parsedVariants = builtVariants,
     )
 }
+
+/**
+ * ÚNICO ponto de gravação de embalagem da folha. `stockCountSeen` = contagem que a folha LEU ao abrir
+ * (congelada em [ProductVariantDraft.stockCountSeen]; null = desligada ou embalagem nova).
+ * Na desativação de embalagem removida, passa-se `original.stockCount`.
+ */
+@Suppress("UNUSED_PARAMETER")
+private suspend fun RoomCatalogRepository.saveVariantSeeing(variant: ProductVariant, stockCountSeen: Int?): Boolean =
+    // JUNCAO-DADOS: trocar por repo.saveVariant(variant, stockCountSeen = stockCountSeen)
+    saveVariant(variant)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -367,45 +500,82 @@ internal fun ProductEditSheet(
     onDismiss: () -> Unit,
     onSaved: (categoryId: String) -> Unit,
     onArchived: () -> Unit,
+    copyFrom: Product? = null,
+    copyFromVariants: List<ProductVariant> = emptyList(),
+    onCopyProduct: (() -> Unit)? = null,
 ) {
     val formKey = "${existing?.id ?: "new"}-$sessionKey"
     val repo = remember(db) { RoomCatalogRepository(db) }
     val targetProductId = rememberSaveable(formKey) { existing?.id ?: UUID.randomUUID().toString() }
 
-    val initialSelectedCategory = remember(existing, initialCategoryId, categories) {
+    val initialSelectedCategory = remember(existing, copyFrom, initialCategoryId, categories) {
         existing?.categoryId
+            ?: copyFrom?.categoryId?.takeIf { id -> categories.any { it.id == id } }
             ?: initialCategoryId?.takeIf { id -> categories.any { it.id == id } }
             ?: categories.firstOrNull { it.active }?.id
             ?: categories.firstOrNull()?.id
             ?: ""
     }
 
-    var name by rememberSaveable(formKey) { mutableStateOf(existing?.name.orEmpty()) }
+    var name by rememberSaveable(formKey) {
+        mutableStateOf(
+            existing?.name
+                ?: copyFrom?.let { copiedProductName(it.name) }.orEmpty(),
+        )
+    }
     var categoryId by rememberSaveable(formKey) { mutableStateOf(initialSelectedCategory) }
     LaunchedEffect(categories, categoryId, initialSelectedCategory) {
         if (categoryId.isEmpty() && initialSelectedCategory.isNotEmpty()) {
             categoryId = initialSelectedCategory
         }
     }
-    var isAlcoholic by rememberSaveable(formKey) { mutableStateOf(existing?.isAlcoholic ?: false) }
-    var isCombo by rememberSaveable(formKey) { mutableStateOf(existing?.isCombo ?: false) }
-    var temperatureApplies by rememberSaveable(formKey) { mutableStateOf(existing?.temperatureApplies ?: true) }
+    // Produto novo já nasce com +18 ligado (maioria do estoque de adega); existente e cópia preservam o valor.
+    var isAlcoholic by rememberSaveable(formKey) {
+        mutableStateOf(existing?.isAlcoholic ?: copyFrom?.isAlcoholic ?: true)
+    }
+    var isCombo by rememberSaveable(formKey) {
+        mutableStateOf(existing?.isCombo ?: copyFrom?.isCombo ?: false)
+    }
+    var temperatureApplies by rememberSaveable(formKey) {
+        mutableStateOf(existing?.temperatureApplies ?: copyFrom?.temperatureApplies ?: true)
+    }
 
     var variants by rememberSaveable(formKey, stateSaver = ProductVariantDraftListSaver) {
         mutableStateOf(
-            if (existing != null) {
-                val activeExisting = existingVariants
-                    .filter { it.productId == existing.id && it.active }
-                    .sortedBy { it.sortOrder }
-                    .map { it.toDraft() }
-                activeExisting.ifEmpty { listOf(newVariantDraft(sortOrder = 0)) }
-            } else {
-                listOf(newVariantDraft(sortOrder = 0))
+            when {
+                existing != null -> {
+                    val activeExisting = existingVariants
+                        .filter { it.productId == existing.id && it.active }
+                        .sortedBy { it.sortOrder }
+                        .map { it.toDraft() }
+                    activeExisting.ifEmpty { listOf(newVariantDraft(sortOrder = 0)) }
+                }
+                copyFrom != null -> {
+                    val copied = copyFromVariants
+                        .filter { it.productId == copyFrom.id && it.active }
+                        .sortedBy { it.sortOrder }
+                        .map { it.toCopiedDraft(temperatureApplies = copyFrom.temperatureApplies) }
+                    copied.ifEmpty { listOf(newVariantDraft(sortOrder = 0)) }
+                }
+                else -> listOf(newVariantDraft(sortOrder = 0))
             },
         )
     }
     var removedExistingVariantIds by rememberSaveable(formKey, stateSaver = StringListSaver) {
         mutableStateOf(emptyList())
+    }
+
+    // Folha de UMA embalagem: edita uma CÓPIA (`work`, vazia = fechada); só "Pronto" devolve ao produto.
+    var work by rememberSaveable(formKey, stateSaver = ProductVariantDraftListSaver) {
+        mutableStateOf(emptyList<ProductVariantDraft>())
+    }
+    var workIsNew by rememberSaveable(formKey) { mutableStateOf(false) }
+    var workOther by rememberSaveable(formKey) { mutableStateOf(false) }
+    fun openVariantSheet(draft: ProductVariantDraft, isNew: Boolean) {
+        work = listOf(draft)
+        workIsNew = isNew
+        workOther = draft.label.isNotBlank() &&
+            PACKAGING_PRESETS.none { it.fillValue.equals(draft.label.trim(), ignoreCase = true) }
     }
 
     var nameError by remember(formKey) { mutableStateOf<String?>(null) }
@@ -415,11 +585,17 @@ internal fun ProductEditSheet(
     var sheetError by remember(formKey) { mutableStateOf<String?>(null) }
     var confirmArchive by rememberSaveable(formKey) { mutableStateOf(false) }
 
+    val scrollState = rememberScrollState()
+    LaunchedEffect(formKey) {
+        scrollState.scrollTo(0)
+    }
+
     val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
     )
+    val stackActionButtons = LocalDensity.current.fontScale > 1.3f
 
     ModalBottomSheet(
         onDismissRequest = { if (!busyNow) onDismiss() },
@@ -431,7 +607,7 @@ internal fun ProductEditSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),
@@ -542,24 +718,15 @@ internal fun ProductEditSheet(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ProductOptionSwitchRow(
                     title = "Tem álcool (+18)",
-                    subtitle = "Mostra alerta para conferir documento na entrega.",
+                    subtitle = if (existing == null && copyFrom == null) {
+                        "Já vem ligado em produto novo"
+                    } else {
+                        "Mostra alerta para conferir documento na entrega."
+                    },
                     checked = isAlcoholic,
                     enabled = !host.busy,
                     onCheckedChange = {
                         isAlcoholic = it
-                        sheetError = null
-                    },
-                )
-                ProductOptionSwitchRow(
-                    title = "Combo",
-                    subtitle = "Mostra como preço fechado no cardápio.",
-                    checked = isCombo,
-                    enabled = !host.busy,
-                    onCheckedChange = { checked ->
-                        isCombo = checked
-                        if (checked && variants.size == 1 && variants.first().label.isBlank()) {
-                            variants = listOf(variants.first().copy(label = "Combo"))
-                        }
                         sheetError = null
                     },
                 )
@@ -577,6 +744,19 @@ internal fun ProductEditSheet(
                         variantErrors = variantErrors.mapValues { (_, err) ->
                             err.copy(coldPriceError = null, rowError = null)
                         }.filterValues { it.hasAny }
+                        sheetError = null
+                    },
+                )
+                ProductOptionSwitchRow(
+                    title = "Combo",
+                    subtitle = "Mostra como preço fechado no cardápio.",
+                    checked = isCombo,
+                    enabled = !host.busy,
+                    onCheckedChange = { checked ->
+                        isCombo = checked
+                        if (checked && variants.size == 1 && variants.first().label.isBlank()) {
+                            variants = listOf(variants.first().copy(label = "Combo"))
+                        }
                         sheetError = null
                     },
                 )
@@ -599,39 +779,18 @@ internal fun ProductEditSheet(
                     )
                 }
 
-                variants.forEachIndexed { index, draft ->
-                    val errors = variantErrors[draft.id] ?: VariantFieldErrors()
-                    VariantEditorCard(
-                        index = index,
-                        draft = draft,
-                        temperatureApplies = temperatureApplies,
-                        errors = errors,
-                        canRemove = variants.size > 1,
-                        enabled = !host.busy,
-                        onChange = { updated, clearErrors ->
-                            variants = variants.mapIndexed { i, item -> if (i == index) updated else item }
-                            if (clearErrors != null) {
-                                val nextErr = clearErrors(errors)
-                                variantErrors = if (nextErr.hasAny) {
-                                    variantErrors + (draft.id to nextErr)
-                                } else {
-                                    variantErrors - draft.id
-                                }
-                            }
-                            variantsError = null
-                            sheetError = null
-                        },
-                        onRemove = {
-                            if (draft.isExisting && draft.id !in removedExistingVariantIds) {
-                                removedExistingVariantIds = removedExistingVariantIds + draft.id
-                            }
-                            variants = variants.filterNot { it.id == draft.id }
-                            variantErrors = variantErrors - draft.id
-                            variantsError = null
-                            sheetError = null
-                        },
-                    )
-                }
+                Text(
+                    text = "Toque numa embalagem para mudar preço, falta ou estoque.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                VariantSummaryTable(
+                    variants = variants,
+                    temperatureApplies = temperatureApplies,
+                    variantErrors = variantErrors,
+                    enabled = !host.busy,
+                    onOpen = { draft -> openVariantSheet(draft, isNew = false) },
+                )
 
                 variantsError?.let { message ->
                     Text(
@@ -642,21 +801,19 @@ internal fun ProductEditSheet(
                     )
                 }
 
-                OutlinedButton(
+                TextButton(
                     onClick = {
-                        variants = variants + newVariantDraft(sortOrder = variants.size)
                         variantsError = null
                         sheetError = null
+                        openVariantSheet(newVariantDraft(sortOrder = variants.size), isNew = true)
                     },
                     enabled = !host.busy,
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = "+ Embalagem",
+                        text = "+ Adicionar embalagem",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -671,88 +828,182 @@ internal fun ProductEditSheet(
                 )
             }
 
-            Button(
-                enabled = !host.busy,
-                onClick = {
-                    sheetError = null
-                    val validation = try {
-                        validateProductEditForm(
-                            productId = targetProductId,
-                            existing = existing,
-                            defaultSortOrder = defaultSortOrder,
-                            rawName = name,
-                            categoryId = categoryId,
-                            categories = categories,
-                            isAlcoholic = isAlcoholic,
-                            isCombo = isCombo,
-                            temperatureApplies = temperatureApplies,
-                            drafts = variants,
-                        )
-                    } catch (error: IllegalArgumentException) {
-                        sheetError = error.message?.takeIf { it.isNotBlank() }
-                            ?: "Confira os dados do produto e das embalagens."
-                        return@Button
-                    }
+            val onSaveClick: () -> Unit = {
+                sheetError = null
+                val validation = try {
+                    validateProductEditForm(
+                        productId = targetProductId,
+                        existing = existing,
+                        copyFrom = copyFrom,
+                        defaultSortOrder = defaultSortOrder,
+                        rawName = name,
+                        categoryId = categoryId,
+                        categories = categories,
+                        isAlcoholic = isAlcoholic,
+                        isCombo = isCombo,
+                        temperatureApplies = temperatureApplies,
+                        drafts = variants,
+                    )
+                } catch (error: IllegalArgumentException) {
+                    sheetError = error.message?.takeIf { it.isNotBlank() }
+                        ?: "Confira os dados do produto e das embalagens."
+                    null
+                }
 
+                if (validation != null) {
                     nameError = validation.nameError
                     categoryError = validation.categoryError
                     variantsError = validation.variantsError
                     variantErrors = validation.variantErrors
-                    if (!validation.isValid) return@Button
+                    if (validation.isValid) {
+                        val productToSave = validation.parsedProduct
+                        val variantsToSave = validation.parsedVariants
+                        if (productToSave != null) {
+                            val removedIds = removedExistingVariantIds.toSet()
+                            val existingVariantsById = existingVariants.associateBy { it.id }
+                            val stockSeenById = variants.associate { it.id to it.stockCountSeen }
 
-                    val productToSave = validation.parsedProduct ?: return@Button
-                    val variantsToSave = validation.parsedVariants
-                    val removedIds = removedExistingVariantIds.toSet()
-                    val existingVariantsById = existingVariants.associateBy { it.id }
-
-                    host.execute {
-                        runInsideOverlay(onError = { sheetError = it }) {
-                            db.withTransaction {
-                                val latestProduct = if (existing != null) {
-                                    repo.snapshot().product(productToSave.id)
-                                } else {
-                                    null
-                                }
-                                val finalProduct = if (latestProduct != null) {
-                                    productToSave.copy(
-                                        inStock = latestProduct.inStock,
-                                        description = latestProduct.description,
-                                        sortOrder = latestProduct.sortOrder,
-                                    )
-                                } else {
-                                    productToSave
-                                }
-                                if (!repo.saveProduct(finalProduct)) {
-                                    throw FeedbackNotice("Categoria não encontrada.")
-                                }
-                                for (variant in variantsToSave) {
-                                    if (!repo.saveVariant(variant)) {
-                                        throw FeedbackNotice("Não foi possível salvar a embalagem ${variant.label}.")
+                            host.execute {
+                                runInsideOverlay(onError = { sheetError = it }) {
+                                    db.withTransaction {
+                                        val latestProduct = if (existing != null) {
+                                            repo.snapshot().product(productToSave.id)
+                                        } else {
+                                            null
+                                        }
+                                        val finalProduct = if (latestProduct != null) {
+                                            productToSave.copy(
+                                                inStock = latestProduct.inStock,
+                                                description = latestProduct.description,
+                                                sortOrder = latestProduct.sortOrder,
+                                            )
+                                        } else {
+                                            productToSave
+                                        }
+                                        if (!repo.saveProduct(finalProduct)) {
+                                            throw FeedbackNotice("Categoria não encontrada.")
+                                        }
+                                        for (variant in variantsToSave) {
+                                            if (!repo.saveVariantSeeing(variant, stockSeenById[variant.id])) {
+                                                throw FeedbackNotice("Não foi possível salvar a embalagem ${variant.label}.")
+                                            }
+                                        }
+                                        for (removedId in removedIds) {
+                                            val original = existingVariantsById[removedId] ?: continue
+                                            if (original.active) {
+                                                repo.saveVariantSeeing(original.copy(active = false), original.stockCount)
+                                            }
+                                        }
                                     }
-                                }
-                                for (removedId in removedIds) {
-                                    val original = existingVariantsById[removedId] ?: continue
-                                    if (original.active) {
-                                        repo.saveVariant(original.copy(active = false))
+                                    withContext(Dispatchers.Main) {
+                                        onSaved(productToSave.categoryId)
                                     }
+                                    "Produto salvo."
                                 }
                             }
-                            withContext(Dispatchers.Main) {
-                                onSaved(productToSave.categoryId)
-                            }
-                            "Produto salvo."
                         }
                     }
-                },
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp),
-            ) {
-                Text(
-                    text = "Salvar produto",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                }
+            }
+
+            if (existing != null && onCopyProduct != null) {
+                if (stackActionButtons) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            enabled = !host.busy,
+                            onClick = onCopyProduct,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text(
+                                text = "Copiar produto",
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            enabled = !host.busy,
+                            onClick = onSaveClick,
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text(
+                                text = "Salvar produto",
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            enabled = !host.busy,
+                            onClick = onCopyProduct,
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text(
+                                text = "Copiar produto",
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            enabled = !host.busy,
+                            onClick = onSaveClick,
+                            shape = MaterialTheme.shapes.medium,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp),
+                        ) {
+                            Text(
+                                text = "Salvar produto",
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Button(
+                    enabled = !host.busy,
+                    onClick = onSaveClick,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                ) {
+                    Text(
+                        text = "Salvar produto",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
             }
 
             if (existing != null) {
@@ -786,6 +1037,54 @@ internal fun ProductEditSheet(
 
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    work.firstOrNull()?.let { workDraft ->
+        val workIndex = variants.indexOfFirst { it.id == workDraft.id }.takeIf { it >= 0 } ?: variants.size
+        val workErrors = variantErrors[workDraft.id] ?: VariantFieldErrors()
+        VariantSheet(
+            index = workIndex,
+            draft = workDraft,
+            otherMode = workOther,
+            isNew = workIsNew,
+            canRemove = variants.size > 1,
+            temperatureApplies = temperatureApplies,
+            errors = workErrors,
+            enabled = !host.busy,
+            onOtherModeChange = { workOther = it },
+            onChange = { updated, clearErrors ->
+                work = listOf(updated)
+                if (clearErrors != null) {
+                    val nextErr = clearErrors(workErrors)
+                    variantErrors = if (nextErr.hasAny) {
+                        variantErrors + (workDraft.id to nextErr)
+                    } else {
+                        variantErrors - workDraft.id
+                    }
+                }
+            },
+            onDone = {
+                variants = if (workIsNew) {
+                    variants + workDraft.copy(sortOrder = variants.size)
+                } else {
+                    variants.map { if (it.id == workDraft.id) workDraft else it }
+                }
+                work = emptyList()
+                variantsError = null
+                sheetError = null
+            },
+            onRemove = {
+                if (workDraft.isExisting && workDraft.id !in removedExistingVariantIds) {
+                    removedExistingVariantIds = removedExistingVariantIds + workDraft.id
+                }
+                variants = variants.filterNot { it.id == workDraft.id }
+                variantErrors = variantErrors - workDraft.id
+                work = emptyList()
+                variantsError = null
+                sheetError = null
+            },
+            onDismiss = { work = emptyList() },
+        )
     }
 
     if (confirmArchive && existing != null) {
@@ -878,94 +1177,296 @@ private fun ProductOptionSwitchRow(
     }
 }
 
-@Composable
-private fun VariantEditorCard(
-    index: Int,
+private fun variantDraftWarnings(
     draft: ProductVariantDraft,
     temperatureApplies: Boolean,
-    errors: VariantFieldErrors,
-    canRemove: Boolean,
+): List<Pair<String, Boolean>> {
+    // (texto, vermelho?) — "Restam N" é vinho; falta e esgotado são vermelhos.
+    val out = ArrayList<Pair<String, Boolean>>(2)
+    val naturalOut = !draft.naturalInStock
+    val coldOut = temperatureApplies && !draft.coldInStock
+    when {
+        !temperatureApplies && naturalOut -> out += "Em falta" to true
+        temperatureApplies && naturalOut && coldOut -> out += "Em falta" to true
+        temperatureApplies && coldOut -> out += "Gelada em falta" to true
+        temperatureApplies && naturalOut -> out += "Natural em falta" to true
+    }
+    if (draft.trackStock) {
+        val count = parseStockCountInput(draft.stockCountText)
+        when {
+            count == null -> Unit
+            count == 0 -> out += "Esgotado" to true
+            else -> out += "Restam $count" to false
+        }
+    }
+    return out
+}
+
+private fun draftPriceText(cents: String): String {
+    val parsed = AdegaMoney.parseBrlCents(cents.trim()) ?: return "—"
+    return AdegaMoney.format(parsed)
+}
+
+/** Tabela da tela do produto: UMA linha por embalagem (nome | Natural | Gelada | ›). Tocar abre a folha dela. */
+@Composable
+private fun VariantSummaryTable(
+    variants: List<ProductVariantDraft>,
+    temperatureApplies: Boolean,
+    variantErrors: Map<String, VariantFieldErrors>,
     enabled: Boolean,
-    onChange: (ProductVariantDraft, ((VariantFieldErrors) -> VariantFieldErrors)?) -> Unit,
-    onRemove: () -> Unit,
+    onOpen: (ProductVariantDraft) -> Unit,
 ) {
-    val stackPriceFields = LocalDensity.current.fontScale > 1.3f
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.background,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = if (temperatureApplies) "Natural" else "Preço",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                )
+                if (temperatureApplies) {
+                    Text(
+                        text = "Gelada",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                    )
+                }
+                Spacer(Modifier.width(CHEVRON_WIDTH))
+            }
+            variants.forEachIndexed { index, draft ->
+                val errors = variantErrors[draft.id]
+                val warnings = variantDraftWarnings(draft, temperatureApplies)
+                val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(enabled = enabled, role = Role.Button) { onOpen(draft) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = draft.label.trim().ifEmpty { "Nova embalagem" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (errors != null && errors.hasAny) {
+                            Text(
+                                text = "Falta preencher",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else if (warnings.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                warnings.forEach { (text, red) ->
+                                    Text(
+                                        text = text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (red) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = draftPriceText(draft.naturalPrice),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (draft.naturalInStock) MaterialTheme.colorScheme.onSurface else dim,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                    )
+                    if (temperatureApplies) {
+                        Text(
+                            text = draftPriceText(draft.coldPrice),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (draft.coldInStock) MaterialTheme.colorScheme.onSurface else dim,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                        )
+                    }
+                    Text(
+                        text = "›",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(CHEVRON_WIDTH),
+                    )
+                }
+                if (index < variants.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+            }
+        }
+    }
+}
+
+private val PRICE_COLUMN_WIDTH = 76.dp
+private val CHEVRON_WIDTH = 20.dp
+
+/** Linha "Natural/Gelada | preço | Tem agora" da folha. `Tem agora` desligado = em falta. */
+@Composable
+private fun PriceAvailabilityRow(
+    title: String,
+    priceDescription: String,
+    availableDescription: String,
+    price: String,
+    error: String?,
+    available: Boolean,
+    enabled: Boolean,
+    imeAction: ImeAction,
+    onPriceChange: (String) -> Unit,
+    onAvailableChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.width(72.dp).heightIn(min = 56.dp).wrapContentHeight(Alignment.CenterVertically),
+        )
+        OutlinedTextField(
+            value = price,
+            onValueChange = onPriceChange,
+            prefix = { Text("R$ ") },
+            placeholder = { Text("0,00") },
+            singleLine = true,
+            enabled = enabled,
+            isError = error != null,
+            supportingText = error?.let { message ->
+                {
+                    Text(
+                        text = message,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                }
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = imeAction),
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = priceDescription },
+        )
+        Box(
+            modifier = Modifier
+                .sizeIn(minWidth = 56.dp, minHeight = 56.dp)
+                .toggleable(
+                    value = available,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onAvailableChange,
+                )
+                .semantics { contentDescription = availableDescription },
+            contentAlignment = Alignment.Center,
+        ) {
+            Switch(
+                checked = available,
+                enabled = enabled,
+                onCheckedChange = null,
+                colors = cardapioSwitchColors(),
+            )
+        }
+    }
+}
+
+/**
+ * Folha de UMA embalagem. Trabalha numa CÓPIA ([draft]); só "Pronto" devolve a cópia ao produto, e fechar descarta.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun VariantSheet(
+    index: Int,
+    draft: ProductVariantDraft,
+    otherMode: Boolean,
+    isNew: Boolean,
+    canRemove: Boolean,
+    temperatureApplies: Boolean,
+    errors: VariantFieldErrors,
+    enabled: Boolean,
+    onOtherModeChange: (Boolean) -> Unit,
+    onChange: (ProductVariantDraft, ((VariantFieldErrors) -> VariantFieldErrors)?) -> Unit,
+    onDone: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Embalagem ${index + 1}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (canRemove) {
-                    TextButton(
-                        onClick = onRemove,
-                        enabled = enabled,
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("Remover", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = draft.label,
-                onValueChange = { value ->
-                    onChange(draft.copy(label = value)) { it.copy(labelError = null) }
-                },
-                label = { Text("Embalagem") },
-                placeholder = { Text("Ex.: Lata, Fardo 12, 1 L") },
-                singleLine = true,
-                enabled = enabled,
-                isError = errors.labelError != null,
-                supportingText = errors.labelError?.let { message ->
-                    {
-                        Text(
-                            text = message,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                        )
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Next,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Nome da embalagem ${index + 1}" },
+            Text(
+                text = draft.label.trim().ifEmpty { "Nova embalagem" },
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
 
-            if (!temperatureApplies) {
+            Text(
+                text = "QUAL EMBALAGEM?",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PACKAGING_PRESETS.forEach { preset ->
+                    val isSelected = !otherMode && draft.label.trim().equals(preset.fillValue, ignoreCase = true)
+                    PackagingChip(
+                        text = preset.chipLabel,
+                        selected = isSelected,
+                        enabled = enabled,
+                        onClick = {
+                            onOtherModeChange(false)
+                            onChange(draft.copy(label = preset.fillValue)) { it.copy(labelError = null) }
+                        },
+                    )
+                }
+                PackagingChip(
+                    text = "Outra…",
+                    selected = otherMode,
+                    enabled = enabled,
+                    onClick = { onOtherModeChange(true) },
+                )
+            }
+            if (otherMode) {
                 OutlinedTextField(
-                    value = draft.naturalPrice,
-                    onValueChange = { value ->
-                        onChange(draft.copy(naturalPrice = value)) {
-                            it.copy(naturalPriceError = null, rowError = null)
-                        }
-                    },
-                    label = { Text("Preço") },
-                    prefix = { Text("R$ ") },
-                    placeholder = { Text("6,50") },
+                    value = draft.label,
+                    onValueChange = { value -> onChange(draft.copy(label = value)) { it.copy(labelError = null) } },
+                    label = { Text("Embalagem") },
+                    placeholder = { Text("Ex.: Garrafa 2 L") },
                     singleLine = true,
                     enabled = enabled,
-                    isError = errors.naturalPriceError != null,
-                    supportingText = errors.naturalPriceError?.let { message ->
+                    isError = errors.labelError != null,
+                    supportingText = errors.labelError?.let { message ->
                         {
                             Text(
                                 text = message,
@@ -974,72 +1475,86 @@ private fun VariantEditorCard(
                         }
                     },
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done,
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Preço da embalagem ${index + 1}" },
+                        .semantics { contentDescription = "Nome da embalagem ${index + 1}" },
                 )
-            } else if (stackPriceFields) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NaturalPriceField(
-                        index = index,
-                        value = draft.naturalPrice,
-                        error = errors.naturalPriceError,
-                        enabled = enabled,
-                        onValueChange = { value ->
-                            onChange(draft.copy(naturalPrice = value)) {
-                                it.copy(naturalPriceError = null, rowError = null)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ColdPriceField(
-                        index = index,
-                        value = draft.coldPrice,
-                        error = errors.coldPriceError,
-                        enabled = enabled,
-                        onValueChange = { value ->
-                            onChange(draft.copy(coldPrice = value)) {
-                                it.copy(coldPriceError = null, rowError = null)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    NaturalPriceField(
-                        index = index,
-                        value = draft.naturalPrice,
-                        error = errors.naturalPriceError,
-                        enabled = enabled,
-                        onValueChange = { value ->
-                            onChange(draft.copy(naturalPrice = value)) {
-                                it.copy(naturalPriceError = null, rowError = null)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ColdPriceField(
-                        index = index,
-                        value = draft.coldPrice,
-                        error = errors.coldPriceError,
-                        enabled = enabled,
-                        onValueChange = { value ->
-                            onChange(draft.copy(coldPrice = value)) {
-                                it.copy(coldPriceError = null, rowError = null)
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            } else if (errors.labelError != null) {
+                Text(
+                    text = "Escolha a embalagem.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                )
             }
 
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.width(82.dp))
+                Text(
+                    text = "Preço",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Tem agora",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (temperatureApplies) {
+                PriceAvailabilityRow(
+                    title = "Natural",
+                    priceDescription = "Preço natural da embalagem ${index + 1}",
+                    availableDescription = "Natural tem agora da embalagem ${index + 1}",
+                    price = draft.naturalPrice,
+                    error = errors.naturalPriceError,
+                    available = draft.naturalInStock,
+                    enabled = enabled,
+                    imeAction = ImeAction.Next,
+                    onPriceChange = { value ->
+                        onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                    },
+                    onAvailableChange = { on -> onChange(draft.copy(naturalInStock = on), null) },
+                )
+                PriceAvailabilityRow(
+                    title = "Gelada",
+                    priceDescription = "Preço gelada da embalagem ${index + 1}",
+                    availableDescription = "Gelada tem agora da embalagem ${index + 1}",
+                    price = draft.coldPrice,
+                    error = errors.coldPriceError,
+                    available = draft.coldInStock,
+                    enabled = enabled,
+                    imeAction = ImeAction.Done,
+                    onPriceChange = { value ->
+                        onChange(draft.copy(coldPrice = value)) { it.copy(coldPriceError = null, rowError = null) }
+                    },
+                    onAvailableChange = { on -> onChange(draft.copy(coldInStock = on), null) },
+                )
+                Text(
+                    text = "Deixe o preço vazio se não vende essa temperatura.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                PriceAvailabilityRow(
+                    title = "Preço",
+                    priceDescription = "Preço da embalagem ${index + 1}",
+                    availableDescription = "Tem agora da embalagem ${index + 1}",
+                    price = draft.naturalPrice,
+                    error = errors.naturalPriceError,
+                    available = draft.naturalInStock,
+                    enabled = enabled,
+                    imeAction = ImeAction.Done,
+                    onPriceChange = { value ->
+                        onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                    },
+                    onAvailableChange = { on -> onChange(draft.copy(naturalInStock = on), null) },
+                )
+            }
             errors.rowError?.let { message ->
                 Text(
                     text = message,
@@ -1049,76 +1564,37 @@ private fun VariantEditorCard(
                 )
             }
 
-            if (temperatureApplies) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutOfStockToggleChip(
-                        label = "Natural em falta",
-                        checked = !draft.naturalInStock,
-                        enabled = enabled,
-                        onCheckedChange = { outOfStock ->
-                            onChange(draft.copy(naturalInStock = !outOfStock), null)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutOfStockToggleChip(
-                        label = "Gelada em falta",
-                        checked = !draft.coldInStock,
-                        enabled = enabled,
-                        onCheckedChange = { outOfStock ->
-                            onChange(draft.copy(coldInStock = !outOfStock), null)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            } else {
-                OutOfStockToggleChip(
-                    label = "Embalagem em falta",
-                    checked = !draft.naturalInStock,
-                    enabled = enabled,
-                    onCheckedChange = { outOfStock ->
-                        onChange(draft.copy(naturalInStock = !outOfStock), null)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(
-                        value = draft.hasReturnableDeposit,
-                        enabled = enabled,
-                        role = Role.Switch,
-                        onValueChange = { hasDeposit ->
-                            onChange(
-                                draft.copy(
-                                    hasReturnableDeposit = hasDeposit,
-                                    depositPrice = if (hasDeposit) draft.depositPrice else "",
-                                ),
-                            ) { it.copy(depositPriceError = null) }
-                        },
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Retornável",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = draft.hasReturnableDeposit,
-                    enabled = enabled,
-                    onCheckedChange = null,
-                    colors = cardapioSwitchColors(),
-                )
-            }
+            VariantStockSection(
+                index = index,
+                trackStock = draft.trackStock,
+                stockCountText = draft.stockCountText,
+                error = errors.stockCountError,
+                enabled = enabled,
+                onTrackStockChange = { track ->
+                    // Ligar começa vazio para obrigar a dona a informar quantas ainda tem.
+                    onChange(draft.copy(trackStock = track, stockCountText = "")) { it.copy(stockCountError = null) }
+                },
+                onCountTextChange = { text ->
+                    onChange(draft.copy(stockCountText = text)) { it.copy(stockCountError = null) }
+                },
+            )
 
+            ProductOptionSwitchRow(
+                title = "Retornável (casco)",
+                subtitle = "Cobra o casco se o cliente não devolver",
+                checked = draft.hasReturnableDeposit,
+                enabled = enabled,
+                onCheckedChange = { hasDeposit ->
+                    onChange(
+                        draft.copy(
+                            hasReturnableDeposit = hasDeposit,
+                            depositPrice = if (hasDeposit) draft.depositPrice else "",
+                        ),
+                    ) { it.copy(depositPriceError = null) }
+                },
+            )
             if (draft.hasReturnableDeposit) {
                 OutlinedTextField(
                     value = draft.depositPrice,
@@ -1139,128 +1615,317 @@ private fun VariantEditorCard(
                             )
                         }
                     },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done,
-                    ),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics { contentDescription = "Preço do casco da embalagem ${index + 1}" },
                 )
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (canRemove && !isNew) {
+                    TextButton(
+                        onClick = onRemove,
+                        enabled = enabled,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Remover embalagem", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                Button(
+                    onClick = onDone,
+                    enabled = enabled,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.heightIn(min = 52.dp),
+                ) {
+                    Text("Pronto", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun NaturalPriceField(
-    index: Int,
-    value: String,
-    error: String?,
+private fun PackagingChip(
+    text: String,
+    selected: Boolean,
     enabled: Boolean,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text("Preço natural") },
-        prefix = { Text("R$ ") },
-        placeholder = { Text("6,50") },
-        singleLine = true,
-        enabled = enabled,
-        isError = error != null,
-        supportingText = error?.let { message ->
-            {
-                Text(
-                    text = message,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                )
-            }
-        },
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Next,
-        ),
-        modifier = modifier.semantics { contentDescription = "Preço natural da embalagem ${index + 1}" },
-    )
-}
-
-@Composable
-private fun ColdPriceField(
-    index: Int,
-    value: String,
-    error: String?,
-    enabled: Boolean,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text("Preço gelada") },
-        prefix = { Text("R$ ") },
-        placeholder = { Text("6,90") },
-        singleLine = true,
-        enabled = enabled,
-        isError = error != null,
-        supportingText = error?.let { message ->
-            {
-                Text(
-                    text = message,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                )
-            }
-        },
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Decimal,
-            imeAction = ImeAction.Done,
-        ),
-        modifier = modifier.semantics { contentDescription = "Preço gelada da embalagem ${index + 1}" },
-    )
-}
-
-@Composable
-private fun OutOfStockToggleChip(
-    label: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
     Surface(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Checkbox,
-                onValueChange = onCheckedChange,
-            ),
-        shape = MaterialTheme.shapes.small,
-        color = if (checked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (checked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
-        ),
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .semantics { this.selected = selected },
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                    letterSpacing = 0.sp,
-                ),
-                color = if (checked) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * "Estoque acabando" de UMA embalagem: switch + contador (−, número, +). Sem conhecer o card, para o layout novo
+ * poder reaproveitar. O estado vive no [ProductVariantDraft] (`trackStock`, `stockCountText`, `stockCountSeen`).
+ */
+@Composable
+internal fun VariantStockSection(
+    index: Int,
+    trackStock: Boolean,
+    stockCountText: String,
+    error: String?,
+    enabled: Boolean,
+    onTrackStockChange: (Boolean) -> Unit,
+    onCountTextChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = trackStock,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onTrackStockChange,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Estoque acabando",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = trackStock,
+                enabled = enabled,
+                onCheckedChange = null,
+                colors = cardapioSwitchColors(),
+            )
+        }
+        if (trackStock) {
+            VariantStockCounterSection(
+                index = index,
+                stockCountText = stockCountText,
+                error = error,
+                enabled = enabled,
+                onValueChange = onCountTextChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VariantStockCounterSection(
+    index: Int,
+    stockCountText: String,
+    error: String?,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit,
+) {
+    val trimmed = stockCountText.trim()
+    val parsedCurrent = parseStockCountInput(stockCountText)
+    val canDecrement = enabled && parsedCurrent != null && parsedCurrent > 0
+    val canIncrement = enabled && (
+        trimmed.isEmpty() || (parsedCurrent != null && parsedCurrent < ProductVariant.MAX_STOCK_COUNT)
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val fieldBorderColor = when {
+        error != null -> MaterialTheme.colorScheme.error
+        focused -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Quantas ainda tem?",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                StockStepperButton(
+                    symbol = "−",
+                    contentDescription = "Diminuir estoque da embalagem ${index + 1}",
+                    enabled = canDecrement,
+                    onClick = {
+                        val next = ((parsedCurrent ?: 0) - 1).coerceAtLeast(0)
+                        onValueChange(next.toString())
+                    },
+                )
+
+                BasicTextField(
+                    value = stockCountText,
+                    // Só dígitos: o teclado numérico não impede colar letra, e o teto tem 5 dígitos.
+                    onValueChange = { typed -> onValueChange(typed.filter(Char::isDigit).take(STOCK_COUNT_MAX_DIGITS)) },
+                    enabled = enabled,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 24.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    interactionSource = interactionSource,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics {
+                            contentDescription = "Quantas ainda tem da embalagem ${index + 1}"
+                        },
+                    decorationBox = { innerTextField ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(if (focused) 1.5.dp else 1.dp, fieldBorderColor),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (stockCountText.isEmpty()) {
+                                    Text(
+                                        text = "—",
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontSize = 24.sp,
+                                            lineHeight = 30.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                        maxLines = 1,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    },
+                )
+
+                StockStepperButton(
+                    symbol = "+",
+                    contentDescription = "Aumentar estoque da embalagem ${index + 1}",
+                    enabled = canIncrement,
+                    onClick = {
+                        val next = ((parsedCurrent ?: 0) + 1).coerceAtMost(ProductVariant.MAX_STOCK_COUNT)
+                        onValueChange(next.toString())
+                    },
+                )
+            }
+
+            error?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+            }
+
+            Text(
+                text = STOCK_HELP_TEXT,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StockStepperButton(
+    symbol: String,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = if (enabled) {
+            MaterialTheme.colorScheme.surfaceVariant
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (enabled) {
+                MaterialTheme.colorScheme.outlineVariant
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            },
+        ),
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics { this.contentDescription = contentDescription },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = symbol,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                },
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
