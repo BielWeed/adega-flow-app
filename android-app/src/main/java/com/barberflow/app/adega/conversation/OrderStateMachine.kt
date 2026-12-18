@@ -1615,7 +1615,7 @@ internal fun OrderDecision.Reply.fallbackToCategoriesAsRebuilt(): OrderDecision.
     if (next.step == OrderStep.CATEGORY) asRebuiltMenu() else this
 
 /** O texto do cliente é a escolha de um item da lista numerada (e não um comando que não depende da lista)? */
-private fun isListDependentChoice(state: OrderConversationState, text: String, normalized: String): Boolean {
+internal fun isListDependentChoice(state: OrderConversationState, text: String, normalized: String): Boolean {
     if (!state.step.isListStep()) return false
     val choice = parseMenuNumber(text)
     return when (state.step) {
@@ -1735,14 +1735,12 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     OrderStep.ASK_AGE_18 -> OrderReply.AskAge18(ctx.customer.name)
     OrderStep.MAIN_MENU -> OrderReply.MainMenu(ctx.customer.name)
 
+    // As listas abaixo saem SEMPRE dos tokens guardados em `state.menu` (a tela que o cliente tem), nunca da configuração de
+    // agora: o número que ele digitar é lido nesses mesmos tokens. Lista que não bate mais com o catálogo é refeita antes
+    // (`staleMenuRebuild`), e aí o estado guarda os tokens novos.
     OrderStep.CATEGORY -> {
-        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-        val fromMenu = state.menu.filter { it.startsWith("cat:") }
+        val names = state.menu.filter { it.startsWith("cat:") }
             .mapNotNull { ctx.catalog.category(it.removePrefix("cat:"))?.name }
-        val names = fromMenu.ifEmpty {
-            val pages = paginateMenuItems(ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol))
-            pages.getOrNull(state.page)?.map { it.name }.orEmpty()
-        }
         OrderReply.ChooseCategory(
             storeName = storeDisplayName(ctx.settings),
             categories = names,
@@ -1752,15 +1750,8 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.PRODUCT -> {
-        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-        val fromMenu = state.menu.filter { it.startsWith("offer:") }.mapNotNull { token ->
+        val offers = state.menu.filter { it.startsWith("offer:") }.mapNotNull { token ->
             decodeOfferToken(token)?.let { (p, v, t) -> ctx.catalog.offer(p, v, t)?.let(::toOfferLine) }
-        }
-        val offers = fromMenu.ifEmpty {
-            val pages = paginateMenuItems(
-                ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol),
-            )
-            pages.getOrNull(state.page)?.map(::toOfferLine).orEmpty()
         }
         OrderReply.ChooseProduct(
             categoryName = ctx.catalog.category(state.categoryId.orEmpty())?.name.orEmpty(),
@@ -1771,26 +1762,15 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.CART -> {
-        val fromMenu = state.menu.filter { it.startsWith("cat:") }
+        val categories = state.menu.filter { it.startsWith("cat:") }
             .mapNotNull { ctx.catalog.category(it.removePrefix("cat:"))?.name }
-        if (fromMenu.isNotEmpty()) {
-            OrderReply.CartSummary(
-                feedback = "",
-                cart = state.cart,
-                categoriesFrom4 = fromMenu,
-                hasMore = "more" in state.menu,
-                hasPrevious = "prev" in state.menu,
-            )
-        } else {
-            val catPage = cartCategoryPage(state, ctx, page = state.page)
-            OrderReply.CartSummary(
-                feedback = "",
-                cart = state.cart,
-                categoriesFrom4 = catPage.names,
-                hasMore = catPage.hasMore,
-                hasPrevious = catPage.hasPrevious,
-            )
-        }
+        OrderReply.CartSummary(
+            feedback = "",
+            cart = state.cart,
+            categoriesFrom4 = categories,
+            hasMore = "more" in state.menu,
+            hasPrevious = "prev" in state.menu,
+        )
     }
 
     OrderStep.QUANTITY -> OrderReply.AskQuantity(state.cart.lastOrNull()?.label.orEmpty())
@@ -1827,7 +1807,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.NEIGHBORHOOD -> {
         val city = ctx.settings.cityNeighborhood()
-        val fromMenu = state.menu.mapNotNull { token ->
+        val lines = state.menu.mapNotNull { token ->
             when {
                 token == CITY_TOKEN ->
                     city?.let { NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = true) }
@@ -1837,10 +1817,6 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
                 }
                 else -> null
             }
-        }
-        val lines = fromMenu.ifEmpty {
-            OrderCheckout.activeNeighborhoods(ctx).map { NeighborhoodLine(it.name, it.deliveryFeeCents) } +
-                listOfNotNull(city?.let { NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = true) })
         }
         OrderReply.ChooseNeighborhood(
             neighborhoods = lines,
@@ -1865,8 +1841,17 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
         val total = nb?.let {
             (quoteCart(state, ctx, it.deliveryFeeCents) as? CartQuote.Ok)?.quote?.totalCents
         }
-        val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer && ctx.settings.accepts(PaymentMethod.PIX)
-        val methods = if (pixOnly) listOf(PaymentMethod.PIX) else OrderCheckout.acceptedPaymentMethods(ctx.settings)
+        // Os métodos saem dos tokens guardados (a lista que o cliente tem): se a loja passou a aceitar outro método depois,
+        // ele só aparece quando a lista for refeita; e a lista só de Pix (primeiro pedido) continua só de Pix.
+        val methods = state.menu.mapNotNull { token ->
+            when (token) {
+                "pay:PIX" -> PaymentMethod.PIX
+                "pay:CARD" -> PaymentMethod.CARD
+                "pay:CASH", "pay:CASH_CHANGE" -> PaymentMethod.CASH
+                else -> null
+            }
+        }.distinct()
+        val pixOnly = state.menu == listOf("pay:PIX")
         OrderReply.ChoosePayment(
             totalCents = total,
             methods = methods,

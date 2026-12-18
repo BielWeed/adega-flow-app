@@ -919,7 +919,7 @@ internal object OrderCheckout {
                     openPayment(state, ctx).asRebuiltMenu()
                 } else {
                     val nb = activeNeighborhood(ctx, state.neighborhoodId)
-                        ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+                        ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
                     val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
                         is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
                         CartQuote.Overflow -> return handoffHuman(state, ctx)

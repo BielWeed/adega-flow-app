@@ -354,7 +354,8 @@ class OrderConversationCoordinator(
         if (isGlobalCommand(normalized)) return true
         val choice = parseMenuNumber(text)
         // Lista refeita que ainda não saiu: número de lista não é entrada efetiva (a tela do cliente é a velha).
-        if (!rebuiltReached && isListDependentChoiceOnRebuiltMenu(state, normalized, choice)) return false
+        // Mesma regra que a máquina usa para reenviar a lista (uma definição só).
+        if (!rebuiltReached && isListDependentChoice(state, text, normalized)) return false
         return when (state.step) {
             OrderStep.START,
             OrderStep.ASK_NAME,
@@ -422,16 +423,6 @@ class OrderConversationCoordinator(
         } == true
     }
 
-    private fun isListDependentChoiceOnRebuiltMenu(state: OrderConversationState, normalized: String, choice: Int?): Boolean =
-        when (state.step) {
-            OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.NEIGHBORHOOD, OrderStep.PAYMENT -> choice != null
-            OrderStep.CART -> {
-                val cmd = normalized.trimEnd { it in "?!.,;:" }.trim()
-                cmd == "ver mais" || cmd == "anteriores" || (choice != null && choice >= 4)
-            }
-
-            else -> false
-        }
 
     companion object {
         internal const val REPLY_ID_PREFIX: String = "reply:"

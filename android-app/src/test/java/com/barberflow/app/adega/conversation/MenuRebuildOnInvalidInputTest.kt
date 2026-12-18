@@ -232,6 +232,82 @@ class MenuRebuildOnInvalidInputTest {
         assertEquals(PaymentMethod.CARD, picked.next.paymentMethod)
     }
 
+    // ---------- Lista repetida sai do que o estado guarda, nunca do que a loja aceita agora ----------
+
+    private fun paymentWith(settings: com.barberflow.app.adega.domain.StoreSettings): OrderDecision.Reply {
+        val ctx = AdegaTestFixture.context(settings = settings)
+        val list = inNeighborhoods(ctx)
+        val address = step(list.next, "1", ctx)
+        val payment = step(address.next, "Rua das Flores, 120", ctx)
+        assertEquals(OrderStep.PAYMENT, payment.next.step)
+        return payment
+    }
+
+    @Test
+    fun `payment list - a method the store started accepting does not appear in the repeated list nor shift the numbers`() {
+        val payment = paymentWith(AdegaTestFixture.settings.copy(acceptPix = false))
+        assertEquals(listOf("pay:CARD", "pay:CASH", "pay:CASH_CHANGE"), payment.next.menu)
+
+        val withPix = AdegaTestFixture.context(settings = AdegaTestFixture.settings.copy(acceptPix = true))
+        val retry = step(payment.next, "abc", withPix)
+        val shown = options(retry)
+        assertFalse(shown, shown.contains("Pix"))
+        assertTrue(shown, shown.contains("1️⃣ *Cartão"))
+        assertEquals("a lista guardada segue a que o cliente tem", payment.next.menu, retry.next.menu)
+
+        val picked = step(retry.next, "1", withPix)
+        assertEquals("o 1 é o cartão porque o cartão é o 1 que ele viu", PaymentMethod.CARD, picked.next.paymentMethod)
+    }
+
+    @Test
+    fun `payment list - card started being accepted again, the repeated list still shows only what the client saw`() {
+        val payment = paymentWith(AdegaTestFixture.settings.copy(acceptCardOnDelivery = false))
+        assertEquals(listOf("pay:PIX", "pay:CASH", "pay:CASH_CHANGE"), payment.next.menu)
+
+        val withCard = AdegaTestFixture.context(settings = AdegaTestFixture.settings.copy(acceptCardOnDelivery = true))
+        val media = machine.handle(payment.next, OrderInput("", MediaKind.AUDIO), withCard) as OrderDecision.Reply
+        val shown = (media.reply as OrderReply.MediaNotSupported).currentOptions
+        assertFalse(shown, shown.contains("Cartão"))
+        assertTrue(shown, shown.contains("2️⃣ *Dinheiro* (sem troco)"))
+
+        val retry = step(payment.next, "abc", withCard)
+        val picked = step(retry.next, "2", withCard)
+        assertEquals("o 2 é o dinheiro porque o dinheiro é o 2 que ele viu", PaymentMethod.CASH, picked.next.paymentMethod)
+    }
+
+    @Test
+    fun `payment list - cash with change after the neighborhood was deactivated sends the new neighborhood list and holds the numbers`() {
+        val payment = paymentWith(AdegaTestFixture.settings)
+        assertEquals("pay:CASH_CHANGE", payment.next.menu[3])
+        val without = AdegaTestFixture.neighborhoods.map { if (it.id == "nb-centro") it.copy(active = false) else it }
+        val now = AdegaTestFixture.context(neighborhoods = without)
+        val picked = step(payment.next, "4", now)
+        assertEquals(OrderStep.NEIGHBORHOOD, picked.next.step)
+        assertTrue("a lista de bairros refeita segura os números até sair", picked.menuRebuilt)
+    }
+
+    @Test
+    fun `payment list - the Pix-only list forced by the store stays Pix-only when repeated`() {
+        val payment = paymentWith(AdegaTestFixture.settings)
+        val forced = payment.next.copy(menu = listOf("pay:PIX"))
+        val retry = step(forced, "abc", AdegaTestFixture.context())
+        val shown = options(retry)
+        assertTrue(shown, shown.contains("Continuar com Pix"))
+        assertFalse(shown, shown.contains("Cartão"))
+        assertEquals(listOf("pay:PIX"), retry.next.menu)
+    }
+
+    @Test
+    fun `cart list - the categories under the cart are the ones the state keeps, even when the catalog has more now`() {
+        val products = inProducts()
+        val cart = step(products.next, "1", AdegaTestFixture.context())
+        assertEquals(OrderStep.CART, cart.next.step)
+        val empty = cart.next.copy(menu = emptyList())
+        val retry = step(empty, "abc", AdegaTestFixture.context())
+        val shown = options(retry)
+        assertFalse("sem categorias guardadas não há 4️⃣ para o número bater: $shown", shown.contains("4️⃣"))
+    }
+
     // ---------- Mídia e localização no menu desatualizado ----------
 
     @Test
