@@ -108,7 +108,7 @@ fun pointsToBarberFlow(raw: String, target: java.io.File): Boolean =
         barberFlowPath.containsMatchIn(target.absolutePath) ||
         runCatching { barberFlowPath.containsMatchIn(target.canonicalPath) }.getOrDefault(false) ||
         runCatching { barberFlowPath.containsMatchIn(target.toPath().toRealPath().toString()) }.getOrDefault(false)
-fun refuseBarberFlowKeys(): Nothing = throw GradleException("Esta pasta é do Barber Flow. O Adega Flow tem chaves próprias em Documents\\AdegaFlow-Licencas; nunca assine o Adega Flow com a chave do Barber Flow.")
+fun refuseBarberFlowKeys(): Nothing = throw GradleException("Esta pasta é do Barber Flow. O Adega Flow tem chaves próprias em Documents\\AdegaFlow-Release; nunca assine o Adega Flow com a chave do Barber Flow.")
 
 val releaseDir: java.io.File? = providers.environmentVariable("ADEGA_FLOW_RELEASE_DIR").orNull
     ?.takeIf { it.isNotBlank() }

@@ -109,6 +109,7 @@ Confira que o endereço baixa (resposta 302 para o CDN do GitHub é normal):
 
 ```powershell
 $canal = "$env:TEMP\adega-canal"
+if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
 git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
 Copy-Item -Force "$out\manifest.json" "$canal\manifest.json"
 git -C $canal add manifest.json

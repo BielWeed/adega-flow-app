@@ -1,5 +1,5 @@
 param(
-  [string]$Pasta = "$env:USERPROFILE\Documents\AdegaFlow-Licencas"
+  [string]$Pasta = "$env:USERPROFILE\Documents\AdegaFlow-Release"
 )
 $ErrorActionPreference = 'Stop'
 
