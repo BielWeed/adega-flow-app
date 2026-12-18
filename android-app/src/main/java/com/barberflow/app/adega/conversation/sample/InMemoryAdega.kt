@@ -5,6 +5,7 @@ import com.barberflow.app.adega.conversation.OrderCustomerWrites
 import com.barberflow.app.adega.conversation.OrderSessionStore
 import com.barberflow.app.adega.conversation.StoredOrderSession
 import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CatalogRepository
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Category
@@ -258,7 +259,11 @@ class InMemoryAdega(
         val hours = hoursFlow.value
         val storeStatus = StoreAvailability.evaluate(settings, hours, Instant.ofEpochMilli(now), zone)
         val customer = customersById[draft.clientId]
-        val neighborhood = neighborhoodsById[draft.neighborhoodId]
+        val neighborhood = if (draft.neighborhoodId == CITY_NEIGHBORHOOD_ID) {
+            settings.cityNeighborhood()
+        } else {
+            neighborhoodsById[draft.neighborhoodId]
+        }
         val openCount = ordersById.values.count { it.order.clientId == draft.clientId && it.order.status.isOpen }
         val isNew = isNewCustomer(draft.clientId)
 

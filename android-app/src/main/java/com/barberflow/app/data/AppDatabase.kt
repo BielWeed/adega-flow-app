@@ -162,7 +162,7 @@ interface AppDao {
         OrderEventEntity::class,
         ErasedClientEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -183,6 +183,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             val appContext = context.applicationContext ?: context
             instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
+                .addMigrations(*AppMigrations.ALL)
                 .build().also {
                     instanceAppContext = appContext
                     instance = it

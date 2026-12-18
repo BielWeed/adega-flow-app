@@ -9,6 +9,7 @@ import android.util.MalformedJsonException
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.barberflow.app.adega.data.CategoryEntity
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.data.ErasedClientEntity
 import com.barberflow.app.adega.data.NeighborhoodEntity
 import com.barberflow.app.adega.data.OrderEntity
@@ -932,7 +933,7 @@ class LocalDataTransfer(
         }
 
         val resolvedClients = parsed.clients.map { client ->
-            val resolvedNeighborhood = client.savedNeighborhoodId?.takeIf { it in neighborhoodIds }
+            val resolvedNeighborhood = client.savedNeighborhoodId?.takeIf { it in neighborhoodIds || it == CITY_NEIGHBORHOOD_ID }
             if (resolvedNeighborhood == client.savedNeighborhoodId) {
                 client
             } else {
@@ -1242,6 +1243,8 @@ class LocalDataTransfer(
         var maxUnitsPerItem: Int? = null
         var inactiveClientRetentionDays: Int? = null
         var nextOrderNumber: Int? = null
+        // Campo novo (banco v2): backup antigo não tem a chave, e `null` é "taxa em branco" (0 é entrega grátis).
+        var cityDeliveryFeeCents: Long? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "singleton" -> singleton = readStrictInt(stream, "singleton")
@@ -1270,6 +1273,9 @@ class LocalDataTransfer(
                     inactiveClientRetentionDays = readStrictInt(stream, "inactiveClientRetentionDays")
                 }
                 "nextOrderNumber" -> nextOrderNumber = readStrictInt(stream, "nextOrderNumber")
+                "cityDeliveryFeeCents" -> {
+                    cityDeliveryFeeCents = if (skipIfNull(stream)) null else readStrictLong(stream, "cityDeliveryFeeCents")
+                }
                 else -> stream.skipValue()
             }
         }
@@ -1297,6 +1303,7 @@ class LocalDataTransfer(
             maxUnitsPerItem = requireField(maxUnitsPerItem, "maxUnitsPerItem"),
             inactiveClientRetentionDays = requireField(inactiveClientRetentionDays, "inactiveClientRetentionDays"),
             nextOrderNumber = requireField(nextOrderNumber, "nextOrderNumber"),
+            cityDeliveryFeeCents = cityDeliveryFeeCents,
         ).also { it.toDomain() }
     }
 

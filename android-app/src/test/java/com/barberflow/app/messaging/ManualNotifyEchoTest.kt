@@ -113,7 +113,8 @@ class ManualNotifyEchoTest {
         assertTrue(fake.sent.isEmpty())
     }
 
-    @Test fun `owner media still pauses even with manual notify`() = runBlocking<Unit> {
+    @Test fun `owner real attachment still pauses even with manual notify`() = runBlocking<Unit> {
+        // Anexo de verdade (mediaFromBodyOnly = false, o padrão): nem o texto igual ao aviso registrado vira eco.
         ManualNotifyEcho.record(db, chat, "Seu pedido *#12* saiu para entrega! 🛵")
 
         val result = processor().process(
@@ -132,6 +133,51 @@ class ManualNotifyEchoTest {
         assertTrue(bindings.get(chat)!!.paused)
         assertTrue(hasInboundEvent("owner-media"))
         assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `text that only looks like media but is the exact manual notify echo does not pause`() = runBlocking<Unit> {
+        // O aviso começa com um marcador do WhatsApp (📍): o leitor marca como mídia SÓ pelo texto, sem anexo.
+        val notice = "📍 *Seu pedido #12 saiu para entrega!*"
+        ManualNotifyEcho.record(db, chat, notice)
+
+        val result = processor().process(
+            batch(
+                OperationalEvent(
+                    eventKey = "aviso-marcador",
+                    body = "📍 Seu pedido #12 saiu para entrega!",
+                    timestamp = clock,
+                    own = true,
+                    media = true,
+                    mediaKind = MediaKind.LOCATION,
+                    mediaFromBodyOnly = true,
+                ),
+            ),
+        )
+
+        assertNull(result)
+        assertFalse(bindings.get(chat)!!.paused)
+        assertTrue(hasInboundEvent("aviso-marcador"))
+    }
+
+    @Test fun `text that only looks like media and differs from the manual notify still pauses`() = runBlocking<Unit> {
+        ManualNotifyEcho.record(db, chat, "📍 *Seu pedido #12 saiu para entrega!*")
+
+        val result = processor().process(
+            batch(
+                OperationalEvent(
+                    eventKey = "dono-localizacao",
+                    body = "📍 Localização",
+                    timestamp = clock,
+                    own = true,
+                    media = true,
+                    mediaKind = MediaKind.LOCATION,
+                    mediaFromBodyOnly = true,
+                ),
+            ),
+        )
+
+        assertNull(result)
+        assertTrue(bindings.get(chat)!!.paused)
     }
 
     @Test fun `manual notify row is never dispatched or cancelled`() = runBlocking<Unit> {

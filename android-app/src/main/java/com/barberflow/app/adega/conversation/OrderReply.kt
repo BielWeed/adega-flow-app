@@ -15,6 +15,8 @@ data class OfferLine(
 data class NeighborhoodLine(
     val name: String,
     val deliveryFeeCents: Long,
+    /** true no "Outro bairro" (taxa do resto da cidade): aparece como última opção da lista. */
+    val isCityFallback: Boolean = false,
 )
 
 /** Variante de cabeçalho e título do resumo do carrinho. */
@@ -174,10 +176,15 @@ sealed interface OrderReply {
         val afterLocation: Boolean = false,
         val hasMore: Boolean = false,
         val hasPrevious: Boolean = false,
+        /** A loja tem taxa para o resto da cidade: a lista termina em "Outro bairro" (na última página). */
+        val hasCityOption: Boolean = false,
     ) : OrderReply
 
-    /** Pedido de rua, número e referência no bairro escolhido (`ask_address_text`). */
-    data class AskAddressText(val neighborhood: String) : OrderReply
+    /**
+     * Pedido de rua, número e referência no bairro escolhido (`ask_address_text`). Com [askNeighborhood]
+     * (resto da cidade) o cliente escreve também o bairro, porque não escolheu um da lista.
+     */
+    data class AskAddressText(val neighborhood: String, val askNeighborhood: Boolean = false) : OrderReply
 
     /** Endereço muito curto ou incompleto (`address_invalid`). */
     data object AddressInvalid : OrderReply

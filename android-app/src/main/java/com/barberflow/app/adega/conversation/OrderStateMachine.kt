@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.MenuOffer
@@ -1628,24 +1629,35 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.NEIGHBORHOOD -> {
-        val fromMenu = state.menu.filter { it.startsWith("nb:") }.mapNotNull { token ->
-            val id = token.removePrefix("nb:")
-            ctx.neighborhoods.firstOrNull { it.id == id }?.let { NeighborhoodLine(it.name, it.deliveryFeeCents) }
+        val city = ctx.settings.cityNeighborhood()
+        val fromMenu = state.menu.mapNotNull { token ->
+            when {
+                token == CITY_TOKEN ->
+                    city?.let { NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = true) }
+                token.startsWith("nb:") -> {
+                    val id = token.removePrefix("nb:")
+                    ctx.neighborhoods.firstOrNull { it.id == id }?.let { NeighborhoodLine(it.name, it.deliveryFeeCents) }
+                }
+                else -> null
+            }
         }
         val lines = fromMenu.ifEmpty {
-            OrderCheckout.activeNeighborhoods(ctx).map { NeighborhoodLine(it.name, it.deliveryFeeCents) }
+            OrderCheckout.activeNeighborhoods(ctx).map { NeighborhoodLine(it.name, it.deliveryFeeCents) } +
+                listOfNotNull(city?.let { NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = true) })
         }
         OrderReply.ChooseNeighborhood(
             neighborhoods = lines,
             afterLocation = state.hasLocationPin,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
+            hasCityOption = city != null,
         )
     }
 
-    OrderStep.ADDRESS_TEXT -> OrderReply.AskAddressText(
-        OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)?.name.orEmpty(),
-    )
+    OrderStep.ADDRESS_TEXT -> {
+        val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
+        OrderReply.AskAddressText(nb?.name.orEmpty(), askNeighborhood = nb?.id == CITY_NEIGHBORHOOD_ID)
+    }
 
     OrderStep.ADDRESS_LOCATION_COMPLEMENT -> OrderReply.LocationReceivedAskComplement
 

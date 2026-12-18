@@ -72,6 +72,8 @@ import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
 
 private const val INVALID_MONEY_MESSAGE = "Valor inválido. Ex.: 7,00"
+private const val CITY_FEE_EXPLANATION =
+    "Cobrada de quem mora fora dos bairros da lista. Deixe em branco para atender só os bairros da lista."
 private const val INVALID_PIX_KEY_MESSAGE = "Chave Pix inválida."
 private const val INVALID_CLOCK_MESSAGE = "Informe o horário em HH:MM. Ex.: 17:00"
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
@@ -257,8 +259,21 @@ internal fun AdegaNeighborhoodsSheet(
         onError: (String) -> Unit,
         onSaved: () -> Unit,
     ) -> Unit,
+    settings: StoreSettings,
+    onSaveSettings: (
+        successMessage: String,
+        onError: (String) -> Unit,
+        onSuccess: () -> Unit,
+        update: (StoreSettings) -> StoreSettings,
+    ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // "Taxa para o resto da cidade": em branco = só os bairros da lista; 0,00 = entrega grátis para o resto.
+    var cityFeeText by rememberSaveable {
+        mutableStateOf(settings.cityDeliveryFeeCents?.let { AdegaMoney.inputText(it) }.orEmpty())
+    }
+    var cityFeeError by rememberSaveable { mutableStateOf<String?>(null) }
+    var citySheetError by rememberSaveable { mutableStateOf<String?>(null) }
     var editingOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingSortOrder by rememberSaveable { mutableIntStateOf(0) }
@@ -381,6 +396,62 @@ internal fun AdegaNeighborhoodsSheet(
                         }
                     }
                 }
+            }
+
+            OutlinedTextField(
+                value = cityFeeText,
+                onValueChange = {
+                    cityFeeText = it
+                    cityFeeError = null
+                    citySheetError = null
+                },
+                label = { Text("Taxa para o resto da cidade") },
+                prefix = { Text("R$ ") },
+                placeholder = { Text("Em branco = só os bairros da lista") },
+                singleLine = true,
+                enabled = !busy,
+                isError = cityFeeError != null,
+                supportingText = {
+                    Text(
+                        text = cityFeeError ?: CITY_FEE_EXPLANATION,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            SheetErrorText(citySheetError)
+
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    val trimmed = cityFeeText.trim()
+                    // Em branco tira a taxa (null); "0,00" é entrega grátis (0) e não se confunde com o em branco.
+                    val parsed = if (trimmed.isEmpty()) null else AdegaMoney.parseBrlCents(trimmed)
+                    if (trimmed.isNotEmpty() && parsed == null) {
+                        cityFeeError = INVALID_MONEY_MESSAGE
+                        citySheetError = null
+                    } else {
+                        cityFeeError = null
+                        citySheetError = null
+                        onSaveSettings(
+                            if (parsed == null) "Taxa do resto da cidade removida." else "Taxa do resto da cidade salva.",
+                            { citySheetError = it },
+                            {},
+                        ) { current -> current.copy(cityDeliveryFeeCents = parsed) }
+                    }
+                },
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(text = "Salvar taxa", style = MaterialTheme.typography.labelLarge)
             }
 
             SheetSecondaryButton(label = "Fechar", enabled = !busy, onClick = onDismiss)

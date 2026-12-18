@@ -146,7 +146,7 @@ class OperationalMessageProcessor(
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                         if (event.own) {
                             if ((initialBinding == null || event.timestamp > initialBinding.automationSince) &&
-                                (event.media || !isRobotEcho(batch.identityHash, event.body))
+                                isHumanOwnSpeech(batch.identityHash, event)
                             ) {
                                 ownSeen = true
                             }
@@ -196,7 +196,7 @@ class OperationalMessageProcessor(
             var newOwnEcho = false
             for (event in eventsAndCarried.filter { it.own && it.timestamp > initialBinding.automationSince }) {
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
-                    if (event.media || !isRobotEcho(batch.identityHash, event.body)) {
+                    if (isHumanOwnSpeech(batch.identityHash, event)) {
                         unseenOwn = true
                     } else {
                         newOwnEcho = true
@@ -677,6 +677,17 @@ class OperationalMessageProcessor(
         db.openHelper.writableDatabase.query(
             SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(eventKey)),
         ).use { cursor -> cursor.moveToFirst() }
+
+    /**
+     * Fala própria que conta como o dono assumindo. Anexo de verdade (mime/uri) sempre conta. Mídia marcada SÓ pelo
+     * texto (marcador do WhatsApp, sem anexo) passa antes pela conferência de eco: uma resposta do robô que começa
+     * com o marcador ("📍 Qual é o seu bairro?") volta como fala "Você" e não pode pausar a conversa. Marcador que o
+     * robô nunca enviou (o dono mandando uma localização de verdade) continua pausando.
+     */
+    private suspend fun isHumanOwnSpeech(conversationId: String, event: OperationalEvent): Boolean {
+        if (event.media && !event.mediaFromBodyOnly) return true
+        return !isRobotEcho(conversationId, event.body)
+    }
 
     private suspend fun isRobotEcho(conversationId: String, body: String): Boolean {
         val normalized = normalizeBody(body)
