@@ -12,6 +12,14 @@ interface CatalogRepository {
     suspend fun saveProduct(product: Product): Boolean
     /** false se o produto não existe. */
     suspend fun saveVariant(variant: ProductVariant): Boolean
+    /**
+     * Para a folha de edição: [stockCountSeen] é a contagem de "Estoque acabando" que a folha leu ao abrir. Se a dona
+     * não mexeu nela (`variant.stockCount == stockCountSeen`), o que está gravado AGORA fica como está, com o
+     * `stockSetAt`: o robô pode ter vendido enquanto a folha estava aberta, e salvar o preço não pode devolver essas
+     * unidades. Se ela mexeu, vale o que digitou e `stockSetAt` passa a ser agora. Sem este método a implementação
+     * compara só com o que está gravado.
+     */
+    suspend fun saveVariant(variant: ProductVariant, stockCountSeen: Int?): Boolean = saveVariant(variant)
     /** "Em falta" do produto inteiro num toque. false se não existe. */
     suspend fun setProductInStock(productId: String, inStock: Boolean): Boolean
     /** "Em falta" de uma embalagem numa temperatura. `NONE` mexe no estoque natural. false se não existe. */

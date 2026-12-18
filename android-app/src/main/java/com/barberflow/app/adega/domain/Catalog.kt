@@ -101,8 +101,9 @@ data class MenuOffer(
 
 /**
  * Retrato do cardápio inteiro (ativos e inativos). É a única porta para decidir se uma linha é
- * vendável: categoria ativa, produto ativo e em estoque, variação ativa e do mesmo produto,
- * temperatura válida para o produto, preço existente e temperatura em estoque.
+ * vendável: categoria ativa, produto ativo e em estoque, variação ativa, do mesmo produto e com
+ * contagem disponível (não esgotada), temperatura válida para o produto, preço existente e
+ * temperatura em estoque.
  */
 data class CatalogSnapshot(
     val categories: List<Category>,
@@ -117,13 +118,32 @@ data class CatalogSnapshot(
     fun product(id: String): Product? = productById[id]
     fun variant(id: String): ProductVariant? = variantById[id]
 
-    /** A linha vendável agora, ou `null` se qualquer peça faltar, estiver inativa ou em falta. */
-    fun offer(productId: String, variantId: String, temperature: Temperature): MenuOffer? {
+    /**
+     * A linha vendável agora, ou `null` se qualquer peça faltar, estiver inativa, em falta ou esgotada
+     * (contagem de "Estoque acabando" em zero: some nas duas temperaturas, como o "em falta").
+     */
+    fun offer(productId: String, variantId: String, temperature: Temperature): MenuOffer? =
+        resolveOffer(productId, variantId, temperature, includeSoldOut = false)
+
+    /**
+     * Igual a [offer], mas ainda devolve a linha de uma embalagem esgotada. Só serve para quem precisa distinguir
+     * "esgotou" (contagem em zero) de "indisponível" (inativa, em falta): a recusa do pedido. Nunca para o cardápio.
+     */
+    fun offerIncludingSoldOut(productId: String, variantId: String, temperature: Temperature): MenuOffer? =
+        resolveOffer(productId, variantId, temperature, includeSoldOut = true)
+
+    private fun resolveOffer(
+        productId: String,
+        variantId: String,
+        temperature: Temperature,
+        includeSoldOut: Boolean,
+    ): MenuOffer? {
         val product = productById[productId] ?: return null
         val variant = variantById[variantId] ?: return null
         val category = categoryById[product.categoryId] ?: return null
         if (variant.productId != product.id) return null
         if (!category.active || !product.active || !product.inStock || !variant.active) return null
+        if (!includeSoldOut && variant.isSoldOut) return null
         val price = when {
             !product.temperatureApplies ->
                 if (temperature == Temperature.NONE && variant.naturalInStock) variant.naturalPriceCents else null

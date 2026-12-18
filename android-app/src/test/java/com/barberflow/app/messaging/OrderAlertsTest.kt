@@ -7,10 +7,17 @@ import com.barberflow.app.MainActivity
 import com.barberflow.app.R
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
+import com.barberflow.app.adega.conversation.sample.SampleCatalog
 import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.adega.domain.Temperature
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,7 +195,103 @@ class OrderAlertsTest : OwnerNoticeHarness() {
         assertEquals("Pedido novo de Marina — R$ 0,05", OrderAlerts.title(OrderNoticeKind.CREATED, "Marina", 5L))
         assertEquals("Pedido cancelado: Marina — R$ 69,90", OrderAlerts.title(OrderNoticeKind.CANCELLED, "Marina", 6_990L))
         assertEquals("Pedido #7 · Centro", OrderAlerts.text(OrderNotice(OrderNoticeKind.CREATED, "o", 7, "Marina", 100L, "Centro")))
+        assertEquals(
+            "Pedido #7 · Centro\nHeineken Lata 350 ml acabou — o robô parou de vender",
+            OrderAlerts.text(
+                OrderNotice(
+                    kind = OrderNoticeKind.CREATED,
+                    orderId = "o",
+                    orderNumber = 7,
+                    clientName = "Marina",
+                    totalCents = 100L,
+                    neighborhoodName = "Centro",
+                    soldOutItems = listOf("Heineken Lata 350 ml"),
+                ),
+            ),
+        )
+        assertEquals(
+            "Pedido #7\nHeineken Lata acabou — o robô parou de vender\nGelo 5 kg acabou — o robô parou de vender",
+            OrderAlerts.text(
+                OrderNotice(
+                    kind = OrderNoticeKind.CREATED,
+                    orderId = "o",
+                    orderNumber = 7,
+                    clientName = "Marina",
+                    totalCents = 100L,
+                    neighborhoodName = "",
+                    soldOutItems = listOf("Heineken Lata", "Gelo 5 kg"),
+                ),
+            ),
+        )
         assertEquals("Pedido #7 foi cancelado.", OrderAlerts.text(OrderNotice(OrderNoticeKind.CANCELLED, "o", 7, "Marina", 100L, "Centro")))
+    }
+
+    @Test fun `new order notice appends sold out line when the order brings stock count to zero`() = runBlocking {
+        val catalog = RoomCatalogRepository(db, now = { clock - 10_000L })
+        val heineken = requireNotNull(catalog.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID))
+        assertTrue(catalog.saveVariant(heineken.copy(stockCount = 1)))
+
+        val orderId = placeOrder()
+        val order = allOrders().single().order
+        val notification = requireNotNull(orderPosted("novo:$orderId"))
+        assertEquals(
+            "Pedido #${order.orderNumber} · ${order.neighborhoodName}\nHeineken 350 ml (fardo c/ 12) acabou — o robô parou de vender",
+            notification.bigText(),
+        )
+    }
+
+    @Test fun `new order notice stays plain when stock count remains above zero`() = runBlocking {
+        val catalog = RoomCatalogRepository(db, now = { clock - 10_000L })
+        val heineken = requireNotNull(catalog.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID))
+        assertTrue(catalog.saveVariant(heineken.copy(stockCount = 3)))
+
+        val orderId = placeOrder()
+        val order = allOrders().single().order
+        val notification = requireNotNull(orderPosted("novo:$orderId"))
+        assertEquals("Pedido #${order.orderNumber} · ${order.neighborhoodName}", notification.bigText())
+    }
+
+    @Test fun `new order notice lists a sold out variant only once even when cold and natural share it`() = runBlocking {
+        val catalog = RoomCatalogRepository(db, now = { clock - 10_000L })
+        val heineken = requireNotNull(catalog.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID))
+        assertTrue(catalog.saveVariant(heineken.copy(stockCount = 2)))
+
+        val created = OrderStore(db).createOrder(
+            draft = OrderDraft(
+                orderKey = "ord-mixed-zero",
+                clientId = "client",
+                conversationId = chat,
+                items = listOf(
+                    OrderDraftItem(
+                        productId = SampleCatalog.PROD_HEINEKEN_ID,
+                        variantId = SampleCatalog.VAR_HEINEKEN_FARDO_ID,
+                        temperature = Temperature.COLD,
+                        quantity = 1,
+                        expectedUnitPriceCents = 6490L,
+                    ),
+                    OrderDraftItem(
+                        productId = SampleCatalog.PROD_HEINEKEN_ID,
+                        variantId = SampleCatalog.VAR_HEINEKEN_FARDO_ID,
+                        temperature = Temperature.NATURAL,
+                        quantity = 1,
+                        expectedUnitPriceCents = 5990L,
+                    ),
+                ),
+                customerBringsDeposit = null,
+                neighborhoodId = SampleCatalog.NB_CENTRO_ID,
+                deliveryAddress = "Rua das Flores, 120",
+                paymentMethod = PaymentMethod.PIX,
+                expectedTotalCents = 6490L + 5990L + 500L,
+            ),
+            now = clock + 10_000L,
+        ) as CreateOrderResult.Created
+
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCreated(created.order.order.id))
+        val notification = requireNotNull(orderPosted("novo:${created.order.order.id}"))
+        assertEquals(
+            "Pedido #${created.order.order.orderNumber} · Centro\nHeineken 350 ml (fardo c/ 12) acabou — o robô parou de vender",
+            notification.bigText(),
+        )
     }
 
     // ---------- pedido cancelado ----------

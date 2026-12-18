@@ -24,6 +24,7 @@ import com.barberflow.app.adega.data.toDomain
 import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.Cents
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
@@ -1156,6 +1157,9 @@ class LocalDataTransfer(
         var depositPriceCents: Long? = null
         var active: Boolean? = null
         var sortOrder: Int? = null
+        // Campos novos (banco v3): cópia antiga não tem as chaves; ambos nulos = contagem desligada.
+        var stockCount: Int? = null
+        var stockSetAt: Long? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "id" -> id = readStrictString(stream, "id")
@@ -1173,10 +1177,18 @@ class LocalDataTransfer(
                 "depositPriceCents" -> depositPriceCents = readStrictLong(stream, "depositPriceCents")
                 "active" -> active = readStrictFlag(stream, "active")
                 "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
+                "stockCount" -> {
+                    stockCount = if (skipIfNull(stream)) null else readStrictInt(stream, "stockCount")
+                }
+                "stockSetAt" -> stockSetAt = readOptionalEpoch(stream, "stockSetAt")
                 else -> stream.skipValue()
             }
         }
         stream.endObject()
+        if (stockCount != null) {
+            require(stockCount in 0..ProductVariant.MAX_STOCK_COUNT) { "Invalid stockCount" }
+        }
+        val resolvedStockSetAt = if (stockCount == null) null else stockSetAt
         return ProductVariantEntity(
             id = requireField(id, "id"),
             productId = requireField(productId, "productId"),
@@ -1189,6 +1201,8 @@ class LocalDataTransfer(
             depositPriceCents = requireField(depositPriceCents, "depositPriceCents"),
             active = requireField(active, "active"),
             sortOrder = requireField(sortOrder, "sortOrder"),
+            stockCount = stockCount,
+            stockSetAt = resolvedStockSetAt,
         ).also { it.toDomain() }
     }
 

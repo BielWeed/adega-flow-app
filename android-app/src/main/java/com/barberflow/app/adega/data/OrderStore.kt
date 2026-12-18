@@ -14,6 +14,7 @@ import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.PricingOutcome
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.adega.domain.StoreAvailability
 import com.barberflow.app.adega.domain.StoreSettings
@@ -84,6 +85,20 @@ class OrderStore(
             is PricingOutcome.Rejected -> return@withTransaction CreateOrderResult.Rejected(outcome.reason)
             is PricingOutcome.Priced -> outcome
         }
+
+        // "Estoque acabando": o desconto é parte do MESMO commit que grava o pedido. Gelada + natural da mesma embalagem
+        // somam num desconto só; `stockSetAt` não muda (ele marca quando a dona digitou o número, não a venda).
+        // OrderRules já recusou o que passa da contagem lida nesta transação; o UPDATE condicional é a trava de fato
+        // (nunca fica negativo) e, se algum não pegar linha, desfaz os anteriores e recusa SEM gravar nada. Não lança:
+        // quem chama pode estar dentro de outra transação (o coordenador da conversa) e não pode ser abortado por isso.
+        val countedLines = LinkedHashMap<String, Pair<String, Int>>()
+        for (line in priced.lines) {
+            val variant = line.offer.variant
+            if (variant.stockCount == null) continue
+            val soFar = countedLines[variant.id]?.second ?: 0
+            countedLines[variant.id] = line.offer.product.id to (soFar + line.quantity)
+        }
+        catalogDao.takeStock(countedLines)?.let { return@withTransaction CreateOrderResult.Rejected(it) }
 
         val orderNumber = settingsEntity?.nextOrderNumber ?: 1
         if (settingsEntity == null) {
@@ -215,8 +230,26 @@ class OrderStore(
         }
 
         val originalClientId = current.clientId
-        if (to == OrderStatus.CANCELLED && originalClientId != null) {
-            ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
+        if (to == OrderStatus.CANCELLED) {
+            if (originalClientId != null) {
+                ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
+            }
+            val qtyByVariant = LinkedHashMap<String, Int>()
+            for (item in ordersDao.items(orderId)) {
+                val variantId = item.variantId ?: continue
+                qtyByVariant[variantId] = (qtyByVariant[variantId] ?: 0) + item.quantity
+            }
+            if (qtyByVariant.isNotEmpty()) {
+                val catalogDao = db.catalog()
+                for ((variantId, quantity) in qtyByVariant) {
+                    catalogDao.restoreStockOnCancel(
+                        id = variantId,
+                        quantity = quantity,
+                        orderCreatedAt = current.createdAt,
+                        maxStock = ProductVariant.MAX_STOCK_COUNT,
+                    )
+                }
+            }
         }
 
         val shouldAnonymize = !to.isOpen &&
@@ -290,4 +323,28 @@ class OrderStore(
                 stored.quantity == line.quantity
         }
     }
+}
+
+/**
+ * Desconta cada embalagem contada (`variantId` -> `productId` e quantidade) com UPDATE condicional. Se alguma não
+ * tiver o bastante, desfaz as que já descontou e devolve a recusa, sem lançar. Só roda dentro da transação do pedido.
+ */
+internal suspend fun CatalogDao.takeStock(lines: Map<String, Pair<String, Int>>): OrderRejection.StockShortage? {
+    val taken = ArrayList<Pair<String, Int>>(lines.size)
+    for ((variantId, productAndQuantity) in lines) {
+        val (productId, quantity) = productAndQuantity
+        if (decrementStock(variantId, quantity) == 0) {
+            for ((takenVariantId, takenQuantity) in taken) {
+                revertStockDecrement(takenVariantId, takenQuantity)
+            }
+            return OrderRejection.StockShortage(
+                productId = productId,
+                variantId = variantId,
+                requested = quantity,
+                available = variant(variantId)?.stockCount ?: 0,
+            )
+        }
+        taken.add(variantId to quantity)
+    }
+    return null
 }
