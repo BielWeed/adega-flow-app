@@ -46,6 +46,7 @@ import com.barberflow.app.OperationalConversationsPanel
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.activation.ActivationPanel
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.adega.ui.AdegaOnboarding
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ChecklistItemRow
 import com.barberflow.app.instalacao.CopiaPanel
@@ -421,21 +422,12 @@ internal fun InstalacaoItemScreen(
                     InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(db, data.zone, host.busy, host.execute)
                     InstallItem.ATUALIZACOES -> UpdatePanel()
                     InstallItem.COPIA -> CopiaPanel(host.busy, copia)
-                    // Provisório da Fase 5: a orientação inicial da adega (checklist de 5 passos) entra na Tarefa 6.
-                    InstallItem.AJUDA -> AjudaEmBrevePanel()
+                    InstallItem.AJUDA -> AdegaOnboarding(
+                        db = db,
+                        onNavigate = host.navigate,
+                    )
                 }
             }
         }
     }
-}
-
-/** Painel provisório do item Ajuda, até a orientação inicial da adega existir. */
-@Composable
-private fun AjudaEmBrevePanel() {
-    Text(
-        text = "Em breve: orientação da adega",
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 8.dp),
-    )
 }

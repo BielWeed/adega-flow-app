@@ -6,6 +6,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 class ClientPresentationTest {
     @Test
@@ -342,5 +344,48 @@ class ClientPresentationTest {
             ),
         )
         assertEquals(listOf("c", "a", "b"), tieBreak.map { it.id })
+    }
+
+    @Test
+    fun `visibleClients excludes anonymized clients and duplicate phone lookup ignores them`() {
+        val active = ClientEntity("c1", "Ana Paula", "34991234567")
+        val anonymized = ClientEntity("c2", "Cliente removido", "34998887777", anonymizedAt = 1_700_000_000_000L)
+
+        assertEquals(listOf("c1"), visibleClients(listOf(active, anonymized)).map { it.id })
+        assertNull(findDuplicateClientByPhone("34998887777", listOf(active, anonymized)))
+        assertEquals(active, findDuplicateClientByPhone("34991234567", listOf(active, anonymized)))
+    }
+
+    @Test
+    fun `formatLastOrderLabel formats dd_MM in store timezone or falls back to Ainda sem pedido`() {
+        val sp = ZoneId.of("America/Sao_Paulo")
+        val utc = ZoneId.of("UTC")
+        // 2026-12-18T01:30:00Z = 17/12 22:30 em São Paulo, 18/12 01:30 em UTC.
+        val instantMs = Instant.parse("2026-12-18T01:30:00Z").toEpochMilli()
+
+        assertEquals("Ainda sem pedido", formatLastOrderLabel(null, sp))
+        assertEquals("Ainda sem pedido", formatLastOrderLabel(0L, sp))
+        assertEquals("Ainda sem pedido", formatLastOrderLabel(-10L, sp))
+        assertEquals("Último pedido: 17/12", formatLastOrderLabel(instantMs, sp))
+        assertEquals("Último pedido: 18/12", formatLastOrderLabel(instantMs, utc))
+    }
+
+    @Test
+    fun `formatClientSavedAddress combines address reference and neighborhood and returns null when blank`() {
+        assertNull(formatClientSavedAddress(null))
+        assertNull(formatClientSavedAddress("   ", "portão azul", "Centro"))
+        assertEquals("Rua A, 10", formatClientSavedAddress("  Rua A, 10  "))
+        assertEquals(
+            "Rua A, 10 — portão azul",
+            formatClientSavedAddress("Rua A, 10", "portão azul", null),
+        )
+        assertEquals(
+            "Rua A, 10 · Centro",
+            formatClientSavedAddress("Rua A, 10", "  ", "Centro"),
+        )
+        assertEquals(
+            "Rua A, 10 — portão azul · Centro",
+            formatClientSavedAddress("Rua A, 10", "portão azul", "Centro"),
+        )
     }
 }

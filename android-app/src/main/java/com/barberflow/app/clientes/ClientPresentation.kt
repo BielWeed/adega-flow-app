@@ -3,6 +3,8 @@ package com.barberflow.app.clientes
 import com.barberflow.app.data.ClientEntity
 import java.text.Collator
 import java.text.Normalizer
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 
 private val CLIENT_LOCALE_PT_BR: Locale = Locale.forLanguageTag("pt-BR")
@@ -241,6 +243,7 @@ internal fun findDuplicateClientByPhone(
     }
     return clients.firstOrNull { candidate ->
         candidate.id != excludeClientId &&
+            candidate.anonymizedAt == null &&
             phonesMatchForComparison(candidate.phone, phone)
     }
 }
@@ -319,4 +322,35 @@ internal fun nameInitials(name: String, maxChars: Int = 2): String {
         return initials.first().uppercase(CLIENT_LOCALE_PT_BR)
     }
     return "${initials.first()}${initials.last()}".uppercase(CLIENT_LOCALE_PT_BR)
+}
+
+/** Remove clientes anonimizados (LGPD / comando APAGAR) da listagem. */
+internal fun visibleClients(clients: List<ClientEntity>): List<ClientEntity> =
+    clients.filter { it.anonymizedAt == null }
+
+/** Formata a data do último pedido como "Último pedido: dd/MM" no fuso da adega, ou "Ainda sem pedido". */
+internal fun formatLastOrderLabel(lastOrderAt: Long?, zone: ZoneId): String {
+    if (lastOrderAt == null || lastOrderAt <= 0L) return "Ainda sem pedido"
+    val date = Instant.ofEpochMilli(lastOrderAt).atZone(zone).toLocalDate()
+    val day = date.dayOfMonth.toString().padStart(2, '0')
+    val month = date.monthValue.toString().padStart(2, '0')
+    return "Último pedido: $day/$month"
+}
+
+/** Monta o endereço salvo do cliente (endereço + referência + bairro, quando preenchidos). */
+internal fun formatClientSavedAddress(
+    savedAddress: String?,
+    savedReference: String? = null,
+    neighborhoodName: String? = null,
+): String? {
+    val address = savedAddress?.trim().orEmpty()
+    if (address.isEmpty()) return null
+    val reference = savedReference?.trim().orEmpty()
+    val hood = neighborhoodName?.trim().orEmpty()
+    val streetAndRef = listOf(address, reference)
+        .filter { it.isNotEmpty() }
+        .joinToString(" — ")
+    return listOf(streetAndRef, hood)
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
 }

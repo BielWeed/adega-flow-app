@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +61,11 @@ import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.conversas.BlockConfirmationDialog
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.runInsideOverlay
@@ -80,9 +85,28 @@ private val SheetSoftPinkDisabledBg = Color(0xFFF4ECEE)
 private val SheetSoftPinkDisabledText = Color(0xFFA78890)
 
 /**
+ * Localiza a conversa EXATA do pedido (`order.conversationId`) em `messaging_bindings`.
+ * Pedido sem conversa (feito à mão) devolve `null` e o botão não aparece; conversa que sumiu também
+ * devolve `null`, e o botão avisa a dona em vez de bloquear outro número. Conversa já bloqueada
+ * volta para a folha mostrar "Número bloqueado".
+ */
+internal fun resolveOrderConversationBinding(
+    order: Order,
+    bindings: List<MessagingBindingEntity>,
+): MessagingBindingEntity? {
+    // Só a conversa EXATA do pedido: bloquear outro número do mesmo cliente (o 2º celular dele) é
+    // pior que não bloquear — a dona perderia um cliente sem saber.
+    val orderConversationId = order.conversationId ?: return null
+    return bindings.firstOrNull { it.conversationId == orderConversationId }
+}
+
+/** Aviso quando a conversa do pedido não está mais entre as conversas do aparelho. */
+internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste pedido. Bloqueie pelo WhatsApp."
+
+/**
  * Folha do pedido (`06-pedido-aberto.png`): etapas, itens + entrega + casco + total, endereço,
  * pagamento, aviso de documento, ação principal, "Mandar ao entregador", "Avisar cliente" (só
- * habilitado depois de "Saiu") e "Cancelar pedido" com confirmação.
+ * habilitado depois de "Saiu"), "Bloquear número" e "Cancelar pedido" com confirmação.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +127,10 @@ internal fun OrderDetailSheet(
     var sheetNotice by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var sheetNoticeIsWarning by rememberSaveable(orderId) { mutableStateOf(false) }
     var confirmCancel by rememberSaveable(orderId) { mutableStateOf(false) }
+    var confirmBlock by rememberSaveable(orderId) { mutableStateOf(false) }
+    val allBindings by remember(db) {
+        safeDatabaseFlow({ db.dao().messagingBindings() })
+    }.collectAsState(initial = emptyList())
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
         val fetched = withContext(Dispatchers.IO) {
@@ -130,9 +158,17 @@ internal fun OrderDetailSheet(
     }
 
     val order = currentOrder.order
+    val orderBinding = remember(order, allBindings) {
+        resolveOrderConversationBinding(order, allBindings)
+    }
     LaunchedEffect(order.status) {
         if (!order.status.isOpen) {
             confirmCancel = false
+        }
+    }
+    LaunchedEffect(orderBinding?.conversationId, orderBinding?.blocked) {
+        if (orderBinding == null || orderBinding.blocked) {
+            confirmBlock = false
         }
     }
 
@@ -567,6 +603,51 @@ internal fun OrderDetailSheet(
                 }
             }
 
+            if (order.conversationId != null) {
+                if (orderBinding?.blocked == true) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Número bloqueado",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            if (orderBinding == null) {
+                                sheetNotice = ORDER_CONVERSATION_NOT_FOUND
+                                sheetNoticeIsWarning = true
+                            } else {
+                                confirmBlock = true
+                            }
+                        },
+                        enabled = !host.busy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(
+                            text = "Bloquear número",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+
             if (order.status.isOpen) {
                 TextButton(
                     onClick = { confirmCancel = true },
@@ -628,6 +709,38 @@ internal fun OrderDetailSheet(
                     Text("Voltar")
                 }
             },
+        )
+    }
+
+    if (confirmBlock && orderBinding != null && !orderBinding.blocked) {
+        val conversationIdToBlock = orderBinding.conversationId
+        BlockConfirmationDialog(
+            name = sheet.card.customerName,
+            busy = host.busy,
+            onConfirm = {
+                confirmBlock = false
+                sheetNotice = null
+                sheetNoticeIsWarning = false
+                host.execute {
+                    runInsideOverlay(
+                        onError = { message ->
+                            sheetNotice = message
+                            sheetNoticeIsWarning = true
+                        },
+                    ) {
+                        val blocked = ConversationBindings(db).block(conversationIdToBlock)
+                        if (!blocked) {
+                            throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
+                        }
+                        withContext(Dispatchers.Main) {
+                            sheetNotice = "Conversa bloqueada. Para desbloquear, abra Instalação › Conversas."
+                            sheetNoticeIsWarning = false
+                        }
+                        ""
+                    }
+                }
+            },
+            onDismiss = { if (!busyNow) confirmBlock = false },
         )
     }
 }

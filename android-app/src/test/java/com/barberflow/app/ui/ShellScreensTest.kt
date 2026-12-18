@@ -33,7 +33,7 @@ class ShellScreensTest : ShellHarness() {
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",
             InstallItem.COPIA to "Fazer cópia agora",
-            InstallItem.AJUDA to "Em breve: orientação da adega",
+            InstallItem.AJUDA to "Primeiros passos da adega",
         )
         assertEquals("todo item precisa de um teste", InstallItem.entries.toSet(), marker.keys)
         for ((item, text) in marker) {
@@ -63,9 +63,16 @@ class ShellScreensTest : ShellHarness() {
         )
     }
 
-    @Test fun `Ajuda is a placeholder for the adega and never talks about the barbershop`() {
+    @Test fun `Ajuda shows the five adega onboarding steps and never talks about the barbershop`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
-        activity.shows("Em breve: orientação da adega")
+        activity.shows(
+            "Primeiros passos da adega",
+            "Ativar o aparelho",
+            "Ligar o robô",
+            "Cadastrar o cardápio",
+            "Bairros e taxas",
+            "Pagamento e Pix",
+        )
         val allTexts = texts(activity)
         assertTrue(
             "Ajuda não deve citar a barbearia; tem: $allTexts",

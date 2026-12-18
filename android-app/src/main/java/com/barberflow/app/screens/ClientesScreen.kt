@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,17 +90,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
+import com.barberflow.app.adega.data.RoomCustomerRepository
+import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.clientes.filterClients
 import com.barberflow.app.clientes.findDuplicateClientByPhone
+import com.barberflow.app.clientes.formatClientSavedAddress
 import com.barberflow.app.clientes.formatDuplicatePhoneWarning
+import com.barberflow.app.clientes.formatLastOrderLabel
 import com.barberflow.app.clientes.formatPhone
 import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.clientes.nameInitials
 import com.barberflow.app.clientes.sortClientsForDisplay
+import com.barberflow.app.clientes.visibleClients
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.TabHeader
+import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -116,6 +126,18 @@ private val CLIENTS_CARD_SHAPE_BOTTOM = RoundedCornerShape(
     bottomEnd = CLIENTS_CARD_CORNER_RADIUS,
 )
 
+@Volatile
+internal var clientesNowEpochMs: () -> Long = System::currentTimeMillis
+
+internal const val ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE =
+    "Este cliente teve os dados apagados e não pode ser editado."
+internal const val MISSING_CLIENT_EDIT_REFUSED_MESSAGE =
+    "Este cliente não está mais cadastrado."
+internal const val CLIENT_ERASE_DIALOG_BODY =
+    "Nome, telefone e endereço somem do cadastro. Os pedidos ficam no histórico sem identificar a pessoa, e o número não volta a ser reconhecido. Se houver pedido em andamento, a entrega segue e os dados somem ao finalizar."
+internal const val CLIENT_ERASE_CONFIRM_LABEL = "Confirmar exclusão"
+internal const val AGE_18_CONFIRMED_LABEL = "18+ confirmado"
+
 internal fun canDismissClientesSheet(busy: Boolean): Boolean = !busy
 
 internal fun resolveSavedClientNameConfirmed(existing: ClientEntity?, submittedName: String): Boolean {
@@ -123,12 +145,60 @@ internal fun resolveSavedClientNameConfirmed(existing: ClientEntity?, submittedN
     return if (submittedName.trim() == existing.name.trim()) existing.nameConfirmed else true
 }
 
-/** Clientes (tela 05): busca em pílula, cartão único com divisórias e estado curto à direita, e cadastro/edição em folha. Assinatura congelada. */
+/**
+ * Grava cliente novo ou atualiza um cliente existente preservando todos os campos da adega e LGPD
+ * (`savedAddress`, `savedReference`, `savedNeighborhoodId`, `age18ConfirmedAt`, `lgpdNoticeShownAt`,
+ * `createdAt`, `lastOrderAt`, `source`). Recusa editar cliente anonimizado ou removido.
+ */
+internal suspend fun saveAdegaClient(
+    db: AppDatabase,
+    editingClientId: String?,
+    name: String,
+    phone: String,
+    nowEpochMs: Long = clientesNowEpochMs(),
+): ClientEntity = db.withTransaction {
+    val trimmedName = name.trim()
+    val trimmedPhone = phone.trim()
+    val dao = db.dao()
+    if (editingClientId != null) {
+        val existing = db.adegaCustomers().client(editingClientId)
+            ?: throw FeedbackNotice(MISSING_CLIENT_EDIT_REFUSED_MESSAGE)
+        if (existing.anonymizedAt != null) {
+            throw FeedbackNotice(ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE)
+        }
+        val nameConfirmed = resolveSavedClientNameConfirmed(existing, trimmedName)
+        val updated = existing.copy(
+            name = trimmedName,
+            phone = trimmedPhone,
+            nameConfirmed = nameConfirmed,
+        )
+        dao.saveClient(updated)
+        updated
+    } else {
+        val created = ClientEntity(
+            id = UUID.randomUUID().toString(),
+            name = trimmedName,
+            phone = trimmedPhone,
+            source = null,
+            nameConfirmed = true,
+            createdAt = nowEpochMs,
+        )
+        dao.saveClient(created)
+        created
+    }
+}
+
+/** Clientes da adega: busca em pílula, último pedido, endereço salvo, selo 18+ e folha com edição e LGPD ("Apagar dados"). Assinatura congelada. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
-    val dao = db.dao()
-    val clients = remember(data.clients) { sortClientsForDisplay(data.clients) }
+    val clients = remember(data.clients) { sortClientsForDisplay(visibleClients(data.clients)) }
+    val neighborhoods by remember(db) {
+        safeDatabaseFlow({ db.store().neighborhoodsFlow() })
+    }.collectAsState(initial = emptyList())
+    val neighborhoodNamesById = remember(neighborhoods) {
+        neighborhoods.associate { it.id to it.name }
+    }
 
     var query by rememberSaveable { mutableStateOf("") }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -139,11 +209,14 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var phoneError by rememberSaveable { mutableStateOf(false) }
     var clientSaveError by rememberSaveable { mutableStateOf<String?>(null) }
     var duplicateClientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmErase by rememberSaveable { mutableStateOf(false) }
 
     val filteredClients = remember(clients, query) { filterClients(clients, query) }
 
-    val editingStillExists = remember(clients, editingClientId) {
-        editingClientId == null || clients.any { it.id == editingClientId }
+    // Usa `data.clients` (e não só os visíveis) para não fechar a folha em silêncio caso o cliente
+    // seja anonimizado enquanto ela está aberta — ao tentar salvar, a recusa aparece na própria folha.
+    val editingStillExists = remember(data.clients, editingClientId) {
+        editingClientId == null || data.clients.any { it.id == editingClientId }
     }
     LaunchedEffect(data.clientsLoaded, sheetOpen, editingStillExists) {
         if (data.clientsLoaded && sheetOpen && !editingStillExists) {
@@ -151,6 +224,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             editingClientId = null
             clientSaveError = null
             duplicateClientId = null
+            confirmErase = false
         }
     }
 
@@ -214,6 +288,21 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     val isFirst = index == 0
                     val isLast = index == filteredClients.lastIndex
                     val formattedPhone = remember(client.phone) { formatPhone(client.phone) }
+                    val lastOrderLabel = remember(client.lastOrderAt, data.zone) {
+                        formatLastOrderLabel(client.lastOrderAt, data.zone)
+                    }
+                    val savedAddressText = remember(
+                        client.savedAddress,
+                        client.savedReference,
+                        client.savedNeighborhoodId,
+                        neighborhoodNamesById,
+                    ) {
+                        formatClientSavedAddress(
+                            savedAddress = client.savedAddress,
+                            savedReference = client.savedReference,
+                            neighborhoodName = client.savedNeighborhoodId?.let { neighborhoodNamesById[it] },
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -235,6 +324,9 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         ClientRow(
                             client = client,
                             formattedPhone = formattedPhone,
+                            lastOrderLabel = lastOrderLabel,
+                            savedAddressText = savedAddressText,
+                            age18Confirmed = client.age18ConfirmedAt != null,
                             narrowRow = narrowRow,
                             onClick = {
                                 editingClientId = client.id
@@ -244,6 +336,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 phoneError = false
                                 clientSaveError = null
                                 duplicateClientId = null
+                                confirmErase = false
                                 sheetOpen = true
                             },
                         )
@@ -263,6 +356,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 phoneError = false
                 clientSaveError = null
                 duplicateClientId = null
+                confirmErase = false
                 sheetOpen = true
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -275,6 +369,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             skipPartiallyExpanded = true,
             confirmValueChange = { target -> target != SheetValue.Hidden || canDismissClientesSheet(busyNow) },
         )
+        val editingClient = editingClientId?.let { id -> data.clients.find { it.id == id } }
         val duplicateClient = duplicateClientId?.let { id -> clients.find { it.id == id } }
         fun saveFormClient() {
             val trimmedName = formName.trim()
@@ -286,22 +381,14 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             clientSaveError = null
             if (!validName || !validPhone) return
             val existingId = editingClientId
-            val targetId = existingId ?: UUID.randomUUID().toString()
             host.execute {
                 runInsideOverlay(onError = { clientSaveError = it }) {
-                    db.withTransaction {
-                        val existing = existingId?.let { dao.client(it) }
-                        val nameConfirmed = resolveSavedClientNameConfirmed(existing, trimmedName)
-                        dao.saveClient(
-                            ClientEntity(
-                                id = targetId,
-                                name = trimmedName,
-                                phone = trimmedPhone,
-                                source = existing?.source,
-                                nameConfirmed = nameConfirmed,
-                            ),
-                        )
-                    }
+                    saveAdegaClient(
+                        db = db,
+                        editingClientId = existingId,
+                        name = trimmedName,
+                        phone = trimmedPhone,
+                    )
                     withContext(Dispatchers.Main) {
                         sheetOpen = false
                         editingClientId = null
@@ -311,8 +398,56 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         phoneError = false
                         clientSaveError = null
                         duplicateClientId = null
+                        confirmErase = false
                     }
                     "Cliente salvo."
+                }
+            }
+        }
+        fun eraseEditingClient() {
+            val targetId = editingClientId ?: return
+            confirmErase = false
+            clientSaveError = null
+            host.execute {
+                runInsideOverlay(onError = { clientSaveError = it }) {
+                    val current = db.adegaCustomers().client(targetId)
+                        ?: throw FeedbackNotice(MISSING_CLIENT_EDIT_REFUSED_MESSAGE)
+                    if (current.anonymizedAt != null) {
+                        withContext(Dispatchers.Main) {
+                            sheetOpen = false
+                            editingClientId = null
+                            formName = ""
+                            formPhone = ""
+                            nameError = false
+                            phoneError = false
+                            clientSaveError = null
+                            duplicateClientId = null
+                            confirmErase = false
+                        }
+                        return@runInsideOverlay "Os dados desse cliente já estavam apagados."
+                    }
+                    val repo = RoomCustomerRepository(db)
+                    when (val result = repo.eraseClient(targetId, clientesNowEpochMs())) {
+                        is EraseResult.Erased -> {
+                            withContext(Dispatchers.Main) {
+                                sheetOpen = false
+                                editingClientId = null
+                                formName = ""
+                                formPhone = ""
+                                nameError = false
+                                phoneError = false
+                                clientSaveError = null
+                                duplicateClientId = null
+                                confirmErase = false
+                            }
+                            if (result.openOrdersKept > 0) {
+                                "Dados apagados. O pedido em andamento segue até finalizar."
+                            } else {
+                                "Dados do cliente apagados."
+                            }
+                        }
+                        EraseResult.NotFound -> throw FeedbackNotice(MISSING_CLIENT_EDIT_REFUSED_MESSAGE)
+                    }
                 }
             }
         }
@@ -322,6 +457,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     sheetOpen = false
                     clientSaveError = null
                     duplicateClientId = null
+                    confirmErase = false
                 }
             },
             sheetState = sheetState,
@@ -399,6 +535,54 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                if (editingClient != null && editingClient.anonymizedAt == null) {
+                    val editingLastOrder = remember(editingClient.lastOrderAt, data.zone) {
+                        formatLastOrderLabel(editingClient.lastOrderAt, data.zone)
+                    }
+                    val editingAddress = remember(
+                        editingClient.savedAddress,
+                        editingClient.savedReference,
+                        editingClient.savedNeighborhoodId,
+                        neighborhoodNamesById,
+                    ) {
+                        formatClientSavedAddress(
+                            savedAddress = editingClient.savedAddress,
+                            savedReference = editingClient.savedReference,
+                            neighborhoodName = editingClient.savedNeighborhoodId?.let { neighborhoodNamesById[it] },
+                        )
+                    }
+                    if (editingClient.lastOrderAt != null || editingAddress != null || editingClient.age18ConfirmedAt != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = editingLastOrder,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (editingAddress != null) {
+                                    Text(
+                                        text = "Endereço salvo: $editingAddress",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                if (editingClient.age18ConfirmedAt != null) {
+                                    Age18ConfirmedBadge(modifier = Modifier.padding(top = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 clientSaveError?.takeIf { it.isNotBlank() }?.let { message ->
                     Text(
                         text = message,
@@ -440,6 +624,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     phoneError = false
                                     clientSaveError = null
                                     duplicateClientId = null
+                                    confirmErase = false
                                 },
                                 shape = MaterialTheme.shapes.medium,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -472,17 +657,21 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             phoneError = !validPhone
                             clientSaveError = null
                             if (validName && validPhone) {
-                                val existingClient = editingClientId?.let { id -> clients.find { it.id == id } }
-                                val duplicate = findDuplicateClientByPhone(
-                                    phone = trimmedPhone,
-                                    clients = clients,
-                                    excludeClientId = editingClientId,
-                                    originalPhone = existingClient?.phone,
-                                )
-                                if (duplicate != null) {
-                                    duplicateClientId = duplicate.id
+                                val existingClient = editingClientId?.let { id -> data.clients.find { it.id == id } }
+                                if (existingClient?.anonymizedAt != null) {
+                                    clientSaveError = ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE
                                 } else {
-                                    saveFormClient()
+                                    val duplicate = findDuplicateClientByPhone(
+                                        phone = trimmedPhone,
+                                        clients = clients,
+                                        excludeClientId = editingClientId,
+                                        originalPhone = existingClient?.phone,
+                                    )
+                                    if (duplicate != null) {
+                                        duplicateClientId = duplicate.id
+                                    } else {
+                                        saveFormClient()
+                                    }
                                 }
                             }
                         },
@@ -496,6 +685,21 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     }
                 }
 
+                if (editingClientId != null) {
+                    OutlinedButton(
+                        enabled = !host.busy,
+                        onClick = { confirmErase = true },
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text("Apagar dados", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
                 TextButton(
                     enabled = canDismissClientesSheet(host.busy),
                     onClick = {
@@ -503,6 +707,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             sheetOpen = false
                             clientSaveError = null
                             duplicateClientId = null
+                            confirmErase = false
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -512,6 +717,39 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
                 Spacer(Modifier.height(8.dp))
             }
+        }
+
+        if (confirmErase && editingClientId != null) {
+            val eraseName = (editingClient?.name ?: formName).trim()
+            val eraseTitle = if (eraseName.isNotEmpty()) {
+                "Apagar dados de $eraseName?"
+            } else {
+                "Apagar dados deste cliente?"
+            }
+            AlertDialog(
+                onDismissRequest = { if (!busyNow) confirmErase = false },
+                title = { Text(eraseTitle) },
+                text = { Text(CLIENT_ERASE_DIALOG_BODY) },
+                confirmButton = {
+                    TextButton(
+                        enabled = !host.busy,
+                        onClick = { eraseEditingClient() },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(CLIENT_ERASE_CONFIRM_LABEL)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !host.busy,
+                        onClick = { confirmErase = false },
+                    ) {
+                        Text("Cancelar")
+                    }
+                },
+            )
         }
     }
 }
@@ -704,6 +942,9 @@ private fun Modifier.groupedClientsCardItem(
 private fun ClientRow(
     client: ClientEntity,
     formattedPhone: String,
+    lastOrderLabel: String,
+    savedAddressText: String?,
+    age18Confirmed: Boolean,
     narrowRow: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -740,7 +981,7 @@ private fun ClientRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
                 text = client.name,
@@ -756,7 +997,47 @@ private fun ClientRow(
                 maxLines = if (narrowRow) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = lastOrderLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (narrowRow) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (savedAddressText != null) {
+                Text(
+                    text = savedAddressText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (age18Confirmed) {
+                Age18ConfirmedBadge(modifier = Modifier.padding(top = 2.dp))
+            }
         }
+    }
+}
+
+@Composable
+private fun Age18ConfirmedBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+    ) {
+        Text(
+            text = AGE_18_CONFIRMED_LABEL,
+            style = MaterialTheme.typography.labelMedium.copy(
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = BarberColors.OkText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+        )
     }
 }
 
