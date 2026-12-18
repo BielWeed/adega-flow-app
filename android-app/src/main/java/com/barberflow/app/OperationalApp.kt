@@ -294,8 +294,7 @@ internal fun OperationalApp(
                     restoreValidated = { transfer.restoreValidated(it) },
                     clearPreferences = {
                         // O robô vai ficar desligado: o aviso de parada, o modo "robô ligado" e o vigia saem junto.
-                        com.barberflow.app.messaging.stopRobotExtras(appContext)
-                        messaging.clearLocalData()
+                        com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
                 )) {
                     RestoreCompletion.COMPLETE -> RESTORE_COMPLETE_MESSAGE
@@ -310,8 +309,7 @@ internal fun OperationalApp(
                     pauseBeforeWrite = { messaging.paused = true },
                     erase = { LocalDataTransfer(db).erase(context) },
                     clearPreferences = {
-                        com.barberflow.app.messaging.stopRobotExtras(context)
-                        messaging.clearLocalData()
+                        com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(context) { messaging.clearLocalData() }
                     },
                 )) {
                     RestoreCompletion.COMPLETE -> ERASE_COMPLETE_MESSAGE
