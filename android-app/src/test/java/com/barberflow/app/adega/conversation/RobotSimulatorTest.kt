@@ -93,8 +93,8 @@ class RobotSimulatorTest {
         assertEquals(SimBubble(fromClient = true, text = "📍 Localização"), clientBubble)
         assertFalse(botBubble.fromClient)
         assertTrue(
-            "Resposta à localização deveria começar com 📍 *Localização recebida!*; veio: ${botBubble.text}",
-            botBubble.text.startsWith("📍 *Localização recebida!*"),
+            "Resposta à localização deveria começar com *Localização recebida!* 📍; veio: ${botBubble.text}",
+            botBubble.text.startsWith("*Localização recebida!* 📍"),
         )
         assertTrue(
             "Em ADDRESS_TEXT, deveria pedir complemento; veio: ${botBubble.text}",

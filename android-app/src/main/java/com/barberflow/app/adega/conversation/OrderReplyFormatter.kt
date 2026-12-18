@@ -137,29 +137,29 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AddressChoice -> joinBlocks(
-            "${prefix("📍 ")}*Endereço de entrega*",
+            "*Endereço de entrega*${suffix(" 📍")}",
             "*Último endereço:* ${reply.savedAddress} — ${reply.neighborhood} (taxa ${Brl.format(reply.feeCents)})",
             options(reply),
         )
 
         is OrderReply.ChooseNeighborhood -> if (reply.afterLocation) {
             joinBlocks(
-                "${prefix("📍 ")}*Localização recebida!*",
+                "*Localização recebida!*${suffix(" 📍")}",
                 "Antes de seguir, escolha o seu *bairro* para calcular a taxa de entrega:",
                 options(reply),
             )
         } else {
             joinBlocks(
-                "${prefix("📍 ")}*Qual é o seu bairro?*",
+                "*Qual é o seu bairro?*${suffix(" 📍")}",
                 options(reply),
             )
         }
 
         is OrderReply.AskAddressText -> joinBlocks(
             if (reply.askNeighborhood) {
-                "${prefix("📍 ")}*Endereço de entrega*"
+                "*Endereço de entrega*${suffix(" 📍")}"
             } else {
-                "${prefix("📍 ")}*Endereço em ${safe(reply.neighborhood)}*"
+                "*Endereço em ${safe(reply.neighborhood)}*${suffix(" 📍")}"
             },
             options(reply),
         )
@@ -170,12 +170,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         OrderReply.LocationReceivedAskComplement -> joinBlocks(
-            "${prefix("📍 ")}*Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.",
+            "*Localização recebida!*${suffix(" 📍")} Ela ficou marcada para o entregador ver aqui na conversa.",
             options(reply),
         )
 
         is OrderReply.LocationNoted -> joinBlocks(
-            "${prefix("📍 ")}*Localização recebida!* Vou usar na hora do endereço.",
+            "*Localização recebida!*${suffix(" 📍")} Vou usar na hora do endereço.",
             reply.currentOptions,
         )
 
@@ -409,13 +409,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.ChooseNeighborhood -> {
-            // "Outro bairro" (taxa para o resto da cidade) é a última opção da lista; as demais mostram "taxa".
+            // "Outro bairro" (taxa para o resto da cidade) é a última opção da lista, no mesmo formato dos demais.
             val lines = reply.neighborhoods.map {
-                if (it.isCityFallback) {
-                    "${it.name} — ${Brl.format(it.deliveryFeeCents)}"
-                } else {
-                    "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}"
-                }
+                "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}"
             }
             val footer = when {
                 reply.afterLocation -> "Responda com o *número* do bairro.\n0️⃣ Menu principal"

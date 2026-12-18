@@ -649,7 +649,7 @@ class OrderReplyFormatterTest {
             feeCents = 700L,
         )
         assertEquals(
-            "📍 *Endereço de entrega*\n\n" +
+            "*Endereço de entrega* 📍\n\n" +
                 "*Último endereço:* Av. Brasil, 450, ap 32 — Vila Nova (taxa R$ 7,00)\n\n" +
                 "1️⃣ *Entregar neste endereço*\n" +
                 "2️⃣ *Informar outro endereço*\n\n" +
@@ -672,7 +672,7 @@ class OrderReplyFormatterTest {
     fun `choose_neighborhood matches both styles`() {
         val reply = OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = false)
         assertEquals(
-            "📍 *Qual é o seu bairro?*\n\n" +
+            "*Qual é o seu bairro?* 📍\n\n" +
                 "1️⃣ Centro — taxa R$ 5,00\n" +
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
@@ -697,7 +697,7 @@ class OrderReplyFormatterTest {
     fun `ask_address_text matches both styles`() {
         val reply = OrderReply.AskAddressText("Centro")
         assertEquals(
-            "📍 *Endereço em Centro*\n\n" +
+            "*Endereço em Centro* 📍\n\n" +
                 "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
@@ -724,7 +724,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `location_received_ask_complement matches both styles`() {
         assertEquals(
-            "📍 *Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.\n\n" +
+            "*Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.\n\n" +
                 "Agora me informe só o *número da casa/prédio* e um *ponto de referência*.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(OrderReply.LocationReceivedAskComplement),
@@ -741,7 +741,7 @@ class OrderReplyFormatterTest {
     fun `location_received_need_neighborhood matches both styles`() {
         val reply = OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = true)
         assertEquals(
-            "📍 *Localização recebida!*\n\n" +
+            "*Localização recebida!* 📍\n\n" +
                 "Antes de seguir, escolha o seu *bairro* para calcular a taxa de entrega:\n\n" +
                 "1️⃣ Centro — taxa R$ 5,00\n" +
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
@@ -769,7 +769,7 @@ class OrderReplyFormatterTest {
         val opts = withEmojis.options(OrderReply.MainMenu("Lucas"))
         val reply = OrderReply.LocationNoted(opts)
         assertEquals(
-            "📍 *Localização recebida!* Vou usar na hora do endereço.\n\n" +
+            "*Localização recebida!* 📍 Vou usar na hora do endereço.\n\n" +
                 "1️⃣ *Fazer pedido*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +

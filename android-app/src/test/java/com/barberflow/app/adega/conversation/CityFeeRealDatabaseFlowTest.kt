@@ -142,7 +142,7 @@ class CityFeeRealDatabaseFlowTest {
 
         sendAll(proc, "m1", untilCart + listOf("1"))
         val list = fake.sent.last().second
-        assertTrue(list, list.contains("4️⃣ São José — taxa R$ 8,00\n5️⃣ Outro bairro — R$ 9,00"))
+        assertTrue(list, list.contains("4️⃣ São José — taxa R$ 8,00\n5️⃣ Outro bairro — taxa R$ 9,00"))
         assertTrue(list, list.contains("procure *Outro bairro* no fim da lista"))
 
         sendAll(proc, "m1b", listOf("5", "Rua das Palmeiras, 123, Jardim Novo", "4", "100", "1"))
