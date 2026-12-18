@@ -162,6 +162,12 @@ class OrderStateMachine(
             return storeClosedDecision(state, ctx)
         }
 
+        // 8-bis. Lista refeita que ainda não SAIU: o número digitado vem da tela VELHA e cairia num item que o cliente
+        // não viu. Não escolhe nada: reenvia a lista de agora (porte da corrida do menu do Barber Flow, 05a9e04).
+        if (ctx.rebuiltMenuUndelivered && isListDependentChoice(state, input.text, normalized)) {
+            return reprintCurrentList(state, ctx, unrecognized = false)
+        }
+
         // 9. Passo atual.
         return when (state.step) {
             OrderStep.START -> handleStart(state, ctx)
@@ -336,12 +342,31 @@ class OrderStateMachine(
             else -> state.copy(invalidCount = nextInvalid, mediaCount = nextMedia, softErrorCount = 0)
         }
 
+        // A lista reapresentada sai do catálogo de agora: item que deixou de valer não aparece nem renumera o que vem depois.
+        val stale = staleMenuRebuild(targetState, ctx)
+        if (stale != null) {
+            if (stale.next.step != targetState.step) {
+                return stale.copy(effects = extraEffects + stale.effects, unrecognizedInput = unrecognized).asRebuiltMenu()
+            }
+            val refreshed = stale.next.copy(
+                invalidCount = targetState.invalidCount,
+                mediaCount = targetState.mediaCount,
+                softErrorCount = 0,
+            )
+            return OrderDecision.Reply(
+                next = refreshed,
+                reply = OrderReply.MediaNotSupported(OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply))),
+                effects = extraEffects,
+                unrecognizedInput = unrecognized,
+            ).asRebuiltMenu()
+        }
         val optionsText = currentPromptOptions(targetState, ctx)
         return OrderDecision.Reply(
             next = targetState,
             reply = OrderReply.MediaNotSupported(optionsText),
             effects = extraEffects,
             unrecognizedInput = unrecognized,
+            menuRebuilt = ctx.rebuiltMenuUndelivered && targetState.hasSelectableMenu(),
         )
     }
 
@@ -373,7 +398,10 @@ class OrderStateMachine(
                 ctx,
                 page = 0,
                 afterLocation = true,
-            )
+            ).let { opened ->
+                // Já havia uma lista de bairros na tela do cliente e a nova pode ser outra: segura os números até ela sair.
+                if (state.step == OrderStep.NEIGHBORHOOD && opened.next.menu != state.menu) opened.asRebuiltMenu() else opened
+            }
 
             else -> {
                 val effects = mutableListOf<OrderEffect>()
@@ -428,11 +456,25 @@ class OrderStateMachine(
 
                     else -> state.copy(hasLocationPin = true, invalidCount = 0, mediaCount = 0, softErrorCount = 0)
                 }
-                OrderDecision.Reply(
-                    next = nextState,
-                    reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx)),
-                    effects = effects,
-                )
+                val stale = staleMenuRebuild(nextState, ctx)
+                if (stale != null) {
+                    if (stale.next.step != nextState.step) {
+                        stale.copy(effects = effects + stale.effects).asRebuiltMenu()
+                    } else {
+                        OrderDecision.Reply(
+                            next = stale.next,
+                            reply = OrderReply.LocationNoted(OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply))),
+                            effects = effects,
+                        ).asRebuiltMenu()
+                    }
+                } else {
+                    OrderDecision.Reply(
+                        next = nextState,
+                        reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx)),
+                        effects = effects,
+                        menuRebuilt = ctx.rebuiltMenuUndelivered && nextState.hasSelectableMenu(),
+                    )
+                }
             }
         }
     }
@@ -805,7 +847,7 @@ class OrderStateMachine(
             token == "prev" -> openCategories(state, ctx, page = (state.page - 1).coerceAtLeast(0))
             token.startsWith("cat:") -> {
                 val categoryId = token.removePrefix("cat:")
-                openProducts(state, ctx, categoryId = categoryId, page = 0)
+                openProducts(state, ctx, categoryId = categoryId, page = 0).fallbackToCategoriesAsRebuilt()
             }
 
             else -> invalidForCurrentStep(state, ctx)
@@ -847,7 +889,7 @@ class OrderStateMachine(
                         categoryId = state.categoryId.orEmpty(),
                         page = state.page,
                         outOfStockItem = outOfStockLabel,
-                    )
+                    ).asRebuiltMenu()
                 }
                 addOfferToCart(state, offer, ctx)
             }
@@ -1003,7 +1045,9 @@ class OrderStateMachine(
                         page = (state.page - 1).coerceAtLeast(0),
                     )
 
-                    token.startsWith("cat:") -> openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0)
+                    token.startsWith("cat:") ->
+                        openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0).fallbackToCategoriesAsRebuilt()
+
                     else -> invalidForCurrentStep(state, ctx)
                 }
             }
@@ -1516,12 +1560,165 @@ internal fun invalidForCurrentStep(state: OrderConversationState, ctx: OrderTurn
     if (nextInvalid >= 3) {
         return loopBreaker(state, ctx)
     }
-    val nextState = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0)
-    return OrderDecision.Reply(
-        next = nextState,
-        reply = OrderReply.InvalidInput(currentPromptOptions(nextState, ctx)),
-        unrecognizedInput = true,
+    return reprintCurrentList(
+        state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0),
+        ctx,
+        unrecognized = true,
     )
+}
+
+/**
+ * Repete a lista do passo atual dentro de um "não entendi". Se algum item que a tela do cliente mostra deixou de valer
+ * (produto sem estoque ou desativado, categoria vazia, bairro desativado, forma de pagamento recusada), a lista é REFEITA
+ * do catálogo de agora e o estado passa a guardar os itens novos: o número que o cliente digitar a seguir bate com o que
+ * acabou de ver, e não com o que o estado velho guardava (porte do Barber Flow 7cdb2ae/05a9e04). Lista que ainda vale
+ * sai igual, sem renumerar (item novo ou preço novo não refaz a lista).
+ */
+private fun reprintCurrentList(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    unrecognized: Boolean,
+): OrderDecision.Reply {
+    val rebuilt = staleMenuRebuild(state, ctx)
+    if (rebuilt != null) {
+        val rebuiltReply = rebuilt.reply
+        if (rebuilt.next.step != state.step || rebuiltReply == null) return rebuilt.asRebuiltMenu()
+        val refreshed = rebuilt.next.copy(invalidCount = state.invalidCount, mediaCount = 0, softErrorCount = 0)
+        return OrderDecision.Reply(
+            next = refreshed,
+            reply = OrderReply.InvalidInput(OrderReplyFormatter(ctx.withEmojis).options(rebuiltReply)),
+            unrecognizedInput = unrecognized,
+        ).asRebuiltMenu()
+    }
+    return OrderDecision.Reply(
+        next = state,
+        reply = OrderReply.InvalidInput(currentPromptOptions(state, ctx)),
+        unrecognizedInput = unrecognized,
+        menuRebuilt = ctx.rebuiltMenuUndelivered && state.hasSelectableMenu(),
+    )
+}
+
+/** Passos cujo número digitado escolhe um item de uma lista guardada em [OrderConversationState.menu]. */
+internal fun OrderStep.isListStep(): Boolean = when (this) {
+    OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.CART, OrderStep.NEIGHBORHOOD, OrderStep.PAYMENT -> true
+    else -> false
+}
+
+private fun OrderConversationState.hasSelectableMenu(): Boolean = step.isListStep() && menu.isNotEmpty()
+
+/** Marca a resposta como "lista refeita" quando ela deixa uma lista numerada no estado (só aí há o que segurar). */
+internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
+    if (next.hasSelectableMenu()) copy(menuRebuilt = true) else this
+
+/** Categoria escolhida que sumiu: `openProducts` volta à lista de categorias, que é uma lista refeita. */
+internal fun OrderDecision.Reply.fallbackToCategoriesAsRebuilt(): OrderDecision.Reply =
+    if (next.step == OrderStep.CATEGORY) asRebuiltMenu() else this
+
+/** O texto do cliente é a escolha de um item da lista numerada (e não um comando que não depende da lista)? */
+private fun isListDependentChoice(state: OrderConversationState, text: String, normalized: String): Boolean {
+    if (!state.step.isListStep()) return false
+    val choice = parseMenuNumber(text)
+    return when (state.step) {
+        OrderStep.CART -> {
+            val cmd = normalized.trimEnd { it in "?!.,;:" }.trim()
+            cmd == "ver mais" || cmd == "anteriores" || (choice != null && choice >= 4)
+        }
+
+        else -> choice != null
+    }
+}
+
+/**
+ * Se a lista guardada no estado tem item que o catálogo de agora não aceita mais, devolve a decisão do próprio abridor
+ * da lista (que reconstrói tudo do catálogo); `null` = a lista ainda vale. Item NOVO e mudança só de preço/taxa não
+ * contam: o token guarda só a identidade do item e a lista repetida mostra o preço de agora.
+ */
+internal fun staleMenuRebuild(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply? {
+    if (!isMenuStale(state, ctx)) return null
+    return when (state.step) {
+        OrderStep.CATEGORY -> openCategories(state, ctx, page = state.page)
+        OrderStep.PRODUCT -> openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = state.page)
+        OrderStep.CART -> openCart(state, state.cart, ctx, feedback = "", page = state.page)
+        OrderStep.NEIGHBORHOOD -> OrderCheckout.openNeighborhoods(state, ctx, page = state.page, afterLocation = state.hasLocationPin)
+        OrderStep.PAYMENT -> OrderCheckout.openPayment(state, ctx)
+        else -> null
+    }
+}
+
+private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): Boolean {
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    return when (state.step) {
+        OrderStep.CATEGORY -> {
+            val categories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+            val pages = paginateMenuItems(categories)
+            listIsStale(state, valid = categories.map { "cat:${it.id}" }.toSet(), pageCount = pages.size, requireItems = true)
+        }
+
+        OrderStep.PRODUCT -> {
+            val offers = ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol)
+            val pages = paginateMenuItems(offers)
+            ctx.catalog.category(state.categoryId.orEmpty()) == null ||
+                listIsStale(state, valid = offers.map(::encodeOfferToken).toSet(), pageCount = pages.size, requireItems = true)
+        }
+
+        OrderStep.CART -> {
+            val categories = ctx.catalog.visibleCategories(includeAlcohol = includeAlcohol)
+            val pages = paginateCartCategories(categories)
+            listIsStale(state, valid = categories.map { "cat:${it.id}" }.toSet(), pageCount = pages.size, requireItems = false)
+        }
+
+        OrderStep.NEIGHBORHOOD -> {
+            val active = OrderCheckout.activeNeighborhoods(ctx)
+            val city = ctx.settings.cityNeighborhood()
+            val items = if (city != null) active + city else active
+            val valid = active.map { "nb:${it.id}" }.toSet() + listOfNotNull(city?.let { CITY_TOKEN })
+            active.isEmpty() ||
+                listIsStale(state, valid = valid, pageCount = paginateMenuItems(items).size, requireItems = true)
+        }
+
+        OrderStep.PAYMENT -> {
+            val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer
+            val valid = if (pixOnly) {
+                if (ctx.settings.accepts(PaymentMethod.PIX)) setOf("pay:PIX") else emptySet()
+            } else {
+                buildSet {
+                    for (method in OrderCheckout.acceptedPaymentMethods(ctx.settings)) {
+                        when (method) {
+                            PaymentMethod.PIX -> add("pay:PIX")
+                            PaymentMethod.CARD -> add("pay:CARD")
+                            PaymentMethod.CASH -> {
+                                add("pay:CASH")
+                                add("pay:CASH_CHANGE")
+                            }
+                        }
+                    }
+                }
+            }
+            listIsStale(state, valid = valid, pageCount = 1, requireItems = true)
+        }
+
+        else -> false
+    }
+}
+
+/**
+ * A lista guardada em [state] tem algo que não vale mais? Item mostrado fora do conjunto [valid]; "Ver mais" sem página
+ * seguinte ou "Anteriores" sem página anterior no catálogo de agora; ou nada para escolher ([requireItems]).
+ */
+private fun listIsStale(
+    state: OrderConversationState,
+    valid: Set<String>,
+    pageCount: Int,
+    requireItems: Boolean,
+): Boolean {
+    if (requireItems && valid.isEmpty()) return true
+    val shown = state.menu.filter { it != "more" && it != "prev" }
+    if (requireItems && shown.isEmpty()) return true
+    if (shown.any { it !in valid }) return true
+    val lastIndex = (pageCount - 1).coerceAtLeast(0)
+    if ("more" in state.menu && state.page >= lastIndex) return true
+    if ("prev" in state.menu && state.page !in 1..lastIndex) return true
+    return false
 }
 
 internal fun currentPromptOptions(state: OrderConversationState, ctx: OrderTurnContext): String =

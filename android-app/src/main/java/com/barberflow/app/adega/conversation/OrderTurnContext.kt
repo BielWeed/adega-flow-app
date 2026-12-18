@@ -48,6 +48,11 @@ data class OrderTurnContext(
      * falho deixaria o cliente sem nenhuma mensagem por 60 min.
      */
     val closedNoticeDelivered: Boolean = false,
+    /**
+     * true quando o estado guarda uma lista refeita (`rebuiltOutboxId`) que NÃO consta como SENT/UNCERTAIN na outbox
+     * (ainda pendente, cancelada ou falha). Aí número digitado não escolhe item: a máquina reenvia a lista de agora.
+     */
+    val rebuiltMenuUndelivered: Boolean = false,
     val withEmojis: Boolean = true,
 )
 
@@ -71,6 +76,11 @@ sealed interface OrderDecision {
         val orderId: String? = null,
         /** true quando esta resposta é um aviso "loja fechada" novo: o coordenador grava o id da outbox dele. */
         val closedNoticeIssued: Boolean = false,
+        /**
+         * true quando esta resposta traz uma lista REFEITA do catálogo de agora (item mostrado deixou de valer): o
+         * coordenador grava o id da outbox em `rebuiltOutboxId` e segura os números até a lista sair.
+         */
+        val menuRebuilt: Boolean = false,
     ) : OrderDecision
 
     data class PlaceOrder(

@@ -38,6 +38,7 @@ object OrderStateCodec {
         state.reviewOutboxId?.let { root.put("reviewOutboxId", it) }
         state.closedNoticeUntil?.let { root.put("closedNoticeUntil", it) }
         state.closedNoticeOutboxId?.let { root.put("closedNoticeOutboxId", it) }
+        state.rebuiltOutboxId?.let { root.put("rebuiltOutboxId", it) }
         return root.toString()
     }
 
@@ -85,6 +86,7 @@ object OrderStateCodec {
             priceUpdatePending = root.optionalBoolean("priceUpdatePending", false),
             closedNoticeUntil = root.optionalLong("closedNoticeUntil"),
             closedNoticeOutboxId = root.optionalString("closedNoticeOutboxId"),
+            rebuiltOutboxId = root.optionalString("rebuiltOutboxId"),
             version = version,
         )
     }

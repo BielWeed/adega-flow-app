@@ -69,6 +69,8 @@ data class OrderTurnOutcome(
     val state: OrderConversationState,
     /** true quando a resposta é um aviso "loja fechada" novo (o coordenador grava o id da outbox no estado). */
     val closedNoticeIssued: Boolean = false,
+    /** A resposta traz uma lista refeita do catálogo de agora (o coordenador grava o id da outbox em `rebuiltOutboxId`). */
+    val menuRebuilt: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
     /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
@@ -131,6 +133,7 @@ class OrderTurnRunner(
         timeoutMinutes: Int,
         reviewUndelivered: Boolean = false,
         closedNoticeDelivered: Boolean = false,
+        rebuiltMenuUndelivered: Boolean = false,
     ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
@@ -143,6 +146,7 @@ class OrderTurnRunner(
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
+            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -206,6 +210,7 @@ class OrderTurnRunner(
             orderId = replyDecision.orderId,
             state = finalState,
             closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
+            menuRebuilt = replyDecision.menuRebuilt && !erased,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
             createdOrderId = createdOrderId,
         )
@@ -248,6 +253,7 @@ class OrderTurnRunner(
         timedOut: Boolean,
         reviewUndelivered: Boolean,
         closedNoticeDelivered: Boolean = false,
+        rebuiltMenuUndelivered: Boolean = false,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -280,6 +286,7 @@ class OrderTurnRunner(
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
+            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
             withEmojis = withEmojis,
         )
     }
