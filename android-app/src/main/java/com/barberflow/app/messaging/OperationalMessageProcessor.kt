@@ -475,10 +475,25 @@ class OperationalMessageProcessor(
                 val noticeId = if (finalWaiting) humanNoticeId ?: waitingPlan?.carry?.id else null
                 val notice = noticeId?.let { dao.outboxMessage(it) }
                     ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 && HumanWaiting.isNotice(it.deduplicationKey) }
-                if (notice != null) {
+                // A confirmação de um pedido JÁ gravado neste lote, gerada antes do pedido de pessoa, sai primeiro: o cliente
+                // precisa saber que o pedido entrou. Qualquer outra confirmação pendente é cancelada como sempre.
+                val committedConfirmations = if (finalWaiting) {
+                    val inBatch = events.asSequence().filter { !it.own && routable(it) && it.timestamp > generation }.map { "reply:${it.eventKey}" }.toSet()
+                    eligiblePendingConfirmations(batch.identityHash, inBatch).filter { row ->
+                        (HumanWaiting.isCommittedOrderConfirmation(row.deduplicationKey)).also { if (!it) dao.cancelOutboxById(row.id) }
+                    }
+                } else emptyList()
+                if (notice != null || committedConfirmations.isNotEmpty()) {
                     dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash)
-                    if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
-                    return@withTransaction TransactionOutcome.Dispatch(savedBinding, listOf(DispatchItem(notice.id, isConfirmation = false, isNotice = true)))
+                    if (notice != null && notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
+                    val items = buildList {
+                        for (confirmation in committedConfirmations) {
+                            if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
+                            add(DispatchItem(confirmation.id, isConfirmation = true, isCommittedConfirmation = true))
+                        }
+                        if (notice != null) add(DispatchItem(notice.id, isConfirmation = false, isNotice = true))
+                    }
+                    return@withTransaction TransactionOutcome.Dispatch(savedBinding, items)
                 }
                 dao.cancelPendingOutbox(batch.identityHash)
                 val reason = when {
@@ -541,8 +556,8 @@ class OperationalMessageProcessor(
                 onDispatch(outcome.binding)
                 val expectedClient = requireNotNull(outcome.binding.clientId)
                 val generation = outcome.binding.automationSince
-                val pauseGate: suspend (String, Boolean) -> Boolean = { id, notice ->
-                    dispatchBlocked(id, expectedClient, generation, notice)
+                val pauseGate: suspend (String, Boolean, Boolean) -> Boolean = { id, notice, committedConfirmation ->
+                    dispatchBlocked(id, expectedClient, generation, notice, committedConfirmation)
                 }
                 val deferGate: suspend (String) -> Boolean = {
                     DataMaintenanceLock.isMaintenanceActive || !snapshotCurrent()
@@ -595,7 +610,7 @@ class OperationalMessageProcessor(
                     val result = OutboxDispatcher(
                         db = db,
                         adapter = adapter,
-                        pauseGate = { id -> pauseGate(id, item.isNotice) },
+                        pauseGate = { id -> pauseGate(id, item.isNotice, item.isCommittedConfirmation) },
                         retryUnavailable = !isSecondaryAfterSent,
                         now = now,
                         cancelOnUnavailable = isSecondaryAfterSent,
@@ -747,7 +762,7 @@ class OperationalMessageProcessor(
         return session != null && session.clientId != expectedClient
     }
 
-    private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long, notice: Boolean = false): Boolean {
+    private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long, notice: Boolean = false, committedConfirmation: Boolean = false): Boolean {
         if (!enabled()) return true
         if (settings != null && (settings.paused || !settings.operationalEnabled)) return true
         val dao = db.dao()
@@ -759,7 +774,7 @@ class OperationalMessageProcessor(
         // Aviso/lembrete só sai com a conversa AINDA esperando a loja; qualquer outra linha, só com ela NÃO esperando.
         if (isLegacyHumanStep(session)) return true
         if (notice) return session == null || session.clientId != expectedClient || !waiting
-        return session != null && (session.clientId != expectedClient || waiting)
+        return session != null && (session.clientId != expectedClient || (waiting && !committedConfirmation))
     }
 
     private suspend fun evaluateDispatchGate(
@@ -799,7 +814,7 @@ class OperationalMessageProcessor(
             if (session == null || session.clientId != expectedClient || !waiting) {
                 return DispatchGate.Cancel("Conversa com o dono; o robô não responde até você devolver")
             }
-        } else if (session != null && (session.clientId != expectedClient || waiting)) {
+        } else if (session != null && (session.clientId != expectedClient || (waiting && !HumanWaiting.isCommittedOrderConfirmation(row.deduplicationKey)))) {
             val reason = if (session.clientId != expectedClient) {
                 "Vínculo da conversa mudou; o robô não respondeu"
             } else {
@@ -825,7 +840,7 @@ class OperationalMessageProcessor(
         data class Cancel(val reason: String) : DispatchGate
     }
 
-    private data class DispatchItem(val outboxId: String, val isConfirmation: Boolean, val isNotice: Boolean = false)
+    private data class DispatchItem(val outboxId: String, val isConfirmation: Boolean, val isNotice: Boolean = false, val isCommittedConfirmation: Boolean = false)
 
     private sealed interface TransactionOutcome {
         data object Nothing : TransactionOutcome

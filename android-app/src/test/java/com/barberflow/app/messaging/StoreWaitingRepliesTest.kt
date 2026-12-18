@@ -166,6 +166,38 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertEquals(1, shadowManager().allNotifications.size)
     }
 
+    // ---------- (a2) pedido confirmado e pedido de pessoa no MESMO lote ----------
+
+    @Test fun `an order confirmed and then atendente in the same batch delivers the order confirmation first and then the handoff notice`() = runBlocking {
+        say(chat, *untilReview)
+        val before = sent().size
+        t = clock + 10 * 60_000L
+        proc().process(batch(chat, event("ok", "1", t - 1_000L), event("ask", "atendente", t)))
+
+        assertEquals("o pedido foi gravado", 1, allOrders().size)
+        assertEquals("HANDOFF", step())
+        val out = sent().drop(before)
+        assertEquals("a confirmação do pedido e o aviso de pessoa, nessa ordem: $out", 2, out.size)
+        assertTrue("primeiro a confirmação do pedido: ${out[0]}", out[0].contains("Pedido #14"))
+        assertEquals("depois o aviso de pessoa", confirmation, out[1])
+        val rows = db.dao().outboxMessages().filter { it.id == "reply:ok" || it.id == "reply:ask" }
+        assertEquals(listOf("SENT", "SENT"), rows.map { it.state })
+        assertTrue(rows[0].deduplicationKey.startsWith("confirm:ok|o:"))
+        assertNotNull("o dono é avisado do pedido e do pedido de pessoa", orderPosted("novo:" + allOrders().single().order.id))
+        assertNotNull(posted())
+    }
+
+    @Test fun `the exception is only for a confirmation of an order already saved, any other pending row is still cancelled while waiting`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        // Uma confirmação SEM pedido gravado (recusa) e uma resposta comum, ambas esquecidas pendentes na espera.
+        db.dao().enqueue(OutboxEntity("reply:refused", chat, "recusa", "confirm:refused"))
+        db.dao().enqueue(OutboxEntity("reply:ordinary", chat, "comum", "reply:ordinary"))
+        clientSays("m11", "oi", 11)
+        assertEquals(listOf(confirmation, reminder), sent())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:refused")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ordinary")?.state)
+    }
+
     // ---------- (b) o lembrete a cada 10 minutos ----------
 
     @Test fun `a message 2 minutes later is silent and one 11 minutes later gets exactly one reminder`() = runBlocking {

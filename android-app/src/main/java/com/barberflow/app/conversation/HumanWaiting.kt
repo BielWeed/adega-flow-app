@@ -1,5 +1,6 @@
 package com.barberflow.app.conversation
 
+import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.data.OutboxEntity
 
 /**
@@ -34,6 +35,20 @@ object HumanWaiting {
     /** Linha da fila que pode sair enquanto a conversa espera a loja. */
     fun isNotice(deduplicationKey: String?): Boolean =
         deduplicationKey != null && (deduplicationKey.startsWith(HANDOFF_PREFIX) || deduplicationKey.startsWith(WAIT_PREFIX))
+
+    /**
+     * Confirmação de um pedido JÁ gravado (a chave leva o id do pedido, ver `OrderConversationCoordinator`): o cliente
+     * precisa saber que o pedido entrou mesmo que, no mesmo lote, ele tenha pedido uma pessoa da loja logo depois. É a
+     * única linha, além do aviso e do lembrete, que sai enquanto a conversa espera a loja. Confirmação SEM pedido gravado
+     * (recusa) não conta.
+     */
+    fun isCommittedOrderConfirmation(deduplicationKey: String?): Boolean =
+        deduplicationKey != null &&
+            deduplicationKey.startsWith(OrderConversationCoordinator.CONFIRMATION_DEDUP_PREFIX) &&
+            deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "").isNotBlank()
+
+    /** Linha da fila que pode sair enquanto a conversa espera a loja: o aviso, o lembrete e a confirmação de pedido já gravado. */
+    fun passesWhileWaiting(deduplicationKey: String?): Boolean = isNotice(deduplicationKey) || isCommittedOrderConfirmation(deduplicationKey)
 
     /** Só o "0" sozinho (sem outras letras; espaços em volta não contam) devolve ao robô. */
     fun isReturnCommand(body: String): Boolean = body.trim() == "0"

@@ -235,14 +235,15 @@ class ConversationBindings(
         val outboxId = currentCoroutineContext()[OutboxSend]?.outboxId
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
-        // Esperando a loja só deixa passar o aviso/lembrete que está sendo enviado AGORA: a linha que o despachante reivindicou
-        // ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de ser `handoff:`/`wait:` da própria conversa e estar
+        // Esperando a loja só deixa passar o aviso/lembrete (ou a confirmação de pedido já gravado) que está sendo enviado
+        // AGORA: a linha que o despachante reivindicou ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de ser
+        // `handoff:`/`wait:`/`confirm:...|o:<pedido>` da própria conversa e estar
         // reivindicada (UNCERTAIN). Uma linha velha esquecida em UNCERTAIN por uma queda, ou qualquer outra resposta, não abre.
         val waiting = current != null && isWaitingForStore(current, session)
         val legacyHuman = isLegacyHumanStep(session)
         val noticeInFlight = waiting && outboxId != null &&
             db.dao().outboxMessage(outboxId)?.let {
-                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.isNotice(it.deduplicationKey)
+                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.passesWhileWaiting(it.deduplicationKey)
             } == true
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
             current.automationSince != expected.automationSince || (waiting && !noticeInFlight) || legacyHuman ||

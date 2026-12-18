@@ -254,6 +254,13 @@ class RobotTextNeverLooksLikeMediaTest {
     }
 
     @Test
+    fun `the reminder the robot sends while the customer waits for the store is not read as media`() {
+        val reminder = com.barberflow.app.conversation.HumanWaiting.REMINDER
+        assertFalse(parsedAsEcho(reminder).media)
+        assertEquals(MediaKind.TEXT, parsedAsEcho(reminder).mediaKind)
+    }
+
+    @Test
     fun `the guard itself catches a marker at the start of a robot text`() {
         // Controle: o mesmo leitor TEM de marcar o texto antigo ("📍 *Qual é o seu bairro?*") como mídia; sem isso a
         // trava acima passaria por nada.
