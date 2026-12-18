@@ -1,6 +1,5 @@
 package com.barberflow.app.conversation
 
-import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.data.OutboxEntity
 
 /**
@@ -37,18 +36,17 @@ object HumanWaiting {
         deduplicationKey != null && (deduplicationKey.startsWith(HANDOFF_PREFIX) || deduplicationKey.startsWith(WAIT_PREFIX))
 
     /**
-     * Confirmação de um pedido JÁ gravado (a chave leva o id do pedido, ver `OrderConversationCoordinator`): o cliente
-     * precisa saber que o pedido entrou mesmo que, no mesmo lote, ele tenha pedido uma pessoa da loja logo depois. É a
-     * única linha, além do aviso e do lembrete, que sai enquanto a conversa espera a loja. Confirmação SEM pedido gravado
-     * (recusa) não conta.
+     * Confirmação de um pedido JÁ gravado (a chave leva o id do pedido: `confirm:<evento>|o:<pedido>`, ver
+     * `OrderConversationCoordinator`). Quando o mesmo lote grava o pedido e pede a loja, ela NÃO sai como linha própria
+     * (duas respostas seguidas pela notificação falham no aparelho: depois da primeira a notificação muda e a segunda é
+     * cancelada): o texto dela entra no começo do aviso, numa mensagem só ([withOrderConfirmations]).
      */
     fun isCommittedOrderConfirmation(deduplicationKey: String?): Boolean =
-        deduplicationKey != null &&
-            deduplicationKey.startsWith(OrderConversationCoordinator.CONFIRMATION_DEDUP_PREFIX) &&
-            deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "").isNotBlank()
+        deduplicationKey != null && deduplicationKey.startsWith("confirm:") && deduplicationKey.substringAfter("|o:", "").isNotBlank()
 
-    /** Linha da fila que pode sair enquanto a conversa espera a loja: o aviso, o lembrete e a confirmação de pedido já gravado. */
-    fun passesWhileWaiting(deduplicationKey: String?): Boolean = isNotice(deduplicationKey) || isCommittedOrderConfirmation(deduplicationKey)
+    /** A confirmação do pedido, uma linha em branco e o aviso da loja: uma mensagem só. Não começa por marcador do WhatsApp. */
+    fun withOrderConfirmations(confirmationTexts: List<String>, noticeText: String): String =
+        (confirmationTexts + noticeText).joinToString("\n\n")
 
     /** Só o "0" sozinho (sem outras letras; espaços em volta não contam) devolve ao robô. */
     fun isReturnCommand(body: String): Boolean = body.trim() == "0"
@@ -63,9 +61,36 @@ object HumanWaiting {
         return rest.removePrefix("$conversationId:").substringBefore(':').toLongOrNull()
     }
 
-    /** A linha saiu, ou pode ter saído (a fila marca CANCELLED com tentativa quando o envio estava em voo). */
+    /**
+     * A mesma chave com a hora trocada por [at]: a hora da chave é a da MENSAGEM QUE SAIU, e um aviso/lembrete que ficou adiado
+     * só sai depois (o despachante a regrava na hora em que reivindica a linha); sem isso a janela de 10 min contaria de um
+     * momento em que nada foi dito. Devolve null se a chave não é de aviso desta conversa.
+     */
+    fun rekeyedAt(conversationId: String, key: String, at: Long): String? {
+        val prefix = when {
+            key.startsWith(HANDOFF_PREFIX) -> HANDOFF_PREFIX
+            key.startsWith(WAIT_PREFIX) -> WAIT_PREFIX
+            else -> return null
+        }
+        val rest = key.removePrefix(prefix)
+        if (!rest.startsWith("$conversationId:")) return null
+        val afterTime = rest.removePrefix("$conversationId:").substringAfter(':', "")
+        if (afterTime.isEmpty()) return null
+        return "$prefix$conversationId:$at:$afterTime"
+    }
+
+    /**
+     * A linha saiu, ou pode ter saído: SENT, ou UNCERTAIN (reivindicada e em voo, sem resultado conhecido).
+     *
+     * CANCELLED com tentativa NÃO conta, e é seguro: nenhuma consulta da fila cancela uma linha `handoff:`/`wait:` que está em
+     * voo (as de cancelar só tocam PENDING). Uma dessas linhas só chega a CANCELLED com tentativa gravada pelo próprio
+     * despachante, ou ANTES de chamar o adaptador (a trava voltou a fechar depois da reivindicação), ou com `Unavailable`,
+     * que por contrato garante nenhum efeito externo (cota, notificação indisponível). Se o envio estourou NO MEIO a linha
+     * fica UNCERTAIN, e essa continua contando. Contar a recusada gastava um dos 3 lembretes e calava 10 min por uma
+     * mensagem que nunca saiu.
+     */
     private fun counts(row: OutboxEntity): Boolean =
-        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT" || (row.state == "CANCELLED" && row.attempts > 0)
+        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT"
 
     /**
      * @property carry aviso ou lembrete ainda PENDENTE (adiado por pacing ou notificação trocada): continua valendo, não se
@@ -77,14 +102,17 @@ object HumanWaiting {
     /** [rows]: linhas `handoff:`/`wait:` da conversa, da mais nova para a mais antiga. */
     fun plan(rows: List<OutboxEntity>, conversationId: String, now: Long): Plan {
         val carry = rows.firstOrNull { it.state == "PENDING" && it.attempts < 3 }
-        val lastAt = rows.filter(::counts).mapNotNull { noticeTime(conversationId, it.deduplicationKey) }.maxOrNull()
+        // Só a espera ATUAL conta (da linha mais nova até o aviso `handoff:` que a abriu, inclusive): uma espera antiga, já
+        // encerrada, gravada com o relógio adiantado não pode calar os lembretes da espera nova.
+        var lastAt: Long? = null
         var remindersThisWait = 0
         for (row in rows) {
+            if (counts(row)) noticeTime(conversationId, row.deduplicationKey)?.let { lastAt = maxOf(lastAt ?: it, it) }
             if (row.deduplicationKey.startsWith(HANDOFF_PREFIX)) break
             if (row.deduplicationKey.startsWith(WAIT_PREFIX) && counts(row)) remindersThisWait++
         }
         // Relógio recuado (última mensagem "no futuro"): na dúvida o robô não fala.
-        val windowOpen = lastAt == null || now - lastAt >= REMINDER_INTERVAL_MS
+        val windowOpen = lastAt?.let { now - it >= REMINDER_INTERVAL_MS } ?: true
         return Plan(carry, carry == null && windowOpen && remindersThisWait < MAX_REMINDERS_PER_WAIT)
     }
 }

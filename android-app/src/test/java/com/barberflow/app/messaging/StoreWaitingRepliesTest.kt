@@ -49,8 +49,12 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
     private val reminder = "A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
 
     /** O mesmo caminho do aparelho: o envio só sai se `deliverIfCurrent` deixar (vínculo, pausa, sessão). */
+    private var failNextSends = 0
     private val gated = object : MessagingAdapter {
-        override suspend fun send(conversationId: String, body: String): SendResult = deliverOperationalReply(
+        override suspend fun send(conversationId: String, body: String): SendResult = if (failNextSends > 0) {
+            failNextSends -= 1
+            SendResult.Unavailable("Notificação indisponível")
+        } else deliverOperationalReply(
             bindings = bindings,
             settings = settings,
             expected = expected,
@@ -65,12 +69,13 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
     }
 
     private fun proc(
+        adapter: MessagingAdapter = gated,
         pacing: ReplyPacing = ReplyPacing.None,
         snapshotCurrent: suspend () -> Boolean = { true },
         sink: suspend (OwnerNotice) -> Unit = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
     ) = OperationalMessageProcessor(
         db = db,
-        adapter = gated,
+        adapter = adapter,
         enabled = { !settings.paused },
         now = { t },
         onDispatch = { expected = it },
@@ -168,7 +173,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
     // ---------- (a2) pedido confirmado e pedido de pessoa no MESMO lote ----------
 
-    @Test fun `an order confirmed and then atendente in the same batch delivers the order confirmation first and then the handoff notice`() = runBlocking {
+    @Test fun `an order confirmed and then atendente in the same batch sends ONE message with the order and the store notice`() = runBlocking {
         say(chat, *untilReview)
         val before = sent().size
         t = clock + 10 * 60_000L
@@ -177,17 +182,101 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertEquals("o pedido foi gravado", 1, allOrders().size)
         assertEquals("HANDOFF", step())
         val out = sent().drop(before)
-        assertEquals("a confirmação do pedido e o aviso de pessoa, nessa ordem: $out", 2, out.size)
-        assertTrue("primeiro a confirmação do pedido: ${out[0]}", out[0].contains("Pedido #14"))
-        assertEquals("depois o aviso de pessoa", confirmation, out[1])
-        val rows = db.dao().outboxMessages().filter { it.id == "reply:ok" || it.id == "reply:ask" }
-        assertEquals(listOf("SENT", "SENT"), rows.map { it.state })
-        assertTrue(rows[0].deduplicationKey.startsWith("confirm:ok|o:"))
-        assertNotNull("o dono é avisado do pedido e do pedido de pessoa", orderPosted("novo:" + allOrders().single().order.id))
-        assertNotNull(posted())
+        assertEquals("UMA mensagem só (duas respostas seguidas falham no aparelho): $out", 1, out.size)
+        assertTrue("traz o número do pedido: ${out[0]}", out[0].contains("Pedido #14"))
+        assertTrue("termina com o aviso da loja: ${out[0]}", out[0].endsWith("\n\n$confirmation"))
+        assertFalse("a mensagem não começa por marcador do WhatsApp", WhatsAppTestNotifications.parse(context, WhatsAppTestNotifications.own(out[0], 1_000L)).events.single().media)
+        val ok = db.dao().outboxMessage("reply:ok")
+        val ask = db.dao().outboxMessage("reply:ask")
+        assertEquals("a confirmação avulsa foi dobrada no aviso", "CANCELLED", ok?.state)
+        assertTrue(ok!!.deduplicationKey.startsWith("confirm:ok|o:"))
+        assertEquals("SENT", ask?.state)
+        assertTrue("a linha que sai é a do aviso (chave handoff:)", ask!!.deduplicationKey.startsWith("handoff:"))
+        assertNotNull("o dono é avisado do pedido", orderPosted("novo:" + allOrders().single().order.id))
+        assertNotNull("e do pedido de pessoa", posted())
     }
 
-    @Test fun `the exception is only for a confirmation of an order already saved, any other pending row is still cancelled while waiting`() = runBlocking {
+    @Test fun `when the first send of that single message is unavailable the retry schedule sees it and the replay sends it once`() = runBlocking {
+        say(chat, *untilReview)
+        val before = sent().size
+        t = clock + 10 * 60_000L
+        val sameBatch = batch(chat, event("ok", "1", t - 1_000L), event("ask", "atendente", t))
+        failNextSends = 1
+        proc().process(sameBatch)
+        assertEquals("o primeiro envio falhou: nada saiu", before, sent().size)
+        val tried = requireNotNull(db.dao().outboxMessage("reply:ask"))
+        assertEquals("PENDING", tried.state)
+        assertEquals(1, tried.attempts)
+        assertEquals("o reenvio é agendado para a hora do backoff", tried.nextAttemptAt, findOperationalPendingRetryAt(db, sameBatch, orderEngine()))
+
+        t = tried.nextAttemptAt + 1
+        proc().process(sameBatch)
+        val out = sent().drop(before)
+        assertEquals("o reenvio manda a mensagem única: $out", 1, out.size)
+        assertTrue(out[0].contains("Pedido #14"))
+        assertTrue(out[0].endsWith("\n\n$confirmation"))
+        assertEquals("SENT", db.dao().outboxMessage("reply:ask")?.state)
+        proc().process(sameBatch)
+        assertEquals("e não sai duas vezes", 1, sent().drop(before).size)
+    }
+
+    private suspend fun askDeferred() {
+        t = clock
+        var valid = true
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, event("e1", "atendente", t)))
+        assertTrue(sent().isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:e1")?.state)
+    }
+
+    @Test fun `a carried notice refused once is scheduled for retry and goes out when the same notification is processed again`() = runBlocking {
+        askDeferred()
+        t = clock + 60_000L
+        val second = batch(chat, event("e2", "alô?", t))
+        failNextSends = 1
+        proc().process(second)
+        val tried = requireNotNull(db.dao().outboxMessage("reply:e1"))
+        assertEquals("PENDING", tried.state)
+        assertEquals(1, tried.attempts)
+        assertTrue(sent().isEmpty())
+        assertEquals("o reenvio é agendado para a hora do backoff", tried.nextAttemptAt, findOperationalPendingRetryAt(db, second, orderEngine()))
+        t = tried.nextAttemptAt + 1
+        proc().process(second)
+        assertEquals(listOf(confirmation), sent())
+        assertEquals("SENT", db.dao().outboxMessage("reply:e1")?.state)
+        proc().process(second)
+        assertEquals("não sai duas vezes", listOf(confirmation), sent())
+    }
+
+    @Test fun `a notice that was never attempted is not resurrected by replaying an old notification`() = runBlocking {
+        askDeferred()
+        t = clock + 60_000L
+        var valid = true
+        val second = batch(chat, event("e2", "alô?", t))
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(second)
+        assertEquals(0, db.dao().outboxMessage("reply:e1")?.attempts)
+        assertNull(findOperationalPendingRetryAt(db, second, orderEngine()))
+        t += 1_000L
+        proc().process(second)
+        assertTrue("só um balão NOVO do cliente leva o aviso adiado", sent().isEmpty())
+        clientSays("e3", "alô", 2)
+        assertEquals(listOf(confirmation), sent())
+    }
+
+    @Test fun `a carried notice is not retried once the conversation went back to the robot`() = runBlocking {
+        askDeferred()
+        t = clock + 60_000L
+        val second = batch(chat, event("e2", "alô?", t))
+        failNextSends = 1
+        proc().process(second)
+        assertNotNull(findOperationalPendingRetryAt(db, second, orderEngine()))
+        assertEquals(ReturnToRobotResult.RETURNED, bindings.returnToRobot(chat, requireWaitingForStore = true, now = t))
+        assertNull("o dono devolveu: o aviso velho foi cancelado, nada a reenviar", findOperationalPendingRetryAt(db, second, orderEngine()))
+        t += 5_000L
+        proc().process(second)
+        assertTrue(sent().isEmpty())
+    }
+
+    @Test fun `while waiting a leftover confirm and an ordinary pending row are cancelled and only the notice and the reminder go out`() = runBlocking {
         clientSays("ask", "atendente", 0)
         // Uma confirmação SEM pedido gravado (recusa) e uma resposta comum, ambas esquecidas pendentes na espera.
         db.dao().enqueue(OutboxEntity("reply:refused", chat, "recusa", "confirm:refused"))
@@ -709,4 +798,144 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
     }
 
     private fun shadowManager() = org.robolectric.Shadows.shadowOf(manager)
+
+    // ---------- janela dos 10 minutos conta de quando a mensagem SAIU; esperas antigas; lembrete recusado; nome ----------
+
+    /** Adia a confirmação do pedido: a notificação foi trocada enquanto o robô esperava o ritmo de resposta. */
+    private suspend fun askAndDefer(id: String, atMinutes: Long) {
+        t = clock + atMinutes * 60_000L
+        var valid = true
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, event(id, "atendente", t)))
+    }
+
+    @Test fun `a request that was deferred and only goes out 10 minutes later starts the reminder window when it really left`() = runBlocking {
+        askAndDefer("ask", 0)
+        assertTrue(sent().isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ask")?.state)
+        clientSays("bubble", "alô?", 10)
+        assertEquals("o aviso adiado sai no balão seguinte", listOf(confirmation), sent())
+        t += 1_000L
+        proc().process(batch(chat, event("again", "aguardo", t)))
+        assertEquals("um segundo depois do aviso NÃO vem lembrete", listOf(confirmation), sent())
+        clientSays("m19", "oi", 19)
+        assertEquals("9 min depois do aviso ainda é silêncio", listOf(confirmation), sent())
+        clientSays("m21", "oi", 21)
+        assertEquals("10 min depois de quando o aviso saiu, sai o lembrete", listOf(confirmation, reminder), sent())
+    }
+
+    @Test fun `a reminder that was deferred and only goes out later also restarts the window`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        t = clock + 11 * 60_000L
+        var valid = true
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, event("m11", "oi", t)))
+        assertEquals(listOf(confirmation), sent())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:m11")?.state)
+        clientSays("m25", "oi?", 25)
+        assertEquals("o lembrete adiado sai", listOf(confirmation, reminder), sent())
+        t += 1_000L
+        proc().process(batch(chat, event("m25b", "oi??", t)))
+        assertEquals("um segundo depois do lembrete não vem outro", listOf(confirmation, reminder), sent())
+        clientSays("m36", "oi", 36)
+        assertEquals("10 min depois de quando ele saiu, sim", listOf(confirmation, reminder, reminder), sent())
+    }
+
+    @Test fun `a previous wait recorded while the clock was ahead does not silence the reminders of the new wait`() = runBlocking {
+        t = clock + 2 * 3_600_000L
+        proc().process(batch(chat, event("ask1", "atendente", t)))
+        assertEquals(listOf(confirmation), sent())
+        t = clock
+        assertEquals(ReturnToRobotResult.RETURNED, bindings.returnToRobot(chat, requireWaitingForStore = true, now = t))
+        clientSays("ask2", "atendente", 1)
+        assertEquals(listOf(confirmation, confirmation), sent())
+        clientSays("m5", "oi", 5)
+        assertEquals("dentro dos 10 min da NOVA espera segue calado", 2, sent().size)
+        clientSays("m15", "tem alguém aí?", 15)
+        assertEquals("14 min depois do aviso da nova espera: lembrete", listOf(confirmation, confirmation, reminder), sent())
+    }
+
+    /** Recusa só o PRÓXIMO envio como a cota de envio faria (`Unavailable` = nenhum efeito externo). */
+    private inner class QuotaOnce : MessagingAdapter {
+        var refuse = false
+        override suspend fun send(conversationId: String, body: String): SendResult =
+            if (refuse) {
+                refuse = false
+                SendResult.Unavailable(MessagingSettings.RATE_LIMIT_UNAVAILABLE_REASON)
+            } else gated.send(conversationId, body)
+    }
+
+    @Test fun `a reminder refused before leaving does not burn the quota nor start the 10 minute silence`() = runBlocking {
+        val adapter = QuotaOnce()
+        clientSays("ask", "atendente", 0)
+        t = clock + 11 * 60_000L
+        adapter.refuse = true
+        proc(adapter = adapter).process(batch(chat, event("m11", "oi", t)))
+        val refused = requireNotNull(db.dao().outboxMessage("reply:m11"))
+        assertEquals("CANCELLED", refused.state)
+        assertEquals("a tentativa foi gravada, mas nada saiu", 1, refused.attempts)
+        assertEquals(listOf(confirmation), sent())
+        clientSays("m12", "oi?", 12)
+        assertEquals(listOf(confirmation, reminder), sent())
+        clientSays("m23", "oi", 23)
+        clientSays("m34", "oi", 34)
+        clientSays("m45", "oi", 45)
+        assertEquals("os 3 lembretes continuam todos disponíveis", listOf(confirmation, reminder, reminder, reminder), sent())
+    }
+
+    @Test fun `a reminder whose send blew up in flight stays uncertain and still counts as sent`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        t = clock + 11 * 60_000L
+        val boom = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult = throw IllegalStateException("morreu no meio do envio")
+        }
+        proc(adapter = boom).process(batch(chat, event("m11", "oi", t)))
+        val row = requireNotNull(db.dao().outboxMessage("reply:m11"))
+        assertEquals("UNCERTAIN", row.state)
+        assertEquals(1, row.attempts)
+        clientSays("m12", "oi?", 12)
+        assertEquals("na dúvida se saiu, o robô não repete em 1 minuto", listOf(confirmation), sent())
+    }
+
+    // Cliente novo (nome ainda não confirmado) que pediu a loja na primeira mensagem NUNCA viu "qual é o seu nome?".
+    private val fresh = "wa:" + "d".repeat(64)
+    private suspend fun clientOf(chatId: String) = requireNotNull(db.dao().client(requireNotNull(bindings.get(chatId)?.clientId)))
+
+    private suspend fun newContactAsksForTheStore() {
+        bindings.observe(fresh, "Visitante", clock)
+        clientSays("n1", "atendente", 0, fresh)
+        assertEquals("HANDOFF", step(fresh))
+        assertEquals(listOf(confirmation), sent())
+    }
+
+    @Test fun `zero plus a word in the same batch asks the name instead of saving the word as the name`() = runBlocking {
+        newContactAsksForTheStore()
+        t = clock + 2 * 60_000L
+        proc().process(batch(fresh, event("z", "0", t - 1), event("w", "Corte", t)))
+        val client = clientOf(fresh)
+        assertFalse("a palavra não pode virar o nome", client.nameConfirmed)
+        assertTrue(client.name != "Corte")
+        assertEquals("ASK_NAME", step(fresh))
+        assertTrue("a pergunta do nome sai: ${sent()}", sent().last().contains("qual é o seu *nome*"))
+        assertFalse(sent().any { it.contains("Prazer") })
+    }
+
+    @Test fun `the same holds after a reminder was sent during the wait`() = runBlocking {
+        newContactAsksForTheStore()
+        clientSays("n2", "oi", 11, fresh)
+        assertEquals(listOf(confirmation, reminder), sent())
+        t = clock + 12 * 60_000L
+        proc().process(batch(fresh, event("z", "0", t - 1), event("w", "Barba", t)))
+        assertFalse(clientOf(fresh).nameConfirmed)
+        assertEquals("ASK_NAME", step(fresh))
+        assertTrue(sent().last().contains("qual é o seu *nome*"))
+    }
+
+    @Test fun `once the name question really reached the client, the next word is his name`() = runBlocking {
+        newContactAsksForTheStore()
+        clientSays("z", "0", 2, fresh)
+        assertTrue("a pergunta chegou ao cliente", sent().last().contains("qual é o seu *nome*"))
+        clientSays("w", "Maria", 3, fresh)
+        val client = clientOf(fresh)
+        assertTrue(client.nameConfirmed)
+        assertEquals("Maria", client.name)
+    }
 }

@@ -32,15 +32,14 @@ class OutboxDispatcher(
     private val deferGate: suspend (String) -> Boolean = { false },
 ) {
     /**
-     * Conversa esperando a loja (`isWaitingForStore`): só o aviso e o lembrete (`handoff:`/`wait:`) e a confirmação de um
-     * pedido já gravado saem; qualquer outra linha segue barrada. Esses mesmos, se a conversa já NÃO espera (o dono devolveu), ficaram velhos e não saem.
+     * Conversa esperando a loja (`isWaitingForStore`): só o aviso e o lembrete (`handoff:`/`wait:`) saem; qualquer outra
+     * linha segue barrada. Esses mesmos, se a conversa já NÃO espera (o dono devolveu), ficaram velhos e não saem.
      */
     private suspend fun waitingBlocks(deduplicationKey: String, conversationId: String): Boolean {
         val waiting = isWaitingForStoreNow(db, conversationId)
         // `HUMAN` (sessão antiga que o robô nunca grava hoje) segue calando tudo, inclusive aviso e lembrete.
         if (isLegacyHumanStep(db.dao().conversation(conversationId))) return true
-        if (HumanWaiting.isNotice(deduplicationKey)) return !waiting
-        return waiting && !HumanWaiting.isCommittedOrderConfirmation(deduplicationKey)
+        return if (HumanWaiting.isNotice(deduplicationKey)) !waiting else waiting
     }
 
     suspend fun dispatch(id: String): SendResult? {
@@ -51,7 +50,10 @@ class OutboxDispatcher(
             if (pauseGate(item.conversationId) || deferGate(item.conversationId) || waitingBlocks(item.deduplicationKey, item.conversationId)) {
                 return@withTransaction null
             }
-            if (dao.claimOutbox(id, now()) != 1) return@withTransaction null
+            val claimedAt = now()
+            if (dao.claimOutbox(id, claimedAt) != 1) return@withTransaction null
+            // Aviso/lembrete adiado: a janela de 10 min conta de quando a linha SAI, não de quando foi criada.
+            HumanWaiting.rekeyedAt(item.conversationId, item.deduplicationKey, claimedAt)?.let { dao.rekeyClaimedOutbox(id, it) }
             item
         } ?: return null
         // Consent/license may have changed while the durable claim was being committed.

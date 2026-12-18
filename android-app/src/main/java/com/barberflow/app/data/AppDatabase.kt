@@ -126,20 +126,19 @@ interface AppDao {
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
+    @Query("UPDATE outbox SET body=:body WHERE id=:id AND state='PENDING'") suspend fun replacePendingOutboxBody(id: String, body: String): Int
     @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
     /** Avisos e lembretes do pedido de uma pessoa da loja (`handoff:`/`wait:`), do mais novo para o mais antigo. A hora vive na chave. */
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND (deduplicationKey LIKE 'handoff:%' OR deduplicationKey LIKE 'wait:%') ORDER BY rowid DESC LIMIT 50") suspend fun humanNoticeRows(id: String): List<OutboxEntity>
-    /**
-     * Cancela o que está pendente, MENOS o aviso e o lembrete da espera pela loja (esses só se cancelam por decisão própria)
-     * e as confirmações `confirm:...|o:<pedido>` de pedido já gravado (quem decide o destino delas é o processador, que as confere: ver
-     * `eligiblePendingConfirmations`).
-     */
-    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'handoff:%' AND deduplicationKey NOT LIKE 'wait:%' AND NOT (deduplicationKey LIKE 'confirm:%' AND deduplicationKey LIKE '%|o:%')") suspend fun cancelPendingOutboxExceptHumanNotices(id: String)
+    /** Cancela o que está pendente, MENOS o aviso e o lembrete da espera pela loja (esses só se cancelam por decisão própria). */
+    @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'handoff:%' AND deduplicationKey NOT LIKE 'wait:%'") suspend fun cancelPendingOutboxExceptHumanNotices(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
     @Query("SELECT * FROM outbox WHERE id=:id") suspend fun outboxMessage(id: String): OutboxEntity?
     @Query("UPDATE outbox SET state='UNCERTAIN', attempts=attempts+1 WHERE id=:id AND state='PENDING' AND nextAttemptAt<=:now AND attempts<3") suspend fun claimOutbox(id: String, now: Long): Int
     @Query("UPDATE outbox SET state='PENDING', attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END WHERE id=:id AND state='UNCERTAIN'") suspend fun unclaimOutbox(id: String): Int
+    /** A hora de um aviso/lembrete do pedido da loja vive na chave; ao reivindicar a linha, ela passa a ser a hora do envio. */
+    @Query("UPDATE outbox SET deduplicationKey=:key WHERE id=:id AND state='UNCERTAIN'") suspend fun rekeyClaimedOutbox(id: String, key: String): Int
     @Query("UPDATE outbox SET state='PENDING', nextAttemptAt=:next WHERE id=:id AND state='UNCERTAIN' AND attempts<3") suspend fun retryOutbox(id: String, next: Long): Int
     @Query("UPDATE outbox SET state=:state WHERE id=:id AND state='UNCERTAIN'") suspend fun finishOutbox(id: String, state: String)
     @Query("UPDATE outbox SET state='FAILED' WHERE state='UNCERTAIN'") suspend fun acknowledgeUncertainOutbox(): Int
