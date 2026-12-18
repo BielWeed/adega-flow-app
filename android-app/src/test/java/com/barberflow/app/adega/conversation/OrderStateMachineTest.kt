@@ -875,6 +875,169 @@ class OrderStateMachineTest {
         assertEquals(11, reply.orderNumber)
         assertEquals(OrderStatus.OUT_FOR_DELIVERY, reply.status)
         assertTrue(reply.resumeHint)
+        assertEquals(
+            listOf(
+                OrderStatusLine(
+                    orderNumber = 10,
+                    status = OrderStatus.ACCEPTED,
+                    paymentMethod = PaymentMethod.PIX,
+                    totalCents = 6990L,
+                    eta = "30 a 45 min",
+                    deliveredAt = null,
+                ),
+            ),
+            reply.others,
+        )
+    }
+
+    @Test
+    fun `status lists all open orders newest first and excludes delivered or cancelled`() {
+        val firstOpen = AdegaTestFixture.sampleOrder(
+            id = "o-1",
+            orderNumber = 1,
+            status = OrderStatus.OUT_FOR_DELIVERY,
+            paymentMethod = PaymentMethod.PIX,
+            subtotalCents = 8490L,
+            deliveryFeeCents = 500L,
+            createdAt = 1000L,
+        )
+        val secondOpen = AdegaTestFixture.sampleOrder(
+            id = "o-2",
+            orderNumber = 2,
+            status = OrderStatus.ACCEPTED,
+            paymentMethod = PaymentMethod.CARD,
+            subtotalCents = 44_140L,
+            deliveryFeeCents = 500L,
+            createdAt = 2000L,
+        )
+        val delivered = AdegaTestFixture.sampleOrder(
+            id = "o-3",
+            orderNumber = 3,
+            status = OrderStatus.DELIVERED,
+            createdAt = 3000L,
+        )
+        val cancelled = AdegaTestFixture.sampleOrder(
+            id = "o-4",
+            orderNumber = 4,
+            status = OrderStatus.CANCELLED,
+            createdAt = 4000L,
+        )
+        val ctx = AdegaTestFixture.context(
+            openOrders = listOf(firstOpen, delivered, secondOpen, cancelled),
+        )
+
+        for (input in listOf(OrderInput("Status"), OrderInput("3"))) {
+            val decision = machine.handle(
+                startState().copy(step = OrderStep.MAIN_MENU),
+                input,
+                ctx,
+            ) as OrderDecision.Reply
+            assertEquals(OrderStep.MAIN_MENU, decision.next.step)
+            val reply = decision.reply as OrderReply.OrderStatusReply
+            assertEquals(2, reply.orderNumber)
+            assertEquals(OrderStatus.ACCEPTED, reply.status)
+            assertEquals(PaymentMethod.CARD, reply.paymentMethod)
+            assertEquals(44_640L, reply.totalCents)
+            assertFalse(reply.resumeHint)
+            assertTrue(reply.menuHint)
+            assertEquals(
+                listOf(
+                    OrderStatusLine(
+                        orderNumber = 1,
+                        status = OrderStatus.OUT_FOR_DELIVERY,
+                        paymentMethod = PaymentMethod.PIX,
+                        totalCents = 8990L,
+                        eta = "30 a 45 min",
+                        deliveredAt = null,
+                    ),
+                ),
+                reply.others,
+            )
+        }
+    }
+
+    @Test
+    fun `status then zero returns to main menu when store is open and registration is complete`() {
+        val openOrder = AdegaTestFixture.sampleOrder(id = "o-1", orderNumber = 1, status = OrderStatus.ACCEPTED)
+        val ctx = AdegaTestFixture.context(openOrders = listOf(openOrder))
+
+        val initialStates = listOf(
+            startState() to OrderInput("Status"),
+            startState().copy(step = OrderStep.COMPLETE) to OrderInput("Status"),
+            startState().copy(step = OrderStep.MAIN_MENU) to OrderInput("3"),
+            startState().copy(step = OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas")) to OrderInput("Status"),
+        )
+        for ((initial, statusInput) in initialStates) {
+            val statusDecision = machine.handle(initial, statusInput, ctx) as OrderDecision.Reply
+            val statusReply = statusDecision.reply as OrderReply.OrderStatusReply
+            assertFalse(statusReply.resumeHint)
+            assertTrue("Esperava menuHint = true após STATUS em ${initial.step}", statusReply.menuHint)
+            assertTrue(formatter.format(statusReply).endsWith("Para voltar ao menu, responda *0*."))
+
+            val backToMenu = machine.handle(statusDecision.next, OrderInput("0"), ctx) as OrderDecision.Reply
+            assertEquals(OrderStep.MAIN_MENU, backToMenu.next.step)
+            assertEquals(OrderReply.MainMenu("Rafael", expired = false), backToMenu.reply)
+            val menuText = formatter.format(backToMenu.reply!!)
+            assertTrue(menuText.contains("1️⃣ *Fazer pedido*"))
+            assertTrue(menuText.contains("2️⃣ *Repetir último pedido*"))
+            assertTrue(menuText.contains("3️⃣ *Meu pedido* (status)"))
+            assertTrue(menuText.contains("4️⃣ *Falar com a loja*"))
+        }
+    }
+
+    @Test
+    fun `status omits back to menu hint when zero would not open main menu`() {
+        val openOrder = AdegaTestFixture.sampleOrder(id = "o-1", orderNumber = 1, status = OrderStatus.OUT_FOR_DELIVERY)
+
+        // 1) Loja fechada: "0" avisa loja fechada, não abre o menu principal.
+        val closedCtx = AdegaTestFixture.context(
+            storeStatus = AdegaTestFixture.closedStatus,
+            openOrders = listOf(openOrder),
+        )
+        val closedStatus = machine.handle(
+            startState().copy(step = OrderStep.MAIN_MENU),
+            OrderInput("Status"),
+            closedCtx,
+        ) as OrderDecision.Reply
+        val closedReply = closedStatus.reply as OrderReply.OrderStatusReply
+        assertFalse(closedReply.resumeHint)
+        assertFalse(closedReply.menuHint)
+        assertFalse(formatter.format(closedReply).contains("responda *0*"))
+        val zeroWhenClosed = machine.handle(closedStatus.next, OrderInput("0"), closedCtx) as OrderDecision.Reply
+        assertTrue(zeroWhenClosed.reply is OrderReply.StoreClosed)
+
+        // 2) Cadastro sem nome confirmado: "0" pede o nome, não abre o menu principal.
+        val noNameCtx = AdegaTestFixture.context(
+            customer = AdegaTestFixture.newCustomer(),
+            openOrders = listOf(openOrder),
+        )
+        val noNameStatus = machine.handle(startState(), OrderInput("Status"), noNameCtx) as OrderDecision.Reply
+        val noNameReply = noNameStatus.reply as OrderReply.OrderStatusReply
+        assertFalse(noNameReply.menuHint)
+        val zeroNoName = machine.handle(noNameStatus.next, OrderInput("0"), noNameCtx) as OrderDecision.Reply
+        assertTrue(zeroNoName.reply is OrderReply.AskName)
+
+        // 3) Cadastro sem 18+ e sem minorThisSession: "0" pergunta 18+, não abre o menu principal.
+        val noAgeCustomer = AdegaTestFixture.newCustomer().copy(name = "Pedro", nameConfirmed = true)
+        val noAgeCtx = AdegaTestFixture.context(
+            customer = noAgeCustomer,
+            openOrders = listOf(openOrder),
+        )
+        val noAgeStatus = machine.handle(startState(), OrderInput("Status"), noAgeCtx) as OrderDecision.Reply
+        val noAgeReply = noAgeStatus.reply as OrderReply.OrderStatusReply
+        assertFalse(noAgeReply.menuHint)
+        val zeroNoAge = machine.handle(noAgeStatus.next, OrderInput("0"), noAgeCtx) as OrderDecision.Reply
+        assertTrue(zeroNoAge.reply is OrderReply.AskAge18)
+
+        // 4) Menor nesta sessão com nome confirmado e loja aberta: "0" leva ao menu principal mantendo minorThisSession.
+        val minorState = startState().copy(step = OrderStep.CATEGORY, minorThisSession = true)
+        val minorStatus = machine.handle(minorState, OrderInput("Status"), noAgeCtx) as OrderDecision.Reply
+        val minorReply = minorStatus.reply as OrderReply.OrderStatusReply
+        assertTrue(minorReply.menuHint)
+        val zeroMinor = machine.handle(minorStatus.next, OrderInput("0"), noAgeCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.MAIN_MENU, zeroMinor.next.step)
+        assertTrue(zeroMinor.next.minorThisSession)
+        assertEquals(OrderReply.MainMenu("Pedro", expired = false), zeroMinor.reply)
     }
 
     @Test

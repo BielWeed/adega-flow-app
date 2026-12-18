@@ -174,6 +174,43 @@ class RobotTextNeverLooksLikeMediaTest {
                 ),
             )
         }
+        add(
+            OrderReply.OrderStatusReply(
+                orderNumber = 15,
+                status = OrderStatus.ACCEPTED,
+                paymentMethod = PaymentMethod.CARD,
+                totalCents = 44_640L,
+                eta = "30 a 50 min",
+                others = listOf(
+                    OrderStatusLine(
+                        orderNumber = 14,
+                        status = OrderStatus.OUT_FOR_DELIVERY,
+                        paymentMethod = PaymentMethod.PIX,
+                        totalCents = 13_480L,
+                        eta = "30 a 45 min",
+                    ),
+                ),
+            ),
+        )
+        add(
+            OrderReply.OrderStatusReply(
+                orderNumber = 15,
+                status = OrderStatus.ACCEPTED,
+                paymentMethod = PaymentMethod.CARD,
+                totalCents = 44_640L,
+                eta = "30 a 50 min",
+                resumeHint = true,
+                others = listOf(
+                    OrderStatusLine(
+                        orderNumber = 14,
+                        status = OrderStatus.OUT_FOR_DELIVERY,
+                        paymentMethod = PaymentMethod.PIX,
+                        totalCents = 13_480L,
+                        eta = "30 a 45 min",
+                    ),
+                ),
+            ),
+        )
         add(OrderReply.OrderStatusNone)
         add(OrderReply.MediaNotSupported("1 para continuar"))
         add(OrderReply.MediaPixReceipt(14))
