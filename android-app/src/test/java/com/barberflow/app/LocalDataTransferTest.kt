@@ -424,10 +424,22 @@ class LocalDataTransferTest {
         val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
         val valid = transfer.exportJson()
 
-        val v14Json = JSONObject(valid).put("databaseVersion", 14).toString()
-        val v14Error = runCatching { transfer.restoreJson(v14Json) }.exceptionOrNull() as? BackupValidationException
-        assertNotNull("Esperava BackupValidationException para databaseVersion=14", v14Error)
-        assertEquals(BackupValidationError.NEWER_APP_VERSION, v14Error!!.error)
+        // Cópia feita pelas versões de teste das Fases 0–4 (banco herdado do Barber Flow, versões 13 e 14): é MAIS
+        // ANTIGA que o banco novo da adega (v1), mesmo com número maior. A frase tem de dizer "antiga", nunca "mais nova".
+        for (legacy in listOf(13, 14)) {
+            val legacyJson = JSONObject(valid).put("databaseVersion", legacy).toString()
+            val legacyError = runCatching { transfer.restoreJson(legacyJson) }.exceptionOrNull() as? BackupValidationException
+            assertNotNull("Esperava BackupValidationException para databaseVersion=$legacy", legacyError)
+            assertEquals(BackupValidationError.OLDER_UNSUPPORTED_VERSION, legacyError!!.error)
+            assertTrue(legacyError.userMessage, legacyError.userMessage.contains("antiga"))
+            assertFalse(legacyError.userMessage, legacyError.userMessage.contains("mais nova"))
+        }
+
+        // Cópia de uma adega de verdade mais nova (banco v2) continua sendo "versão mais nova do app".
+        val v2Json = JSONObject(valid).put("databaseVersion", 2).toString()
+        val v2Error = runCatching { transfer.restoreJson(v2Json) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull("Esperava BackupValidationException para databaseVersion=2", v2Error)
+        assertEquals(BackupValidationError.NEWER_APP_VERSION, v2Error!!.error)
 
         val v0Json = JSONObject(valid).put("databaseVersion", 0).toString()
         val v0Error = runCatching { transfer.restoreJson(v0Json) }.exceptionOrNull() as? BackupValidationException

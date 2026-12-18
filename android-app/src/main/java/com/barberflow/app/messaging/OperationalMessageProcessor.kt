@@ -42,7 +42,11 @@ class OperationalMessageProcessor(
     private val conversationEngine: InboundConversationEngine = ProductionOrderEngine,
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
-    suspend fun process(batch: OperationalBatch): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
+    suspend fun process(
+        batch: OperationalBatch,
+        receivedAt: Map<String, Long> = emptyMap(),
+        carriedOwnEvents: List<OperationalEvent> = emptyList(),
+    ): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
         val currentTime = now()
         if (!batch.identityHash.matches(IDENTITY_HASH_REGEX)) return@withLock null
         if (currentTime < 0) {
@@ -55,9 +59,12 @@ class OperationalMessageProcessor(
                 it.eventKey.isBlank() || it.body.isBlank() || it.body.length > 4096
             }
         ) return@withLock null
-        if (batch.events.any { it.timestamp <= 0 || it.timestamp > currentTime }) {
+        // A fala do dono carregada de uma versão antiga da notificação vale o mesmo: relógio recuado = não se sabe se ela
+        // veio antes ou depois da mensagem; na dúvida o robô não responde (o lote inteiro é recusado, como no caso abaixo).
+        val carriedFromFuture = carriedOwnEvents.any { it.own && it.timestamp > currentTime }
+        if (carriedFromFuture || batch.events.any { it.timestamp <= 0 || it.timestamp > currentTime }) {
             if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
-                val reason = if (batch.events.any { it.timestamp > currentTime }) {
+                val reason = if (carriedFromFuture || batch.events.any { it.timestamp > currentTime }) {
                     "Mensagem com horário adiantado em relação ao relógio; o robô não respondeu"
                 } else {
                     "Mensagem com horário inválido; o robô não respondeu"
@@ -66,8 +73,26 @@ class OperationalMessageProcessor(
             }
             return@withLock null
         }
-        val events = batch.events.filter { currentTime - it.timestamp <= 300_000 }.sortedBy { it.timestamp }
-        if (events.isEmpty()) {
+        // Prazo contado da chegada ao robô: quem chegou fresco ainda vale depois de esperar na fila (até 30 min).
+        val events = batch.events
+            .filter { OperationalEventAge.answerable(it.timestamp, receivedAt[it.eventKey], currentTime) }
+            .sortedBy { it.timestamp }
+        // Falas próprias de uma versão antiga da notificação que a fila substituiu: não estão em batch.events (que tem de
+        // bater com a notificação ao vivo), mas o robô precisa vê-las para pausar por "Você" e checar o eco como sempre.
+        val batchKeys = batch.events.mapTo(HashSet()) { it.eventKey }
+        val carriedOwn = carriedOwnEvents.asSequence()
+            .filter {
+                it.own && it.eventKey !in batchKeys && it.eventKey.isNotBlank() && it.body.isNotBlank() &&
+                    it.body.length <= 4096 && it.timestamp > 0 && it.timestamp <= currentTime &&
+                    OperationalEventAge.answerable(it.timestamp, receivedAt[it.eventKey], currentTime)
+            }
+            .distinctBy { it.eventKey }
+            .sortedBy { it.timestamp }
+            .take(25)
+            .toList()
+        val eventsAndCarried = events + carriedOwn
+        // Só a fala do dono (carregada) já basta para seguir: ela precisa pausar a conversa mesmo sem mensagem respondível.
+        if (eventsAndCarried.isEmpty()) {
             if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
                 recordSilence(batch, "Mensagem com mais de 5 minutos; o robô não responde mensagens antigas")
             }
@@ -90,7 +115,7 @@ class OperationalMessageProcessor(
             if (initialBinding != null && initialBinding.blocked) {
                 dao.cancelPendingOutbox(batch.identityHash)
                 var newInbound = false
-                for (event in events) {
+                for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L && !event.own && routable(event)) {
                         newInbound = true
                     }
@@ -110,7 +135,7 @@ class OperationalMessageProcessor(
                 dao.cancelPendingOutbox(batch.identityHash)
                 var ownSeen = false
                 var newInbound = false
-                for (event in events) {
+                for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                         if (event.own) {
                             if ((initialBinding == null || event.timestamp > initialBinding.automationSince) &&
@@ -124,6 +149,23 @@ class OperationalMessageProcessor(
                     }
                 }
                 if ((ownSeen || duplicateLinkedClient) && initialBinding != null) bindings.pause(batch.identityHash)
+                // Sem vínculo ainda (robô desligado/pausado não registra contato novo) mas o dono falou: o evento acabou de ir
+                // para inbound_events e não volta; sem o vínculo já pausado o robô responderia na próxima mensagem.
+                if (ownSeen && initialBinding == null) {
+                    dao.saveMessagingBinding(
+                        ConversationBinding(
+                            conversationId = batch.identityHash,
+                            displayLabel = batch.displayLabel.take(120),
+                            clientId = null,
+                            paused = true,
+                            lastSeenAt = currentTime,
+                            automationSince = 0,
+                            lastProcessedAt = 0,
+                            blocked = false,
+                            invalidStreak = 0,
+                        ),
+                    )
+                }
                 val silenceReason = when {
                     duplicateLinkedClient && (newInbound || (initialBinding != null && !initialBinding.paused)) ->
                         "Cliente ligado a mais de uma conversa; o robô pausou por segurança"
@@ -145,7 +187,7 @@ class OperationalMessageProcessor(
             // An own event may only become visible after a newer inbound event; the inbound watermark must not hide it.
             var unseenOwn = false
             var newOwnEcho = false
-            for (event in events.filter { it.own && it.timestamp > initialBinding.automationSince }) {
+            for (event in eventsAndCarried.filter { it.own && it.timestamp > initialBinding.automationSince }) {
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                     if (event.media || !isRobotEcho(batch.identityHash, event.body)) {
                         unseenOwn = true

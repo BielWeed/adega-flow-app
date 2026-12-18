@@ -80,6 +80,9 @@ class LocalDataTransfer(
         private const val APPLICATION_NAME = "Adega Flow"
         private const val MIN_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
         private const val MAX_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
+        // Banco das versões de teste (Fases 0–4, herdado do Barber Flow): número maior, cópia MAIS ANTIGA que o v1.
+        // Rever antes de o banco novo da adega chegar à versão 13.
+        private val LEGACY_TEST_SCHEMA_VERSIONS = 13L..14L
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
 
@@ -648,6 +651,8 @@ class LocalDataTransfer(
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
             when {
+                resolvedVersion in LEGACY_TEST_SCHEMA_VERSIONS ->
+                    throw BackupValidationException(BackupValidationError.OLDER_UNSUPPORTED_VERSION)
                 resolvedVersion > MAX_SUPPORTED_SCHEMA_VERSION ->
                     throw BackupValidationException(BackupValidationError.NEWER_APP_VERSION)
                 resolvedVersion < MIN_SUPPORTED_SCHEMA_VERSION ->

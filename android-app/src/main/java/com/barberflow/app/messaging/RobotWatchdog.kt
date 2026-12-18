@@ -1,0 +1,206 @@
+package com.barberflow.app.messaging
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
+import com.barberflow.app.AppStartup
+import com.barberflow.app.update.UpdateBackgroundCheck
+import com.barberflow.app.update.UpdateNotification
+import java.util.concurrent.Executors
+
+/**
+ * O vigia do robô (spec C): um alarme a cada ~10 minutos que funciona COM ou SEM o modo "robô ligado".
+ *
+ * - Ouvinte desconectado e com permissão: pede ao Android para religar ([AppStartup.recover], que nunca mexe em
+ *   ouvinte conectado). Se na rodada seguinte ainda está desconectado, avisa a dona ([RobotAlertKind.DESCONECTADO]).
+ * - Ouvinte conectado: não faz nada além de rearmar o próximo alarme.
+ * - Sem a permissão de ler notificações, com o robô ligado (não pausado): avisa a dona na hora
+ *   ([RobotAlertKind.PERMISSAO]), porque o Android não religa nada sem a permissão e, com o processo morto, ninguém
+ *   chamaria `onListenerDisconnected`. Não é "no meio da configuração": todo caminho que liga o robô (guia, Instalação,
+ *   painel de Conversas) exige a permissão, e durante a configuração o robô está pausado. Pausado ou nunca ligado: nada.
+ *   Não consegui LER a lista de permissões (erro do sistema): nada, nem avisa nem tenta religar.
+ * - Robô nunca ligado, ou licença acabou: se desliga (cancela o alarme e para o modo "robô ligado").
+ *
+ * Sem WorkManager nem dependência nova: `setAndAllowWhileIdle` é inexato (no modo soneca o Android pode atrasar uns
+ * 10 a 15 minutos) e isso basta para "avisar em até algumas dezenas de minutos".
+ */
+internal object RobotWatchdog {
+    const val ACTION_TICK = "com.adegaflow.app.ROBOT_WATCHDOG_TICK"
+    const val INTERVAL_MS = 10 * 60_000L
+    private const val REQUEST_CODE = 7103
+    private const val TAG = "RobotWatchdog"
+
+    private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "robo-vigia").apply { isDaemon = true } }
+
+    /** Costura de teste: roda na hora. Por padrão, thread própria (lê a licença do disco e fala com o sistema). */
+    @Volatile internal var background: (Runnable) -> Unit = { task -> worker.execute(task) }
+
+    private fun pendingIntent(context: Context, flags: Int): PendingIntent? =
+        PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE,
+            Intent(context, RobotWatchdogReceiver::class.java).setAction(ACTION_TICK),
+            flags or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    /** Marca o próximo alarme para daqui a ~10 minutos, substituindo qualquer um que já existisse (nunca ficam dois). */
+    fun arm(context: Context) {
+        val app = context.applicationContext
+        try {
+            val alarms = app.getSystemService(AlarmManager::class.java) ?: return
+            val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + INTERVAL_MS, pending)
+            RobotWatchState(app).nextTickAt = System.currentTimeMillis() + INTERVAL_MS
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui armar o vigia: ${error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Garante que há um alarme marcado, sem empurrá-lo para depois a cada abertura do app. Só arma se não existe
+     * (celular reiniciado, "forçar parada") ou se o horário esperado já passou há muito (alarme perdido).
+     */
+    fun ensureArmed(context: Context) {
+        val app = context.applicationContext
+        try {
+            if (!MessagingSettings(app).operationalEnabled) return
+            val missing = pendingIntent(app, PendingIntent.FLAG_NO_CREATE) == null
+            val overdue = System.currentTimeMillis() > RobotWatchState(app).nextTickAt + INTERVAL_MS
+            if (missing || overdue) arm(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui conferir o vigia: ${error.javaClass.simpleName}")
+        }
+    }
+
+    fun cancel(context: Context) {
+        val app = context.applicationContext
+        try {
+            val pending = pendingIntent(app, PendingIntent.FLAG_NO_CREATE)
+            if (pending != null) {
+                app.getSystemService(AlarmManager::class.java)?.cancel(pending)
+                pending.cancel()
+            }
+            RobotWatchState(app).nextTickAt = 0L
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui cancelar o vigia: ${error.javaClass.simpleName}")
+        }
+    }
+
+    /** Uma rodada do vigia. Roda FORA da thread principal. Nunca lança. */
+    fun run(context: Context) {
+        val app = context.applicationContext
+        var robotActive = false
+        try {
+            if (!robotShouldRun(app)) {
+                cancel(app)
+                KeepAlive.stop(app)
+                // Robô desligado de vez (ou dados apagados): um aviso de parada que sobrou na bandeja perdeu o sentido.
+                RobotAlerts(app).clear()
+                return
+            }
+            robotActive = true
+            // Rearma primeiro: se qualquer coisa abaixo falhar, o vigia não se perde.
+            arm(app)
+            runRobotChecks(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "rodada do vigia falhou: ${error.javaClass.simpleName}")
+        }
+        if (robotActive) {
+            // Fora de qualquer trava e isolado em try/catch: uma falha de atualização nunca derruba o vigia.
+            try {
+                UpdateBackgroundCheck.runIfDue(app)
+            } catch (error: Exception) {
+                Log.w(TAG, "checagem de atualização no vigia falhou: ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun runRobotChecks(app: Context) {
+        val settings = MessagingSettings(app)
+        val state = RobotWatchState(app)
+        // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
+        RobotAlerts(app).drain(settings)
+        if (settings.listenerConnected) {
+            state.disconnectedStrikes = 0
+            return
+        }
+        when (listenerAccess(app)) {
+            null -> return // o sistema falhou ao responder: sem prova de que a permissão sumiu
+            false -> {
+                // Robô ligado e sem permissão: parado para sempre até a dona liberar. Pausado: ela já sabe.
+                if (!settings.paused) {
+                    RobotAlerts(app).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                }
+                return
+            }
+            true -> Unit
+        }
+        // Pausada pela dona ou por segurança: ela já sabe, e não é queda. Só religa, em silêncio.
+        if (state.disconnectedStrikes >= 1 && !settings.paused) {
+            RobotAlerts(app).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
+        }
+        state.disconnectedStrikes = state.disconnectedStrikes + 1
+        AppStartup.recover(app)
+    }
+
+    /**
+     * Celular reiniciado ou app atualizado: rearma o vigia e liga o modo "robô ligado". Se a dona já tinha dado a
+     * permissão, o primeiro alarme (daqui a ~10 minutos) já conta como segunda rodada: o próprio Android religa o
+     * ouvinte logo depois do boot ou da atualização, e se 10 minutos depois ele ainda não voltou, avisa.
+     */
+    fun onBootOrUpdate(context: Context) {
+        val app = context.applicationContext
+        try {
+            UpdateNotification.clearIfInstalled(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "limpeza de aviso de atualização no boot falhou: ${error.javaClass.simpleName}")
+        }
+        try {
+            if (!MessagingSettings(app).operationalEnabled) return
+            val state = RobotWatchState(app)
+            // Só conta a primeira "queda" se o ouvinte realmente não voltou: o Android costuma religá-lo ANTES de o
+            // aviso de boot/atualização chegar aqui, e contar 1 com ele já conectado tiraria a tolerância de duas rodadas.
+            state.disconnectedStrikes = if (listenerAccess(app) == true && !MessagingSettings(app).listenerConnected) 1 else 0
+            arm(app)
+            KeepAlive.start(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "boot do vigia falhou: ${error.javaClass.simpleName}")
+        }
+    }
+
+    /** `true`/`false` = o sistema respondeu; `null` = ele falhou e não sei (nunca tratar como "permissão tirada"). */
+    private fun listenerAccess(context: Context): Boolean? = try {
+        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
+/** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado". Explícito, não exportado. */
+class RobotWatchdogReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        val work: () -> Unit = when (action) {
+            RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context) } }
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
+            else -> return
+        }
+        // goAsync mantém o receptor vivo enquanto a thread de fundo termina; fora de uma entrega real do Android
+        // (chamada direta nos testes) ele devolve null.
+        val pending = goAsync()
+        RobotWatchdog.background(
+            Runnable {
+                try {
+                    work()
+                } finally {
+                    pending?.finish()
+                }
+            },
+        )
+    }
+}
