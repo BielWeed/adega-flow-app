@@ -2,6 +2,7 @@ package com.barberflow.app.adega.data
 
 import androidx.room.withTransaction
 import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CatalogRepository
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Category
@@ -15,6 +16,7 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreRepository
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.neighborhoodBecomesAvailable
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -151,8 +153,20 @@ class RoomStoreRepository(private val db: AppDatabase) : StoreRepository {
     override suspend fun neighborhoods(): List<Neighborhood> =
         db.store().neighborhoods().map { it.toDomain() }
 
+    /**
+     * Único caminho de gravação de bairro fora da restauração de cópia de segurança (que grava direto no DAO e não
+     * passa por aqui). Cadastrar ou reativar um bairro faz quem estava salvo como "Outro bairro" escolher de novo,
+     * na mesma transação da gravação: ou o bairro e o esquecimento entram juntos, ou nenhum dos dois.
+     */
     override suspend fun saveNeighborhood(neighborhood: Neighborhood) {
-        db.store().upsertNeighborhood(neighborhood.toEntity())
+        db.withTransaction {
+            val store = db.store()
+            val wasActive = store.neighborhood(neighborhood.id)?.active
+            if (neighborhoodBecomesAvailable(wasActive, neighborhood.active)) {
+                db.adegaCustomers().forgetSavedNeighborhood(CITY_NEIGHBORHOOD_ID)
+            }
+            store.upsertNeighborhood(neighborhood.toEntity())
+        }
     }
 
     override suspend fun timeZone(): ZoneId = resolveStoreTimeZone(db)

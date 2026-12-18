@@ -1650,7 +1650,9 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             afterLocation = state.hasLocationPin,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
-            hasCityOption = city != null,
+            // O rodapé acompanha a lista que o cliente RECEBEU, não a configuração de agora: "Outro bairro" na lista
+            // mostrada, ou páginas ainda por vir (o "Ver mais" refaz a lista e ele fecha a última página).
+            hasCityOption = lines.any { it.isCityFallback } || (city != null && "more" in state.menu),
         )
     }
 

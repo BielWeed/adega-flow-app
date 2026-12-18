@@ -1,5 +1,7 @@
 package com.barberflow.app.clientes
 
+import com.barberflow.app.adega.data.NeighborhoodEntity
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.data.ClientEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -386,6 +388,27 @@ class ClientPresentationTest {
         assertEquals(
             "Rua A, 10 — portão azul · Centro",
             formatClientSavedAddress("Rua A, 10", "portão azul", "Centro"),
+        )
+    }
+
+    @Test
+    fun `neighborhoodLabelsById names registered neighborhoods even paused and the city sentinel as Outro bairro`() {
+        val labels = neighborhoodLabelsById(
+            listOf(
+                NeighborhoodEntity("nb-centro", "Centro", 500L),
+                NeighborhoodEntity("nb-jardim", "Jardim", 1_000L, active = false),
+            ),
+        )
+        assertEquals("Centro", labels["nb-centro"])
+        assertEquals("Jardim", labels["nb-jardim"])
+        assertEquals("Outro bairro", labels[CITY_NEIGHBORHOOD_ID])
+        assertNull(labels["nb-sumiu"])
+        // Sem nenhum bairro cadastrado (só a taxa da cidade) o rótulo do "Outro bairro" continua existindo.
+        assertEquals("Outro bairro", neighborhoodLabelsById(emptyList())[CITY_NEIGHBORHOOD_ID])
+        // Um bairro cadastrado nunca é sobrescrito pelo rótulo sintético.
+        assertEquals(
+            "Centro",
+            neighborhoodLabelsById(listOf(NeighborhoodEntity("nb-centro", "Centro", 500L)))["nb-centro"],
         )
     }
 }
