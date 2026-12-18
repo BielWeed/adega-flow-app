@@ -290,15 +290,24 @@ class OperationalMessageProcessor(
                     ?: OperationalQuotaResult.ALLOWED
                 return@withTransaction when (quota) {
                     OperationalQuotaResult.ALLOWED -> {
-                        val noticeRowId = pendingRows.firstOrNull { HumanWaiting.isNotice(it.first.deduplicationKey) }?.first?.id
+                        val noticeRow = pendingRows.firstOrNull { HumanWaiting.isNotice(it.first.deduplicationKey) }?.first
                         // Sem aviso para levar a confirmação, ela não tem como sair (a espera barra tudo que não é aviso).
-                        val partners = if (noticeRowId != null) waitingConfirmations else emptyList()
-                        if (noticeRowId == null) waitingConfirmations.forEach { dao.cancelOutboxById(it.id) }
+                        // Se o texto combinado passar do limite seguro, sai SÓ o aviso e a confirmação fica na própria linha.
+                        val partners = if (
+                            noticeRow != null &&
+                            waitingConfirmations.isNotEmpty() &&
+                            OutboxDispatcher.combinedFitsLimit(waitingConfirmations.map { it.body }, noticeRow.body)
+                        ) {
+                            waitingConfirmations
+                        } else {
+                            emptyList()
+                        }
+                        if (noticeRow == null) waitingConfirmations.forEach { dao.cancelOutboxById(it.id) }
                         val pendingItems = pendingRows.map { (row, isConfirmation) ->
                             if (shouldResetBackoff && row.nextAttemptAt > currentTime) {
                                 dao.resetPendingOutboxBackoff(row.id)
                             }
-                            if (row.id == noticeRowId && partners.isNotEmpty()) {
+                            if (row.id == noticeRow?.id && partners.isNotEmpty()) {
                                 for (partner in partners) {
                                     if (shouldResetBackoff && partner.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(partner.id)
                                 }
@@ -501,17 +510,31 @@ class OperationalMessageProcessor(
                     ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 && HumanWaiting.isNotice(it.deduplicationKey) }
                 if (notice != null) {
                     // O pedido JÁ gravado (deste lote ou de um lote anterior que ainda esperava na fila) é confirmado NA MESMA
-                    // mensagem do aviso: o cliente precisa saber que ele entrou, e uma segunda resposta seguida se perderia.
-                    // O texto é montado na hora do envio, só com o que ainda estiver de pé (ver `OutboxDispatcher.dispatch`).
+                    // mensagem do aviso, desde que o texto combinado caiba no limite seguro. Se passar do limite, sai SÓ o aviso
+                    // e a confirmação permanece na própria linha. O texto é montado na hora do envio, só com o que ainda estiver de pé.
                     val confirmations = committedConfirmationsForNotice(batch.identityHash, snapshotOutboxIds(events, generation))
                     dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash)
-                    for (confirmation in confirmations) {
+                    val combinedConfirmations = if (
+                        confirmations.isNotEmpty() &&
+                        OutboxDispatcher.combinedFitsLimit(confirmations.map { it.body }, notice.body)
+                    ) {
+                        confirmations
+                    } else {
+                        emptyList()
+                    }
+                    for (confirmation in combinedConfirmations) {
                         if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
                     }
                     if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
                     return@withTransaction TransactionOutcome.Dispatch(
                         savedBinding,
-                        listOf(DispatchItem(notice.id, isConfirmation = confirmations.isNotEmpty(), confirmationIds = confirmations.map { it.id })),
+                        listOf(
+                            DispatchItem(
+                                notice.id,
+                                isConfirmation = combinedConfirmations.isNotEmpty(),
+                                confirmationIds = combinedConfirmations.map { it.id },
+                            ),
+                        ),
                     )
                 }
                 dao.cancelPendingOutbox(batch.identityHash)
@@ -526,11 +549,17 @@ class OperationalMessageProcessor(
             val eligibleConfirmations = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
             val lastReplyRow = lastReply?.let { dao.outboxMessage(it) }
                 ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 }
-            // Voltou ao robô com "0" depois de ter o pedido gravado neste lote: a confirmação do pedido e o menu são UMA mensagem.
+            // Voltou ao robô com "0" depois de ter o pedido gravado neste lote: a confirmação do pedido e o menu são UMA mensagem,
+            // desde que o texto combinado caiba no limite seguro; senão a confirmação sai na própria linha antes do menu.
             val foldIntoReply = if (returnedToRobotInBatch && lastReplyRow != null && !HumanWaiting.isNotice(lastReplyRow.deduplicationKey) &&
                 !lastReplyRow.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX)
             ) {
-                eligibleConfirmations.filter { HumanWaiting.isCommittedOrderConfirmation(it.deduplicationKey) }
+                val committed = eligibleConfirmations.filter { HumanWaiting.isCommittedOrderConfirmation(it.deduplicationKey) }
+                if (committed.isNotEmpty() && OutboxDispatcher.combinedFitsLimit(committed.map { it.body }, lastReplyRow.body)) {
+                    committed
+                } else {
+                    emptyList()
+                }
             } else {
                 emptyList()
             }
@@ -746,7 +775,10 @@ class OperationalMessageProcessor(
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
                     (row.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX) || HumanWaiting.isNotice(row.deduplicationKey)))
-            echoCandidate && normalizeBody(row.body) == normalized
+            echoCandidate && (
+                normalizeBody(row.body) == normalized ||
+                    (row.body.length > MAX_OUTBOUND_BODY_LENGTH && normalizeBody(truncateOutboundBody(row.body)) == normalized)
+                )
         }
     }
 
