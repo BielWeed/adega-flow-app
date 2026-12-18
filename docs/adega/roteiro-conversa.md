@@ -45,7 +45,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `START` | Não | *(Estado inicial sem menu salvo)* | Qualquer mensagem válida | `!client.nameConfirmed` → `ASK_NAME`; `!age18Answered` → `ASK_AGE_18`; loja fechada → `STORE_CLOSED`; senão → `MAIN_MENU` |
 | `ASK_NAME` | **Sim** | Boas-vindas + aviso LGPD de 1 linha + pergunta do nome | Nome validado por `parseClientName` (2..40 chars, ≤ 4 palavras, sem dígitos, [PersistentConversationCoordinator.kt:114-142](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L114-L142)) | Válido: salva `nameConfirmed = true` → `ASK_AGE_18` (se ainda não respondeu 18+) ou `MAIN_MENU`. Inválido → `name_invalid` (permanece em `ASK_NAME`, `unrecognizedInput = true`) |
 | `ASK_AGE_18` | Não | Saudação pelo nome + pergunta de maioridade (18+) + aviso de conferência de documento na entrega | `1` (Sim, 18+) · `2` (Não tenho 18) | `1`: salva `age18ConfirmedAt = now`, `isMinor = false` → `CATEGORY` (no 1º contato) ou `MAIN_MENU`. `2`: salva `isMinor = true` (sem `age18ConfirmedAt`) → se há itens sem álcool, avisa e vai para `CATEGORY` (filtrado sem álcool); se não há, envia `minor_no_items` → `START` |
-| `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Fazer pedido`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`) | `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
+| `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Fazer pedido`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`). Este é o único lugar, além do `COMPLETE` com cadastro confirmado, onde `3` e `4` são atalhos: em qualquer etapa de lista, quantidade ou bairro o número é a escolha daquela etapa | `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
 | `CATEGORY` | Não | Lista numerada de categorias ativas (com pelo menos 1 item disponível; oculta alcoólicas se `isMinor` ou após horário limite de álcool, mostrando aviso `alcohol_cutoff_notice`). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (categoria) · `Ver mais` / `Anteriores` · `0` | Categoria escolhida → `PRODUCT` (pág. 0). Paginação → `CATEGORY` (pág. ±1). Se nenhuma categoria disponível (ex.: tudo em falta ou só álcool fora do horário) → `no_items_available` → `START` |
 | `PRODUCT` | Não | Nome da categoria + UMA linha por produto: `nome — a partir de R$ X` quando as ofertas vendáveis do produto têm mais de um preço, ou `nome — R$ X` quando só há um (+ `(casco)` se todas as embalagens tiverem). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (produto) · `Ver mais` / `Anteriores` · `voltar` · `0` | Produto com 2+ embalagens vendáveis → `VARIANT`. Uma embalagem só e 2 temperaturas → `TEMPERATURE`. Uma embalagem e uma temperatura (ou `Temperature.NONE`) → `QUANTITY`. Produto recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY`. *(Menu salvo no formato antigo, produto × embalagem × temperatura: o número vale aquela oferta exata e segue para `QUANTITY`.)* |
 | `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
@@ -62,7 +62,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `CHANGE` | **Sim** (numérico) | Mostra o total do pedido e pergunta *"Troco para quanto?"* (ex.: *50*, *100*) ou `1` para sem troco + `0️⃣ Menu principal` | `1` (sem troco) · valor monetário (`50`, `100`, `100,00`, `R$ 100`) > total do pedido · `voltar` · `0` | `1` → grava sem troco → `REVIEW`. Valor > total → calcula `changeDue = changeFor - total` → `REVIEW`. Valor ≤ total → `change_too_low` (permanece em `CHANGE`). Texto não numérico → `change_invalid` (`unrecognizedInput = true`). `voltar` → `PAYMENT` |
 | `REVIEW` | Não | Resumo completo: itens, subtotal, casco (se houver), taxa, **total**, endereço, pagamento/troco, prazo estimado e aviso de documento +18 (se álcool). `1️⃣ Confirmar pedido`, `2️⃣ Alterar itens`, `3️⃣ Alterar endereço ou pagamento`, `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1` → executa `CONFIRMING` (transação atômica). `2` → `CART`. `3` → `ADDRESS_CHOICE` (ou `NEIGHBORHOOD`). `0` → `MAIN_MENU` |
 | `CONFIRMING` | Não *(interno)* | *(Revalidação atômica na transação Room — igual [PersistentConversationCoordinator.kt:959-1073](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L959-L1073))* | — | Revalida: (a) loja aberta; (b) horário de álcool; (c) limite de pedidos abertos (ex.: máx. 2 em aberto); (d) nenhum item ficou "em falta"; (e) preços não mudaram; (f) pedido mínimo. **Tudo OK**: grava `Order` (`NOVO`), atualiza endereço padrão do cliente, envia `confirmed` + `confirmed_details` → `COMPLETE`. **Item em falta**: remove item, avisa → `CART` (ou `CATEGORY`). **Preço mudou**: atualiza, avisa → `REVIEW`. **Álcool expirou**: remove alcoólicos, avisa → `CART`/`START`. **Loja fechou**: `store_closed` → `START`. |
-| `COMPLETE` | Não | Pedido `#{{order_number}}` confirmado + chave Pix (se Pix) + casco + aviso documento +18 + `PEDIDO — NÃO É DOCUMENTO FISCAL.` + `STATUS` | `status` → mostra status · `📷`/`📄` (se Pix aberto) → confirma recebimento da imagem · `0`/`menu`/qualquer saudação → `MAIN_MENU` | `MAIN_MENU` (nova sessão limpa se iniciar novo pedido) |
+| `COMPLETE` | Não | Pedido `#{{order_number}}` confirmado + chave Pix (se Pix) + casco + aviso documento +18 + `PEDIDO — NÃO É DOCUMENTO FISCAL.` + `Para acompanhar, responda *3*.` | `3` ou `status` → mostra status (e a conversa vai para `MAIN_MENU`) · `4` ou `loja` → fala com a loja (`HUMAN`); os dois números só valem com o cadastro confirmado, como no menu principal · `📷`/`📄` (se Pix aberto) → confirma recebimento da imagem · `0`/`menu`/qualquer saudação → `MAIN_MENU` | `MAIN_MENU` (nova sessão limpa se iniciar novo pedido) |
 | `LGPD_CONFIRM` | Não | Explica o que será apagado (nome, endereço e histórico salvo) e pede confirmação: `1️⃣ Confirmar e apagar meus dados`, `2️⃣ Cancelar` | `1` · `2` | `1`: se há pedido em andamento, avisa que a entrega atual segue e apaga dados salvos ao concluir (ou apaga cadastro salvo mantendo apenas o registro operacional do pedido em curso); remove nome, endereço, vínculo salvo → envia `lgpd_deleted` → `START`. `2`: volta ao `MAIN_MENU` |
 | `HUMAN` | Não *(silêncio)* | Já recebeu `handoff_human`; robô silenciado até o dono devolver | Nenhuma (robô ignora e registra `inbound_events`) | Só sai via `resume()` no app do dono → `MAIN_MENU` |
 
@@ -162,9 +162,11 @@ Responda com o *número* da categoria.
 ```text
 A venda de bebidas alcoólicas é proibida para menores de 18 anos e no momento não temos itens sem álcool disponíveis.
 
-Se precisar de ajuda, responda *loja*.
+Se precisar de ajuda, responda *4* para falar com a loja.
 ```
 - **Sem emojis:** *(idêntico)*
+
+*(A conversa fica no `MAIN_MENU`, onde `4` já é "Falar com a loja". A palavra *loja* continua valendo em qualquer etapa, por compatibilidade.)*
 
 ---
 
@@ -804,7 +806,7 @@ Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de tro
 {{alcohol_notice}}
 
 PEDIDO — NÃO É DOCUMENTO FISCAL.
-Para acompanhar, responda *STATUS*.
+Para acompanhar, responda *3*.
 ```
 - **Sem emojis:**
 ```text
@@ -822,7 +824,7 @@ Para acompanhar, responda *STATUS*.
 {{alcohol_notice}}
 
 PEDIDO — NÃO É DOCUMENTO FISCAL.
-Para acompanhar, responda *STATUS*.
+Para acompanhar, responda *3*.
 ```
 *(Bloco `{{pix_block}}` — somente quando pagamento é Pix; **nunca** promete conferência automática:*
 - **Com emojis:**
@@ -921,7 +923,7 @@ Enquanto você confirmava, outro cliente levou algumas. Agora só tem *{{availab
 
 #### `open_orders_limit` (anti-abuso: substitui o limite de 2 agendamentos de [PersistentConversationCoordinator.kt:970-976](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L970-L976))
 ```text
-Você já tem *{{max_open_orders}} pedidos em andamento* com a gente. Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento.
+Você já tem *{{max_open_orders}} pedidos em andamento* com a gente. Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento.
 ```
 
 #### `order_status` (resposta ao comando `STATUS` ou opção `3` do menu)
@@ -948,7 +950,7 @@ Você já tem *{{max_open_orders}} pedidos em andamento* com a gente. Para acomp
 - `ACEITO`: `Em preparo` / `Pedido aceito! Estamos separando seus itens. Previsão: {{eta}}.`
 - `SAIU`: `Saiu para entrega` / `Seu pedido já está a caminho!`
 - `ENTREGUE`: `Entregue` / `Pedido entregue às {{delivered_time}}.`
-- `CANCELADO`: `Cancelado` / `Este pedido foi cancelado. Se precisar de ajuda, responda *loja*.`
+- `CANCELADO`: `Cancelado` / `Este pedido foi cancelado. Se precisar de ajuda, responda *4* para falar com a loja.` *(quando a conversa fica no `MAIN_MENU`; em etapa de lista o `4` é escolha de item, e o texto continua `... responda *loja*.`)*
 *)*
 
 #### `order_status_none` (sem pedido hoje / recente)
@@ -974,18 +976,20 @@ Para montar seu pedido agora, responda com o *número* da opção abaixo (ou res
 ```
 - **Sem emojis:** *(idêntico)*
 
+*(Quando a conversa está no `MAIN_MENU` (por exemplo, o primeiro contato é um áudio), as opções já trazem `4️⃣ Falar com a loja` e a frase fica sem a parte da palavra *loja*: `Para montar seu pedido agora, responda com o *número* da opção abaixo:`.)*
+
 #### `media_pix_receipt` (📷 foto ou 📄 documento após pedido Pix aberto)
 - **Com emojis:**
 ```text
 Recebi sua imagem! 💸
 
-A loja vai conferir o *Pix no banco* antes de liberar o pedido *#{{order_number}}*. Para acompanhar, responda *STATUS*.
+A loja vai conferir o *Pix no banco* antes de liberar o pedido *#{{order_number}}*. Para acompanhar, responda *3*.
 ```
 - **Sem emojis:**
 ```text
 Recebi sua imagem!
 
-A loja vai conferir o *Pix no banco* antes de liberar o pedido *#{{order_number}}*. Para acompanhar, responda *STATUS*.
+A loja vai conferir o *Pix no banco* antes de liberar o pedido *#{{order_number}}*. Para acompanhar, responda *3*.
 ```
 
 #### `lgpd_confirm` (ao receber `APAGAR`)
@@ -1288,7 +1292,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *STATUS*.
+> Para acompanhar, responda *3*.
 
 ---
 
@@ -1385,7 +1389,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *STATUS*.
+> Para acompanhar, responda *3*.
 
 ---
 
@@ -1399,7 +1403,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #1 (`MEDIA_NON_TEXT` → `MAIN_MENU`, 22:30):**
 > Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
 >
-> Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):
+> Para montar seu pedido agora, responda com o *número* da opção abaixo:
 >
 > 1️⃣ *Fazer pedido*
 > 2️⃣ *Repetir último pedido*
@@ -1576,7 +1580,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *STATUS*.
+> Para acompanhar, responda *3*.
 
 ---
 

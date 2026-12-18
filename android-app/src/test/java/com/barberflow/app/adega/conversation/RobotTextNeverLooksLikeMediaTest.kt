@@ -197,6 +197,19 @@ class RobotTextNeverLooksLikeMediaTest {
                     menuHint = status != OrderStatus.CANCELLED,
                 ),
             )
+            // Mesmo status com os atalhos numerados ("responda *4*") ligados.
+            add(
+                OrderReply.OrderStatusReply(
+                    orderNumber = 14,
+                    status = status,
+                    paymentMethod = PaymentMethod.CASH,
+                    totalCents = 13_480L,
+                    eta = "30 a 45 min",
+                    deliveredAt = if (status == OrderStatus.DELIVERED) "21:40" else null,
+                    menuHint = true,
+                    menuShortcuts = true,
+                ),
+            )
         }
         add(
             OrderReply.OrderStatusReply(
@@ -248,6 +261,7 @@ class RobotTextNeverLooksLikeMediaTest {
         )
         add(OrderReply.OrderStatusNone)
         add(OrderReply.MediaNotSupported("1 para continuar"))
+        add(OrderReply.MediaNotSupported("1 para continuar", mainMenu = true))
         add(OrderReply.MediaPixReceipt(14))
         add(OrderReply.LgpdConfirm)
         add(OrderReply.LgpdDeleted())

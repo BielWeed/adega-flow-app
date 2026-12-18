@@ -48,12 +48,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         OrderReply.MinorNoItems -> joinBlocks(
             "A venda de bebidas alcoólicas é proibida para menores de 18 anos e no momento não temos itens sem álcool disponíveis.",
-            "Se precisar de ajuda, responda *loja*.",
+            "Se precisar de ajuda, responda *4* para falar com a loja.",
         )
 
         OrderReply.NoItemsAvailable -> joinBlocks(
             "No momento não temos itens disponíveis no cardápio.",
-            "Se precisar de ajuda, responda *loja*.",
+            "Se precisar de ajuda, responda *4* para falar com a loja.",
         )
 
         is OrderReply.MainMenu -> {
@@ -136,6 +136,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.QuantityTooHigh -> {
             val unitWord = if (reply.max == 1) "unidade" else "unidades"
+            // Fica *loja* (palavra): neste passo todo número digitado é QUANTIDADE, então "4" não pode virar atalho.
             joinBlocks(
                 "Por aqui o limite é de até *${reply.max} $unitWord* por item. Para quantidades maiores, responda *loja*.",
                 options(reply),
@@ -290,7 +291,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.OpenOrdersLimit -> {
             val orderWord = if (reply.max == 1) "pedido" else "pedidos"
-            "Você já tem *${reply.max} $orderWord em andamento* com a gente. Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
+            "Você já tem *${reply.max} $orderWord em andamento* com a gente. Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
         }
 
         is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
@@ -302,13 +303,18 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.MediaNotSupported -> joinBlocks(
             "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
-            "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):",
+            // No menu principal o "4" já fala com a loja; nos passos de lista o número é escolha de item e a palavra fica.
+            if (reply.mainMenu) {
+                "Para montar seu pedido agora, responda com o *número* da opção abaixo:"
+            } else {
+                "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):"
+            },
             reply.currentOptions,
         )
 
         is OrderReply.MediaPixReceipt -> joinBlocks(
             "Recebi sua imagem!${suffix(" 💸")}",
-            "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#${reply.orderNumber}*. Para acompanhar, responda *STATUS*.",
+            "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#${reply.orderNumber}*. Para acompanhar, responda *3*.",
         )
 
         OrderReply.LgpdConfirm -> joinBlocks(
@@ -357,8 +363,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             FOOTER_CATEGORY_WITH_MENU,
         )
 
-        OrderReply.MinorNoItems -> "Se precisar de ajuda, responda *loja*."
-        OrderReply.NoItemsAvailable -> "Se precisar de ajuda, responda *loja*."
+        OrderReply.MinorNoItems -> NO_ITEMS_HELP
+        OrderReply.NoItemsAvailable -> NO_ITEMS_HELP
         is OrderReply.MainMenu -> MAIN_MENU_OPTIONS
         is OrderReply.ChooseCategory -> joinBlocks(
             numberedLines(reply.categories, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
@@ -488,6 +494,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val lines = reply.neighborhoods.map {
                 MenuLine(it.name, "— taxa ${Brl.format(it.deliveryFeeCents)}")
             }
+            // Fica *loja* (palavra) no fim da lista de bairros: ali todo número digitado é a escolha de um bairro.
             val footer = when {
                 reply.afterLocation -> "Responda com o *número* do bairro.\n0️⃣ Menu principal"
                 reply.hasCityOption ->
@@ -549,18 +556,18 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.PriceChangedConfirm -> options(reply.review)
         is OrderReply.StockShortageConfirm -> options(reply.review)
-        is OrderReply.OrderConfirmed -> "Para acompanhar, responda *STATUS*."
+        is OrderReply.OrderConfirmed -> TRACK_HINT
         is OrderReply.StoreClosed ->
             "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido."
 
         is OrderReply.AlcoholCutoffMidOrder -> reply.next?.let(::options).orEmpty()
         is OrderReply.OpenOrdersLimit ->
-            "Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
+            "Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
         is OrderReply.MediaNotSupported -> reply.currentOptions
-        is OrderReply.MediaPixReceipt -> "Para acompanhar, responda *STATUS*."
+        is OrderReply.MediaPixReceipt -> TRACK_HINT
         OrderReply.LgpdConfirm -> joinBlocks(
             "1️⃣ *Sim, apagar meus dados*\n2️⃣ *Cancelar*",
             FOOTER_OPTION,
@@ -651,7 +658,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         } else {
             ""
         }
-        val footer = "PEDIDO — NÃO É DOCUMENTO FISCAL.\nPara acompanhar, responda *STATUS*."
+        val footer = "PEDIDO — NÃO É DOCUMENTO FISCAL.\n$TRACK_HINT"
         return joinBlocks(header, summary, pixBlock, alcoholNotice(reply.containsAlcohol), footer)
     }
 
@@ -683,7 +690,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             deliveredAt = reply.deliveredAt,
         )
         if (reply.others.isEmpty()) {
-            val (label, detail) = statusLabelAndDetail(primary)
+            val (label, detail) = statusLabelAndDetail(primary, reply.menuShortcuts)
             val totalBlock = joinBands(
                 "*Total:* ${Brl.format(primary.totalCents)} (${paymentDisplayFinal(primary.paymentMethod)})",
                 hint,
@@ -696,12 +703,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
         val all = listOf(primary) + reply.others
         val header = "Você tem *${all.size} pedidos* em andamento:"
-        val blocks = all.map(::formatStatusBlock)
+        val blocks = all.map { formatStatusBlock(it, reply.menuShortcuts) }
         return joinBlocks(header, *blocks.toTypedArray(), hint)
     }
 
-    private fun formatStatusBlock(line: OrderStatusLine): String {
-        val (label, detail) = statusLabelAndDetail(line)
+    private fun formatStatusBlock(line: OrderStatusLine, menuShortcuts: Boolean): String {
+        val (label, detail) = statusLabelAndDetail(line, menuShortcuts)
         return joinBands(
             "${prefix("📦 ")}*Pedido #${line.orderNumber}* — *$label*",
             detail,
@@ -716,7 +723,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         else -> ""
     }
 
-    private fun statusLabelAndDetail(line: OrderStatusLine): Pair<String, String> = when (line.status) {
+    private fun statusLabelAndDetail(line: OrderStatusLine, menuShortcuts: Boolean): Pair<String, String> = when (line.status) {
         OrderStatus.NEW -> {
             val detail = if (line.paymentMethod == PaymentMethod.PIX) {
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar."
@@ -741,8 +748,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Entregue" to detail
         }
 
-        OrderStatus.CANCELLED ->
-            "Cancelado" to "Este pedido foi cancelado. Se precisar de ajuda, responda *loja*."
+        OrderStatus.CANCELLED -> {
+            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item.
+            val help = if (menuShortcuts) "responda *4* para falar com a loja" else "responda *loja*"
+            "Cancelado" to "Este pedido foi cancelado. Se precisar de ajuda, $help."
+        }
     }
 
     private fun prefix(emoji: String): String = if (withEmojis) emoji else ""
@@ -906,6 +916,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     private fun bottleWord(quantity: Int): String = if (quantity == 1) "casco" else "cascos"
 
     companion object {
+        /** Depois do pedido confirmado a conversa fica onde "3" vale como status (ver `menuNumberShortcutsActive`). */
+        private const val TRACK_HINT = "Para acompanhar, responda *3*."
+        private const val NO_ITEMS_HELP = "Se precisar de ajuda, responda *4* para falar com a loja."
         private const val FOOTER_OPTION = "Responda com o *número* da opção."
         private const val FOOTER_OPTION_WITH_MENU = "Responda com o *número* da opção.\n0️⃣ Menu principal"
         private const val FOOTER_CATEGORY_WITH_MENU = "Responda com o *número* da categoria.\n0️⃣ Menu principal"

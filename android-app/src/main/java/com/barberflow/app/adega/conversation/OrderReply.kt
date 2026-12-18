@@ -341,13 +341,22 @@ sealed interface OrderReply {
         val resumeHint: Boolean = false,
         val others: List<OrderStatusLine> = emptyList(),
         val menuHint: Boolean = false,
+        /**
+         * `true` quando a conversa fica onde "3" e "4" valem direto (menu principal): o texto do pedido cancelado manda
+         * responder *4* para falar com a loja. Em passo de lista o número é escolha de item, e o texto mantém *loja*.
+         */
+        val menuShortcuts: Boolean = false,
     ) : OrderReply
 
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */
     data object OrderStatusNone : OrderReply
 
     /** Aviso para áudio, foto, vídeo, figurinha ou documento fora do caso Pix (`media_not_supported`). */
-    data class MediaNotSupported(val currentOptions: String) : OrderReply
+    data class MediaNotSupported(
+        val currentOptions: String,
+        /** `true` quando as opções abaixo são o menu principal (que já traz o "4 Falar com a loja"). */
+        val mainMenu: Boolean = false,
+    ) : OrderReply
 
     /** Recebimento de imagem ou documento com pedido Pix aberto (`media_pix_receipt`). */
     data class MediaPixReceipt(val orderNumber: Int) : OrderReply

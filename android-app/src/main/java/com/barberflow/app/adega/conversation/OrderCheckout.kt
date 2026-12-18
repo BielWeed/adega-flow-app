@@ -334,7 +334,7 @@ internal object OrderCheckout {
         if (allCategories.isEmpty()) {
             return OrderDecision.Reply(
                 next = state.copy(
-                    step = OrderStep.START,
+                    step = OrderStep.MAIN_MENU,
                     cart = emptyList(),
                     menu = emptyList(),
                     page = 0,

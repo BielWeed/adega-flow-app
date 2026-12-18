@@ -172,7 +172,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `minor_no_items matches roteiro identically in both styles`() {
         val expected = "A venda de bebidas alcoólicas é proibida para menores de 18 anos e no momento não temos itens sem álcool disponíveis.\n\n" +
-            "Se precisar de ajuda, responda *loja*."
+            "Se precisar de ajuda, responda *4* para falar com a loja."
         assertEquals(expected, withEmojis.format(OrderReply.MinorNoItems))
         assertEquals(expected, plain.format(OrderReply.MinorNoItems))
     }
@@ -180,10 +180,10 @@ class OrderReplyFormatterTest {
     @Test
     fun `no_items_available matches identically in both styles`() {
         val expected = "No momento não temos itens disponíveis no cardápio.\n\n" +
-            "Se precisar de ajuda, responda *loja*."
+            "Se precisar de ajuda, responda *4* para falar com a loja."
         assertEquals(expected, withEmojis.format(OrderReply.NoItemsAvailable))
         assertEquals(expected, plain.format(OrderReply.NoItemsAvailable))
-        assertEquals("Se precisar de ajuda, responda *loja*.", withEmojis.options(OrderReply.NoItemsAvailable))
+        assertEquals("Se precisar de ajuda, responda *4* para falar com a loja.", withEmojis.options(OrderReply.NoItemsAvailable))
     }
 
     @Test
@@ -1034,7 +1034,7 @@ class OrderReplyFormatterTest {
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             withEmojis.format(cashConfirmed),
         )
         assertEquals(
@@ -1047,7 +1047,7 @@ class OrderReplyFormatterTest {
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             plain.format(cashConfirmed),
         )
 
@@ -1073,7 +1073,7 @@ class OrderReplyFormatterTest {
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             withEmojis.format(pixConfirmedWithHolder),
         )
         assertEquals(
@@ -1087,7 +1087,7 @@ class OrderReplyFormatterTest {
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             plain.format(pixConfirmedWithHolder),
         )
 
@@ -1120,7 +1120,7 @@ class OrderReplyFormatterTest {
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             withEmojis.format(cardBottleConfirmed),
         )
     }
@@ -1337,7 +1337,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `open_orders_limit matches roteiro identically in both styles`() {
         val reply = OrderReply.OpenOrdersLimit(2)
-        val expected = "Você já tem *2 pedidos em andamento* com a gente. Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
+        val expected = "Você já tem *2 pedidos em andamento* com a gente. Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
     }
@@ -1594,12 +1594,12 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.MediaPixReceipt(15)
         assertEquals(
             "Recebi sua imagem! 💸\n\n" +
-                "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#15*. Para acompanhar, responda *STATUS*.",
+                "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#15*. Para acompanhar, responda *3*.",
             withEmojis.format(reply),
         )
         assertEquals(
             "Recebi sua imagem!\n\n" +
-                "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#15*. Para acompanhar, responda *STATUS*.",
+                "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#15*. Para acompanhar, responda *3*.",
             plain.format(reply),
         )
     }
@@ -1713,7 +1713,7 @@ class OrderReplyFormatterTest {
                 "*Endereço:* Rua das Flores, 120, portão azul — Centro\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
-                "Para acompanhar, responda *STATUS*.",
+                "Para acompanhar, responda *3*.",
             formattedConfirmed,
         )
     }

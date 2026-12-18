@@ -569,6 +569,16 @@ class OrderCheckoutTest {
         )
         assertEquals(OrderStep.MAIN_MENU, tooMany.next.step)
         assertEquals(OrderReply.OpenOrdersLimit(2), tooMany.reply)
+        // O texto manda responder *3* (acompanhar) ou *4* (atendimento): na conversa que cai aqui, os dois valem.
+        assertTrue(
+            OrderReplyFormatter(withEmojis = true).format(tooMany.reply!!)
+                .endsWith("Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."),
+        )
+        val openCtx = AdegaTestFixture.context(openOrders = listOf(AdegaTestFixture.sampleOrder()))
+        val tracked = machine.handle(tooMany.next, OrderInput("3"), openCtx) as OrderDecision.Reply
+        assertTrue(tracked.reply is OrderReply.OrderStatusReply)
+        val toStore = machine.handle(tooMany.next, OrderInput("4"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, toStore.next.step)
 
         val belowMin = machine.afterOrder(
             place.state,

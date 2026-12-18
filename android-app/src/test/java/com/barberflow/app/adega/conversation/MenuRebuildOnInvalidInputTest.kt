@@ -154,7 +154,8 @@ class MenuRebuildOnInvalidInputTest {
         val products = inProducts()
         val nothing = AdegaTestFixture.catalog.copy(products = AdegaTestFixture.catalog.products.map { it.copy(active = false) })
         val retry = step(products.next, "abc", AdegaTestFixture.context(catalog = nothing))
-        assertEquals(OrderStep.START, retry.next.step)
+        // Sem nada para vender a conversa fica no menu principal: o texto manda responder *4* (falar com a loja), e o 4 só vale lá.
+        assertEquals(OrderStep.MAIN_MENU, retry.next.step)
         assertTrue(retry.next.menu.isEmpty())
         assertEquals(OrderReply.NoItemsAvailable, retry.reply)
     }

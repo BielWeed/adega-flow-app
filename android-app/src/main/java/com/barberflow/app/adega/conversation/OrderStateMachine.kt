@@ -121,12 +121,13 @@ class OrderStateMachine(
         }
 
         // 3. STATUS — funciona em qualquer passo e mesmo com a loja fechada.
-        if (isText && (isStatusCommand(normalized) || (state.step == OrderStep.MAIN_MENU && normalized == "3"))) {
+        val menuNumbers = menuNumberShortcutsActive(state, ctx)
+        if (isText && (isStatusCommand(normalized) || (menuNumbers && normalized == "3"))) {
             return handleStatus(state, ctx)
         }
 
         // 4. Pedido de atendimento humano — funciona em qualquer passo e com a loja fechada.
-        if (isText && (isHumanCommand(normalized) || (state.step == OrderStep.MAIN_MENU && normalized == "4"))) {
+        if (isText && (isHumanCommand(normalized) || (menuNumbers && normalized == "4"))) {
             return handoffHuman(state, ctx)
         }
 
@@ -273,6 +274,7 @@ class OrderStateMachine(
                 resumeHint = hasOpenCart,
                 others = others,
                 menuHint = canReturnToMenu,
+                menuShortcuts = menuNumberShortcutsActive(nextState, ctx),
             ),
         )
     }
@@ -297,7 +299,7 @@ class OrderStateMachine(
                 .maxByOrNull { it.createdAt }
             if (openPix != null) {
                 return OrderDecision.Reply(
-                    next = state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0),
+                    next = idleToMainMenu(state, ctx).copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0),
                     reply = OrderReply.MediaPixReceipt(openPix.orderNumber),
                     effects = listOf(OrderEffect.MarkAttention(AttentionReason.PIX_RECEIPT)),
                     unrecognizedInput = false,
@@ -376,7 +378,10 @@ class OrderStateMachine(
             )
             return OrderDecision.Reply(
                 next = refreshed,
-                reply = OrderReply.MediaNotSupported(OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply))),
+                reply = OrderReply.MediaNotSupported(
+                    OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
+                    mainMenu = refreshed.step == OrderStep.MAIN_MENU,
+                ),
                 effects = extraEffects,
                 unrecognizedInput = unrecognized,
             ).asRebuiltMenu()
@@ -384,7 +389,7 @@ class OrderStateMachine(
         val optionsText = currentPromptOptions(targetState, ctx)
         return OrderDecision.Reply(
             next = targetState,
-            reply = OrderReply.MediaNotSupported(optionsText),
+            reply = OrderReply.MediaNotSupported(optionsText, mainMenu = targetState.step == OrderStep.MAIN_MENU),
             effects = extraEffects,
             unrecognizedInput = unrecognized,
             menuRebuilt = ctx.rebuiltMenuUndelivered && targetState.hasSelectableMenu(),
@@ -802,7 +807,7 @@ class OrderStateMachine(
                 val nonAlcCategories = ctx.catalog.visibleCategories(includeAlcohol = false)
                 if (nonAlcCategories.isEmpty()) {
                     return OrderDecision.Reply(
-                        next = minorState.copy(step = OrderStep.START, menu = emptyList(), page = 0),
+                        next = minorState.copy(step = OrderStep.MAIN_MENU, menu = emptyList(), page = 0),
                         reply = OrderReply.MinorNoItems,
                     )
                 }
@@ -1453,6 +1458,22 @@ internal fun menuResetOpensMainMenu(state: OrderConversationState, ctx: OrderTur
     isRegistrationComplete(state, ctx) && ctx.storeStatus.open
 
 /** Nome confirmado e maioridade resolvida (confirmada, ou a sessão já foi marcada como menor). */
+/**
+ * "3" (Meu pedido) e "4" (Falar com a loja) valem direto neste passo: no menu principal, e logo depois do pedido
+ * confirmado (cliente já cadastrado), onde as mensagens do robô mandam responder *3* para acompanhar. Em passo de lista
+ * ou de quantidade esses números são escolha de item ou quantidade e NUNCA viram atalho.
+ */
+internal fun menuNumberShortcutsActive(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
+    state.step == OrderStep.MAIN_MENU || (state.step == OrderStep.COMPLETE && isRegistrationComplete(state, ctx))
+
+/** Início de conversa de cliente cadastrado já é o menu principal: é onde "3" e "4" passam a valer. */
+internal fun idleToMainMenu(state: OrderConversationState, ctx: OrderTurnContext): OrderConversationState =
+    if (state.step == OrderStep.START && isRegistrationComplete(state, ctx)) {
+        state.copy(step = OrderStep.MAIN_MENU, menu = emptyList(), page = 0, firstContact = false)
+    } else {
+        state
+    }
+
 internal fun isRegistrationComplete(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
     ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
 
@@ -1581,7 +1602,7 @@ internal fun openCategories(
     if (allCategories.isEmpty()) {
         return OrderDecision.Reply(
             next = state.copy(
-                step = OrderStep.START,
+                step = OrderStep.MAIN_MENU,
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
@@ -1993,7 +2014,7 @@ internal fun openCartEmptied(
     if (allCategories.isEmpty()) {
         return OrderDecision.Reply(
             next = state.copy(
-                step = OrderStep.START,
+                step = OrderStep.MAIN_MENU,
                 cart = emptyList(),
                 menu = emptyList(),
                 page = 0,

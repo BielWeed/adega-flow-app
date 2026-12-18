@@ -648,7 +648,8 @@ class OrderStateMachineTest {
             OrderInput("2"),
             AdegaTestFixture.context(catalog = alcoholOnlyCatalog, customer = minorCustomer),
         ) as OrderDecision.Reply
-        assertEquals(OrderStep.START, dNoItems.next.step)
+        // Sem nada para vender a conversa fica no menu principal: o texto manda responder *4* (falar com a loja), e o 4 só vale lá.
+        assertEquals(OrderStep.MAIN_MENU, dNoItems.next.step)
         assertTrue(dNoItems.next.minorThisSession)
         assertEquals(OrderReply.MinorNoItems, dNoItems.reply)
 
@@ -1546,14 +1547,21 @@ class OrderStateMachineTest {
             OrderInput("1"),
             ctxEmpty,
         ) as OrderDecision.Reply
-        assertEquals(OrderStep.START, decision.next.step)
+        // Sem nada para vender a conversa fica no menu principal: o texto manda responder *4* (falar com a loja), e o 4 só vale lá.
+        assertEquals(OrderStep.MAIN_MENU, decision.next.step)
         assertEquals(OrderReply.NoItemsAvailable, decision.reply)
         assertTrue("Não deve marcar atenção nem fazer handoff", decision.effects.isEmpty())
 
         // Conversa continua automática no próximo turno (não ficou silenciada em HANDOFF)
+        // (Agora a conversa fica no menu principal, então um texto solto repete o menu como "não entendi" em vez de
+        // recomeçar do zero; o 3 e o 4 do menu valem de verdade, e o terceiro texto solto segue indo para a loja.)
         val nextTurn = machine.handle(decision.next, OrderInput("Oi"), ctxEmpty) as OrderDecision.Reply
         assertEquals(OrderStep.MAIN_MENU, nextTurn.next.step)
-        assertEquals(OrderReply.MainMenu("Rafael", expired = false), nextTurn.reply)
+        assertEquals(1, nextTurn.next.invalidCount)
+        val repeated = nextTurn.reply as OrderReply.InvalidInput
+        assertTrue(repeated.currentOptions.contains("4️⃣ *Falar com a loja*"))
+        val viaFour = machine.handle(decision.next, OrderInput("4"), ctxEmpty) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, viaFour.next.step)
 
         // Também durante corte de álcool quando a loja só tem bebidas alcoólicas
         val alcoholOnlyCatalog = CatalogSnapshot(
@@ -1570,7 +1578,8 @@ class OrderStateMachineTest {
             OrderInput("1"),
             ctxCutoffEmpty,
         ) as OrderDecision.Reply
-        assertEquals(OrderStep.START, cutoffDecision.next.step)
+        // Sem nada para vender a conversa fica no menu principal: o texto manda responder *4* (falar com a loja), e o 4 só vale lá.
+        assertEquals(OrderStep.MAIN_MENU, cutoffDecision.next.step)
         assertEquals(OrderReply.NoItemsAvailable, cutoffDecision.reply)
         assertTrue(cutoffDecision.effects.isEmpty())
     }
@@ -1644,7 +1653,8 @@ class OrderStateMachineTest {
         // Quando o catálogo esvazia e sai da lista selecionável, menuRebuilt permanece false.
         val emptyCatalog = bigCatalog.copy(products = bigCatalog.products.map { it.copy(inStock = false) })
         val emptied = machine.handle(page0.next, OrderInput("10"), AdegaTestFixture.context(catalog = emptyCatalog)) as OrderDecision.Reply
-        assertEquals(OrderStep.START, emptied.next.step)
+        // Sem nada para vender a conversa fica no menu principal: o texto manda responder *4* (falar com a loja), e o 4 só vale lá.
+        assertEquals(OrderStep.MAIN_MENU, emptied.next.step)
         assertFalse("sem lista selecionável, não marca menuRebuilt", emptied.menuRebuilt)
 
         // Quando step, page e menu permanecem idênticos, menuRebuilt permanece false.
