@@ -108,6 +108,12 @@ data class OrderConversationState(
     val reviewOutboxId: String? = null,
     /** Marca que o valor do pedido (ex.: casco ou taxa de entrega) foi atualizado e deve manter o destaque ao reabrir o resumo. */
     val priceUpdatePending: Boolean = false,
+    /**
+     * Até quando (epoch ms) o aviso "loja fechada" já dado a esta conversa vale: enquanto `now` for menor,
+     * a máquina fica em silêncio com a loja fechada. É o mínimo entre 60 min depois do aviso e a próxima
+     * abertura; volta a `null` assim que um turno encontra a loja aberta.
+     */
+    val closedNoticeUntil: Long? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

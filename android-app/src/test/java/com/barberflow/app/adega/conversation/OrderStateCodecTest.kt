@@ -78,6 +78,7 @@ class OrderStateCodecTest {
             addressPromptOutboxId = "reply:ev-7",
             reviewOutboxId = "reply:ev-8",
             priceUpdatePending = true,
+            closedNoticeUntil = 1_797_556_200_000L,
             version = 1,
         )
 
@@ -97,6 +98,13 @@ class OrderStateCodecTest {
 
         val minimal = OrderConversationState(orderKey = "order-min")
         assertEquals(minimal, OrderStateCodec.decode(OrderStateCodec.encode(minimal)) { "unused" })
+    }
+
+    @Test
+    fun `state saved before the closed notice existed decodes without a notice window`() {
+        val legacy = JSONObject(OrderStateCodec.encode(OrderConversationState(orderKey = "k-legacy")))
+        assertFalse(legacy.has("closedNoticeUntil"))
+        assertNull(OrderStateCodec.decode(legacy.toString()) { "unused" }.closedNoticeUntil)
     }
 
     @Test

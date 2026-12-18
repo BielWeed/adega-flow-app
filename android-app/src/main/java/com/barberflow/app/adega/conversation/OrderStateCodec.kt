@@ -36,6 +36,7 @@ object OrderStateCodec {
         state.handoffOutboxId?.let { root.put("handoffOutboxId", it) }
         state.addressPromptOutboxId?.let { root.put("addressPromptOutboxId", it) }
         state.reviewOutboxId?.let { root.put("reviewOutboxId", it) }
+        state.closedNoticeUntil?.let { root.put("closedNoticeUntil", it) }
         return root.toString()
     }
 
@@ -81,6 +82,7 @@ object OrderStateCodec {
             addressPromptOutboxId = root.optionalString("addressPromptOutboxId"),
             reviewOutboxId = root.optionalString("reviewOutboxId"),
             priceUpdatePending = root.optionalBoolean("priceUpdatePending", false),
+            closedNoticeUntil = root.optionalLong("closedNoticeUntil"),
             version = version,
         )
     }

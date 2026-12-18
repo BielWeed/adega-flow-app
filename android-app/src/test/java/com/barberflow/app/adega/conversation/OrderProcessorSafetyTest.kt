@@ -408,6 +408,113 @@ class OrderProcessorSafetyTest {
         assertEquals("SENT", db.dao().outboxMessage("reply:u2")?.state)
     }
 
+    private suspend fun setStoreOpen(open: Boolean) {
+        val store = RoomStoreRepository(db)
+        store.saveSettings(store.settings().copy(isOpen = open))
+    }
+
+    private fun freshSettings(): MessagingSettings = MessagingSettings(context).apply {
+        setListenerConnected(false)
+        clearLocalData()
+        operationalEnabled = true
+        paused = false
+        setListenerConnected(true)
+    }
+
+    @Test
+    fun `closed store warns once and stays silent for ten random texts 3 seconds apart`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            val texts = listOf(
+                "bom dia", "alguem ai?", "oi", "quero cerveja", "vcs abrem hoje", "kkk", "ok", "???", "teste", "tudo bem",
+            )
+            texts.forEachIndexed { idx, text ->
+                sendThroughOperationalPipeline(
+                    settings = settings,
+                    targetChat = chat,
+                    label = "Lucas",
+                    eventKey = "closed-$idx",
+                    messageBody = text,
+                    timestamp = clock + idx * 3_000L,
+                )
+            }
+            assertEquals("loja fechada avisa UMA vez por conversa", 1, fake.sent.size)
+            assertTrue(fake.sent.single().second.contains("fechados"))
+            assertFalse("cliente humano com loja fechada não fica pausado", bindings.get(chat)!!.paused)
+            assertNull(settings.conversationPauseReason(chat))
+            assertNull("sem 'Precisa de você'", attentionFor(chat))
+            assertFalse(settings.paused)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `closed store warns again only after 60 minutes`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            suspend fun say(key: String, text: String, at: Long) = sendThroughOperationalPipeline(
+                settings = settings,
+                targetChat = chat,
+                label = "Lucas",
+                eventKey = key,
+                messageBody = text,
+                timestamp = at,
+            )
+            say("c0", "oi", clock)
+            assertEquals(1, fake.sent.size)
+            say("c1", "alguem ai?", clock + 59 * 60_000L)
+            assertEquals("aos 59 min ainda é a mesma janela", 1, fake.sent.size)
+            say("c2", "e agora?", clock + 61 * 60_000L)
+            assertEquals("passou de 60 min: avisa de novo", 2, fake.sent.size)
+            assertTrue(fake.sent.last().second.contains("fechados"))
+            say("c3", "kkk", clock + 62 * 60_000L)
+            assertEquals(2, fake.sent.size)
+            assertFalse(bindings.get(chat)!!.paused)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `after the store opens the next message is served with the menu and a new closing warns again`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            suspend fun say(key: String, text: String, at: Long) = sendThroughOperationalPipeline(
+                settings = settings,
+                targetChat = chat,
+                label = "Lucas",
+                eventKey = key,
+                messageBody = text,
+                timestamp = at,
+            )
+            say("o0", "oi", clock)
+            say("o1", "oi?", clock + 3_000L)
+            assertEquals(1, fake.sent.size)
+
+            setStoreOpen(true)
+            assertEquals(SendResult.Sent, say("o2", "oi", clock + 10 * 60_000L))
+            assertEquals(2, fake.sent.size)
+            assertFalse(fake.sent.last().second.contains("fechados"))
+            assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
+            assertFalse(bindings.get(chat)!!.paused)
+
+            // Fechou de novo dentro dos 60 min do primeiro aviso: a conversa volta a receber aviso.
+            setStoreOpen(false)
+            say("o3", "oi", clock + 20 * 60_000L)
+            assertEquals(3, fake.sent.size)
+            assertTrue(fake.sent.last().second.contains("fechados"))
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
     @Test
     fun `a normal long order of 25 replies at 3 seconds apart is never cut by the conversation limit`() = runBlocking<Unit> {
         val settings = MessagingSettings(context).apply {

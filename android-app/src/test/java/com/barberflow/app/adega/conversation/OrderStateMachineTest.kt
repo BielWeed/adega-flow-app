@@ -265,6 +265,7 @@ internal object AdegaTestFixture {
         timedOut: Boolean = false,
         reviewUndelivered: Boolean = false,
         withEmojis: Boolean = true,
+        now: Long = NOW,
     ) = OrderTurnContext(
         catalog = catalog,
         settings = settings,
@@ -275,7 +276,7 @@ internal object AdegaTestFixture {
         isNewCustomer = isNewCustomer,
         openOrders = openOrders,
         lastOrder = lastOrder,
-        now = NOW,
+        now = now,
         zone = zone,
         timedOut = timedOut,
         reviewUndelivered = reviewUndelivered,
@@ -659,6 +660,96 @@ class OrderStateMachineTest {
         assertEquals("23:00", reply.alcoholCutoff)
         assertEquals(listOf("Refrigerantes e Águas", "Gelo e Carvão", "Petiscos"), reply.categories)
         assertFalse(decision.next.menu.any { it == "cat:cat-cervejas" || it == "cat:cat-destilados" })
+    }
+
+    @Test
+    fun `closed store warns once and then stays silent for 60 minutes without pausing or handing off`() {
+        val closed = AdegaTestFixture.context(storeStatus = AdegaTestFixture.closedStatus)
+        val first = machine.handle(startState(), OrderInput("bom dia"), closed) as OrderDecision.Reply
+        assertTrue(first.reply is OrderReply.StoreClosed)
+        assertEquals(AdegaTestFixture.NOW + 3_600_000L, first.next.closedNoticeUntil)
+
+        var state = first.next
+        repeat(10) { i ->
+            val later = closed.copy(now = AdegaTestFixture.NOW + (i + 1) * 3_000L)
+            val d = machine.handle(state, OrderInput("texto aleatorio $i"), later) as OrderDecision.Reply
+            assertNull("texto $i com aviso já dado fica em silêncio", d.reply)
+            assertTrue(d.effects.isEmpty())
+            assertFalse(d.unrecognizedInput)
+            assertEquals(OrderStep.START, d.next.step)
+            assertEquals(first.next.closedNoticeUntil, d.next.closedNoticeUntil)
+            state = d.next
+        }
+
+        val after = machine.handle(
+            state,
+            OrderInput("e agora?"),
+            closed.copy(now = AdegaTestFixture.NOW + 3_600_000L),
+        ) as OrderDecision.Reply
+        assertTrue("no minuto 60 o aviso volta", after.reply is OrderReply.StoreClosed)
+        assertEquals(AdegaTestFixture.NOW + 7_200_000L, after.next.closedNoticeUntil)
+    }
+
+    @Test
+    fun `closed notice window ends at the next opening when it comes before 60 minutes`() {
+        val reopensAt = java.time.Instant.ofEpochMilli(AdegaTestFixture.NOW + 600_000L).atZone(AdegaTestFixture.zone)
+        val closed = AdegaTestFixture.context(
+            storeStatus = AdegaTestFixture.closedStatus.copy(
+                closedReason = StoreClosedReason.OUTSIDE_HOURS,
+                nextOpeningAt = reopensAt,
+            ),
+        )
+        val first = machine.handle(startState(), OrderInput("oi"), closed) as OrderDecision.Reply
+        assertEquals(AdegaTestFixture.NOW + 600_000L, first.next.closedNoticeUntil)
+        // A loja abriu e fechou de novo sem este cliente escrever: passou da abertura, avisa outra vez.
+        val again = machine.handle(
+            first.next,
+            OrderInput("oi"),
+            closed.copy(now = AdegaTestFixture.NOW + 11 * 60_000L),
+        ) as OrderDecision.Reply
+        assertTrue(again.reply is OrderReply.StoreClosed)
+    }
+
+    @Test
+    fun `a turn with the store open clears the closed notice and the next closing warns again`() {
+        val closed = AdegaTestFixture.context(storeStatus = AdegaTestFixture.closedStatus)
+        val warned = (machine.handle(startState(), OrderInput("oi"), closed) as OrderDecision.Reply).next
+        val open = machine.handle(
+            warned,
+            OrderInput("oi"),
+            AdegaTestFixture.context(now = AdegaTestFixture.NOW + 60_000L),
+        ) as OrderDecision.Reply
+        assertTrue(open.reply is OrderReply.MainMenu)
+        assertNull(open.next.closedNoticeUntil)
+        val closedAgain = machine.handle(
+            open.next,
+            OrderInput("oi"),
+            closed.copy(now = AdegaTestFixture.NOW + 120_000L),
+        ) as OrderDecision.Reply
+        assertTrue(closedAgain.reply is OrderReply.StoreClosed)
+    }
+
+    @Test
+    fun `silent closed store still applies the effects of the turn and keeps the window on other replies`() {
+        val closed = AdegaTestFixture.context(storeStatus = AdegaTestFixture.closedStatus)
+        val warned = startState().copy(closedNoticeUntil = AdegaTestFixture.NOW + 3_600_000L)
+
+        val age = machine.handle(
+            warned.copy(step = OrderStep.ASK_AGE_18),
+            OrderInput("1"),
+            closed.copy(now = AdegaTestFixture.NOW + 1_000L),
+        ) as OrderDecision.Reply
+        assertNull(age.reply)
+        assertEquals(listOf(OrderEffect.ConfirmAge18), age.effects)
+        assertEquals(warned.closedNoticeUntil, age.next.closedNoticeUntil)
+
+        val human = machine.handle(
+            warned,
+            OrderInput("loja"),
+            closed.copy(now = AdegaTestFixture.NOW + 1_000L),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.HANDOFF, human.next.step)
+        assertEquals(warned.closedNoticeUntil, human.next.closedNoticeUntil)
     }
 
     @Test
