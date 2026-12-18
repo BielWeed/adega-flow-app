@@ -1410,6 +1410,16 @@ internal object OrderCheckout {
         is OrderRejection.PriceChanged -> handlePriceChanged(state, reason, ctx, newOrderKey)
         is OrderRejection.TotalChanged -> handleTotalChanged(state, reason, ctx, newOrderKey)
         is OrderRejection.ItemUnavailable -> handleItemUnavailable(state, reason, ctx)
+        // Provisório até o lote da conversa: trata como item indisponível (temperatura da linha do carrinho).
+        is OrderRejection.StockShortage -> handleItemUnavailable(
+            state,
+            OrderRejection.ItemUnavailable(
+                reason.productId,
+                reason.variantId,
+                state.cart.firstOrNull { it.variantId == reason.variantId }?.temperature ?: Temperature.NATURAL,
+            ),
+            ctx,
+        )
 
         OrderRejection.AlcoholCutoff -> {
             val removed = state.cart.filter { it.isAlcoholic }.map { it.label }

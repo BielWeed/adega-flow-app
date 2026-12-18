@@ -151,6 +151,16 @@ sealed interface OrderRejection {
     data class NeighborhoodUnavailable(val neighborhoodId: String) : OrderRejection
     data class InvalidQuantity(val productId: String, val variantId: String, val quantity: Int, val max: Int) : OrderRejection
     data class ItemUnavailable(val productId: String, val variantId: String, val temperature: Temperature) : OrderRejection
+    /**
+     * "Estoque acabando": a embalagem tem contagem ligada e restam menos unidades do que o carrinho pede
+     * (outro cliente confirmou antes). [available] pode ser 0.
+     */
+    data class StockShortage(
+        val productId: String,
+        val variantId: String,
+        val requested: Int,
+        val available: Int,
+    ) : OrderRejection
     data class PriceChanged(
         val productId: String,
         val variantId: String,
