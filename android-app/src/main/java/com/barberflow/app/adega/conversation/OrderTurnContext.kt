@@ -42,6 +42,12 @@ data class OrderTurnContext(
      * reabre o resumo em vez de gravar: o pedido só nasce de um resumo que saiu para o cliente.
      */
     val reviewUndelivered: Boolean = false,
+    /**
+     * true quando o aviso "loja fechada" da janela atual (`closedNoticeOutboxId`) consta como SENT/UNCERTAIN
+     * na outbox. Sem isso a máquina não silencia: aviso cancelado pelo próprio turno seguinte (rajada) ou
+     * falho deixaria o cliente sem nenhuma mensagem por 60 min.
+     */
+    val closedNoticeDelivered: Boolean = false,
     val withEmojis: Boolean = true,
 )
 
@@ -63,6 +69,8 @@ sealed interface OrderDecision {
         val unrecognizedInput: Boolean = false,
         val isConfirmation: Boolean = false,
         val orderId: String? = null,
+        /** true quando esta resposta é um aviso "loja fechada" novo: o coordenador grava o id da outbox dele. */
+        val closedNoticeIssued: Boolean = false,
     ) : OrderDecision
 
     data class PlaceOrder(

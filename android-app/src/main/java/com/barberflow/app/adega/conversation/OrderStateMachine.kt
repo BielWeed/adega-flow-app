@@ -19,6 +19,9 @@ import java.util.UUID
 
 private val CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
+/** Quanto tempo o aviso de "loja fechada" já dado a uma conversa vale antes de repetir. */
+private const val CLOSED_NOTICE_WINDOW_MS: Long = 60L * 60_000L
+
 /**
  * Máquina de estados pura da conversa de pedido da adega.
  * Não acessa banco, relógio nem I/O; devolve [OrderDecision.Reply] ou [OrderDecision.PlaceOrder]
@@ -30,6 +33,54 @@ class OrderStateMachine(
 ) {
 
     fun handle(
+        state: OrderConversationState,
+        input: OrderInput,
+        ctx: OrderTurnContext,
+    ): OrderDecision {
+        val decision = decide(state, input, ctx)
+        return if (decision is OrderDecision.Reply) applyClosedNoticeWindow(state, decision, ctx) else decision
+    }
+
+    /**
+     * Aviso de "loja fechada" uma vez por conversa. Sem isto, cada texto recebido com a loja fechada
+     * devolvia o aviso e zerava o contador do loop-breaker (a resposta não conta como "não entendi"),
+     * então outro robô do outro lado mantinha o laço até a trava de respostas por conversa.
+     * Com o aviso já dado e a janela valendo, a resposta some (os efeitos, como confirmar nome e 18+,
+     * continuam). Loja aberta num turno qualquer encerra a janela.
+     */
+    private fun applyClosedNoticeWindow(
+        state: OrderConversationState,
+        decision: OrderDecision.Reply,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val until = state.closedNoticeUntil
+        val noticeId = state.closedNoticeOutboxId
+        if (ctx.storeStatus.open) {
+            return if (decision.next.closedNoticeUntil == null && decision.next.closedNoticeOutboxId == null) decision
+            else decision.copy(next = decision.next.copy(closedNoticeUntil = null, closedNoticeOutboxId = null))
+        }
+        if (decision.reply !is OrderReply.StoreClosed) {
+            // Loja fechada e outra resposta (status, atendente, nome...): a janela do aviso segue valendo.
+            return if (decision.next.closedNoticeUntil == until && decision.next.closedNoticeOutboxId == noticeId) decision
+            else decision.copy(next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId))
+        }
+        if (until != null && ctx.now < until && ctx.closedNoticeDelivered) {
+            return decision.copy(
+                reply = null,
+                next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId),
+            )
+        }
+        val windowEnd = ctx.now + CLOSED_NOTICE_WINDOW_MS
+        val reopensAt = ctx.storeStatus.nextOpeningAt?.toInstant()?.toEpochMilli()
+        val newUntil = if (reopensAt != null && reopensAt < windowEnd) reopensAt else windowEnd
+        // O id da outbox do aviso novo só existe depois que o coordenador enfileira; ele grava em seguida.
+        return decision.copy(
+            next = decision.next.copy(closedNoticeUntil = newUntil, closedNoticeOutboxId = null),
+            closedNoticeIssued = true,
+        )
+    }
+
+    private fun decide(
         state: OrderConversationState,
         input: OrderInput,
         ctx: OrderTurnContext,

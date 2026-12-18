@@ -327,6 +327,8 @@ class ConcurrentClientsTest {
                     setListenerConnected(true)
                 }
                 val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+                // Loja ABERTA: com a loja fechada o aviso sai uma vez só por conversa e não há envios para esgotar o limite.
+                db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste", isOpen = true))
 
                 // Part A: pre-check path pauses only the flooding conversation; other clients keep working.
                 val spamChat = chatId(10, 0)

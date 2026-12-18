@@ -408,8 +408,216 @@ class OrderProcessorSafetyTest {
         assertEquals("SENT", db.dao().outboxMessage("reply:u2")?.state)
     }
 
+    private suspend fun setStoreOpen(open: Boolean) {
+        val store = RoomStoreRepository(db)
+        store.saveSettings(store.settings().copy(isOpen = open))
+    }
+
+    private fun freshSettings(): MessagingSettings = MessagingSettings(context).apply {
+        setListenerConnected(false)
+        clearLocalData()
+        operationalEnabled = true
+        paused = false
+        setListenerConnected(true)
+    }
+
     @Test
-    fun `order conversation minute limit pauses at 12`() = runBlocking<Unit> {
+    fun `closed store warns once and stays silent for ten random texts 3 seconds apart`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            val texts = listOf(
+                "bom dia", "alguem ai?", "oi", "quero cerveja", "vcs abrem hoje", "kkk", "ok", "???", "teste", "tudo bem",
+            )
+            texts.forEachIndexed { idx, text ->
+                sendThroughOperationalPipeline(
+                    settings = settings,
+                    targetChat = chat,
+                    label = "Lucas",
+                    eventKey = "closed-$idx",
+                    messageBody = text,
+                    timestamp = clock + idx * 3_000L,
+                )
+            }
+            assertEquals("loja fechada avisa UMA vez por conversa", 1, fake.sent.size)
+            assertTrue(fake.sent.single().second.contains("fechados"))
+            assertFalse("cliente humano com loja fechada não fica pausado", bindings.get(chat)!!.paused)
+            assertNull(settings.conversationPauseReason(chat))
+            assertNull("sem 'Precisa de você'", attentionFor(chat))
+            assertFalse(settings.paused)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    /** Processa um lote em que o envio fica adiado (o aviso nasce PENDING e não sai), como no deferGate real. */
+    private suspend fun processAndDeferDelivery(batch: OperationalBatch, at: Long) {
+        var hold = false
+        processor(gate = { !hold }, now = { at }, onDispatch = { hold = true }).process(batch)
+    }
+
+    @Test
+    fun `closed store burst of three texts in one batch sends exactly one notice`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val t = clock + 1_000L
+        val result = processor(now = { t + 2_000L }).process(
+            batch(
+                event("burst-1", "Oi", time = t),
+                event("burst-2", "tem cerveja?", time = t + 1_000L),
+                event("burst-3", "alguem?", time = t + 2_000L),
+            ),
+        )
+        assertEquals(SendResult.Sent, result)
+        assertEquals("rajada com a loja fechada: exatamente 1 aviso", 1, fake.sent.size)
+        assertTrue(fake.sent.single().second.contains("fechados"))
+        assertFalse(bindings.get(chat)!!.paused)
+    }
+
+    @Test
+    fun `closed store notice deferred in the first batch is not lost when the second batch arrives`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val t = clock + 1_000L
+        processAndDeferDelivery(batch(event("def-1", "Oi", time = t)), at = t)
+        assertTrue("o aviso do 1º lote ficou na fila sem sair", fake.sent.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:def-1")?.state)
+
+        val result = processor(now = { t + 3_000L }).process(batch(event("def-2", "tem cerveja?", time = t + 3_000L)))
+        assertEquals(SendResult.Sent, result)
+        assertEquals("exatamente 1 aviso no total", 1, fake.sent.size)
+        assertTrue(fake.sent.single().second.contains("fechados"))
+
+        // Agora o aviso saiu: o próximo texto fica em silêncio.
+        assertNull(processor(now = { t + 6_000L }).process(batch(event("def-3", "kkk", time = t + 6_000L))))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test
+    fun `closed store notice that ended cancelled or failed does not open the silence window`() = runBlocking<Unit> {
+        for ((idx, ending) in listOf("CANCELLED", "FAILED").withIndex()) {
+            fake.sent.clear()
+            val targetChat = chatFor(40 + idx)
+            registerLinkedClient(targetChat, "ending-$idx", "Cliente $idx")
+            setStoreOpen(false)
+            val t = clock + 1_000L + idx * 10_000L
+            val first = event("end-$idx-1", "Oi", time = t)
+            var hold = false
+            processor(gate = { !hold }, now = { t }, onDispatch = { hold = true })
+                .process(batch(first, conversationId = targetChat, label = "Cliente $idx"))
+            assertTrue(fake.sent.isEmpty())
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE outbox SET state = '$ending' WHERE id = 'reply:end-$idx-1'",
+            )
+            assertEquals(ending, db.dao().outboxMessage("reply:end-$idx-1")?.state)
+
+            val second = event("end-$idx-2", "e aí?", time = t + 2_000L)
+            val result = processor(now = { t + 2_000L })
+                .process(batch(second, conversationId = targetChat, label = "Cliente $idx"))
+            assertEquals("aviso $ending não vale: o próximo texto recebe o aviso", SendResult.Sent, result)
+            assertEquals(1, fake.sent.size)
+            assertTrue(fake.sent.single().second.contains("fechados"))
+        }
+    }
+
+    @Test
+    fun `closed store warns again only after 60 minutes`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            suspend fun say(key: String, text: String, at: Long) = sendThroughOperationalPipeline(
+                settings = settings,
+                targetChat = chat,
+                label = "Lucas",
+                eventKey = key,
+                messageBody = text,
+                timestamp = at,
+            )
+            say("c0", "oi", clock)
+            assertEquals(1, fake.sent.size)
+            say("c1", "alguem ai?", clock + 59 * 60_000L)
+            assertEquals("aos 59 min ainda é a mesma janela", 1, fake.sent.size)
+            say("c2", "e agora?", clock + 61 * 60_000L)
+            assertEquals("passou de 60 min: avisa de novo", 2, fake.sent.size)
+            assertTrue(fake.sent.last().second.contains("fechados"))
+            say("c3", "kkk", clock + 62 * 60_000L)
+            assertEquals(2, fake.sent.size)
+            assertFalse(bindings.get(chat)!!.paused)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `after the store opens the next message is served with the menu and a new closing warns again`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val settings = freshSettings()
+        try {
+            suspend fun say(key: String, text: String, at: Long) = sendThroughOperationalPipeline(
+                settings = settings,
+                targetChat = chat,
+                label = "Lucas",
+                eventKey = key,
+                messageBody = text,
+                timestamp = at,
+            )
+            say("o0", "oi", clock)
+            say("o1", "oi?", clock + 3_000L)
+            assertEquals(1, fake.sent.size)
+
+            setStoreOpen(true)
+            assertEquals(SendResult.Sent, say("o2", "oi", clock + 10 * 60_000L))
+            assertEquals(2, fake.sent.size)
+            assertFalse(fake.sent.last().second.contains("fechados"))
+            assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
+            assertFalse(bindings.get(chat)!!.paused)
+
+            // Fechou de novo dentro dos 60 min do primeiro aviso: a conversa volta a receber aviso.
+            setStoreOpen(false)
+            say("o3", "oi", clock + 20 * 60_000L)
+            assertEquals(3, fake.sent.size)
+            assertTrue(fake.sent.last().second.contains("fechados"))
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `a normal long order of 25 replies at 3 seconds apart is never cut by the conversation limit`() = runBlocking<Unit> {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        try {
+            val script = listOf("menu", "1", "0")
+            // Caso medido no celular (17/12): pedido de adega passa de 12 respostas num minuto.
+            repeat(25) { idx ->
+                val res = sendThroughOperationalPipeline(
+                    settings = settings,
+                    targetChat = chat,
+                    label = "Lucas",
+                    eventKey = "long-$idx",
+                    messageBody = script[idx % script.size],
+                    timestamp = clock + idx * 3_000L,
+                )
+                assertEquals("Resposta $idx de um pedido normal não pode ser barrada", SendResult.Sent, res)
+            }
+            assertEquals(25, fake.sent.size)
+            assertFalse(bindings.get(chat)!!.paused)
+            assertNull(settings.conversationPauseReason(chat))
+            assertFalse(settings.paused)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `order conversation minute limit pauses at 20`() = runBlocking<Unit> {
         val settings = MessagingSettings(context).apply {
             setListenerConnected(false)
             clearLocalData()
@@ -429,10 +637,10 @@ class OrderProcessorSafetyTest {
                     messageBody = script[idx % script.size],
                     timestamp = t,
                 )
-                assertEquals("Envio $idx dentro do limite de 12/min deve passar", SendResult.Sent, res)
+                assertEquals("Envio $idx dentro do limite de 20/min deve passar", SendResult.Sent, res)
                 t += 1_000L
             }
-            assertEquals(12, fake.sent.size)
+            assertEquals(20, fake.sent.size)
             assertFalse(bindings.get(chat)!!.paused)
             assertFalse(settings.paused)
 
@@ -445,7 +653,7 @@ class OrderProcessorSafetyTest {
                 timestamp = t,
             )
             assertNull(overLimit)
-            assertEquals(12, fake.sent.size)
+            assertEquals(20, fake.sent.size)
             assertTrue(bindings.get(chat)!!.paused)
             assertEquals(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON, settings.conversationPauseReason(chat))
             assertFalse("Limite por minuto de uma conversa não pode pausar o robô globalmente", settings.paused)
@@ -461,7 +669,7 @@ class OrderProcessorSafetyTest {
                     timestamp = t,
                 ),
             )
-            assertEquals(12, fake.sent.size)
+            assertEquals(20, fake.sent.size)
         } finally {
             settings.setListenerConnected(false)
             settings.clearLocalData()
@@ -469,7 +677,7 @@ class OrderProcessorSafetyTest {
     }
 
     @Test
-    fun `order conversation hourly limit pauses at 30`() = runBlocking<Unit> {
+    fun `order conversation hourly limit pauses at 90`() = runBlocking<Unit> {
         val settings = MessagingSettings(context).apply {
             setListenerConnected(false)
             clearLocalData()
@@ -479,8 +687,8 @@ class OrderProcessorSafetyTest {
         }
         try {
             val script = listOf("menu", "1", "0")
-            // 3 minutos x 10 envios/min = 30 envios na hora (abaixo de 12/min).
-            for (minute in 0 until 3) {
+            // 9 minutos x 10 envios/min = 90 envios na hora (abaixo de 20/min).
+            for (minute in 0 until 9) {
                 for (i in 0 until 10) {
                     val seq = minute * 10 + i
                     val at = clock + minute * MessagingSettings.MINUTE_WINDOW_MS + i * 1_000L
@@ -492,24 +700,24 @@ class OrderProcessorSafetyTest {
                         messageBody = script[seq % script.size],
                         timestamp = at,
                     )
-                    assertEquals("Envio $seq dentro do limite de 30/h deve passar", SendResult.Sent, res)
+                    assertEquals("Envio $seq dentro do limite de 90/h deve passar", SendResult.Sent, res)
                 }
             }
-            assertEquals(30, fake.sent.size)
+            assertEquals(90, fake.sent.size)
             assertFalse(bindings.get(chat)!!.paused)
             assertFalse(settings.paused)
 
-            // 31º envio no 4º minuto (janela de minuto limpa, limite horário atingido).
+            // 91º envio no 10º minuto (janela de minuto limpa, limite horário atingido).
             val overHourly = sendThroughOperationalPipeline(
                 settings = settings,
                 targetChat = chat,
                 label = "Lucas",
                 eventKey = "hour-over",
                 messageBody = "menu",
-                timestamp = clock + 3 * MessagingSettings.MINUTE_WINDOW_MS,
+                timestamp = clock + 9 * MessagingSettings.MINUTE_WINDOW_MS,
             )
             assertNull(overHourly)
-            assertEquals(30, fake.sent.size)
+            assertEquals(90, fake.sent.size)
             assertTrue(bindings.get(chat)!!.paused)
             assertEquals(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON, settings.conversationPauseReason(chat))
             assertFalse("Limite horário por conversa não pode pausar o robô globalmente", settings.paused)
@@ -539,7 +747,7 @@ class OrderProcessorSafetyTest {
             registerLinkedClient(extraChat, "global-client-31", "Cliente 31")
 
             var t = clock
-            // 30 conversas x 10 envios cada = 300 envios reais (abaixo de 12/min e 30/h por conversa).
+            // 30 conversas x 10 envios cada = 300 envios reais (abaixo de 20/min e 90/h por conversa).
             for (chatIdx in chats.indices) {
                 val targetChat = chats[chatIdx]
                 val label = "Cliente ${chatIdx + 1}"

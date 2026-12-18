@@ -114,7 +114,7 @@ mesma estratégia já aprovada no Barber Flow (venda única, licença offline, 1
 |---|---|---|
 | **O WhatsApp proíbe vender álcool** pelo app Business e pela API | faq.whatsapp.com/933578044281252 + whatsappbusiness.com/policy (lidos 17/12) | Robô **sempre num chip só dele**; o número antigo da adega fica humano, como reserva. Aviso honesto e por escrito na venda. |
 | Os termos do WA Business App (cláusula g) proíbem app de terceiros | `pesquisa-lei-e-plataforma` | Mesmo risco que o Barber Flow já aceita. Chip separado limita o estrago. |
-| **Freio:** 300 respostas por hora no total, 30 por hora e 12 por minuto em cada conversa | `MessagingSettings.kt:403-405` | Pedido em poucas mensagens (≈10 para cliente antigo, ≈13 para cliente novo, 5 em "repetir pedido"). Teto de ~30 pedidos/hora → alvo = adega pequena. |
+| **Freio:** 300 respostas por hora no total, 90 por hora e 20 por minuto em cada conversa (eram 30 e 12 até 17/12 à noite) | `MessagingSettings.kt:403-405` | Pedido em poucas mensagens (≈10 para cliente antigo, ≈13 para cliente novo, 5 em "repetir pedido"). Teto de ~30 pedidos/hora → alvo = adega pequena. |
 | O robô **só responde enquanto a notificação existe** (some depois de 5 min) | `OperationalMessageProcessor.kt:59`, `OperationalAndroidAdapter.send` | O robô **não consegue avisar "saiu para entrega" sozinho**. Quem avisa é o dono, pelo botão "Avisar cliente" (abre o WhatsApp com a frase pronta). |
 | **Mensagem manual do dono pausa o robô naquela conversa até ele devolver a conversa ao robô** | `OperationalMessageProcessor.kt:138-153` (`bindings.pause` quando `!isRobotEcho`) | O texto do "Avisar cliente" precisa ficar registrado como eco esperado (estado `MANUAL_NOTIFY` na `outbox`, reconhecido por `isRobotEcho`). Sem isso, avisar o cliente desligaria o robô para ele. |
 | **O app não guarda o número do cliente**, só um código embaralhado (`wa:<sha256>`); o cliente nasce com `phone = ""` | `OperationalNotificationParser.kt:134-136`, `OperationalMessageProcessor.kt:278` | "Avisar cliente" tenta achar o número na notificação (`@s.whatsapp.net`, `tel:`, ou nome que é só um telefone). Com `@lid` não há número: cai no "compartilhar para o WhatsApp Business" com a frase pronta, e o dono toca na conversa. |
@@ -147,7 +147,7 @@ meio do caminho. (B) só encosta nelas por uma porta de uma linha. Fonte: `arqui
 | Fluxo | produto → embalagem → temperatura → quantidade → "mais alguma coisa? 1 sim / 2 não" | escolher o item já põe 1 unidade; o carrinho mostra "Fechar / Mudar quantidade / Tirar último" **e** as categorias na mesma mensagem |
 | Envios num pedido de 2 itens | ~17 | ~10 (cliente antigo), 13 (cliente novo, com cadastro), 5 ("repetir") |
 
-**Escolhido: carrinho fundido.** O freio de 30 respostas por hora em cada conversa faz o número de
+**Escolhido: carrinho fundido.** O freio de respostas por hora em cada conversa (90 desde 17/12 à noite; era 30) faz o número de
 mensagens ser o recurso escasso. Fonte: `roteiro-conversa.md` §6.
 
 ### 4.3 "Saiu para entrega"

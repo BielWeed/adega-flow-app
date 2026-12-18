@@ -46,7 +46,7 @@ Para cada cenário: `PASS/FAIL/BLOCKED`, horário, passos, captura/log redigido 
 6. Pause globalmente e receba uma confirmação. Reative e receba outra mensagem: a confirmação antiga não pode ser executada. Repita após pausa por conversa, desvinculação, troca de cliente e restauração.
 7. Atualize/remova a notificação enquanto um lote aguarda; nenhuma resposta pode usar a ação anterior. Verifique ausência de alteração de agenda por snapshot já superado e de envio para vínculo alterado.
 8. Retire o consentimento entre processamento e envio. Confira pausa sem apagar agenda ou bloquear exportação. Após reiniciar o aparelho, a ativação continua válida sem internet (código vitalício, conferido localmente); um aparelho sem ativação mantém o robô travado.
-9. Exceda 12 tentativas por minuto numa conversa de teste; confira bloqueio e independência de outra conversa. Três falhas consecutivas devem pausar globalmente. Não repetir automaticamente estado UNCERTAIN.
+9. Exceda 20 tentativas por minuto numa conversa de teste; confira bloqueio e independência de outra conversa. Três falhas consecutivas devem pausar globalmente. Não repetir automaticamente estado UNCERTAIN.
 
 10. Retire temporariamente a ação de resposta quando reproduzível e restaure-a no mesmo snapshot. Verifique até três claims totais, esperas de 1 e 5 segundos, frescor de cinco minutos e ausência de transições/reservas repetidas. Remoção ou alteração do snapshot deve impedir a recuperação. Mate o processo com PENDING e com UNCERTAIN separadamente: somente PENDING com nova notificação compatível pode ser retomado.
 

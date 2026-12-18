@@ -1,11 +1,11 @@
-<!-- Roteiro de conversa escrito pelo Gemini 4 Neon em 17/12/2026 a partir da decisão do sócio. Afirmações sobre o código conferidas pelo Claude (MessagingSettings 300/12/30, pausa por mensagem manual, 0 = menu, regex de placeholder). Links de arquivo apontam para caminhos do repositório. -->
+<!-- Roteiro de conversa escrito pelo Gemini 4 Neon em 17/12/2026 a partir da decisão do sócio. Afirmações sobre o código conferidas pelo Claude (MessagingSettings 300 global; por conversa 20/min e 90/h desde 17/12 noite (antes 12/30), pausa por mensagem manual, 0 = menu, regex de placeholder). Links de arquivo apontam para caminhos do repositório. -->
 Roteiro completo da conversa do robô **Adega Flow** (versão 1), obedecendo ao escopo de [decisao-socio-2026-12-17.md](docs/adega/decisao-socio-2026-12-17.md), às exigências legais de [pesquisa-lei-e-plataforma-2026-12-17.md](docs/adega/pesquisa-lei-e-plataforma-2026-12-17.md) e às restrições técnicas do motor de [mapa-reuso-codigo.md](docs/adega/mapa-reuso-codigo.md).
 
 ---
 
 ## Decisões de arquitetura de conversa (para bater a meta de 8–10 envios)
 
-Para manter um pedido típico de 2–3 itens dentro do teto de **8–10 envios** (freio de 30/h por conversa e 300/h global em [MessagingSettings.kt:403-405](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L403-L405)):
+Para manter um pedido típico de 2–3 itens dentro do teto de **8–10 envios** (freio de 90/h por conversa, 20/min por conversa e 300/h global; antes de 17/12 à noite eram 30/h e 12/min, e o pedido de adega estourava o freio por conversa; veja [MessagingSettings.kt:573-580](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L573-L580)):
 
 1. **Escolher um produto já adiciona 1 unidade e abre o carrinho (`CART`)**: quem quer 1 fardo ou 1 gelo economiza 1 envio por item; quem quer mais escolhe `2️⃣ *Mudar quantidade*` (`QUANTITY`), onde o número digitado **é** a própria quantidade (`1`..`99`).
 2. **`CART` fundido com a lista de categorias**: em vez de perguntar *"Mais alguma coisa? 1 Sim / 2 Fechar"* e gastar +1 envio para abrir categorias, a tela `CART` traz `1️⃣ *Fechar pedido*`, `2️⃣ *Mudar quantidade*`, `3️⃣ *Tirar último item*` e logo abaixo `4️⃣`..`🔟` com as categorias (usando a paginação 1️⃣…🔟 de [MenuCopy.kt:56-73](android-app/src/main/java/com/barberflow/app/conversation/MenuCopy.kt#L56-L73)). Economia: **-1 envio por item**.
