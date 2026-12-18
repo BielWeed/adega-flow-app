@@ -10,6 +10,7 @@ import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductSuggestions
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
@@ -722,6 +723,104 @@ class CardapioScreenTest : ShellHarness() {
 
         val snap = awaitDb({ repo.snapshot() }, { it.variant("v1")?.stockCount == 10 })
         assertEquals(10, snap.variant("v1")!!.stockCount)
+    }
+
+    private fun seedSuggestionCategories(repo: RoomCatalogRepository) = runBlocking {
+        repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+        repo.saveCategory(Category("cat-lata", "Cervejas em lata", sortOrder = 2))
+        repo.saveCategory(Category("cat-agua", "Água", sortOrder = 3))
+    }
+
+    private fun ShellTestActivity.suggestionNamesShown(): List<String> {
+        val shown = texts(this).toSet()
+        return ProductSuggestions.ALL.map { it.name }.filter { it in shown }
+    }
+
+    @Test
+    fun `two letters show up to six name suggestions and one letter shows none`() {
+        val repo = RoomCatalogRepository(db)
+        seedSuggestionCategories(repo)
+
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+
+        activity.setText("Nome do produto", "s")
+        assertTrue("1 letra não sugere nada", activity.suggestionNamesShown().isEmpty())
+
+        activity.setText("Nome do produto", "sk")
+        val expected = ProductSuggestions.suggest("sk")
+        assertTrue(expected.isNotEmpty() && expected.size <= 6)
+        activity.shows(expected.first().name)
+        assertEquals(expected.map { it.name }.toSet(), activity.suggestionNamesShown().toSet())
+        activity.shows("tem álcool")
+    }
+
+    @Test
+    fun `tapping a suggestion fills name, category and alcohol but never the price`() {
+        val repo = RoomCatalogRepository(db)
+        seedSuggestionCategories(repo)
+
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        assertTrue("começa na primeira categoria", activity.isSelectedInTopWindow("Cervejas"))
+
+        activity.setText("Nome do produto", "skol lata")
+        val pick = ProductSuggestions.suggest("skol lata").first()
+        val expectedCategory = ProductSuggestions.bestCategory(pick.kind, listOf("Cervejas", "Cervejas em lata", "Água"))
+        assertEquals("Cervejas em lata", expectedCategory)
+        activity.click(pick.name)
+
+        assertEquals(pick.name, activity.editableText("Nome do produto"))
+        assertTrue(activity.isSelectedInTopWindow("Cervejas em lata"))
+        assertEquals(ToggleableState.On, activity.toggleState("Tem álcool (+18)"))
+        assertTrue("a lista some depois da escolha", activity.suggestionNamesShown().isEmpty())
+        // O preço continua com a dona: a embalagem segue vazia.
+        activity.shows("Nova embalagem")
+        activity.openRow("Nova embalagem")
+        assertEquals("", activity.editableTextByContentDescription("Preço natural da embalagem 1"))
+        assertEquals("", activity.editableTextByContentDescription("Preço gelada da embalagem 1"))
+    }
+
+    @Test
+    fun `agua suggestion turns alcohol off`() {
+        val repo = RoomCatalogRepository(db)
+        seedSuggestionCategories(repo)
+
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        assertEquals(ToggleableState.On, activity.toggleState("Tem álcool (+18)"))
+
+        activity.setText("Nome do produto", "agua")
+        val pick = ProductSuggestions.suggest("agua").first()
+        assertFalse(pick.alcoholic)
+        activity.click(pick.name)
+
+        assertEquals(ToggleableState.Off, activity.toggleState("Tem álcool (+18)"))
+        assertTrue(activity.isSelectedInTopWindow("Água"))
+    }
+
+    @Test
+    fun `a suggestion does not override the category or alcohol the owner already chose`() {
+        val repo = RoomCatalogRepository(db)
+        seedSuggestionCategories(repo)
+
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        activity.click("Água")
+        activity.click("Tem álcool (+18)")
+        assertEquals(ToggleableState.Off, activity.toggleState("Tem álcool (+18)"))
+
+        activity.setText("Nome do produto", "sk")
+        val pick = ProductSuggestions.suggest("sk").first()
+        activity.click(pick.name)
+
+        assertEquals(pick.name, activity.editableText("Nome do produto"))
+        assertTrue("categoria escolhida pela dona fica", activity.isSelectedInTopWindow("Água"))
+        assertEquals(ToggleableState.Off, activity.toggleState("Tem álcool (+18)"))
     }
 
     @Test

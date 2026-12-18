@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -79,7 +80,10 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductSuggestion
+import com.barberflow.app.adega.domain.ProductSuggestions
 import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.SuggestionKind
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
@@ -522,6 +526,11 @@ internal fun ProductEditSheet(
         )
     }
     var categoryId by rememberSaveable(formKey) { mutableStateOf(initialSelectedCategory) }
+    // Sugestões de nome: só mexem em categoria/álcool que a dona ainda não escolheu nesta abertura.
+    var categoryTouched by rememberSaveable(formKey) { mutableStateOf(false) }
+    var alcoholTouched by rememberSaveable(formKey) { mutableStateOf(false) }
+    var nameHadFocus by rememberSaveable(formKey) { mutableStateOf(false) }
+    var suggestionsDismissed by rememberSaveable(formKey) { mutableStateOf(false) }
     LaunchedEffect(categories, categoryId, initialSelectedCategory) {
         if (categoryId.isEmpty() && initialSelectedCategory.isNotEmpty()) {
             categoryId = initialSelectedCategory
@@ -583,6 +592,20 @@ internal fun ProductEditSheet(
     var sheetError by remember(formKey) { mutableStateOf<String?>(null) }
     var confirmArchive by rememberSaveable(formKey) { mutableStateOf(false) }
 
+    val nameSuggestions = remember(name, suggestionsDismissed) {
+        if (suggestionsDismissed) emptyList() else ProductSuggestions.suggest(name)
+    }
+    fun pickSuggestion(suggestion: ProductSuggestion) {
+        name = suggestion.name.take(PRODUCT_NAME_MAX_LENGTH)
+        suggestionsDismissed = true
+        nameError = null
+        if (!categoryTouched) {
+            val bestName = ProductSuggestions.bestCategory(suggestion.kind, categories.map { it.name })
+            categories.firstOrNull { it.name == bestName }?.let { categoryId = it.id }
+        }
+        if (!alcoholTouched) isAlcoholic = suggestion.alcoholic
+    }
+
     val scrollState = rememberScrollState()
     LaunchedEffect(formKey) {
         scrollState.scrollTo(0)
@@ -622,6 +645,7 @@ internal fun ProductEditSheet(
                 value = name,
                 onValueChange = {
                     name = it
+                    suggestionsDismissed = false
                     if (nameError != null) nameError = null
                     sheetError = null
                 },
@@ -641,8 +665,25 @@ internal fun ProductEditSheet(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = ImeAction.Next,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focus ->
+                        if (focus.isFocused) {
+                            nameHadFocus = true
+                            suggestionsDismissed = false
+                        } else if (nameHadFocus) {
+                            suggestionsDismissed = true
+                        }
+                    },
             )
+
+            if (nameSuggestions.isNotEmpty()) {
+                NameSuggestionList(
+                    suggestions = nameSuggestions,
+                    enabled = !host.busy,
+                    onPick = ::pickSuggestion,
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -674,6 +715,7 @@ internal fun ProductEditSheet(
                             Surface(
                                 onClick = {
                                     categoryId = cat.id
+                                    categoryTouched = true
                                     categoryError = null
                                     sheetError = null
                                 },
@@ -725,6 +767,7 @@ internal fun ProductEditSheet(
                     enabled = !host.busy,
                     onCheckedChange = {
                         isAlcoholic = it
+                        alcoholTouched = true
                         sheetError = null
                     },
                 )
@@ -1126,6 +1169,79 @@ internal fun ProductEditSheet(
                 }
             },
         )
+    }
+}
+
+private fun suggestionKindLabel(kind: SuggestionKind): String = when (kind) {
+    SuggestionKind.CERVEJA_LATA -> "Cerveja em lata"
+    SuggestionKind.CERVEJA_LONG_NECK -> "Long neck"
+    SuggestionKind.CERVEJA_GARRAFA -> "Cerveja em garrafa"
+    SuggestionKind.CHOPP -> "Chopp"
+    SuggestionKind.VODKA -> "Vodka"
+    SuggestionKind.CACHACA -> "Cachaça"
+    SuggestionKind.WHISKY -> "Whisky"
+    SuggestionKind.GIN -> "Gin"
+    SuggestionKind.RUM -> "Rum"
+    SuggestionKind.TEQUILA -> "Tequila"
+    SuggestionKind.CONHAQUE -> "Conhaque"
+    SuggestionKind.LICOR -> "Licor"
+    SuggestionKind.APERITIVO -> "Aperitivo"
+    SuggestionKind.VINHO -> "Vinho"
+    SuggestionKind.ESPUMANTE -> "Espumante"
+    SuggestionKind.ICE_E_DRINKS_PRONTOS -> "Ice e drinks prontos"
+    SuggestionKind.ENERGETICO -> "Energético"
+    SuggestionKind.REFRIGERANTE -> "Refrigerante"
+    SuggestionKind.SUCO -> "Suco e chá"
+    SuggestionKind.AGUA -> "Água"
+    SuggestionKind.ISOTONICO -> "Isotônico"
+    SuggestionKind.GELO -> "Gelo"
+    SuggestionKind.CARVAO -> "Carvão"
+    SuggestionKind.PETISCO -> "Petisco"
+    SuggestionKind.DESCARTAVEL -> "Descartáveis"
+    SuggestionKind.OUTROS -> "Outros"
+}
+
+/** Lista logo abaixo do nome: tocar preenche nome, categoria e álcool (nunca o preço). */
+@Composable
+private fun NameSuggestionList(
+    suggestions: List<ProductSuggestion>,
+    enabled: Boolean,
+    onPick: (ProductSuggestion) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            suggestions.forEachIndexed { index, suggestion ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(enabled = enabled, role = Role.Button) { onPick(suggestion) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = suggestion.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${suggestionKindLabel(suggestion.kind)} · " +
+                            if (suggestion.alcoholic) "tem álcool" else "sem álcool",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (index < suggestions.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+            }
+        }
     }
 }
 
