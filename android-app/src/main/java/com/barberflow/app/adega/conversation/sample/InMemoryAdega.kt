@@ -32,6 +32,7 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreRepository
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.neighborhoodBecomesAvailable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -237,6 +238,14 @@ class InMemoryAdega(
     override suspend fun neighborhoods(): List<Neighborhood> = neighborhoodsFlow.value
 
     override suspend fun saveNeighborhood(neighborhood: Neighborhood) {
+        if (neighborhoodBecomesAvailable(neighborhoodsById[neighborhood.id]?.active, neighborhood.active)) {
+            // Mesma regra do banco de verdade: quem estava salvo como "Outro bairro" escolhe o bairro de novo.
+            for ((clientId, profile) in customersById.entries.toList()) {
+                if (profile.savedNeighborhoodId == CITY_NEIGHBORHOOD_ID) {
+                    customersById[clientId] = profile.copy(savedNeighborhoodId = null)
+                }
+            }
+        }
         neighborhoodsById[neighborhood.id] = neighborhood
         refreshNeighborhoods()
     }

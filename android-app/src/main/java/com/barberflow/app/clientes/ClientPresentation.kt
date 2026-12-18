@@ -1,5 +1,8 @@
 package com.barberflow.app.clientes
 
+import com.barberflow.app.adega.data.NeighborhoodEntity
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_NAME
 import com.barberflow.app.data.ClientEntity
 import java.text.Collator
 import java.text.Normalizer
@@ -354,3 +357,10 @@ internal fun formatClientSavedAddress(
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
 }
+
+/**
+ * Nome de cada bairro pelo id, para o rótulo do endereço salvo do cliente. O "Outro bairro" (taxa para o resto da
+ * cidade) nunca está na tabela de bairros, então o id sintético dele entra aqui; um bairro cadastrado vence.
+ */
+internal fun neighborhoodLabelsById(neighborhoods: List<NeighborhoodEntity>): Map<String, String> =
+    mapOf(CITY_NEIGHBORHOOD_ID to CITY_NEIGHBORHOOD_NAME) + neighborhoods.associate { it.id to it.name }

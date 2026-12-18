@@ -123,6 +123,13 @@ data class Neighborhood(
     }
 }
 
+/**
+ * O dono acabou de CADASTRAR um bairro ou de REATIVAR um pausado ([wasActive] = como estava salvo, null se o bairro não
+ * existia): só aí quem tinha o endereço salvo como "Outro bairro" pode morar nele, e o atalho cobraria a taxa da cidade.
+ * Esses clientes esquecem o bairro salvo e escolhem na lista uma vez. Taxa, nome, ordem ou pausar não contam.
+ */
+fun neighborhoodBecomesAvailable(wasActive: Boolean?, isActive: Boolean): Boolean = isActive && wasActive != true
+
 enum class StoreClosedReason { MANUALLY_CLOSED, OUTSIDE_HOURS }
 
 /**
