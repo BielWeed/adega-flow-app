@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
+import com.barberflow.app.messaging.RobotAlerts
 
 /**
  * Notificação no celular quando sai uma nova versão verificada do app.
@@ -158,6 +159,12 @@ internal class UpdateNotification(
             } catch (_: Exception) {
                 false
             }
+        }
+
+        /** Os avisos de nova versão vão chegar de verdade (permissão, notificações ligadas e canal não bloqueado)? */
+        fun areAlertsEnabled(context: Context): Boolean {
+            val app = context.applicationContext ?: context
+            return canPost(app) && !RobotAlerts.isChannelBlocked(app, CHANNEL_ID)
         }
 
         fun clearIfInstalled(

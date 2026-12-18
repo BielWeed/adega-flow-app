@@ -229,6 +229,29 @@ class OrderConversationCoordinatorTest {
     }
 
     @Test
+    fun `reaction turn stays silent, keeps the pending prompt alive and leaves the session untouched`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        val first = coord.process(turn("Oi", eventId = "e-hi"), preservePendingPrompt = true)
+        assertNotNull(first.reply)
+        val pendingId = requireNotNull(first.outboxId)
+        val sessionBefore = RoomOrderSessionStore(db).load(chat)
+        val outboxBefore = db.dao().outboxMessages()
+
+        val reaction = coord.process(
+            turn("Reagiu com 👍 a: \"Oi\"", eventId = "e-react", mediaKind = MediaKind.REACTION, now = baseNow + 1_000L),
+            preservePendingPrompt = true,
+        )
+
+        assertFalse(reaction.duplicate)
+        assertNull("reação não responde", reaction.reply)
+        assertEquals("o prompt pendente continua vivo", pendingId, reaction.outboxId)
+        assertFalse(reaction.unrecognizedInput)
+        assertEquals("nenhuma linha nova nem cancelada na fila", outboxBefore, db.dao().outboxMessages())
+        assertEquals("a sessão não muda", sessionBefore, RoomOrderSessionStore(db).load(chat))
+    }
+
+    @Test
     fun `duplicate event returns duplicate and writes nothing`() = runBlocking<Unit> {
         seedClient()
         val coord = coordinator()
@@ -778,6 +801,7 @@ class OrderConversationCoordinatorTest {
 
         assertFalse(engine.handlesMedia(MediaKind.TEXT))
         assertFalse(engine.handlesMedia(MediaKind.DELETED))
+        assertFalse(engine.handlesMedia(MediaKind.REACTION))
         val handled = listOf(
             MediaKind.AUDIO,
             MediaKind.IMAGE,
@@ -791,7 +815,7 @@ class OrderConversationCoordinatorTest {
         for (kind in handled) {
             assertTrue("Esperado handlesMedia($kind) == true", engine.handlesMedia(kind))
         }
-        assertEquals(9, MediaKind.entries.size)
+        assertEquals(10, MediaKind.entries.size)
         assertEquals(7, MediaKind.entries.count { engine.handlesMedia(it) })
         assertTrue(engine.open(db) { false } is OrderConversationCoordinator)
     }

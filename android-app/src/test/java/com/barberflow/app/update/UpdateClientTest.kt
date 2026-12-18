@@ -1,6 +1,8 @@
 package com.barberflow.app.update
 
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URL
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -55,7 +57,33 @@ class UpdateClientTest {
         assertTrue(connection.disconnected)
     }
 
-    private class FakeConnection(private val code: Int, private val body: String, private val length: Long) : HttpsURLConnection(URL("https://updates.example.test/manifest.json")) {
+    @Test fun assertionErrorFromHttpsStackBecomesNetworkIOException() {
+        try {
+            UpdateClient(config) { throw AssertionError("getsockname failed: EBADF") }.check("com.barberflow.app", 1)
+            fail("Expected IOException")
+        } catch (error: IOException) {
+            assertTrue(error.cause is AssertionError)
+            assertEquals(UpdateErrorKind.NETWORK, classifyUpdateError(error))
+        }
+
+        val brokenStream = object : InputStream() {
+            override fun read(): Int = throw AssertionError("socket closed")
+            override fun read(b: ByteArray, off: Int, len: Int): Int = throw AssertionError("socket closed")
+        }
+        val connection = object : FakeConnection(200, "", -1) {
+            override fun getInputStream(): InputStream = brokenStream
+        }
+        try {
+            UpdateClient(config) { connection }.check("com.barberflow.app", 1)
+            fail("Expected IOException")
+        } catch (error: IOException) {
+            assertTrue(error.cause is AssertionError)
+            assertEquals(UpdateErrorKind.NETWORK, classifyUpdateError(error))
+        }
+        assertTrue(connection.disconnected)
+    }
+
+    private open class FakeConnection(private val code: Int, private val body: String, private val length: Long) : HttpsURLConnection(URL("https://updates.example.test/manifest.json")) {
         var disconnected = false
         var bodyRead = false
         val headers = linkedMapOf<String, String>()
@@ -65,7 +93,7 @@ class UpdateClientTest {
         }
         override fun getResponseCode() = code
         override fun getContentLengthLong() = length
-        override fun getInputStream() = ByteArrayInputStream(body.toByteArray()).also { bodyRead = true }
+        override fun getInputStream(): InputStream = ByteArrayInputStream(body.toByteArray()).also { bodyRead = true }
         override fun disconnect() { disconnected = true }
         override fun usingProxy() = false
         override fun connect() = Unit

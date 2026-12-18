@@ -1,5 +1,7 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.adega.ui.ActivationBannerModel
+import com.barberflow.app.adega.ui.buildActivationBanner
 import com.barberflow.app.conversationDisplayName
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
@@ -188,6 +190,26 @@ class RobotStatusTest {
                 listOf(handoffSession, reviewSession, blockedHandoffSession),
             ),
         )
+    }
+
+    @Test fun `activation banner shows when android is supported and device is not licensed`() {
+        assertEquals(
+            ActivationBannerModel(
+                text = "Ative o aparelho para o robô responder",
+                actionLabel = "Ativar",
+            ),
+            buildActivationBanner(ok.copy(licensed = false)),
+        )
+        assertEquals(
+            ActivationBannerModel(
+                text = "Ative o aparelho para o robô responder",
+                actionLabel = "Ativar",
+            ),
+            buildActivationBanner(ok.copy(licensed = false, whatsappBusinessInstalled = false)),
+        )
+        assertNull(buildActivationBanner(null))
+        assertNull(buildActivationBanner(ok))
+        assertNull(buildActivationBanner(ok.copy(licensed = false, androidSupported = false)))
     }
 
 }

@@ -131,7 +131,12 @@ class OperationalMessageProcessor(
         }
         val bindings = ConversationBindings(db)
         val wasEnabled = enabled()
-        if (wasEnabled) bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
+        // Só cria vínculo novo quando o cliente mandou algo que o robô lê (texto, ou mídia que o motor responde, como áudio e foto
+        // de primeiro contato): contato que só reagiu ou só apagou mensagem não pode ocupar o teto de 100 desconhecidos.
+        // Conversa já conhecida continua atualizando nome/lastSeenAt; fala do dono sem vínculo continua pausando dentro da transação.
+        if (wasEnabled && (events.any { !it.own && routable(it) } || bindings.get(batch.identityHash) != null)) {
+            bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
+        }
         // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
         val ownerNotices = mutableListOf<OwnerNotice>()
         var expiredConfirmationClientId: String? = null
@@ -747,6 +752,15 @@ class OperationalMessageProcessor(
                                     if (!outcome.items[j].isConfirmation) {
                                         db.dao().cancelOutboxById(outcome.items[j].outboxId)
                                     }
+                                }
+                                // Só FAILED avisa "não foi enviada": em UNCERTAIN o envio pode ter saído e outbox.uncertain
+                                // já exibe o alerta dedicado de conferência nas telas Funcionamento e Saúde do sistema.
+                                val confirmationFailed = currentState == "FAILED" && (
+                                    item.confirmationIds.isEmpty() ||
+                                        item.confirmationIds.any { db.dao().outboxMessage(it)?.state == "FAILED" }
+                                    )
+                                if (confirmationFailed) {
+                                    recordUnsentConfirmationWarning(expectedClient)
                                 }
                             }
                         }

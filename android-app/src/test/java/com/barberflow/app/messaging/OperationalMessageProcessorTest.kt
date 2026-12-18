@@ -1,5 +1,6 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.StoreSettingsEntity
 import android.content.Context
 import androidx.room.Room
@@ -564,5 +565,327 @@ class OperationalMessageProcessorTest {
         )
         assertTrue("Confirmação cancelada de outra conversa não pode contar como eco", bindings.get(chat)!!.paused)
         assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `100 reaction-only contacts do not consume unknown binding cap, reaction stays silent, and owner speech still pauses`() = runBlocking {
+        repeat(100) { n ->
+            val mediaChat = "wa:" + (n + 1).toString(16).padStart(64, '0')
+            val mediaBatch = OperationalBatch(
+                identityHash = mediaChat,
+                identitySource = OperationalIdentitySource.SHORTCUT,
+                displayLabel = "Mídia $n",
+                events = listOf(
+                    OperationalEvent(
+                        "n6-media-$n",
+                        "Reagiu com 👍 a: \"Oi\"",
+                        clock,
+                        own = false,
+                        media = true,
+                        mediaKind = MediaKind.REACTION,
+                        mediaFromBodyOnly = true,
+                    ),
+                ),
+            )
+            assertNull(processor().process(mediaBatch))
+            assertNull("Contato novo que só reagiu não pode ocupar vínculo desconhecido", bindings.get(mediaChat))
+        }
+        assertEquals(0, db.dao().unknownBindingCount())
+
+        // 101º contato novo manda texto e precisa ser atendido normalmente.
+        val freshTextChat = "wa:" + "9".repeat(64)
+        val textBatch = OperationalBatch(
+            identityHash = freshTextChat,
+            identitySource = OperationalIdentitySource.SHORTCUT,
+            displayLabel = "Cliente Novo",
+            events = listOf(event("n6-text-101", "Oi", time = clock)),
+        )
+        assertEquals(SendResult.Sent, processor().process(textBatch))
+        assertNotNull(bindings.get(freshTextChat)?.clientId)
+
+        // Fala do dono em conversa que ainda não existe precisa criar vínculo já pausado e calar o robô.
+        val ownerFirstChat = "wa:" + "8".repeat(64)
+        val ownerBatch = OperationalBatch(
+            identityHash = ownerFirstChat,
+            identitySource = OperationalIdentitySource.SHORTCUT,
+            displayLabel = "Contato Manual",
+            events = listOf(event("n6-own-first", "Fala amigo, já te atendo", own = true, time = clock - 1_000L)),
+        )
+        assertNull(processor().process(ownerBatch))
+        val pausedBinding = requireNotNull(bindings.get(ownerFirstChat))
+        assertTrue("Fala do dono em conversa nova precisa pausar", pausedBinding.paused)
+
+        val repliesBefore = fake.sent.size
+        assertNull(
+            processor().process(
+                OperationalBatch(
+                    identityHash = ownerFirstChat,
+                    identitySource = OperationalIdentitySource.SHORTCUT,
+                    displayLabel = "Contato Manual",
+                    events = listOf(event("n6-after-own", "Oi", own = false, time = clock)),
+                ),
+            ),
+        )
+        assertEquals(repliesBefore, fake.sent.size)
+
+        // Reação em conversa já existente é ignorada em silêncio (não responde nem dispara fluxo de mídia),
+        // e ainda atualiza nome e lastSeenAt.
+        val later = clock + 5_000L
+        assertNull(
+            OperationalMessageProcessor(db, fake, { true }, now = { later }).process(
+                OperationalBatch(
+                    identityHash = chat,
+                    identitySource = OperationalIdentitySource.SHORTCUT,
+                    displayLabel = "Cliente Renomeado",
+                    events = listOf(
+                        OperationalEvent(
+                            "n1-existing-reaction",
+                            "Reagiu com 👍 a: \"Oi\"",
+                            later,
+                            own = false,
+                            media = true,
+                            mediaKind = MediaKind.REACTION,
+                            mediaFromBodyOnly = true,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals("Reação nunca deve gerar resposta do robô", repliesBefore, fake.sent.size)
+        assertEquals("Cliente Renomeado", bindings.get(chat)!!.displayLabel)
+        assertEquals(later, bindings.get(chat)!!.lastSeenAt)
+    }
+
+    @Test fun `failed order confirmation records unsent warning once while uncertain relies on uncertain outbox alert`() = runBlocking {
+        seedAdegaCatalog(db)
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        fun untilReview(customerName: String): List<String> = listOf(
+            "Oi, boa noite", customerName, "1", "1", "1", "7", "1", "1", "1",
+            "Rua das Flores, 120, portão azul", "4", "100",
+        )
+        suspend fun advanceToReview(targetChat: String, label: String, customerName: String, prefix: String) {
+            untilReview(customerName).forEachIndexed { i, text ->
+                val t = clock - 30_000L + i * 1_000L
+                val res = OperationalMessageProcessor(
+                    db = db,
+                    adapter = fake,
+                    enabled = { true },
+                    now = { t },
+                    conversationEngine = adegaRoomEngine(),
+                ).process(
+                    OperationalBatch(
+                        targetChat,
+                        OperationalIdentitySource.SHORTCUT,
+                        label,
+                        listOf(event("$prefix-$i", text, time = t)),
+                    ),
+                )
+                assertEquals("Passo $i ($text) deve responder", SendResult.Sent, res)
+            }
+            assertEquals("REVIEW", db.dao().conversation(targetChat)?.step)
+        }
+        try {
+            // Parte A: confirmação de pedido falha imediatamente com SendResult.Failed -> grava aviso 1 vez e cancela secundária.
+            advanceToReview(chat, "Ana", "Ana", "n5-a-setup")
+
+            val failingAdapter = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String) =
+                    SendResult.Failed("A ação de resposta expirou")
+            }
+            val failedBatch = batch(
+                event("n5-fail-confirm", "1", time = clock - 1),
+                event("n5-fail-extra", "obrigado", time = clock),
+            )
+            val failedResult = OperationalMessageProcessor(
+                db = db,
+                adapter = failingAdapter,
+                enabled = { true },
+                now = { clock },
+                settings = settings,
+                conversationEngine = adegaRoomEngine(),
+            ).process(failedBatch)
+            assertTrue(failedResult is SendResult.Failed)
+            assertEquals(1, OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).size)
+            val confirmRowA = requireNotNull(db.dao().outboxMessage("reply:n5-fail-confirm"))
+            assertEquals("FAILED", confirmRowA.state)
+            assertTrue(confirmRowA.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
+            assertEquals("CANCELLED", db.dao().outboxMessage("reply:n5-fail-extra")?.state)
+            val expectedWarningA =
+                "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            assertEquals(
+                listOf(DismissedConfirmationWarning(expectedWarningA, clock)),
+                settings.dismissedConfirmationWarnings,
+            )
+            assertEquals(expectedWarningA, settings.lastDiagnostic)
+
+            // Reprocessar o mesmo lote não gera segundo aviso.
+            assertNull(
+                OperationalMessageProcessor(
+                    db = db,
+                    adapter = fake,
+                    enabled = { true },
+                    now = { clock + 1_000L },
+                    settings = settings,
+                    conversationEngine = adegaRoomEngine(),
+                ).process(failedBatch),
+            )
+            assertEquals(
+                listOf(DismissedConfirmationWarning(expectedWarningA, clock)),
+                settings.dismissedConfirmationWarnings,
+            )
+
+            // Parte B: confirmação esgotando 3 tentativas Unavailable -> só avisa na 3ª (quando vira FAILED).
+            settings.clearDismissedConfirmationWarnings()
+            val chatB = "wa:" + "b".repeat(64)
+            db.dao().saveClient(ClientEntity("client-n5-b", "Lucas", ""))
+            bindings.observe(chatB, "Lucas", clock - 60_000L)
+            assertTrue(bindings.link(chatB, "client-n5-b"))
+            assertTrue(bindings.resume(chatB, 0))
+            advanceToReview(chatB, "Lucas", "Lucas", "n5-b-setup")
+
+            val unavailableAdapter = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String) =
+                    SendResult.Unavailable("Sem ação de resposta compatível")
+            }
+            fun procBAt(at: Long) = OperationalMessageProcessor(
+                db = db,
+                adapter = unavailableAdapter,
+                enabled = { true },
+                now = { at },
+                settings = settings,
+                conversationEngine = adegaRoomEngine(),
+            )
+            val unavailBatch = OperationalBatch(
+                chatB,
+                OperationalIdentitySource.SHORTCUT,
+                "Lucas",
+                listOf(
+                    event("n5-unavail-confirm", "1", time = clock - 1),
+                    event("n5-unavail-extra", "obrigado", time = clock),
+                ),
+            )
+            assertTrue(procBAt(clock).process(unavailBatch) is SendResult.Unavailable)
+            assertEquals("PENDING", db.dao().outboxMessage("reply:n5-unavail-confirm")?.state)
+            assertTrue("1ª tentativa ainda vai tentar de novo: não deve avisar", settings.dismissedConfirmationWarnings.isEmpty())
+
+            assertTrue(procBAt(clock + 1_000L).process(unavailBatch) is SendResult.Unavailable)
+            assertEquals("PENDING", db.dao().outboxMessage("reply:n5-unavail-confirm")?.state)
+            assertTrue("2ª tentativa ainda vai tentar de novo: não deve avisar", settings.dismissedConfirmationWarnings.isEmpty())
+
+            assertTrue(procBAt(clock + 6_000L).process(unavailBatch) is SendResult.Unavailable)
+            assertEquals("FAILED", db.dao().outboxMessage("reply:n5-unavail-confirm")?.state)
+            assertEquals("CANCELLED", db.dao().outboxMessage("reply:n5-unavail-extra")?.state)
+            val expectedWarningB =
+                "A resposta do pedido de Lucas já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            assertEquals(
+                listOf(DismissedConfirmationWarning(expectedWarningB, clock + 6_000L)),
+                settings.dismissedConfirmationWarnings,
+            )
+
+            // Parte C: confirmação que estoura em voo fica UNCERTAIN -> cancela secundária, mas não grava aviso de "não foi enviada"
+            // (o envio pode ter saído e outbox.uncertain já acende o alerta dedicado de conferência).
+            settings.clearDismissedConfirmationWarnings()
+            val chatC = "wa:" + "c".repeat(64)
+            db.dao().saveClient(ClientEntity("client-n5-c", "Marcos", ""))
+            bindings.observe(chatC, "Marcos", clock - 60_000L)
+            assertTrue(bindings.link(chatC, "client-n5-c"))
+            assertTrue(bindings.resume(chatC, 0))
+            advanceToReview(chatC, "Marcos", "Marcos", "n5-c-setup")
+
+            val throwingAdapter = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String): SendResult =
+                    throw IllegalStateException("falha em voo")
+            }
+            val uncertainBatch = OperationalBatch(
+                chatC,
+                OperationalIdentitySource.SHORTCUT,
+                "Marcos",
+                listOf(
+                    event("n5-unc-confirm", "1", time = clock - 1),
+                    event("n5-unc-extra", "obrigado", time = clock),
+                ),
+            )
+            val uncResult = OperationalMessageProcessor(
+                db = db,
+                adapter = throwingAdapter,
+                enabled = { true },
+                now = { clock },
+                settings = settings,
+                conversationEngine = adegaRoomEngine(),
+            ).process(uncertainBatch)
+            assertTrue(uncResult is SendResult.Failed)
+            assertEquals("UNCERTAIN", db.dao().outboxMessage("reply:n5-unc-confirm")?.state)
+            assertEquals("CANCELLED", db.dao().outboxMessage("reply:n5-unc-extra")?.state)
+            assertTrue(
+                "UNCERTAIN pode ter saído e já tem alerta próprio em outbox.uncertain",
+                settings.dismissedConfirmationWarnings.isEmpty(),
+            )
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test fun `a failed confirmation after the dismissed-notification warning for the same client keeps a single warning entry`() = runBlocking {
+        seedAdegaCatalog(db)
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        try {
+            val script = listOf(
+                "Oi, boa noite", "Ana", "1", "1", "1", "7", "1", "1", "1",
+                "Rua das Flores, 120, portão azul", "4", "100",
+            )
+            script.forEachIndexed { i, text ->
+                val t = clock - 30_000L + i * 1_000L
+                val res = OperationalMessageProcessor(
+                    db = db,
+                    adapter = fake,
+                    enabled = { true },
+                    now = { t },
+                    conversationEngine = adegaRoomEngine(),
+                ).process(batch(event("d5-setup-$i", text, time = t)))
+                assertEquals("Passo $i ($text) deve responder", SendResult.Sent, res)
+            }
+            assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+
+            // O aviso do caminho "notificação dispensada" já foi gravado para este cliente (mesma frase).
+            val warning =
+                "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            settings.recordDismissedConfirmationWarning(warning, clock - 5_000L)
+            assertEquals(1, settings.dismissedConfirmationWarnings.size)
+
+            val failing = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String) = SendResult.Failed("A ação de resposta expirou")
+            }
+            val result = OperationalMessageProcessor(
+                db = db,
+                adapter = failing,
+                enabled = { true },
+                now = { clock },
+                settings = settings,
+                conversationEngine = adegaRoomEngine(),
+            ).process(batch(event("d5-confirm", "1", time = clock)))
+            assertTrue(result is SendResult.Failed)
+            assertEquals("FAILED", db.dao().outboxMessage("reply:d5-confirm")?.state)
+
+            // O dono não é avisado duas vezes pela mesma confirmação: continua UMA entrada (a mais recente).
+            assertEquals(
+                listOf(DismissedConfirmationWarning(warning, clock)),
+                settings.dismissedConfirmationWarnings,
+            )
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
     }
 }

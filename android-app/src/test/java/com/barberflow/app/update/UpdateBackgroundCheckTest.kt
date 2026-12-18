@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.Settings
 import com.barberflow.app.AppStartup
 import com.barberflow.app.BuildConfig
@@ -121,6 +122,8 @@ class UpdateBackgroundCheckTest {
     fun setUp() {
         UpdateRuntime.resetForTest()
         UpdateBackgroundCheck.resetForTest()
+        UpdateBackgroundCheck.cancelAlarm(context)
+        UpdateBackgroundCheck.alarmBackground = { it.run() }
         UpdateCleanup.updatesDir(context).deleteRecursively()
         context.getSharedPreferences(SharedPrefsUpdateCheckStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
@@ -165,6 +168,7 @@ class UpdateBackgroundCheckTest {
 
     @After
     fun tearDown() {
+        UpdateBackgroundCheck.cancelAlarm(context)
         UpdateRuntime.resetForTest()
         UpdateBackgroundCheck.resetForTest()
         UpdateCleanup.updatesDir(context).deleteRecursively()
@@ -631,12 +635,15 @@ class UpdateBackgroundCheckTest {
     }
 
     @Test(timeout = 30_000)
-    fun `a failed watchdog check does not stop the app from checking when it opens`() = runBlocking {
+    fun `a failed watchdog check waits 15 minutes in background and does not stop the app from checking when it opens`() = runBlocking {
         val backgroundFetches = AtomicInteger(0)
         val openFetches = AtomicInteger(0)
+        var failBackground = true
+        val body = signedManifest(versionCode = installedVersion)
         UpdateBackgroundCheck.connectionOpener = {
             backgroundFetches.incrementAndGet()
-            throw IOException("sem internet")
+            if (failBackground) throw IOException("sem internet")
+            FakeConnection(200, body, body.length.toLong())
         }
         UpdateRuntime.manifestFetcher = {
             openFetches.incrementAndGet()
@@ -646,16 +653,90 @@ class UpdateBackgroundCheckTest {
 
         RobotWatchdog.run(context)
         assertEquals(1, backgroundFetches.get())
-        assertEquals("falha ainda grava o carimbo próprio do vigia", t0, store.readLastBackgroundCheckMs())
+        assertEquals("falha não queima o carimbo de sucesso em segundo plano", 0L, store.readLastBackgroundCheckMs())
+        assertEquals("falha grava janela curta de nova tentativa", t0, store.readLastBackgroundFailureMs())
         assertEquals("falha não grava carimbo de sucesso do vigia", 0L, store.readLastBackgroundSuccessMs())
 
         clock = t0 + 5L * 60_000L
         RobotWatchdog.run(context)
-        assertEquals("o vigia continua respeitando 1 h depois de falhar", 1, backgroundFetches.get())
+        assertEquals("dentro dos 15 min após falha o vigia aguarda", 1, backgroundFetches.get())
 
         UpdateRuntime.runStartupTasks(context)
         assertEquals("vigia falhou em t0: abrir o app 5 min depois deve consultar", 1, openFetches.get())
         assertEquals(clock, store.readLastCheckMs())
+
+        // Limpa carimbo da abertura para testar a retomada automática em segundo plano após 15 min.
+        store.writeLastCheckMs(0L)
+        failBackground = false
+        clock = t0 + UpdateAutoChecker.FAILURE_RETRY_INTERVAL_MS
+        RobotWatchdog.run(context)
+        assertEquals("após 15 min o segundo plano tenta de novo sem esperar 1 h", 2, backgroundFetches.get())
+        assertEquals(clock, store.readLastBackgroundCheckMs())
+        assertEquals(0L, store.readLastBackgroundFailureMs())
+    }
+
+    @Test(timeout = 30_000)
+    fun `standalone 4h update alarm runs UpdateCheckReceiver even with robot off and unlicensed and rearms on boot`() {
+        MessagingSettings(context).clearLocalData()
+        robotLicenseProvider = { false }
+        val body = signedManifest(versionCode = installedVersion + 1)
+        val fetches = AtomicInteger(0)
+        UpdateBackgroundCheck.connectionOpener = {
+            fetches.incrementAndGet()
+            FakeConnection(200, body, body.length.toLong())
+        }
+
+        UpdateBackgroundCheck.ensureAlarmArmed(context)
+        assertEquals(1, alarms().size)
+        val alarm = alarms().single()
+        assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, alarm.type)
+        assertEquals(UpdateBackgroundCheck.ALARM_INTERVAL_MS, alarm.interval)
+        val shadowPending = shadowOf(alarm.operation)
+        assertTrue(shadowPending.isBroadcastIntent)
+        assertEquals(UpdateCheckReceiver::class.java.name, shadowPending.savedIntent.component!!.className)
+        assertEquals(UpdateBackgroundCheck.ACTION_CHECK, shadowPending.savedIntent.action)
+        assertTrue("FLAG_IMMUTABLE obrigatório", shadowPending.flags and PendingIntent.FLAG_IMMUTABLE != 0)
+
+        // Chamar ensureAlarmArmed de novo não duplica nem empurra o alarme: o horário do disparo fica o mesmo
+        // mesmo com o relógio andando (abrir o app toda hora não pode adiar a checagem para sempre).
+        val firstTrigger = alarms().single().triggerAtTime
+        SystemClock.sleep(10 * 60_000L)
+        UpdateBackgroundCheck.ensureAlarmArmed(context)
+        assertEquals(1, alarms().size)
+        assertEquals("ensureAlarmArmed não empurra o alarme já agendado", firstTrigger, alarms().single().triggerAtTime)
+        // Rearmar de verdade (boot, troca de versão) em cima do alarme existente substitui, nunca empilha, e recomeça a contagem.
+        UpdateBackgroundCheck.armAlarm(context)
+        UpdateBackgroundCheck.armAlarm(context)
+        assertEquals("rearmar substitui o alarme anterior em vez de empilhar", 1, alarms().size)
+        assertTrue("o relógio andou e armAlarm recomeçou a contagem", alarms().single().triggerAtTime > firstTrigger)
+
+        // Disparo do alarme próprio checa e notifica mesmo sem robô e sem licença.
+        UpdateCheckReceiver().onReceive(context, Intent(UpdateBackgroundCheck.ACTION_CHECK))
+        assertEquals(1, fetches.get())
+        assertNotNull("deve notificar nova versão mesmo com robô desligado", updateNotification())
+
+        // BOOT_COMPLETED e MY_PACKAGE_REPLACED limpam aviso já instalado e rearmam o alarme.
+        installedVersion += 1
+        for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            UpdateBackgroundCheck.cancelAlarm(context)
+            shadowOf(alarmManager).scheduledAlarms.clear()
+            UpdateCheckReceiver().onReceive(context, Intent(action))
+            assertEquals("$action deve rearmar o alarme de atualização", 1, alarms().size)
+            assertNull("$action deve limpar notificação já instalada", updateNotification())
+            val found = context.packageManager.queryBroadcastReceivers(Intent(action).setPackage(context.packageName), 0)
+            assertTrue(
+                "$action sem UpdateCheckReceiver no manifest",
+                found.any { it.activityInfo.name == UpdateCheckReceiver::class.java.name },
+            )
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `unconfigured update channel never arms standalone update alarm`() {
+        UpdateRuntime.configProvider = { null }
+        UpdateBackgroundCheck.armAlarm(context)
+        UpdateBackgroundCheck.ensureAlarmArmed(context)
+        assertTrue(alarms().isEmpty())
     }
 
     @Test(timeout = 30_000)

@@ -60,10 +60,13 @@ object OperationalNotificationParser {
     private const val PREFIX_VIDEO = "\uD83C\uDFA5"    // 🎥 Vídeo
     private const val PREFIX_CAMCORDER = "\uD83D\uDCF9" // 📹 Vídeo
     private const val PREFIX_GIF = "\uD83C\uDF9E"      // 🎞 GIF
+    private const val PREFIX_GIF_ALIEN = "\uD83D\uDC7E" // 👾 GIF
     private const val PREFIX_VOICE = "\uD83C\uDFA4"    // 🎤 Mensagem de voz
     private const val PREFIX_AUDIO = "\uD83C\uDFB5"    // 🎵 Áudio
+    private const val PREFIX_HEADPHONE = "\uD83C\uDFA7" // 🎧 Áudio
     private const val PREFIX_STICKER = "\uD83D\uDC9F"  // 💟 Figurinha
     private const val PREFIX_DOCUMENT = "\uD83D\uDCC4" // 📄 Documento
+    private const val PREFIX_POLL = "\uD83D\uDCCA"     // 📊 Enquete
     private const val PREFIX_LOCATION = "\uD83D\uDCCD" // 📍 Localização
     private const val PREFIX_CONTACT = "\uD83D\uDC64"  // 👤 Contato
     private const val PREFIX_DELETED = "\uD83D\uDEAB"  // 🚫 Mensagem apagada
@@ -73,10 +76,13 @@ object OperationalNotificationParser {
         PREFIX_VIDEO,
         PREFIX_CAMCORDER,
         PREFIX_GIF,
+        PREFIX_GIF_ALIEN,
         PREFIX_VOICE,
         PREFIX_AUDIO,
+        PREFIX_HEADPHONE,
         PREFIX_STICKER,
         PREFIX_DOCUMENT,
+        PREFIX_POLL,
         PREFIX_LOCATION,
         PREFIX_CONTACT,
         PREFIX_DELETED,
@@ -89,11 +95,21 @@ object OperationalNotificationParser {
         "voce apagou esta mensagem",
         "this message was deleted",
         "you deleted this message",
+        "se eliminó este mensaje",
+        "eliminaste este mensaje",
+        "mensaje eliminado",
+        "esta mensagem foi eliminada",
+        "eliminaste esta mensagem",
+        "apagou esta mensagem",
     )
 
     private val NON_TEXT_EXACT_BODIES = DELETED_EXACT_BODIES + setOf(
         "gif",
         "\uD83D\uDC7E gif", // 👾 GIF
+    )
+
+    private val REACTION_PREFIX = Regex(
+        "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
     )
 
     private val IMAGE_DEFAULT_CAPTIONS = setOf("foto", "photo", "imagem", "image")
@@ -170,11 +186,15 @@ object OperationalNotificationParser {
             val body = rawBody?.takeIf { it.isNotBlank() }
                 ?: if (hasMediaData) {
                     mime?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_BODY } ?: "media"
+                } else if (!own) {
+                    // Mensagem vazia/só espaços invisíveis do cliente (ou anexo sem mime/uri) é ignorada sozinha,
+                    // sem derrubar o lote. Fala própria sem texto/mime falha fechado para não responder por cima do dono.
+                    continue
                 } else {
                     return null
                 }
             val media = hasMediaData || isNonTextBody(body)
-            val mediaKind = mediaKindOf(body, mime, rawBody, media)
+            val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData)
             // Anexo real = a notificação traz mime/uri (hasMediaData). Só o texto parecer mídia não conta como anexo.
             parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
         }
@@ -206,21 +226,26 @@ object OperationalNotificationParser {
         if (trimmed.isEmpty()) return false
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
         val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
-        return normalized in NON_TEXT_EXACT_BODIES
+        return normalized in NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized)
     }
 
-    private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean): MediaKind {
+    private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
         val trimmed = trimNonText(body)
         val normalizedExact = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
         if (trimmed.startsWith(PREFIX_DELETED) || normalizedExact in DELETED_EXACT_BODIES) {
             return MediaKind.DELETED
         }
+        if (!hasMediaData && REACTION_PREFIX.containsMatchIn(normalizedExact)) {
+            return MediaKind.REACTION
+        }
         if (trimmed.startsWith(PREFIX_LOCATION)) {
             return MediaKind.LOCATION
         }
         val normalizedMime = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-        if (trimmed.startsWith(PREFIX_VOICE) || trimmed.startsWith(PREFIX_AUDIO) || normalizedMime?.startsWith("audio/") == true) {
+        if (trimmed.startsWith(PREFIX_VOICE) || trimmed.startsWith(PREFIX_AUDIO) || trimmed.startsWith(PREFIX_HEADPHONE) ||
+            normalizedMime?.startsWith("audio/") == true
+        ) {
             return MediaKind.AUDIO
         }
         if (trimmed.startsWith(PREFIX_STICKER) || normalizedMime == "image/webp") {

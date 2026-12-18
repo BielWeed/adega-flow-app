@@ -91,8 +91,8 @@ class OrderStateMachine(
             return OrderDecision.Reply(next = state, reply = null)
         }
 
-        // Mensagem apagada é ignorada em silêncio sem alterar contadores nem disparar comandos.
-        if (input.mediaKind == MediaKind.DELETED) {
+        // Mensagem apagada ou reação é ignorada em silêncio sem alterar contadores nem disparar comandos.
+        if (input.mediaKind == MediaKind.DELETED || input.mediaKind == MediaKind.REACTION) {
             return OrderDecision.Reply(next = state, reply = null)
         }
 

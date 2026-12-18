@@ -134,6 +134,7 @@ fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
     openUpdatesRequest: Int = 0,
+    openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
 ) {
@@ -143,6 +144,7 @@ fun OperationalApp(
         initialState = initialState,
         dataFlows = defaultFlows,
         openUpdatesRequest = openUpdatesRequest,
+        openActivationRequest = openActivationRequest,
         openTabRequest = openTabRequest,
         openTab = openTab,
     )
@@ -154,6 +156,7 @@ internal fun OperationalApp(
     initialState: AppNavigationState? = null,
     dataFlows: OperationalDataFlows,
     openUpdatesRequest: Int = 0,
+    openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
 ) {
@@ -265,6 +268,13 @@ internal fun OperationalApp(
         if (openUpdatesRequest > handledOpenUpdatesRequest) {
             handledOpenUpdatesRequest = openUpdatesRequest
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
+        }
+    }
+    var handledOpenActivationRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openActivationRequest) {
+        if (openActivationRequest > handledOpenActivationRequest) {
+            handledOpenActivationRequest = openActivationRequest
+            go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         }
     }
     // Toque na notificação de cliente ou de pedido (MainActivity): abre a aba pedida, uma vez por toque.
