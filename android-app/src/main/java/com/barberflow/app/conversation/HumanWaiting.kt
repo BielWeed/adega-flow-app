@@ -37,9 +37,10 @@ object HumanWaiting {
 
     /**
      * Confirmação de um pedido JÁ gravado (a chave leva o id do pedido: `confirm:<evento>|o:<pedido>`, ver
-     * `OrderConversationCoordinator`). Quando o mesmo lote grava o pedido e pede a loja, ela NÃO sai como linha própria
-     * (duas respostas seguidas pela notificação falham no aparelho: depois da primeira a notificação muda e a segunda é
-     * cancelada): o texto dela entra no começo do aviso, numa mensagem só ([withOrderConfirmations]).
+     * `OrderConversationCoordinator`). Quando o cliente grava o pedido e pede a loja (no mesmo lote ou no seguinte, com a
+     * confirmação ainda na fila), ela NÃO sai como uma segunda resposta (depois da primeira a notificação muda e a segunda é
+     * cancelada no aparelho): o despachante a junta ao aviso NA HORA DO ENVIO, numa mensagem só ([withOrderConfirmations]),
+     * só com as confirmações que ainda estão de pé (o dono que cancela o pedido a cancela).
      */
     fun isCommittedOrderConfirmation(deduplicationKey: String?): Boolean =
         deduplicationKey != null && deduplicationKey.startsWith("confirm:") && deduplicationKey.substringAfter("|o:", "").isNotBlank()

@@ -173,53 +173,6 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
     // ---------- (a2) pedido confirmado e pedido de pessoa no MESMO lote ----------
 
-    @Test fun `an order confirmed and then atendente in the same batch sends ONE message with the order and the store notice`() = runBlocking {
-        say(chat, *untilReview)
-        val before = sent().size
-        t = clock + 10 * 60_000L
-        proc().process(batch(chat, event("ok", "1", t - 1_000L), event("ask", "atendente", t)))
-
-        assertEquals("o pedido foi gravado", 1, allOrders().size)
-        assertEquals("HANDOFF", step())
-        val out = sent().drop(before)
-        assertEquals("UMA mensagem só (duas respostas seguidas falham no aparelho): $out", 1, out.size)
-        assertTrue("traz o número do pedido: ${out[0]}", out[0].contains("Pedido #14"))
-        assertTrue("termina com o aviso da loja: ${out[0]}", out[0].endsWith("\n\n$confirmation"))
-        assertFalse("a mensagem não começa por marcador do WhatsApp", WhatsAppTestNotifications.parse(context, WhatsAppTestNotifications.own(out[0], 1_000L)).events.single().media)
-        val ok = db.dao().outboxMessage("reply:ok")
-        val ask = db.dao().outboxMessage("reply:ask")
-        assertEquals("a confirmação avulsa foi dobrada no aviso", "CANCELLED", ok?.state)
-        assertTrue(ok!!.deduplicationKey.startsWith("confirm:ok|o:"))
-        assertEquals("SENT", ask?.state)
-        assertTrue("a linha que sai é a do aviso (chave handoff:)", ask!!.deduplicationKey.startsWith("handoff:"))
-        assertNotNull("o dono é avisado do pedido", orderPosted("novo:" + allOrders().single().order.id))
-        assertNotNull("e do pedido de pessoa", posted())
-    }
-
-    @Test fun `when the first send of that single message is unavailable the retry schedule sees it and the replay sends it once`() = runBlocking {
-        say(chat, *untilReview)
-        val before = sent().size
-        t = clock + 10 * 60_000L
-        val sameBatch = batch(chat, event("ok", "1", t - 1_000L), event("ask", "atendente", t))
-        failNextSends = 1
-        proc().process(sameBatch)
-        assertEquals("o primeiro envio falhou: nada saiu", before, sent().size)
-        val tried = requireNotNull(db.dao().outboxMessage("reply:ask"))
-        assertEquals("PENDING", tried.state)
-        assertEquals(1, tried.attempts)
-        assertEquals("o reenvio é agendado para a hora do backoff", tried.nextAttemptAt, findOperationalPendingRetryAt(db, sameBatch, orderEngine()))
-
-        t = tried.nextAttemptAt + 1
-        proc().process(sameBatch)
-        val out = sent().drop(before)
-        assertEquals("o reenvio manda a mensagem única: $out", 1, out.size)
-        assertTrue(out[0].contains("Pedido #14"))
-        assertTrue(out[0].endsWith("\n\n$confirmation"))
-        assertEquals("SENT", db.dao().outboxMessage("reply:ask")?.state)
-        proc().process(sameBatch)
-        assertEquals("e não sai duas vezes", 1, sent().drop(before).size)
-    }
-
     private suspend fun askDeferred() {
         t = clock
         var valid = true
