@@ -14,7 +14,7 @@ Enquanto estes itens forem os do Barber Flow, um APK daqui substitui o Barber Fl
 canal de atualização dele:
 
 1. **[FEITO — Fase 0, 17/12/2026]** `android-app/build.gradle.kts`: `applicationId` trocado para
-   `com.adegaflow.app` (versão `0.1.0`, `versionCode` 1), nome visível `Adega Flow`, cor `#8E2A3B` e
+   `com.adegaflow.app` (versão `0.2.0`, `versionCode` 2; era 0.1.0/1 na Fase 0), nome visível `Adega Flow`, cor `#8E2A3B` e
    cópia de segurança marcada `"application": "Adega Flow"` (recusa cópia do Barber Flow); o
    `namespace` e o pacote Kotlin continuam `com.barberflow.app` de propósito.
 2. **[FEITO — Fase 0, 17/12/2026]** Canal de atualização: `bgod` removido do código; agora aponta

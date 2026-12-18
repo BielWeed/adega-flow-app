@@ -59,11 +59,18 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         editor.apply()
     }
 
-    /** Instante da última checagem em segundo plano (carimbo próprio, independente das 12 h da abertura). */
+    /** Instante da última checagem em segundo plano (carimbo próprio, independente da janela de 1 h da abertura). */
     fun readLastBackgroundCheckMs(): Long = prefs.getLong(KEY_LAST_BACKGROUND_CHECK_MS, 0L)
 
     fun writeLastBackgroundCheckMs(timestampMs: Long) {
         prefs.edit().putLong(KEY_LAST_BACKGROUND_CHECK_MS, timestampMs).apply()
+    }
+
+    /** Instante da última checagem em segundo plano que terminou com sucesso (usado pela abertura do app). */
+    fun readLastBackgroundSuccessMs(): Long = prefs.getLong(KEY_LAST_BACKGROUND_SUCCESS_MS, 0L)
+
+    fun writeLastBackgroundSuccessMs(timestampMs: Long) {
+        prefs.edit().putLong(KEY_LAST_BACKGROUND_SUCCESS_MS, timestampMs).apply()
     }
 
     /** Último `versionCode` para o qual uma notificação de nova versão foi entregue ao sistema. */
@@ -98,6 +105,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         internal const val PREFS_NAME: String = "barber_flow_update_prefs"
         internal const val KEY_LAST_CHECK_MS: String = "last_auto_check_ms"
         internal const val KEY_LAST_BACKGROUND_CHECK_MS: String = "last_background_check_ms"
+        internal const val KEY_LAST_BACKGROUND_SUCCESS_MS: String = "last_background_success_ms"
         internal const val KEY_LAST_NOTIFIED_VERSION_CODE: String = "last_notified_version_code"
         internal const val KEY_NOTIFICATION_CLEARED: String = "update_notification_cleared"
         internal const val KEY_LAST_BACKGROUND_DIAGNOSTIC: String = "last_background_diagnostic"
@@ -115,7 +123,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 /**
  * Checagem automática silenciosa ao abrir o app:
  * - só roda se o canal estiver configurado (`manifestUrl` e `publicKey` válidos);
- * - roda no máximo 1 vez a cada 12 horas;
+ * - roda no máximo 1 vez a cada 1 hora;
  * - nunca lança erro de rede nem inicia download/instalação sozinha.
  */
 class UpdateAutoChecker(
@@ -158,6 +166,6 @@ class UpdateAutoChecker(
     }
 
     companion object {
-        const val INTERVAL_MS: Long = 12L * 60L * 60L * 1000L
+        const val INTERVAL_MS: Long = 1L * 60L * 60L * 1000L
     }
 }
