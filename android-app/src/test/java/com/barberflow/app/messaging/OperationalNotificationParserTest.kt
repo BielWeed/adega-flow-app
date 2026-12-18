@@ -348,6 +348,26 @@ class OperationalNotificationParserTest {
         }
     }
 
+    @Test fun `media from body only is set when the marker text has no attachment and never for a real attachment`() {
+        val markerOnly = requireBatch(notification(listOf(message("📍 Localização", 1000, self)))).events.single()
+        assertTrue(markerOnly.media)
+        assertTrue("marcador sem anexo vem só do texto", markerOnly.mediaFromBodyOnly)
+
+        val withMime = Notification.MessagingStyle.Message("📍 Localização", 1001, self)
+            .setData("image/jpeg", Uri.parse("content://com.whatsapp.w4b/media/9"))
+        val real = requireBatch(notification(listOf(withMime))).events.single()
+        assertTrue(real.media)
+        assertFalse("anexo de verdade nunca é só texto", real.mediaFromBodyOnly)
+
+        val emptyTextMime = Notification.MessagingStyle.Message("", 1002, self)
+            .setData("audio/ogg", Uri.parse("content://com.whatsapp.w4b/media/10"))
+        assertFalse(requireBatch(notification(listOf(emptyTextMime))).events.single().mediaFromBodyOnly)
+
+        val text = requireBatch(notification(listOf(message("Oi", 1003, self)))).events.single()
+        assertFalse(text.media)
+        assertFalse(text.mediaFromBodyOnly)
+    }
+
     @Test @Config(sdk = [26]) fun `android without semantic reply metadata fails closed`() {
         val pending = PendingIntent.getBroadcast(context, 1, Intent("old.android"), PendingIntent.FLAG_UPDATE_CURRENT)
         val action = Notification.Action.Builder(null, "Responder", pending)

@@ -493,7 +493,7 @@ Responda com o *número* da opção.
 #### `address_choice` (tela `ADDRESS_CHOICE` — cliente com endereço salvo)
 - **Com emojis:**
 ```text
-📍 *Endereço de entrega*
+*Endereço de entrega* 📍
 
 *Último endereço:* {{saved_address}} — {{saved_neighborhood}} (taxa {{delivery_fee}})
 
@@ -519,7 +519,7 @@ Responda com o *número* da opção.
 #### `choose_neighborhood` (tela `NEIGHBORHOOD`)
 - **Com emojis:**
 ```text
-📍 *Qual é o seu bairro?*
+*Qual é o seu bairro?* 📍
 
 {{neighborhood_lines}}
 
@@ -540,7 +540,7 @@ Responda com o *número* do bairro. Se o seu bairro não estiver na lista, respo
 #### `ask_address_text` (tela `ADDRESS_TEXT`)
 - **Com emojis:**
 ```text
-📍 *Endereço em {{neighborhood}}*
+*Endereço em {{neighborhood}}* 📍
 
 Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 
@@ -568,7 +568,7 @@ Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua lo
 #### `location_received_ask_complement` (recebeu 📍 em `ADDRESS_TEXT` → `ADDRESS_LOCATION_COMPLEMENT`)
 - **Com emojis:**
 ```text
-📍 *Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.
+*Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 
 Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
 0️⃣ Menu principal
@@ -584,7 +584,7 @@ Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
 #### `location_received_need_neighborhood` (recebeu 📍 antes de escolher o bairro)
 - **Com emojis:**
 ```text
-📍 *Localização recebida!*
+*Localização recebida!* 📍
 
 Antes de seguir, escolha o seu *bairro* para calcular a taxa de entrega:
 
@@ -1110,7 +1110,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 *(Nenhum item exige casco → pula `RETURNABLE_BOTTLE`. Cliente novo sem endereço salvo → vai direto a `NEIGHBORHOOD`.)*
 
 > **Robô — Envio #8 (`NEIGHBORHOOD`, 21:12):**
-> 📍 *Qual é o seu bairro?*
+> *Qual é o seu bairro?* 📍
 >
 > 1️⃣ Centro — taxa R$ 5,00
 > 2️⃣ Vila Nova — taxa R$ 7,00
@@ -1124,7 +1124,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 1
 
 > **Robô — Envio #9 (`ADDRESS_TEXT`, 21:13):**
-> 📍 *Endereço em Centro*
+> *Endereço em Centro* 📍
 >
 > Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
@@ -1423,7 +1423,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 1
 
 > **Robô — Envio #8 (`NEIGHBORHOOD`, 22:32):**
-> 📍 *Qual é o seu bairro?*
+> *Qual é o seu bairro?* 📍
 >
 > 1️⃣ Centro — taxa R$ 5,00
 > 2️⃣ Vila Nova — taxa R$ 7,00
@@ -1437,7 +1437,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3
 
 > **Robô — Envio #9 (`ADDRESS_TEXT`, 22:33):**
-> 📍 *Endereço em Jardim América*
+> *Endereço em Jardim América* 📍
 >
 > Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
@@ -1448,7 +1448,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 📍 Localização
 
 > **Robô — Envio #10 (`ADDRESS_LOCATION_COMPLEMENT`, 22:33):**
-> 📍 *Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.
+> *Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 >
 > Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
 > 0️⃣ Menu principal
