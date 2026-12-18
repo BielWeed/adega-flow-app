@@ -55,6 +55,36 @@ interface CatalogDao {
 
     @Query("UPDATE product_variants SET coldInStock = :inStock WHERE id = :id")
     suspend fun setVariantColdInStock(id: String, inStock: Boolean): Int
+
+    /** Desconta do estoque contado sem nunca ficar negativo e sem alterar `stockSetAt`. */
+    @Query(
+        "UPDATE product_variants SET stockCount = stockCount - :quantity " +
+            "WHERE id = :id AND stockCount IS NOT NULL AND stockCount >= :quantity",
+    )
+    suspend fun decrementStock(id: String, quantity: Int): Int
+
+    /** Desfaz um desconto anterior dentro da mesma transação quando outra embalagem do pedido falha. */
+    @Query(
+        "UPDATE product_variants SET stockCount = stockCount + :quantity " +
+            "WHERE id = :id AND stockCount IS NOT NULL",
+    )
+    suspend fun revertStockDecrement(id: String, quantity: Int): Int
+
+    /**
+     * Devolve o estoque no cancelamento apenas se a contagem continua ligada e o pedido foi criado
+     * depois da última edição de contagem (`orderCreatedAt > stockSetAt`), respeitando o teto `maxStock`.
+     */
+    @Query(
+        "UPDATE product_variants " +
+            "SET stockCount = MIN(stockCount + :quantity, :maxStock) " +
+            "WHERE id = :id AND stockCount IS NOT NULL AND stockSetAt IS NOT NULL AND :orderCreatedAt > stockSetAt",
+    )
+    suspend fun restoreStockOnCancel(
+        id: String,
+        quantity: Int,
+        orderCreatedAt: Long,
+        maxStock: Int,
+    ): Int
 }
 
 @Dao

@@ -78,6 +78,8 @@ data class ProductVariantEntity(
     val depositPriceCents: Long = 0L,
     val active: Boolean = true,
     val sortOrder: Int = 0,
+    val stockCount: Int? = null,
+    val stockSetAt: Long? = null,
 )
 
 @Entity(
@@ -294,6 +296,8 @@ fun ProductVariantEntity.toDomain(): ProductVariant = ProductVariant(
     depositPriceCents = depositPriceCents,
     active = active,
     sortOrder = sortOrder,
+    stockCount = stockCount,
+    stockSetAt = stockSetAt,
 )
 
 fun ProductVariant.toEntity(): ProductVariantEntity = ProductVariantEntity(
@@ -308,6 +312,8 @@ fun ProductVariant.toEntity(): ProductVariantEntity = ProductVariantEntity(
     depositPriceCents = depositPriceCents,
     active = active,
     sortOrder = sortOrder,
+    stockCount = stockCount,
+    stockSetAt = stockSetAt,
 )
 
 fun NeighborhoodEntity.toDomain(): Neighborhood = Neighborhood(
