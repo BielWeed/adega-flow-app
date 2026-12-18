@@ -411,7 +411,7 @@ object UpdateRuntime {
         }
     }
 
-    /** Iniciado somente pelo toque explícito do barbeiro em "Atualizar agora" ou "Tentar de novo". */
+    /** Iniciado somente pelo toque explícito da dona em "Atualizar agora" ou "Tentar de novo". */
     fun startUpdate(context: Context, update: VerifiedUpdate) {
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext

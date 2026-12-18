@@ -88,13 +88,13 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `Funcionamento shows simple status, saves chosen timezone, and keeps support tools collapsed`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
-        activity.shows("Como está o robô", "Horário da agenda", "Horário de Brasília", "Salvar horário", "Ferramentas de suporte")
+        activity.shows("Como está o robô", "Horário da adega", "Horário de Brasília", "Salvar horário", "Ferramentas de suporte")
         assertFalse("as ferramentas de suporte começam recolhidas", texts(activity).any { it == "Saúde do sistema" })
         assertFalse("o teste de mensagens não pode estar aberto sem o dono pedir", texts(activity).any { it == "Teste de mensagens" })
 
         activity.click("Acre")
         activity.click("Salvar horário")
-        activity.shows("Fuso horário salvo. Instantes dos agendamentos foram preservados.")
+        activity.shows("Fuso horário salvo. O horário dos pedidos já registrados foi preservado.")
         val saved = awaitDb({ db.dao().settingsValue() }, { it?.timezone == "America/Rio_Branco" })
         assertEquals("America/Rio_Branco", saved?.timezone)
 
@@ -146,7 +146,7 @@ class ShellInteractionTest : ShellHarness() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = com.barberflow.app.messaging.MessagingSettings(context)
         val warning =
-            "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         try {
             settings.clearLocalData()
             settings.recordDismissedConfirmationWarning(warning, System.currentTimeMillis() - 60_000L)
@@ -154,7 +154,7 @@ class ShellInteractionTest : ShellHarness() {
 
             val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
             activity.shows(
-                "1 confirmação gravada na agenda não foi enviada — confira no WhatsApp",
+                "1 confirmação de pedido não foi enviada — confira no WhatsApp",
                 "Último aviso do robô",
                 warning,
                 "O robô respondeu a última mensagem.",

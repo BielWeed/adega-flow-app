@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val LISTENER_DISCONNECTED_DIAGNOSTIC =
     "Android desligou a leitura de notificações; tentando religar"
+internal const val UNSAFE_METADATA_DIAGNOSTIC =
+    "Notificação sem metadados seguros; nenhum pedido processado."
 
 internal data class QueuedOperationalWork(
     val batch: OperationalBatch,
@@ -437,7 +439,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         null
                     }
                     if (style != null && !style.isGroupConversation && style.conversationTitle == null) {
-                        settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
+                        settings.diagnostic(UNSAFE_METADATA_DIAGNOSTIC)
                     }
                 }
                 return

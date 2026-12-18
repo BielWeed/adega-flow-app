@@ -293,7 +293,7 @@ fun RoboGuiaScreen(
                         )
                     }
 
-                    NumeroBarbeariaCard(
+                    NumeroAdegaCard(
                         mostrarBotaoInstalar = !whatsappBusinessInstalado &&
                             progresso.estadoFinal != EstadoFinalRoboGuia.PRECISA_WHATSAPP_BUSINESS,
                         erroLoja = erroLoja,
@@ -303,7 +303,7 @@ fun RoboGuiaScreen(
                     GuiaStepCard(
                         number = 1,
                         title = "Aceitar o termo do robô",
-                        explanation = "Ao aceitar, o robô poderá ler as notificações do WhatsApp Business e responder quem escrever para marcar horário. Quem você bloquear em Conversas não recebe resposta. Você pode pausar quando quiser.",
+                        explanation = "Ao aceitar, o robô poderá ler as notificações do WhatsApp Business e responder quem escrever para fazer pedido. Quem você bloquear em Conversas não recebe resposta. Você pode pausar quando quiser.",
                         state = progresso.passo1,
                         errorMessage = if (progresso.passoAtual == 1) erroPasso else null,
                         actionContent = {
@@ -681,7 +681,7 @@ private fun AjudaDiscretaCard(
 }
 
 @Composable
-private fun NumeroBarbeariaCard(
+private fun NumeroAdegaCard(
     mostrarBotaoInstalar: Boolean,
     erroLoja: String?,
     onInstalarWhatsAppBusiness: () -> Unit,
@@ -710,7 +710,7 @@ private fun NumeroBarbeariaCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Use um número só da barbearia",
+                    text = "Use um número só da adega",
                     fontSize = 15.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -719,12 +719,12 @@ private fun NumeroBarbeariaCard(
                 )
             }
             Text(
-                text = "O robô responde todo mundo que escrever no WhatsApp Business deste celular. Use um chip só da barbearia, não o seu número pessoal, para a família e os amigos não receberem o menu.",
+                text = "O robô responde todo mundo que escrever no WhatsApp Business deste celular. Use um chip só da adega, não o seu número pessoal, para a família e os amigos não receberem o cardápio.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Para o WhatsApp confiar no número: use um chip que já tenha algum tempo de uso, preencha o perfil da barbearia no Business e nunca use este número para mandar propaganda em massa.",
+                text = "Para o WhatsApp confiar no número: use um chip que já tenha algum tempo de uso, preencha o perfil da adega no Business e nunca use este número para mandar propaganda em massa.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -12,7 +12,7 @@ class FriendlyRobotDiagnosticTest {
     fun `translates unsafe metadata notification message to plain language`() {
         assertEquals(
             "Chegou uma mensagem que o robô não conseguiu identificar com segurança, então ele não respondeu.",
-            friendlyRobotDiagnostic("Notificação sem metadados seguros; nenhum agendamento processado."),
+            friendlyRobotDiagnostic("Notificação sem metadados seguros; nenhum pedido processado."),
         )
     }
 

@@ -111,7 +111,7 @@ class DateTimeEdgeDefectsTest : ShellHarness() {
         val settings = MessagingSettings(context)
         val previousTimeZone = TimeZone.getDefault()
         val warning =
-            "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         // 2020-06-15T02:30:00Z:
         // - no fuso do aparelho (UTC): 15/06 às 02:30
         // - em America/Rio_Branco (UTC-5): 14/06 às 21:30

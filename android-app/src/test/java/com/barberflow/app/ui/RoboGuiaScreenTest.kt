@@ -60,11 +60,15 @@ class RoboGuiaScreenTest : ShellHarness() {
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
         activity.shows(
-            "Use um número só da barbearia",
-            "Use um chip só da barbearia, não o seu número pessoal",
-            "Para o WhatsApp confiar no número",
+            "Use um número só da adega",
+            "Use um chip só da adega, não o seu número pessoal, para a família e os amigos não receberem o cardápio.",
+            "preencha o perfil da adega no Business",
+            "responder quem escrever para fazer pedido",
             "Instalar WhatsApp Business",
         )
+        val allGuideTexts = texts(activity).joinToString("\n")
+        assertFalse("Guia do robô não deve citar barbearia; tem: $allGuideTexts", allGuideTexts.contains("barbear", ignoreCase = true))
+        assertFalse("Guia do robô não deve citar marcar horário; tem: $allGuideTexts", allGuideTexts.contains("marcar horário", ignoreCase = true))
 
         activity.click("Instalar WhatsApp Business")
         val started = shadowOf(activity).nextStartedActivity
@@ -106,8 +110,8 @@ class RoboGuiaScreenTest : ShellHarness() {
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
         activity.shows(
-            "Use um número só da barbearia",
-            "Use um chip só da barbearia, não o seu número pessoal",
+            "Use um número só da adega",
+            "Use um chip só da adega, não o seu número pessoal",
             "Para o WhatsApp confiar no número",
         )
         activity.doesNotShow("Instalar WhatsApp Business")
@@ -120,7 +124,7 @@ class RoboGuiaScreenTest : ShellHarness() {
         assertFalse(isWhatsAppBusinessInstalled(context))
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
-        activity.shows("Use um número só da barbearia", "Instalar WhatsApp Business")
+        activity.shows("Use um número só da adega", "Instalar WhatsApp Business")
     }
 
     @Test

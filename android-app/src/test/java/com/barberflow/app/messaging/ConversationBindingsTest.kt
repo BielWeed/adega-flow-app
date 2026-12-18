@@ -346,6 +346,57 @@ class ConversationBindingsTest {
         assertNull(db.dao().conversation(id))
         assertNotEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterHuman, null))
     }
+    @Test fun `relink preserves pause when conversation is in HANDOFF while REVIEW stays active`() = runBlocking {
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 20, "ord-handoff"))
+        assertFalse(bindings.get(id)!!.paused)
+
+        assertTrue(bindings.relink(id, "c2", 30))
+        val afterHandoff = requireNotNull(bindings.get(id))
+        assertEquals("c2", afterHandoff.clientId)
+        assertTrue("Trocar cliente em conversa HANDOFF não pode religar o robô", afterHandoff.paused)
+        assertNull(db.dao().conversation(id))
+        assertNotEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterHandoff, null))
+
+        // Controle: sessão REVIEW relinkada continua com paused = false.
+        db.dao().saveClient(ClientEntity("c3", "Pedro", ""))
+        db.dao().saveClient(ClientEntity("c4", "João", ""))
+        bindings.observe(other, "Pedro", 10)
+        assertTrue(bindings.link(other, "c3"))
+        assertTrue(bindings.resume(other, 20))
+        db.dao().saveConversation(ConversationSessionEntity(other, "c3", "REVIEW", 20, "ord-review"))
+        assertFalse(bindings.get(other)!!.paused)
+
+        assertTrue(bindings.relink(other, "c4", 30))
+        val afterReview = requireNotNull(bindings.get(other))
+        assertEquals("c4", afterReview.clientId)
+        assertFalse("Trocar cliente em conversa REVIEW não deve pausar o robô", afterReview.paused)
+        assertNull(db.dao().conversation(other))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterReview, null))
+    }
+    @Test fun `resume clears attentionReason attentionAt and HANDOFF session`() = runBlocking {
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        db.dao().saveMessagingBinding(
+            bindings.get(id)!!.copy(attentionReason = "LOOP", attentionAt = 25L),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 25L, "ord-loop"))
+        assertEquals(
+            ConversationDisplayState.NEEDS_YOU,
+            conversationDisplayState(bindings.get(id)!!, db.dao().conversation(id)),
+        )
+
+        assertTrue(bindings.resume(id, 40))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertNull(resumed.attentionReason)
+        assertNull(resumed.attentionAt)
+        assertNull(db.dao().conversation(id))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(resumed, null))
+    }
     @Test fun `observe preserves known contact name when generic fallback label arrives`() = runBlocking {
         bindings.observe(id, "João Zap", 10)
         assertEquals("João Zap", bindings.get(id)!!.displayLabel)

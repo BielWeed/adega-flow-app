@@ -228,7 +228,7 @@ class MessagingSafetyTest {
         assertTrue(settings.paused)
         assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
 
-        settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
+        settings.diagnostic("Notificação sem metadados seguros; nenhum pedido processado.")
         assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
 
         settings.recordOperationalResult(SendResult.Unavailable("Vínculo ou autorização alterados"))
@@ -286,9 +286,9 @@ class MessagingSafetyTest {
             paused = false
         }
         val warningJoao =
-            "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         val warningMaria =
-            "A resposta para Maria já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de Maria já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
 
         settings.recordDismissedConfirmationWarning(warningJoao, 1_700_000_001_000L)
         settings.diagnostic(warningJoao)
@@ -314,7 +314,7 @@ class MessagingSafetyTest {
             MessagingSettings(context).dismissedConfirmationWarnings,
         )
 
-        // Só some quando o barbeiro toca "Já conferi" (clearDismissedConfirmationWarnings).
+        // Só some quando a dona toca "Já conferi" (clearDismissedConfirmationWarnings).
         assertEquals(2, settings.clearDismissedConfirmationWarnings())
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
         assertEquals("Resposta encaminhada à ação Android; entrega não confirmada.", settings.lastDiagnostic)
@@ -545,6 +545,7 @@ class MessagingSafetyTest {
         val settings = enabled()
         val adapter = FakeMessagingAdapter()
         val processor = TestReplyProcessor(settings, adapter) { 2000L }
+        assertEquals("Adega Flow: resposta de teste recebida. Nenhum pedido foi criado.", TestReplyProcessor.REPLY)
         processor.process(event().copy(body = "Olá"))
         processor.process(event("echo").copy(body = TestReplyProcessor.REPLY))
         assertTrue(adapter.sent.isEmpty())

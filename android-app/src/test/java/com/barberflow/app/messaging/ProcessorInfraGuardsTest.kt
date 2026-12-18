@@ -694,6 +694,72 @@ class ProcessorInfraGuardsTest {
     }
 
     @Test
+    fun `three stickers move conversation to needs-you and resume clears attention so next oi gets menu`() = runBlocking<Unit> {
+        val stickerChat = "wa:" + "9".repeat(64)
+        val registeredAt = clock - 86_400_000L
+        db.dao().saveClient(
+            ClientEntity(
+                id = "c-sticker",
+                name = "Lucas",
+                phone = "",
+                source = "whatsapp",
+                nameConfirmed = true,
+                age18ConfirmedAt = registeredAt,
+                lgpdNoticeShownAt = registeredAt,
+                createdAt = registeredAt,
+            ),
+        )
+        bindings.observe(stickerChat, "Lucas", clock - 60_000L)
+        assertTrue(bindings.link(stickerChat, "c-sticker"))
+        assertTrue(bindings.resume(stickerChat, 0))
+
+        for (idx in 1..3) {
+            t += 1_000L
+            val result = processor().process(
+                batch(event("stk-handoff-$idx", "💟 Figurinha", time = t, mediaKind = MediaKind.STICKER), conversationId = stickerChat),
+            )
+            assertEquals("figurinha $idx deve enviar resposta (inclusive a despedida na 3ª)", SendResult.Sent, result)
+        }
+        assertEquals("SENT", db.dao().outboxMessage("reply:stk-handoff-3")?.state)
+        assertEquals(OrderStep.HANDOFF, step(stickerChat))
+
+        val bindingAfterHandoff = requireNotNull(bindings.get(stickerChat))
+        val sessionAfterHandoff = requireNotNull(db.dao().conversation(stickerChat))
+        assertEquals("HANDOFF", sessionAfterHandoff.step)
+        assertFalse(bindingAfterHandoff.paused)
+        assertEquals("LOOP", bindingAfterHandoff.attentionReason)
+        assertNotNull(bindingAfterHandoff.attentionAt)
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(bindingAfterHandoff, sessionAfterHandoff))
+        assertEquals(
+            ConversationStatusCounts(needsYou = 1, blocked = 0),
+            conversationStatusCounts(listOf(bindingAfterHandoff), listOf(sessionAfterHandoff)),
+        )
+        assertEquals(
+            0 to 1,
+            conversationAttention(listOf(bindingAfterHandoff), listOf(sessionAfterHandoff)),
+        )
+
+        // Devolver ao robô limpa attentionReason/attentionAt e a sessão HANDOFF.
+        t += 1_000L
+        assertTrue(bindings.resume(stickerChat, t))
+        val resumed = requireNotNull(bindings.get(stickerChat))
+        assertFalse(resumed.paused)
+        assertNull(resumed.attentionReason)
+        assertNull(resumed.attentionAt)
+        assertNull(db.dao().conversation(stickerChat))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(resumed, null))
+
+        // O próximo "Oi" recebe novamente o menu da adega.
+        t += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            processor().process(batch(event("stk-after-resume", "Oi", time = t), conversationId = stickerChat)),
+        )
+        assertTrue(fake.sent.last().second.contains("Fazer pedido"))
+        assertEquals(OrderStep.MAIN_MENU, step(stickerChat))
+    }
+
+    @Test
     fun `a valid name after two invalid ones resets the streak and the conversation goes on`() = runBlocking<Unit> {
         assertEquals(SendResult.Sent, say("Oi"))
         assertEquals(SendResult.Sent, say("12345"))

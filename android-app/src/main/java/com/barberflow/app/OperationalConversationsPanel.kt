@@ -97,7 +97,7 @@ private const val CONVERSAS_UI_PREFS = "conversas_ui"
 private const val KEY_EVERYONE_BANNER_DISMISSED = "everyone_banner_dismissed"
 private const val SETUP_REQUIRED_MESSAGE = "Termine o passo a passo “Ligar o robô” na Instalação."
 private const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
-    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver o horário de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo."
+    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver os pedidos de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo."
 private const val NOTIFICATION_SETTINGS_FALLBACK_MESSAGE =
     "Não foi possível abrir. Abra as Configurações do celular e procure “Acesso a notificações”."
 private const val APP_DETAILS_FALLBACK_MESSAGE =

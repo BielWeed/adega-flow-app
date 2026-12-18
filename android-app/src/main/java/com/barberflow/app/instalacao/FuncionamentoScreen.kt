@@ -54,6 +54,7 @@ import com.barberflow.app.HealthPanel
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.DismissedConfirmationWarning
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.UNSAFE_METADATA_DIAGNOSTIC
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
@@ -71,7 +72,7 @@ import java.util.Locale
  * Tela Funcionamento no visual aprovado da Bateria:
  * 1) Cartão "Como está o robô" em linguagem simples, lendo as mesmas fontes da Instalação e do HealthPanel;
  * 2) Cartão "Último aviso do robô" com o último diagnóstico registrado em linguagem simples;
- * 3) Cartão "Horário da agenda" com escolha por lista de rádio (sem digitar fuso técnico);
+ * 3) Cartão "Horário da adega" com escolha por lista de rádio (sem digitar fuso técnico);
  * 4) Cartão recolhido "Ferramentas de suporte" com diagnóstico completo.
  */
 @Composable
@@ -311,7 +312,7 @@ internal fun FuncionamentoPanel(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Horário da agenda",
+                    text = "Horário da adega",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
@@ -354,7 +355,7 @@ internal fun FuncionamentoPanel(
                             timezoneTouched = false
                             selectedZoneId = validZone.id
                         }
-                        formatTimezoneSaveMessage(0)
+                        formatTimezoneSaveMessage()
                     }
                 },
             )
@@ -429,21 +430,15 @@ private val DIAGNOSTIC_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
 private val DIAGNOSTIC_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", DIAGNOSTIC_LOCALE)
 private val DIAGNOSTIC_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM", DIAGNOSTIC_LOCALE)
 
-internal fun formatTimezoneSaveMessage(adjustedAllDayBlocks: Int): String = when {
-    adjustedAllDayBlocks <= 0 ->
-        "Fuso horário salvo. Instantes dos agendamentos foram preservados."
-    adjustedAllDayBlocks == 1 ->
-        "Fuso horário salvo. 1 folga de dia inteiro foi ajustada para o novo fuso."
-    else ->
-        "Fuso horário salvo. $adjustedAllDayBlocks folgas de dia inteiro foram ajustadas para o novo fuso."
-}
+internal fun formatTimezoneSaveMessage(): String =
+    "Fuso horário salvo. O horário dos pedidos já registrados foi preservado."
 
 /**
  * Traduz textos técnicos conhecidos de [MessagingSettings.lastDiagnostic] para linguagem simples.
  * Mensagens não mapeadas são devolvidas como estão.
  */
 fun friendlyRobotDiagnostic(raw: String): String = when (raw.trim()) {
-    "Notificação sem metadados seguros; nenhum agendamento processado." ->
+    UNSAFE_METADATA_DIAGNOSTIC ->
         "Chegou uma mensagem que o robô não conseguiu identificar com segurança, então ele não respondeu."
     "Resposta encaminhada à ação Android; entrega não confirmada." ->
         "O robô respondeu a última mensagem."

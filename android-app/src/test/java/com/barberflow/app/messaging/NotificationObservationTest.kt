@@ -541,7 +541,7 @@ class NotificationObservationTest {
             )
             service.onNotificationPosted(unsafeChatSbn)
             assertEquals(
-                "Notificação sem metadados seguros; nenhum agendamento processado.",
+                "Notificação sem metadados seguros; nenhum pedido processado.",
                 settings.lastDiagnostic,
             )
         } finally {

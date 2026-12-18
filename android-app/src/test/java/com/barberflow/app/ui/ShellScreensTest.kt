@@ -46,7 +46,7 @@ class ShellScreensTest : ShellHarness() {
 
     @Test fun `Copia keeps the three data actions and hides demo data`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-        activity.shows("Fazer cópia agora", "Restaurar cópia", "Apagar todos os dados")
+        activity.shows("Fazer cópia agora", "Restaurar cópia", "Apagar dados do aparelho")
         activity.doesNotShow("Dados de exemplo", "Adicionar dados de demonstração")
         val allTexts = texts(activity)
         assertTrue(

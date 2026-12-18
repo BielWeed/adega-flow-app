@@ -272,7 +272,7 @@ internal fun separateConfirmationTitle(contactName: String, clientName: String):
 
 /** Explicação exibida na confirmação antes de separar uma conversa do cadastro de cliente atual. */
 internal fun separateConfirmationMessage(clientName: String): String =
-    "Os horários continuam no cadastro $clientName. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela."
+    "Os pedidos continuam no cadastro $clientName. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela."
 
 /** Subtítulo da seção recolhida "Bloqueados". */
 internal fun blockedCountSubtitle(count: Int): String =

@@ -22,7 +22,7 @@ data class FuncionamentoStatusLine(
     val tone: FuncionamentoStatusTone,
 )
 
-/** Uma opção de horário da agenda exibida como escolha de rádio. */
+/** Uma opção de horário da adega exibida como escolha de rádio. */
 data class TimezoneOption(
     val id: String,
     val label: String,
@@ -44,7 +44,7 @@ fun timezoneLabel(zoneId: String): String {
 }
 
 /**
- * Monta a lista de opções para o cartão "Horário da agenda".
+ * Monta a lista de opções para o cartão "Horário da adega".
  * Se o fuso salvo não estiver entre os 5 do Brasil, inclui "Outro: {id}" ao fim.
  */
 fun timezoneOptionsFor(savedZoneId: String): List<TimezoneOption> {
@@ -215,9 +215,9 @@ fun buildFuncionamentoStatusLines(
         lines += FuncionamentoStatusLine(
             id = "dismissed_confirmations",
             text = if (dismissedConfirmations == 1) {
-                "1 confirmação gravada na agenda não foi enviada — confira no WhatsApp"
+                "1 confirmação de pedido não foi enviada — confira no WhatsApp"
             } else {
-                "$dismissedConfirmations confirmações gravadas na agenda não foram enviadas — confira no WhatsApp"
+                "$dismissedConfirmations confirmações de pedido não foram enviadas — confira no WhatsApp"
             },
             tone = FuncionamentoStatusTone.ERROR,
         )

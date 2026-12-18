@@ -131,13 +131,63 @@ class RobotStatusTest {
         val unsupported = ok.copy(androidSupported = false)
         assertFalse(unsupported.isActive)
         assertEquals(
-            "O robô precisa do Android 9 ou mais novo para responder. A agenda funciona normalmente.",
+            "O robô precisa do Android 9 ou mais novo para responder. O resto do app funciona normalmente.",
             unsupported.unsupportedAndroidMessage,
         )
         assertNull(ok.unsupportedAndroidMessage)
         assertFalse(isAndroidSupportedForRobot(26))
         assertFalse(isAndroidSupportedForRobot(27))
         assertTrue(isAndroidSupportedForRobot(28))
+    }
+
+    @Test fun `HANDOFF session counts as needs-you across display state status counts and attention while REVIEW does not`() {
+        assertTrue(stepNeedsOwner("HUMAN"))
+        assertTrue(stepNeedsOwner("HANDOFF"))
+        assertFalse(stepNeedsOwner("REVIEW"))
+        assertFalse(stepNeedsOwner(null))
+
+        val handoffBinding = MessagingBindingEntity("wa:" + "1".repeat(64), "Ana", "c1", paused = false, lastSeenAt = 200)
+        val reviewBinding = MessagingBindingEntity("wa:" + "2".repeat(64), "Bruno", "c2", paused = false, lastSeenAt = 100)
+        val blockedHandoffBinding = MessagingBindingEntity("wa:" + "3".repeat(64), "Spam", "c3", paused = true, lastSeenAt = 50, blocked = true)
+
+        val handoffSession = ConversationSessionEntity(handoffBinding.conversationId, "c1", "HANDOFF", 200, "ord-1")
+        val reviewSession = ConversationSessionEntity(reviewBinding.conversationId, "c2", "REVIEW", 100, "ord-2")
+        val blockedHandoffSession = ConversationSessionEntity(blockedHandoffBinding.conversationId, "c3", "HANDOFF", 50, "ord-3")
+
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(handoffBinding, handoffSession))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(reviewBinding, reviewSession))
+        assertEquals(ConversationDisplayState.BLOCKED, conversationDisplayState(blockedHandoffBinding, blockedHandoffSession))
+
+        assertEquals(
+            ConversationStatusCounts(needsYou = 1, blocked = 0),
+            conversationStatusCounts(listOf(handoffBinding), listOf(handoffSession)),
+        )
+        assertEquals(
+            0 to 1,
+            conversationAttention(listOf(handoffBinding), listOf(handoffSession)),
+        )
+        assertEquals(
+            ConversationStatusCounts(needsYou = 0, blocked = 0),
+            conversationStatusCounts(listOf(reviewBinding), listOf(reviewSession)),
+        )
+        assertEquals(
+            0 to 0,
+            conversationAttention(listOf(reviewBinding), listOf(reviewSession)),
+        )
+        assertEquals(
+            ConversationStatusCounts(needsYou = 1, blocked = 1),
+            conversationStatusCounts(
+                listOf(handoffBinding, reviewBinding, blockedHandoffBinding),
+                listOf(handoffSession, reviewSession, blockedHandoffSession),
+            ),
+        )
+        assertEquals(
+            0 to 1,
+            conversationAttention(
+                listOf(handoffBinding, reviewBinding, blockedHandoffBinding),
+                listOf(handoffSession, reviewSession, blockedHandoffSession),
+            ),
+        )
     }
 
 }
