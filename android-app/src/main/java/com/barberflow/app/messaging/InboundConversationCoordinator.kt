@@ -23,6 +23,10 @@ data class InboundTurnResult(
     val reply: String?,
     val outboxId: String?,
     val unrecognizedInput: Boolean,
+    /** O cliente pediu uma pessoa nesta rodada (a conversa foi para atendimento da loja). Só o robô de verdade avisa o dono. */
+    val humanRequested: Boolean = false,
+    /** Id do pedido que ESTA rodada acabou de gravar (nunca de um pedido já existente). */
+    val orderCreatedId: String? = null,
 )
 
 /**

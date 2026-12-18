@@ -542,6 +542,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             notificationDismissed = { currentNotification() == null },
             resetBackoffOnEmpty = work.attempt == 0,
             conversationEngine = engine,
+            onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
         )
         val result = processor.process(batch, work.receivedAt, work.carriedOwnEvents)
         return finalizeOperationalAttempt(

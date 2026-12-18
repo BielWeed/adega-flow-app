@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.conversation
 
+import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.CatalogRepository
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.CustomerProfile
@@ -68,6 +69,10 @@ data class OrderTurnOutcome(
     val state: OrderConversationState,
     /** true quando a resposta é um aviso "loja fechada" novo (o coordenador grava o id da outbox no estado). */
     val closedNoticeIssued: Boolean = false,
+    /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
+    val humanRequested: Boolean = false,
+    /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
+    val createdOrderId: String? = null,
 )
 
 /**
@@ -141,11 +146,14 @@ class OrderTurnRunner(
         )
 
         val decision = machine.handle(currentState, input, ctx)
+        var createdOrderId: String? = null
         val replyDecision = when (decision) {
             is OrderDecision.Reply -> decision
             is OrderDecision.PlaceOrder -> {
                 val draft = decision.draft.copy(conversationId = conversationId)
                 val result = orders.createOrder(draft, now)
+                // Só `Created` é pedido novo: `AlreadyCreated` (mesma confirmação repetida) e recusas nunca avisam o dono.
+                if (result is CreateOrderResult.Created) createdOrderId = result.order.order.id
                 val afterCtx = if (result is CreateOrderResult.Rejected) {
                     buildContext(
                         clientId = clientId,
@@ -198,6 +206,8 @@ class OrderTurnRunner(
             orderId = replyDecision.orderId,
             state = finalState,
             closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
+            humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
+            createdOrderId = createdOrderId,
         )
     }
 

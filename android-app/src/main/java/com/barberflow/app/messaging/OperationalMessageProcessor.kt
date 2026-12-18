@@ -40,6 +40,9 @@ class OperationalMessageProcessor(
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     // Pass by name only: conversation engine that handles routable inbound turns (defaults to the order engine).
     private val conversationEngine: InboundConversationEngine = ProductionOrderEngine,
+    // Pass by name only: avisos ao dono (cliente pediu a loja, pedido novo). Chamado DEPOIS que a transação do lote
+    // gravou, nunca dentro dela, e uma falha aqui nunca derruba o robô.
+    private val onOwnerNotice: suspend (OwnerNotice) -> Unit = {},
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(
@@ -108,7 +111,10 @@ class OperationalMessageProcessor(
         val bindings = ConversationBindings(db)
         val wasEnabled = enabled()
         if (wasEnabled) bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
+        // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
+        val ownerNotices = mutableListOf<OwnerNotice>()
         val outcome = try { db.withTransaction {
+            ownerNotices.clear()
             if (!snapshotCurrent()) throw StaleBatchException()
             val dao = db.dao()
             val initialBinding = bindings.get(batch.identityHash)
@@ -405,6 +411,8 @@ class OperationalMessageProcessor(
                 }
                 if (!result.duplicate) {
                     lastReply = result.outboxId
+                    if (result.humanRequested) ownerNotices += OwnerNotice.StoreRequested(batch.identityHash)
+                    result.orderCreatedId?.let { ownerNotices += OwnerNotice.OrderCreated(it) }
                 }
             }
             // A newer notification can replace this snapshot while a confirmation is being persisted.
@@ -460,7 +468,10 @@ class OperationalMessageProcessor(
             } else {
                 TransactionOutcome.Dispatch(savedBinding, dispatchItems)
             }
-        } } catch (_: StaleBatchException) { TransactionOutcome.Nothing }
+        } } catch (_: StaleBatchException) { ownerNotices.clear(); TransactionOutcome.Nothing }
+
+        // A transação gravou (qualquer desfecho que chega aqui): agora o dono pode ser avisado, antes de qualquer envio.
+        deliverOwnerNotices(ownerNotices)
 
         when (outcome) {
             TransactionOutcome.Nothing -> null
@@ -581,6 +592,18 @@ class OperationalMessageProcessor(
 
     private fun routable(event: OperationalEvent): Boolean =
         processorHandles(event, conversationEngine)
+
+    private suspend fun deliverOwnerNotices(notices: List<OwnerNotice>) {
+        for (notice in notices) {
+            try {
+                onOwnerNotice(notice)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // O aviso é um extra: nunca pausa nem derruba o robô.
+            }
+        }
+    }
 
     private fun recordSilence(batch: OperationalBatch, reason: String) {
         val label = batch.displayLabel.trim().ifBlank { "Conversa" }

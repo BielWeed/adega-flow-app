@@ -21,7 +21,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 
-class OrderStore(private val db: AppDatabase) : OrderRepository {
+/**
+ * [onOrderCancelled] (opcional) é chamado com o id do pedido DEPOIS que a transação do cancelamento gravou, e só quando
+ * este movimento cancelou de verdade (nunca em toque duplo, em cancelamento recusado ou em pedido que não existe).
+ * Uma falha do gancho nunca desfaz nem derruba o cancelamento. Quem chama `moveStatus` de dentro de outra transação
+ * recebe o gancho antes dela gravar: hoje ninguém faz isso.
+ */
+class OrderStore(
+    private val db: AppDatabase,
+    private val onOrderCancelled: ((String) -> Unit)? = null,
+) : OrderRepository {
     override suspend fun createOrder(draft: OrderDraft, now: Long): CreateOrderResult = db.withTransaction {
         val ordersDao = db.orders()
         val existing = ordersDao.order(draft.orderKey)
@@ -154,6 +163,23 @@ class OrderStore(private val db: AppDatabase) : OrderRepository {
     }
 
     override suspend fun moveStatus(
+        orderId: String,
+        to: OrderStatus,
+        now: Long,
+        cancelReason: String?,
+    ): StatusChangeResult {
+        val result = moveStatusInTransaction(orderId, to, now, cancelReason)
+        if (to == OrderStatus.CANCELLED && result is StatusChangeResult.Moved) {
+            try {
+                onOrderCancelled?.invoke(orderId)
+            } catch (_: Exception) {
+                // O aviso é um extra: o cancelamento já gravou e continua valendo.
+            }
+        }
+        return result
+    }
+
+    private suspend fun moveStatusInTransaction(
         orderId: String,
         to: OrderStatus,
         now: Long,

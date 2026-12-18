@@ -300,6 +300,8 @@ class OrderConversationCoordinator(
             reply = reply,
             outboxId = outboxId,
             unrecognizedInput = reply != null && outcome.unrecognizedInput,
+            humanRequested = outcome.humanRequested,
+            orderCreatedId = outcome.createdOrderId,
         )
     }
 

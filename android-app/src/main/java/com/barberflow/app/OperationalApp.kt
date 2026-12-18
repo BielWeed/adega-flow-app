@@ -59,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,12 +110,15 @@ internal class OperationalDataFlows(
     val clients: () -> Flow<List<ClientEntity>>,
     val messagingBindings: () -> Flow<List<MessagingBindingEntity>>,
     val settings: () -> Flow<BotSettingsEntity?>,
+    /** Sessões das conversas do robô (para o cartão "Esperando atendimento" da tela Clientes). */
+    val conversations: () -> Flow<List<ConversationSessionEntity>> = { flowOf(emptyList()) },
 ) {
     companion object {
         fun from(db: AppDatabase): OperationalDataFlows = OperationalDataFlows(
             clients = { db.dao().clients() },
             messagingBindings = { db.dao().messagingBindings() },
             settings = { db.dao().settings() },
+            conversations = { db.dao().conversations() },
         )
     }
 }
@@ -130,6 +134,8 @@ fun OperationalApp(
     db: AppDatabase,
     initialState: AppNavigationState? = null,
     openUpdatesRequest: Int = 0,
+    openTabRequest: Int = 0,
+    openTab: MainTab? = null,
 ) {
     val defaultFlows = remember(db) { OperationalDataFlows.from(db) }
     OperationalApp(
@@ -137,6 +143,8 @@ fun OperationalApp(
         initialState = initialState,
         dataFlows = defaultFlows,
         openUpdatesRequest = openUpdatesRequest,
+        openTabRequest = openTabRequest,
+        openTab = openTab,
     )
 }
 
@@ -146,6 +154,8 @@ internal fun OperationalApp(
     initialState: AppNavigationState? = null,
     dataFlows: OperationalDataFlows,
     openUpdatesRequest: Int = 0,
+    openTabRequest: Int = 0,
+    openTab: MainTab? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -155,6 +165,9 @@ internal fun OperationalApp(
     val onDbFailure: () -> Unit = { dbReadFailed = true }
     val clientsOrNull: List<ClientEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.clients, onDbFailure) }.collectAsState(initial = null)
     val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
+    // Leitura OPCIONAL (só alimenta o cartão "Esperando atendimento"): se a tabela das conversas falhar, o cartão some e o
+    // app segue, em vez de virar a tela cheia de "Não deu para abrir seus dados".
+    val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.conversations) }.collectAsState(initial = null)
     val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
         mutableStateOf(initialState ?: AppNavigationState.Initial)
@@ -254,6 +267,15 @@ internal fun OperationalApp(
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
         }
     }
+    // Toque na notificação de cliente ou de pedido (MainActivity): abre a aba pedida, uma vez por toque.
+    var handledOpenTabRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openTabRequest) {
+        if (openTabRequest > handledOpenTabRequest) {
+            handledOpenTabRequest = openTabRequest
+            val tab = openTab
+            if (tab != null) go(nav.navigate(Destination.Tab(tab)))
+        }
+    }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
     val openEtapaInstalacao: (EtapaInstalacao) -> Unit = { etapa ->
         navigate(
@@ -271,6 +293,8 @@ internal fun OperationalApp(
         zone = zone,
         clientsLoaded = clientsOrNull != null,
         messagingBindingsLoaded = messagingBindingsOrNull != null,
+        conversations = conversationsOrNull.orEmpty(),
+        conversationsLoaded = conversationsOrNull != null,
     )
     val host = ScreenHost(busy = busy, execute = execute, navigate = navigate)
     val copia = CopiaActions(
