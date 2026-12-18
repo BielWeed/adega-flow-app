@@ -487,7 +487,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.OpenOrdersLimit ->
             "Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento."
 
-        is OrderReply.OrderStatusReply -> if (reply.resumeHint) RESUME_HINT else ""
+        is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
         is OrderReply.MediaNotSupported -> reply.currentOptions
         is OrderReply.MediaPixReceipt -> "Para acompanhar, responda *STATUS*."
@@ -603,21 +603,51 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     }
 
     private fun formatOrderStatus(reply: OrderReply.OrderStatusReply): String {
-        val (label, detail) = statusLabelAndDetail(reply)
-        val totalBlock = joinBands(
-            "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
-            if (reply.resumeHint) RESUME_HINT else "",
+        val hint = statusHint(reply)
+        val primary = OrderStatusLine(
+            orderNumber = reply.orderNumber,
+            status = reply.status,
+            paymentMethod = reply.paymentMethod,
+            totalCents = reply.totalCents,
+            eta = reply.eta,
+            deliveredAt = reply.deliveredAt,
         )
-        return joinBlocks(
-            "${prefix("📦 ")}*Pedido #${reply.orderNumber}* — *$label*",
+        if (reply.others.isEmpty()) {
+            val (label, detail) = statusLabelAndDetail(primary)
+            val totalBlock = joinBands(
+                "*Total:* ${Brl.format(primary.totalCents)} (${paymentDisplayFinal(primary.paymentMethod)})",
+                hint,
+            )
+            return joinBlocks(
+                "${prefix("📦 ")}*Pedido #${primary.orderNumber}* — *$label*",
+                detail,
+                totalBlock,
+            )
+        }
+        val all = listOf(primary) + reply.others
+        val header = "Você tem *${all.size} pedidos* em andamento:"
+        val blocks = all.map(::formatStatusBlock)
+        return joinBlocks(header, *blocks.toTypedArray(), hint)
+    }
+
+    private fun formatStatusBlock(line: OrderStatusLine): String {
+        val (label, detail) = statusLabelAndDetail(line)
+        return joinBands(
+            "${prefix("📦 ")}*Pedido #${line.orderNumber}* — *$label*",
             detail,
-            totalBlock,
+            "*Total:* ${Brl.format(line.totalCents)} (${paymentDisplayFinal(line.paymentMethod)})",
         )
     }
 
-    private fun statusLabelAndDetail(reply: OrderReply.OrderStatusReply): Pair<String, String> = when (reply.status) {
+    private fun statusHint(reply: OrderReply.OrderStatusReply): String = when {
+        reply.resumeHint -> RESUME_HINT
+        reply.menuHint -> STATUS_BACK_HINT
+        else -> ""
+    }
+
+    private fun statusLabelAndDetail(line: OrderStatusLine): Pair<String, String> = when (line.status) {
         OrderStatus.NEW -> {
-            val detail = if (reply.paymentMethod == PaymentMethod.PIX) {
+            val detail = if (line.paymentMethod == PaymentMethod.PIX) {
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar."
             } else {
                 "Seu pedido chegou na loja e aguarda confirmação."
@@ -626,14 +656,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         OrderStatus.ACCEPTED ->
-            "Em preparo" to "Pedido aceito! Estamos separando seus itens. Previsão: ${reply.eta}."
+            "Em preparo" to "Pedido aceito! Estamos separando seus itens. Previsão: ${line.eta}."
 
         OrderStatus.OUT_FOR_DELIVERY ->
             "Saiu para entrega" to "Seu pedido já está a caminho!"
 
         OrderStatus.DELIVERED -> {
-            val detail = if (!reply.deliveredAt.isNullOrBlank()) {
-                "Pedido entregue às ${reply.deliveredAt}."
+            val detail = if (!line.deliveredAt.isNullOrBlank()) {
+                "Pedido entregue às ${line.deliveredAt}."
             } else {
                 "Pedido entregue."
             }
@@ -802,6 +832,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*\n\nResponda com o *número* da opção."
         private const val RESUME_HINT =
             "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu."
+        private const val STATUS_BACK_HINT =
+            "Para voltar ao menu, responda *0*."
 
         /**
          * Formata turnos semanais de funcionamento para [OrderReply.StoreClosed].

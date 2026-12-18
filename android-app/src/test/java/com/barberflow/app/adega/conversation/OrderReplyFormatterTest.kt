@@ -1354,21 +1354,34 @@ class OrderReplyFormatterTest {
         assertEquals(
             "📦 *Pedido #15* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
-                "*Total:* R$ 105,90 (Pix)",
+                "*Total:* R$ 105,90 (Pix)\n" +
+                "Para voltar ao menu, responda *0*.",
             withEmojis.format(newPix),
         )
         assertEquals(
             "*Pedido #15* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
-                "*Total:* R$ 105,90 (Pix)",
+                "*Total:* R$ 105,90 (Pix)\n" +
+                "Para voltar ao menu, responda *0*.",
             plain.format(newPix),
         )
+        assertEquals("Para voltar ao menu, responda *0*.", withEmojis.options(newPix))
+
+        val newPixNoMenuHint = newPix.copy(menuHint = false)
+        assertEquals(
+            "📦 *Pedido #15* — *Recebido*\n\n" +
+                "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
+                "*Total:* R$ 105,90 (Pix)",
+            withEmojis.format(newPixNoMenuHint),
+        )
+        assertEquals("", withEmojis.options(newPixNoMenuHint))
 
         val newCash = newPix.copy(orderNumber = 14, paymentMethod = PaymentMethod.CASH, totalCents = 9190L)
         assertEquals(
             "📦 *Pedido #14* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação.\n\n" +
-                "*Total:* R$ 91,90 (Dinheiro)",
+                "*Total:* R$ 91,90 (Dinheiro)\n" +
+                "Para voltar ao menu, responda *0*.",
             withEmojis.format(newCash),
         )
 
@@ -1387,6 +1400,10 @@ class OrderReplyFormatterTest {
                 "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu.",
             withEmojis.format(acceptedWithHint),
         )
+        assertEquals(
+            "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu.",
+            withEmojis.options(acceptedWithHint),
+        )
 
         val outForDelivery = OrderReply.OrderStatusReply(
             orderNumber = 16,
@@ -1398,7 +1415,8 @@ class OrderReplyFormatterTest {
         assertEquals(
             "📦 *Pedido #16* — *Saiu para entrega*\n\n" +
                 "Seu pedido já está a caminho!\n\n" +
-                "*Total:* R$ 38,70 (Cartão na maquininha)",
+                "*Total:* R$ 38,70 (Cartão na maquininha)\n" +
+                "Para voltar ao menu, responda *0*.",
             withEmojis.format(outForDelivery),
         )
 
@@ -1413,7 +1431,8 @@ class OrderReplyFormatterTest {
         assertEquals(
             "📦 *Pedido #14* — *Entregue*\n\n" +
                 "Pedido entregue às 21:52.\n\n" +
-                "*Total:* R$ 91,90 (Dinheiro)",
+                "*Total:* R$ 91,90 (Dinheiro)\n" +
+                "Para voltar ao menu, responda *0*.",
             withEmojis.format(delivered),
         )
 
@@ -1427,9 +1446,103 @@ class OrderReplyFormatterTest {
         assertEquals(
             "📦 *Pedido #14* — *Cancelado*\n\n" +
                 "Este pedido foi cancelado. Se precisar de ajuda, responda *loja*.\n\n" +
-                "*Total:* R$ 91,90 (Dinheiro)",
+                "*Total:* R$ 91,90 (Dinheiro)\n" +
+                "Para voltar ao menu, responda *0*.",
             withEmojis.format(cancelled),
         )
+    }
+
+    @Test
+    fun `order_status formats multiple open orders in order with single trailing hint and respects plain style`() {
+        val twoOrders = OrderReply.OrderStatusReply(
+            orderNumber = 2,
+            status = OrderStatus.ACCEPTED,
+            paymentMethod = PaymentMethod.CARD,
+            totalCents = 44_640L,
+            eta = "30 a 50 min",
+            others = listOf(
+                OrderStatusLine(
+                    orderNumber = 1,
+                    status = OrderStatus.OUT_FOR_DELIVERY,
+                    paymentMethod = PaymentMethod.PIX,
+                    totalCents = 8990L,
+                    eta = "30 a 50 min",
+                ),
+            ),
+        )
+        assertEquals(
+            "Você tem *2 pedidos* em andamento:\n\n" +
+                "📦 *Pedido #2* — *Em preparo*\n" +
+                "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
+                "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
+                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "Seu pedido já está a caminho!\n" +
+                "*Total:* R$ 89,90 (Pix)\n\n" +
+                "Para voltar ao menu, responda *0*.",
+            withEmojis.format(twoOrders),
+        )
+        assertEquals(
+            "Você tem *2 pedidos* em andamento:\n\n" +
+                "*Pedido #2* — *Em preparo*\n" +
+                "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
+                "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
+                "*Pedido #1* — *Saiu para entrega*\n" +
+                "Seu pedido já está a caminho!\n" +
+                "*Total:* R$ 89,90 (Pix)\n\n" +
+                "Para voltar ao menu, responda *0*.",
+            plain.format(twoOrders),
+        )
+
+        val withResumeHint = twoOrders.copy(resumeHint = true)
+        assertEquals(
+            "Você tem *2 pedidos* em andamento:\n\n" +
+                "📦 *Pedido #2* — *Em preparo*\n" +
+                "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
+                "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
+                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "Seu pedido já está a caminho!\n" +
+                "*Total:* R$ 89,90 (Pix)\n\n" +
+                "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu.",
+            withEmojis.format(withResumeHint),
+        )
+
+        val withoutAnyHint = twoOrders.copy(menuHint = false)
+        assertEquals(
+            "Você tem *2 pedidos* em andamento:\n\n" +
+                "📦 *Pedido #2* — *Em preparo*\n" +
+                "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
+                "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
+                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "Seu pedido já está a caminho!\n" +
+                "*Total:* R$ 89,90 (Pix)",
+            withEmojis.format(withoutAnyHint),
+        )
+    }
+
+    @Test
+    fun `order_status with the maximum of 20 open orders fits in one whatsapp message`() {
+        val others = (19 downTo 1).map { n ->
+            OrderStatusLine(
+                orderNumber = n,
+                status = OrderStatus.NEW,
+                paymentMethod = PaymentMethod.PIX,
+                totalCents = 9_999_999L,
+                eta = "30 a 45 min",
+            )
+        }
+        val reply = OrderReply.OrderStatusReply(
+            orderNumber = 20,
+            status = OrderStatus.NEW,
+            paymentMethod = PaymentMethod.PIX,
+            totalCents = 9_999_999L,
+            eta = "30 a 45 min",
+            others = others,
+        )
+        val text = withEmojis.format(reply)
+        assertTrue(text.startsWith("Você tem *20 pedidos* em andamento:\n\n"))
+        assertTrue("Tamanho ${text.length} estoura 4096", text.length < 4096)
+        assertEquals(1, Regex("Para voltar ao menu, responda").findAll(text).count())
+        assertTrue(text.endsWith("Para voltar ao menu, responda *0*."))
     }
 
     @Test
@@ -1651,6 +1764,14 @@ class OrderReplyFormatterTest {
             OrderReply.OrderConfirmed(15, "Mariana", listOf(heinekenCold), 6990L, PaymentMethod.PIX, "Rua A, 10 — Centro", "30 a 45 min", pixKey = "12.345.678/0001-90"),
             OrderReply.StoreClosed("todos os dias, das 15:00 às 03:00"),
             OrderReply.OrderStatusReply(15, OrderStatus.NEW, PaymentMethod.PIX, 6990L, "30 a 45 min"),
+            OrderReply.OrderStatusReply(
+                orderNumber = 16,
+                status = OrderStatus.ACCEPTED,
+                paymentMethod = PaymentMethod.CARD,
+                totalCents = 12_000L,
+                eta = "30 a 45 min",
+                others = listOf(OrderStatusLine(15, OrderStatus.OUT_FOR_DELIVERY, PaymentMethod.PIX, 6990L, "30 a 45 min")),
+            ),
             OrderReply.MediaPixReceipt(15),
             OrderReply.HandoffHuman("Adega do Zé"),
         ).map(plain::format)

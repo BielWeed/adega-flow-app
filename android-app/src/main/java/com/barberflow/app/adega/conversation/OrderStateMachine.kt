@@ -212,7 +212,8 @@ class OrderStateMachine(
         ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
-        val latest = latestOpenOrder(ctx.openOrders)
+        val openOrders = openOrdersNewestFirst(ctx.openOrders)
+        val latest = openOrders.firstOrNull()
         val nextState = when {
             state.step == OrderStep.START && isRegistrationComplete(state, ctx) ->
                 state.copy(
@@ -242,6 +243,19 @@ class OrderStateMachine(
 
         val hasOpenCart = state.cart.isNotEmpty() &&
             state.step !in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)
+        val canReturnToMenu = !hasOpenCart &&
+            isRegistrationComplete(nextState, ctx) &&
+            ctx.storeStatus.open
+        val others = openOrders.drop(1).map { order ->
+            OrderStatusLine(
+                orderNumber = order.orderNumber,
+                status = order.status,
+                paymentMethod = order.paymentMethod,
+                totalCents = order.totalCents,
+                eta = order.estimatedDeliveryLabel,
+                deliveredAt = formatEpochTime(order.deliveredAt, ctx.zone),
+            )
+        }
         return OrderDecision.Reply(
             next = nextState,
             reply = OrderReply.OrderStatusReply(
@@ -252,6 +266,8 @@ class OrderStateMachine(
                 eta = latest.estimatedDeliveryLabel,
                 deliveredAt = formatEpochTime(latest.deliveredAt, ctx.zone),
                 resumeHint = hasOpenCart,
+                others = others,
+                menuHint = canReturnToMenu,
             ),
         )
     }
@@ -1244,8 +1260,11 @@ internal fun decodeOfferToken(token: String): Triple<String, String, Temperature
     return Triple(parts[0], parts[1], temperature)
 }
 
+internal fun openOrdersNewestFirst(openOrders: List<Order>): List<Order> =
+    openOrders.filter { it.status.isOpen }.sortedByDescending { it.createdAt }
+
 internal fun latestOpenOrder(openOrders: List<Order>): Order? =
-    openOrders.filter { it.status.isOpen }.maxByOrNull { it.createdAt }
+    openOrdersNewestFirst(openOrders).firstOrNull()
 
 internal fun formatEpochTime(epochMs: Long?, zone: ZoneId): String? =
     epochMs?.let { Instant.ofEpochMilli(it).atZone(zone).format(CLOCK_TIME_FORMATTER) }

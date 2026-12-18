@@ -40,6 +40,16 @@ sealed interface BottleLine {
     data class Charge(val quantity: Int, val totalCents: Long) : BottleLine
 }
 
+/** Resumo de status de um pedido exibido na resposta ao comando STATUS. */
+data class OrderStatusLine(
+    val orderNumber: Int,
+    val status: OrderStatus,
+    val paymentMethod: PaymentMethod,
+    val totalCents: Long,
+    val eta: String,
+    val deliveredAt: String? = null,
+)
+
 /**
  * Modelo semântico de cada mensagem que o robô da adega envia ao cliente.
  * Separado da formatação para que a máquina de estados permaneça pura e testável.
@@ -286,6 +296,8 @@ sealed interface OrderReply {
         val eta: String,
         val deliveredAt: String? = null,
         val resumeHint: Boolean = false,
+        val others: List<OrderStatusLine> = emptyList(),
+        val menuHint: Boolean = !resumeHint,
     ) : OrderReply
 
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */
