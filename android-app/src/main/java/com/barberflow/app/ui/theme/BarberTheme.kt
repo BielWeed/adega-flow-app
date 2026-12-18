@@ -28,6 +28,20 @@ object BarberColors {
     val OkText = Color(0xFF1E6B47)
     /** Chip selecionado: fundo (texto branco). */
     val ChipSelected = Color(0xFF16181B)
+    /** "Esperando atendimento": fundo do cartão (âmbar claro). */
+    val WaitingCard = Color(0xFFFFF4E5)
+    /** "Esperando atendimento": borda do cartão. */
+    val WaitingBorder = Color(0xFFE8A23A)
+    /** "Esperando atendimento": título (marrom do tema). */
+    val WaitingTitle = Color(0xFF7A3416)
+    /** "Esperando atendimento": texto de ajuda sobre o fundo âmbar (contraste ~8:1). */
+    val WaitingHelp = Color(0xFF5A4A3A)
+    /** "Esperando atendimento": fundo do avatar. */
+    val WaitingAvatar = Color(0xFFFFE2B8)
+    /** "Robô parado — esperando atendimento": bolinha da lista. */
+    val WaitingDot = Color(0xFFB26A00)
+    /** Mesma cor quando é texto sobre branco (contraste ~5:1). */
+    val WaitingText = Color(0xFFA35F00)
 }
 
 internal val BarberColorScheme = lightColorScheme(

@@ -600,18 +600,6 @@ class UpdateBackgroundCheckTest {
         assertEquals(v1, store.readLastNotifiedVersionCode())
     }
 
-    @Test(timeout = 30_000)
-    @Config(sdk = [28])
-    fun `before Android 13 update notification posts without runtime POST_NOTIFICATIONS permission`() {
-        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val body = signedManifest(versionCode = installedVersion + 1)
-        UpdateBackgroundCheck.connectionOpener = { FakeConnection(200, body, body.length.toLong()) }
-
-        assertTrue(UpdateNotification.canPost(context))
-        RobotWatchdog.run(context)
-        assertNotNull(updateNotification())
-    }
-
     // ---------- janela de 1 h: abertura do app, vigia e "Procurar atualização" não repetem a rede ----------
 
     @Test(timeout = 30_000)

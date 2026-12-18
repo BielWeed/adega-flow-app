@@ -5,6 +5,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
+import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
@@ -40,6 +41,9 @@ class OperationalMessageProcessor(
     private val sdkInt: Int = Build.VERSION.SDK_INT,
     // Pass by name only: conversation engine that handles routable inbound turns (defaults to the order engine).
     private val conversationEngine: InboundConversationEngine = ProductionOrderEngine,
+    // Pass by name only: avisos ao dono (cliente pediu a loja, pedido novo). Chamado DEPOIS que a transação do lote
+    // gravou, nunca dentro dela, e uma falha aqui nunca derruba o robô.
+    private val onOwnerNotice: suspend (OwnerNotice) -> Unit = {},
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(
@@ -108,7 +112,10 @@ class OperationalMessageProcessor(
         val bindings = ConversationBindings(db)
         val wasEnabled = enabled()
         if (wasEnabled) bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
+        // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
+        val ownerNotices = mutableListOf<OwnerNotice>()
         val outcome = try { db.withTransaction {
+            ownerNotices.clear()
             if (!snapshotCurrent()) throw StaleBatchException()
             val dao = db.dao()
             val initialBinding = bindings.get(batch.identityHash)
@@ -251,9 +258,14 @@ class OperationalMessageProcessor(
                 if (latestInbound.timestamp != initialBinding.lastProcessedAt) return@withTransaction TransactionOutcome.Nothing
                 val batchOutboxIds = inboundEvents.asSequence().map { "reply:${it.eventKey}" }.toSet()
                 val shouldResetBackoff = resetBackoffOnEmpty || ignoredInbound.isNotEmpty() || newOwnEcho
+                val stillWaitingForStore = isWaitingForStore(initialBinding, dao.conversation(batch.identityHash))
+                // Esperando a loja: a confirmação de pedido já gravado viaja no aviso (mesma mensagem); as outras caem.
+                val waitingConfirmations = if (stillWaitingForStore) committedConfirmationsForNotice(batch.identityHash, batchOutboxIds) else emptyList()
                 val pendingRows = buildList {
-                    for (confirmation in eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)) {
-                        add(confirmation to true)
+                    if (!stillWaitingForStore) {
+                        for (confirmation in eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)) {
+                            add(confirmation to true)
+                        }
                     }
                     val latestOutboxId = "reply:${latestInbound.eventKey}"
                     val pendingPrompt = dao.outboxMessage(latestOutboxId)
@@ -264,6 +276,10 @@ class OperationalMessageProcessor(
                                     it.id in batchOutboxIds &&
                                     it.attempts < 3
                             }
+                        // Aviso/lembrete do pedido da loja que veio de carona num balão posterior e já foi tentado uma vez
+                        // (notificação indisponível): é a mesma resposta, tentada de novo. A decisão é pela CHAVE da linha.
+                        ?: dao.pendingOutboxForConversation(batch.identityHash)
+                            .lastOrNull { stillWaitingForStore && HumanWaiting.isNotice(it.deduplicationKey) && it.attempts in 1..2 }
                     if (pendingPrompt != null && none { it.first.id == pendingPrompt.id }) {
                         add(pendingPrompt to false)
                     }
@@ -274,11 +290,22 @@ class OperationalMessageProcessor(
                     ?: OperationalQuotaResult.ALLOWED
                 return@withTransaction when (quota) {
                     OperationalQuotaResult.ALLOWED -> {
+                        val noticeRowId = pendingRows.firstOrNull { HumanWaiting.isNotice(it.first.deduplicationKey) }?.first?.id
+                        // Sem aviso para levar a confirmação, ela não tem como sair (a espera barra tudo que não é aviso).
+                        val partners = if (noticeRowId != null) waitingConfirmations else emptyList()
+                        if (noticeRowId == null) waitingConfirmations.forEach { dao.cancelOutboxById(it.id) }
                         val pendingItems = pendingRows.map { (row, isConfirmation) ->
                             if (shouldResetBackoff && row.nextAttemptAt > currentTime) {
                                 dao.resetPendingOutboxBackoff(row.id)
                             }
-                            DispatchItem(row.id, isConfirmation = isConfirmation)
+                            if (row.id == noticeRowId && partners.isNotEmpty()) {
+                                for (partner in partners) {
+                                    if (shouldResetBackoff && partner.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(partner.id)
+                                }
+                                DispatchItem(row.id, isConfirmation = true, confirmationIds = partners.map { it.id })
+                            } else {
+                                DispatchItem(row.id, isConfirmation = isConfirmation)
+                            }
                         }
                         TransactionOutcome.Dispatch(
                             binding = initialBinding.copy(clientId = existingClient),
@@ -298,7 +325,15 @@ class OperationalMessageProcessor(
                 }
             }
             val initialSession = dao.conversation(batch.identityHash)
-            if (initialSession?.step == "HUMAN") {
+            // Conversa esperando a loja (HANDOFF por pedido de uma pessoa, sem pausa do dono): o robô só age para devolver
+            // ("0"), terminar de enviar um aviso adiado ou lembrar (a cada 10 min, no máximo 3 por espera). Sem nada disso,
+            // segue calado como sempre.
+            val waitingPlan = if (isWaitingForStore(initialBinding, initialSession)) {
+                HumanWaiting.plan(dao.humanNoticeRows(batch.identityHash), batch.identityHash, currentTime)
+            } else null
+            val returnInBatch = eligibleInbound.any { it.mediaKind == MediaKind.TEXT && HumanWaiting.isReturnCommand(it.body) }
+            val waitingNeedsAction = waitingPlan != null && (returnInBatch || waitingPlan.carry != null || waitingPlan.reminderDue)
+            if ((waitingPlan != null && !waitingNeedsAction) || isLegacyHumanStep(initialSession)) {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
@@ -368,14 +403,45 @@ class OperationalMessageProcessor(
             var lastReply: String? = null
             var streak = activeBinding.invalidStreak
             var loopPaused = false
+            // Aviso/lembrete da espera deste lote (único): é a única linha que pode sair com a conversa esperando a loja.
+            var humanNoticeId: String? = null
+            var reminderPending = waitingPlan?.reminderDue == true && !returnInBatch
+            // O cliente voltou ao robô com "0" neste lote: o menu sai e leva junto a confirmação de um pedido já gravado.
+            var returnedToRobotInBatch = false
             for (event in eligibleInbound) {
                 if (externallyBlocked(batch.identityHash, clientId, generation)) throw StaleBatchException()
                 val session = dao.conversation(batch.identityHash)
-                if (loopPaused || session?.step == "HUMAN") {
+                val liveBinding = dao.messagingBinding(batch.identityHash)
+                val waiting = !loopPaused && liveBinding != null && isWaitingForStore(liveBinding, session)
+                var leftWaiting = false
+                if (waiting && event.mediaKind == MediaKind.TEXT && HumanWaiting.isReturnCommand(event.body)) {
+                    // O próprio cliente devolveu ao robô. Caminho próprio, NÃO é o "devolver" do dono: não anda a geração (a
+                    // cota por conversa segue contando), não zera o contador anti-laço, não mexe na pausa geral nem
+                    // desbloqueia. Sai da espera, apaga o que restou da sessão e deixa o motor responder com o menu normal.
+                    // Fica a confirmação de um pedido já gravado: o cliente precisa saber que o pedido entrou (sai com o menu).
+                    dao.cancelPendingOutboxExceptCommittedConfirmations(batch.identityHash)
+                    dao.deleteConversation(batch.identityHash)
+                    db.menus().delete(batch.identityHash)
+                    dao.saveMessagingBinding(liveBinding!!.copy(attentionReason = null, attentionAt = null))
+                    // Pediu e voltou no mesmo lote: o dono não é avisado de nada. O aviso antigo, se houver, sai da bandeja.
+                    ownerNotices.removeAll { it is OwnerNotice.StoreRequested && it.conversationId == batch.identityHash }
+                    ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash)
+                    humanNoticeId = null
+                    lastReply = null
+                    leftWaiting = true
+                    returnedToRobotInBatch = true
+                } else if (loopPaused || waiting || isLegacyHumanStep(session)) {
                     // Handoff or loop breaker is an intentional transition, not a stale external snapshot. Preserve it and consume history.
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
-                    dao.cancelPendingOutbox(batch.identityHash)
-                    lastReply = null
+                    // O aviso do pedido deste lote (ou um adiado) não se cancela: o resto da fila pendente sim.
+                    if (waiting) dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash) else dao.cancelPendingOutbox(batch.identityHash)
+                    if (waiting && reminderPending) {
+                        reminderPending = false
+                        val id = "reply:${event.eventKey}"
+                        val key = HumanWaiting.waitKey(batch.identityHash, currentTime, event.eventKey)
+                        if (dao.enqueue(OutboxEntity(id, batch.identityHash, HumanWaiting.REMINDER, key)) != -1L) humanNoticeId = id
+                    }
+                    if (lastReply != humanNoticeId) lastReply = null
                     continue
                 }
                 val result = coordinator.process(
@@ -399,12 +465,18 @@ class OperationalMessageProcessor(
                             lastReply = null
                             continue
                         }
-                    } else {
+                    } else if (!result.humanRequested && !leftWaiting) {
+                        // Pedir a loja e mandar "0" não zeram o contador anti-laço: alternar os dois não o contorna.
                         streak = 0
                     }
                 }
                 if (!result.duplicate) {
                     lastReply = result.outboxId
+                    if (result.humanRequested) {
+                        humanNoticeId = result.outboxId
+                        ownerNotices += OwnerNotice.StoreRequested(batch.identityHash, currentTime)
+                    }
+                    result.orderCreatedId?.let { ownerNotices += OwnerNotice.OrderCreated(it) }
                 }
             }
             // A newer notification can replace this snapshot while a confirmation is being persisted.
@@ -421,36 +493,70 @@ class OperationalMessageProcessor(
             )
             dao.saveMessagingBinding(savedBinding)
             val finalSession = dao.conversation(batch.identityHash)
-            if (savedBinding.paused || finalSession?.step == "HUMAN") {
+            val finalWaiting = !savedBinding.paused && isWaitingForStore(savedBinding, finalSession)
+            if (savedBinding.paused || finalWaiting || isLegacyHumanStep(finalSession)) {
+                // Esperando a loja e sem pausa: sai SÓ o aviso/lembrete (do lote, ou o adiado que ainda estava pendente).
+                val noticeId = if (finalWaiting) humanNoticeId ?: waitingPlan?.carry?.id else null
+                val notice = noticeId?.let { dao.outboxMessage(it) }
+                    ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 && HumanWaiting.isNotice(it.deduplicationKey) }
+                if (notice != null) {
+                    // O pedido JÁ gravado (deste lote ou de um lote anterior que ainda esperava na fila) é confirmado NA MESMA
+                    // mensagem do aviso: o cliente precisa saber que ele entrou, e uma segunda resposta seguida se perderia.
+                    // O texto é montado na hora do envio, só com o que ainda estiver de pé (ver `OutboxDispatcher.dispatch`).
+                    val confirmations = committedConfirmationsForNotice(batch.identityHash, snapshotOutboxIds(events, generation))
+                    dao.cancelPendingOutboxExceptHumanNotices(batch.identityHash)
+                    for (confirmation in confirmations) {
+                        if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
+                    }
+                    if (notice.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(notice.id)
+                    return@withTransaction TransactionOutcome.Dispatch(
+                        savedBinding,
+                        listOf(DispatchItem(notice.id, isConfirmation = confirmations.isNotEmpty(), confirmationIds = confirmations.map { it.id })),
+                    )
+                }
                 dao.cancelPendingOutbox(batch.identityHash)
                 val reason = when {
                     loopPaused -> "O cliente mandou mensagens que o robô não entendeu; a conversa precisa de você"
-                    finalSession?.step == "HUMAN" -> "O cliente pediu para falar com você; o robô não responde até você devolver"
+                    finalWaiting || isLegacyHumanStep(finalSession) -> "O cliente pediu para falar com você; até você devolver, o robô só avisa que a loja vai responder"
                     else -> "Conversa com o dono; o robô não responde até você devolver"
                 }
                 return@withTransaction TransactionOutcome.Silent(reason)
             }
-            val batchOutboxIds = events.asSequence()
-                .filter { !it.own && routable(it) && it.timestamp > generation }
-                .map { "reply:${it.eventKey}" }
-                .toSet()
+            val batchOutboxIds = snapshotOutboxIds(events, generation)
             val eligibleConfirmations = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
+            val lastReplyRow = lastReply?.let { dao.outboxMessage(it) }
+                ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 }
+            // Voltou ao robô com "0" depois de ter o pedido gravado neste lote: a confirmação do pedido e o menu são UMA mensagem.
+            val foldIntoReply = if (returnedToRobotInBatch && lastReplyRow != null && !HumanWaiting.isNotice(lastReplyRow.deduplicationKey) &&
+                !lastReplyRow.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX)
+            ) {
+                eligibleConfirmations.filter { HumanWaiting.isCommittedOrderConfirmation(it.deduplicationKey) }
+            } else {
+                emptyList()
+            }
             val dispatchItems = buildList {
                 for (confirmation in eligibleConfirmations) {
+                    if (foldIntoReply.any { it.id == confirmation.id }) continue
                     // A fresh inbound notification replaces any sleeping retry timer; make the still-valid confirmation ready now.
                     if (confirmation.nextAttemptAt > currentTime) {
                         dao.resetPendingOutboxBackoff(confirmation.id)
                     }
                     add(DispatchItem(confirmation.id, isConfirmation = true))
                 }
-                if (lastReply != null && none { it.outboxId == lastReply }) {
-                    val pending = dao.outboxMessage(lastReply)
-                    if (pending != null && pending.conversationId == batch.identityHash && pending.state == "PENDING" && pending.attempts < 3) {
-                        if (pending.nextAttemptAt > currentTime) {
-                            dao.resetPendingOutboxBackoff(pending.id)
-                        }
-                        add(DispatchItem(lastReply, isConfirmation = false))
+                if (lastReply != null && none { it.outboxId == lastReply } && lastReplyRow != null) {
+                    if (lastReplyRow.nextAttemptAt > currentTime) {
+                        dao.resetPendingOutboxBackoff(lastReplyRow.id)
                     }
+                    for (confirmation in foldIntoReply) {
+                        if (confirmation.nextAttemptAt > currentTime) dao.resetPendingOutboxBackoff(confirmation.id)
+                    }
+                    add(
+                        DispatchItem(
+                            lastReply,
+                            isConfirmation = foldIntoReply.isNotEmpty(),
+                            confirmationIds = foldIntoReply.map { it.id },
+                        ),
+                    )
                 }
             }
             if (dispatchItems.isEmpty()) {
@@ -460,7 +566,10 @@ class OperationalMessageProcessor(
             } else {
                 TransactionOutcome.Dispatch(savedBinding, dispatchItems)
             }
-        } } catch (_: StaleBatchException) { TransactionOutcome.Nothing }
+        } } catch (_: StaleBatchException) { ownerNotices.clear(); TransactionOutcome.Nothing }
+
+        // A transação gravou (qualquer desfecho que chega aqui): agora o dono pode ser avisado, antes de qualquer envio.
+        deliverOwnerNotices(ownerNotices)
 
         when (outcome) {
             TransactionOutcome.Nothing -> null
@@ -480,9 +589,6 @@ class OperationalMessageProcessor(
                 onDispatch(outcome.binding)
                 val expectedClient = requireNotNull(outcome.binding.clientId)
                 val generation = outcome.binding.automationSince
-                val pauseGate: suspend (String) -> Boolean = { id ->
-                    dispatchBlocked(id, expectedClient, generation)
-                }
                 val deferGate: suspend (String) -> Boolean = {
                     DataMaintenanceLock.isMaintenanceActive || !snapshotCurrent()
                 }
@@ -494,7 +600,7 @@ class OperationalMessageProcessor(
                         DispatchGate.Ready -> Unit
                         is DispatchGate.Cancel -> {
                             for (j in index until outcome.items.size) {
-                                db.dao().cancelOutboxById(outcome.items[j].outboxId)
+                                cancelItem(outcome.items[j])
                             }
                             if (!anySent) recordSilence(batch, gate.reason)
                             return@withLock finalResult
@@ -518,7 +624,7 @@ class OperationalMessageProcessor(
                             DispatchGate.Ready -> Unit
                             is DispatchGate.Cancel -> {
                                 for (j in index until outcome.items.size) {
-                                    db.dao().cancelOutboxById(outcome.items[j].outboxId)
+                                    cancelItem(outcome.items[j])
                                 }
                                 if (!anySent) recordSilence(batch, gate.reason)
                                 return@withLock finalResult
@@ -534,12 +640,12 @@ class OperationalMessageProcessor(
                     val result = OutboxDispatcher(
                         db = db,
                         adapter = adapter,
-                        pauseGate = pauseGate,
+                        pauseGate = { id -> dispatchBlocked(id, expectedClient, generation, item.outboxId) },
                         retryUnavailable = !isSecondaryAfterSent,
                         now = now,
                         cancelOnUnavailable = isSecondaryAfterSent,
                         deferGate = deferGate,
-                    ).dispatch(item.outboxId)
+                    ).dispatch(item.outboxId, item.confirmationIds)
                     if (result == SendResult.Sent) {
                         anySent = true
                         finalResult = SendResult.Sent
@@ -581,6 +687,18 @@ class OperationalMessageProcessor(
 
     private fun routable(event: OperationalEvent): Boolean =
         processorHandles(event, conversationEngine)
+
+    private suspend fun deliverOwnerNotices(notices: List<OwnerNotice>) {
+        for (notice in notices) {
+            try {
+                onOwnerNotice(notice)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // O aviso é um extra: nunca pausa nem derruba o robô.
+            }
+        }
+    }
 
     private fun recordSilence(batch: OperationalBatch, reason: String) {
         val label = batch.displayLabel.trim().ifBlank { "Conversa" }
@@ -627,7 +745,7 @@ class OperationalMessageProcessor(
                 row.state == ManualNotifyEcho.STATE ||
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
-                    row.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
+                    (row.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX) || HumanWaiting.isNotice(row.deduplicationKey)))
             echoCandidate && normalizeBody(row.body) == normalized
         }
     }
@@ -641,6 +759,33 @@ class OperationalMessageProcessor(
             .joinToString("\n") { line -> line.replace(HORIZONTAL_SPACES, " ").trim() }
             .replace(REPEATED_BLANK_LINES, "\n\n")
             .trim()
+
+    private suspend fun cancelItem(item: DispatchItem) {
+        db.dao().cancelOutboxById(item.outboxId)
+        for (id in item.confirmationIds) db.dao().cancelOutboxById(id)
+    }
+
+    /** Ids de linha de resposta das mensagens do cliente que o lote (a notificação inteira) traz, lidas ou não. */
+    private fun snapshotOutboxIds(events: List<OperationalEvent>, generation: Long): Set<String> =
+        events.asSequence()
+            .filter { !it.own && routable(it) && it.timestamp > generation }
+            .map { "reply:${it.eventKey}" }
+            .toSet()
+
+    /**
+     * Confirmações de PEDIDO GRAVADO ainda pendentes e que são deste lote (a notificação inteira, não só as mensagens ainda
+     * não lidas): elas saem NA MESMA mensagem do aviso. Qualquer outra confirmação pendente (velha, ou sem pedido gravado)
+     * é cancelada: na espera, só o aviso sai.
+     */
+    private suspend fun committedConfirmationsForNotice(conversationId: String, batchOutboxIds: Set<String>): List<OutboxEntity> {
+        val dao = db.dao()
+        val committed = eligiblePendingConfirmations(conversationId, batchOutboxIds)
+            .filter { HumanWaiting.isCommittedOrderConfirmation(it.deduplicationKey) }
+        for (row in dao.pendingConfirmations(conversationId)) {
+            if (committed.none { it.id == row.id }) dao.cancelOutboxById(row.id)
+        }
+        return committed
+    }
 
     private suspend fun eligiblePendingConfirmations(
         conversationId: String,
@@ -674,7 +819,7 @@ class OperationalMessageProcessor(
         return session != null && session.clientId != expectedClient
     }
 
-    private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
+    private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long, outboxId: String): Boolean {
         if (!enabled()) return true
         if (settings != null && (settings.paused || !settings.operationalEnabled)) return true
         val dao = db.dao()
@@ -682,7 +827,13 @@ class OperationalMessageProcessor(
         if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
             dao.client(expectedClient) == null || dao.bindingsForClient(expectedClient).any { it.conversationId != conversationId }) return true
         val session = dao.conversation(conversationId)
-        return session != null && (session.clientId != expectedClient || session.step == "HUMAN")
+        val waiting = isWaitingForStore(current, session)
+        // Aviso/lembrete só sai com a conversa AINDA esperando a loja; qualquer outra linha, só com ela NÃO esperando.
+        // Quem decide é a CHAVE da linha que vai sair (a mesma regra do despachante e da porta de envio), não um aviso de quem chama.
+        if (isLegacyHumanStep(session)) return true
+        val notice = HumanWaiting.isNotice(dao.outboxMessage(outboxId)?.deduplicationKey)
+        if (notice) return session == null || session.clientId != expectedClient || !waiting
+        return session != null && (session.clientId != expectedClient || waiting)
     }
 
     private suspend fun evaluateDispatchGate(
@@ -712,7 +863,17 @@ class OperationalMessageProcessor(
             return DispatchGate.Cancel("Cliente ligado a mais de uma conversa; o robô pausou por segurança")
         }
         val session = dao.conversation(row.conversationId)
-        if (session != null && (session.clientId != expectedClient || session.step == "HUMAN")) {
+        val waiting = isWaitingForStore(current, session)
+        if (isLegacyHumanStep(session)) {
+            return DispatchGate.Cancel("Conversa com o dono; o robô não responde até você devolver")
+        }
+        if (HumanWaiting.isNotice(row.deduplicationKey)) {
+            // Aviso/lembrete: só sai com a conversa AINDA esperando a loja. Se o dono devolveu (sessão apagada) ou a loja
+            // respondeu (pausa), ele ficou velho e é cancelado.
+            if (session == null || session.clientId != expectedClient || !waiting) {
+                return DispatchGate.Cancel("Conversa com o dono; o robô não responde até você devolver")
+            }
+        } else if (session != null && (session.clientId != expectedClient || waiting)) {
             val reason = if (session.clientId != expectedClient) {
                 "Vínculo da conversa mudou; o robô não respondeu"
             } else {
@@ -738,7 +899,15 @@ class OperationalMessageProcessor(
         data class Cancel(val reason: String) : DispatchGate
     }
 
-    private data class DispatchItem(val outboxId: String, val isConfirmation: Boolean)
+    /**
+     * [confirmationIds]: confirmações de pedido já gravado que saem NA MESMA mensagem desta linha (o aviso da loja, ou o menu de
+     * quem voltou ao robô); o item conta como confirmação ([isConfirmation]) para o resto do despacho, mas o gate é o da linha.
+     */
+    private data class DispatchItem(
+        val outboxId: String,
+        val isConfirmation: Boolean,
+        val confirmationIds: List<String> = emptyList(),
+    )
 
     private sealed interface TransactionOutcome {
         data object Nothing : TransactionOutcome

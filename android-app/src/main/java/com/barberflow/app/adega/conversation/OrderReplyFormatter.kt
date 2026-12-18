@@ -283,7 +283,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.HandoffHuman ->
-            "Certo! Já avisei a *${safe(reply.storeName)}*. Alguém te responde por aqui em instantes.${suffix(" 👋")}"
+            "Certo! Já avisei a *${safe(reply.storeName)}*. Alguém vai te responder por aqui em breve. " +
+                "Se quiser voltar ao atendimento automático, é só mandar o número 0.${suffix(" 👋")}"
 
         is OrderReply.InvalidInput -> joinBlocks(
             "*Não consegui entender sua resposta.*",

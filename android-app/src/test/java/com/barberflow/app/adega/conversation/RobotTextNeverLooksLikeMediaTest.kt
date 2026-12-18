@@ -254,6 +254,32 @@ class RobotTextNeverLooksLikeMediaTest {
     }
 
     @Test
+    fun `the reminder the robot sends while the customer waits for the store is not read as media`() {
+        val reminder = com.barberflow.app.conversation.HumanWaiting.REMINDER
+        assertFalse(parsedAsEcho(reminder).media)
+        assertEquals(MediaKind.TEXT, parsedAsEcho(reminder).mediaKind)
+    }
+
+    @Test
+    fun `the single message with the order confirmation and the store notice is not read as media in either style`() {
+        val confirmations = samples().filterIsInstance<OrderReply.OrderConfirmed>()
+        assertTrue(confirmations.isNotEmpty())
+        var checked = 0
+        for (withEmojis in listOf(true, false)) {
+            val formatter = OrderReplyFormatter(withEmojis)
+            val notice = formatter.format(OrderReply.HandoffHuman("Adega Teste"))
+            confirmations.forEach { confirmation ->
+                val text = com.barberflow.app.conversation.HumanWaiting.withOrderConfirmations(listOf(formatter.format(confirmation)), notice)
+                val event = parsedAsEcho(text)
+                assertFalse("mensagem única lida como mídia (emojis=$withEmojis, ${event.mediaKind}): ${text.lineSequence().first()}", event.media)
+                assertTrue(text.endsWith("\n\n$notice"))
+                checked += 1
+            }
+        }
+        assertTrue(checked >= 4)
+    }
+
+    @Test
     fun `the guard itself catches a marker at the start of a robot text`() {
         // Controle: o mesmo leitor TEM de marcar o texto antigo ("📍 *Qual é o seu bairro?*") como mídia; sem isso a
         // trava acima passaria por nada.

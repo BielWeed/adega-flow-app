@@ -75,8 +75,12 @@ internal class RobotAlerts(
             // Relógio que voltou (ajuste manual, rede): "tocou no futuro" não é "tocou há pouco". Sem isto, tudo ficava mudo.
             val guarded = lastSound != 0L && current >= lastSound && current - lastSound < SOUND_GUARD_MS
             val withSound = wantsSound && !guarded
+            val channel = if (withSound) CHANNEL_PARADO else CHANNEL_PAUSA
             ensureChannels()
-            val notification = build(kind, resumeAt, current, if (withSound) CHANNEL_PARADO else CHANNEL_PAUSA)
+            // Canal desligado pelo dono nas configurações do celular: o Android descarta o aviso sem erro. Não é "avisei":
+            // gravar o aviso ativo e a guarda de som aqui deixaria a mesma parada muda depois que ele religar o canal.
+            if (isChannelBlocked(context, channel)) return@synchronized false
+            val notification = build(kind, resumeAt, current, channel)
             deliver(notification)
             // Só marca depois de entregar: uma falha do sistema não deixa estado preso nem gasta a guarda de som.
             state.activeAlertKind = kind.name
@@ -230,7 +234,18 @@ internal class RobotAlerts(
             "Chegaram muitas mensagens de uma vez. Para proteger o número da adega, ele volta sozinho às ${clock(resumeAt, zone)}. " +
                 "Quem escrever até lá fica sem resposta automática."
 
-        private fun canPost(context: Context): Boolean {
+        /**
+         * O dono desligou este canal nas configurações do celular (importância "nenhuma")? Canal que ainda não existe, ou
+         * uma falha ao perguntar ao sistema, contam como NÃO bloqueado: na dúvida, avisa como sempre avisou.
+         */
+        internal fun isChannelBlocked(context: Context, channelId: String): Boolean = try {
+            context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(channelId)?.importance ==
+                NotificationManager.IMPORTANCE_NONE
+        } catch (_: Exception) {
+            false
+        }
+
+        internal fun canPost(context: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -256,7 +271,16 @@ internal class RobotAlerts(
                 null
             }
             // Canal que toca bloqueado pela dona nas configurações do celular: o aviso não chega.
-            return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+            // O aviso "cliente pediu a loja" e o de pedido têm canais próprios: bloqueados, o dono não fica sabendo.
+            return listOf(StoreRequestAlerts.CHANNEL_ID, OrderAlerts.CHANNEL_ID).none { id ->
+                val own = try {
+                    app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(id)
+                } catch (_: Exception) {
+                    null
+                }
+                own != null && own.importance == NotificationManager.IMPORTANCE_NONE
+            }
         }
     }
 }

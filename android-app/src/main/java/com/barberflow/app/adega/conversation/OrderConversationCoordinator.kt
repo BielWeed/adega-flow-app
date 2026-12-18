@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.conversation.ConversationStyles
+import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
@@ -151,11 +152,10 @@ class OrderConversationCoordinator(
             val state = stored.state
             val normalized = normalizeCommand(turn.body)
 
-            // (1) ASK_NAME sem nenhuma outbox SENT/UNCERTAIN na conversa: engole texto que não é comando global.
+            // (1) ASK_NAME sem nenhuma resposta do robô desta fase que tenha SAÍDO: engole texto que não é comando global.
             if (state.step == OrderStep.ASK_NAME &&
                 !isGlobalCommand(normalized) &&
-                dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
-                    .none { it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN }
+                !nameQuestionReachedClient(turn.conversationId)
             ) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
@@ -240,6 +240,9 @@ class OrderConversationCoordinator(
         val outboxId = reply?.let { text ->
             val id = "$REPLY_ID_PREFIX${turn.eventId}"
             val deduplicationKey = when {
+                // Aviso do pedido de uma pessoa da loja: a hora vai na chave (a fila não tem coluna de hora) e é uma das
+                // duas únicas linhas que saem enquanto a conversa espera a loja (ver HumanWaiting).
+                outcome.humanRequested -> HumanWaiting.handoffKey(turn.conversationId, turn.now, turn.eventId)
                 !outcome.isConfirmation -> id
                 !outcome.orderId.isNullOrBlank() ->
                     "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}$CONFIRMATION_ORDER_MARKER${outcome.orderId}"
@@ -300,6 +303,8 @@ class OrderConversationCoordinator(
             reply = reply,
             outboxId = outboxId,
             unrecognizedInput = reply != null && outcome.unrecognizedInput,
+            humanRequested = outcome.humanRequested,
+            orderCreatedId = outcome.createdOrderId,
         )
     }
 
@@ -367,6 +372,17 @@ class OrderConversationCoordinator(
             OrderStep.HANDOFF -> false
         }
     }
+
+    /**
+     * Alguma resposta do robô desta fase da conversa já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)? Só vale o que
+     * saiu DEPOIS do último pedido da loja, e o aviso/lembrete desse pedido não conta: o cliente que pediu a loja na primeira
+     * mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei a loja".
+     * A fila vem da linha mais nova para a mais antiga.
+     */
+    private suspend fun nameQuestionReachedClient(conversationId: String): Boolean =
+        db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
+            .takeWhile { !it.deduplicationKey.startsWith(HumanWaiting.HANDOFF_PREFIX) }
+            .any { !HumanWaiting.isNotice(it.deduplicationKey) && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
 
     companion object {
         internal const val REPLY_ID_PREFIX: String = "reply:"

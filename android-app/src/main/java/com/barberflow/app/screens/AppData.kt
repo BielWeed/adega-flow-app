@@ -2,6 +2,7 @@ package com.barberflow.app.screens
 
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.shell.Destination
 import java.time.ZoneId
@@ -18,6 +19,9 @@ internal data class AppData(
     val zone: ZoneId,
     val clientsLoaded: Boolean = true,
     val messagingBindingsLoaded: Boolean = true,
+    /** Sessões das conversas do robô; só o cartão "Esperando atendimento" da tela Clientes lê. */
+    val conversations: List<ConversationSessionEntity> = emptyList(),
+    val conversationsLoaded: Boolean = true,
 )
 
 /** O que a tela pode pedir ao host: gravar com aviso de resultado e ir a outro lugar. */

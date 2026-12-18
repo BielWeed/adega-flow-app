@@ -121,6 +121,54 @@ class OrderTurnRunnerTest {
     }
 
     @Test
+    fun `outcome flags only a new order and only a request for a person, for the owner notices`() = runBlocking {
+        val adega = newAdega(nextOrderNumber = 14)
+        seedConfirmedCustomer(adega, clientId = "c-flag", name = "Lucas")
+        val runner = runnerFor(adega, keyPrefix = "ord-flag")
+        val convId = "wa:flag"
+        val heinekenOffer = adega.snapshot().offer(
+            SampleCatalog.PROD_HEINEKEN_ID,
+            SampleCatalog.VAR_HEINEKEN_FARDO_ID,
+            Temperature.COLD,
+        )!!
+        val reviewState = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "flag-order-key",
+            cart = listOf(toCartLine(heinekenOffer, quantity = 1)),
+            neighborhoodId = SampleCatalog.NB_CENTRO_ID,
+            address = "Rua das Flores, 120, portão azul",
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 6990L,
+        )
+        adega.save(convId, "c-flag", reviewState, baseNow)
+
+        val first = runner.run(convId, "c-flag", OrderInput("1"), baseNow + 1_000L, true, 30)
+        assertEquals("o pedido gravado agora é o que avisa", "flag-order-key", first.createdOrderId)
+        assertFalse(first.humanRequested)
+
+        // A mesma confirmação entregue de novo devolve o pedido JÁ gravado (AlreadyCreated): nunca é "pedido novo".
+        adega.save(convId, "c-flag", reviewState, baseNow + 1_500L)
+        val second = runner.run(convId, "c-flag", OrderInput("1"), baseNow + 2_000L, true, 30)
+        assertEquals(first.orderId, second.orderId)
+        assertNull(second.createdOrderId)
+
+        // Pedido recusado (loja sem item/preço novo) também não: reabre o resumo sem gravar.
+        val noOrder = runner.run(convId, "c-flag", OrderInput("menu"), baseNow + 3_000L, true, 30)
+        assertNull(noOrder.createdOrderId)
+        assertEquals(1, adega.allOrders().size)
+
+        // Mídia marca atenção (MEDIA), mas só o pedido de uma pessoa (HUMAN) conta como "pediu a loja".
+        val media = runner.run("wa:flag2", "c-flag", OrderInput("🎤 Mensagem de voz", MediaKind.AUDIO), baseNow + 4_000L, true, 30)
+        assertFalse(media.humanRequested)
+        val human = runner.run("wa:flag2", "c-flag", OrderInput("loja"), baseNow + 5_000L, true, 30)
+        assertTrue(human.humanRequested)
+        assertNull(human.createdOrderId)
+        // Já em atendimento, as mensagens seguintes ficam em silêncio e não pedem de novo.
+        val silent = runner.run("wa:flag2", "c-flag", OrderInput("tem alguém aí?"), baseNow + 6_000L, true, 30)
+        assertFalse(silent.humanRequested)
+    }
+
+    @Test
     fun `attention marked for media and handoff`() = runBlocking {
         val adega = newAdega()
         seedConfirmedCustomer(adega, clientId = "c-att", name = "Rafael")

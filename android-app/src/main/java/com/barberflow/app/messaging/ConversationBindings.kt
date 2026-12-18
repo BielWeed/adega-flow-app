@@ -2,11 +2,64 @@ package com.barberflow.app.messaging
 
 import com.barberflow.app.data.AppDatabase
 import androidx.room.withTransaction
+import com.barberflow.app.conversation.HumanWaiting
+import com.barberflow.app.conversation.OutboxSend
+import kotlinx.coroutines.currentCoroutineContext
+import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.data.DataMaintenanceLock
 
 typealias ConversationBinding = com.barberflow.app.data.MessagingBindingEntity
 
-/** Tracks WhatsApp Business conversations, operator overrides (pause/relink) and block list. */
-class ConversationBindings(private val db: AppDatabase) {
+internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
+    "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver os pedidos de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo."
+
+/** Por que "Devolver ao robô" fez ou não fez efeito (ver [ConversationBindings.returnToRobot]). */
+enum class ReturnToRobotResult {
+    RETURNED,
+
+    /** Cliente ligado a outra conversa: o robô não pode assumir (um veria os pedidos do outro). Nada mudou. */
+    CLIENT_LINKED_ELSEWHERE,
+
+    /** Só no caminho seguro: a conversa não está mais esperando a loja (já devolvida, bloqueada, pausada pelo dono sem pedido, ou não existe). Nada mudou. */
+    NOT_WAITING,
+
+    /** Restaurar cópia ou apagar dados está em andamento. Nada mudou. */
+    MAINTENANCE,
+
+    FAILED,
+}
+
+/**
+ * A conversa está parada esperando a loja: o cliente pediu uma pessoa (`attentionReason == HUMAN`, gravado junto com a
+ * transição) e a sessão ainda está em `HANDOFF`. Não bloqueada. A pausa do dono NÃO tira a conversa daqui: depois que a
+ * loja responde no WhatsApp ela fica pausada E esperando, e é exatamente aí que o dono devolve. Quem parou por loop de
+ * mensagens ou por mídia (`LOOP`, `MEDIA`...) não pediu ninguém: fica de fora.
+ */
+/** Lê o vínculo e a sessão AGORA (dentro da transação de quem chama) e responde [isWaitingForStore]. */
+internal suspend fun isWaitingForStoreNow(db: AppDatabase, conversationId: String): Boolean {
+    val binding = db.dao().messagingBinding(conversationId) ?: return false
+    return isWaitingForStore(binding, db.dao().conversation(conversationId))
+}
+
+/**
+ * Uma sessão que o robô nunca grava hoje (`HUMAN`, de uma versão antiga ou de um banco copiado) continua calando o robô
+ * como sempre calou: a espera da loja (`HANDOFF`) é o estado novo, e este é o antigo, que não pode ser aberto por engano.
+ */
+internal fun isLegacyHumanStep(session: com.barberflow.app.data.ConversationSessionEntity?): Boolean = session?.step == "HUMAN"
+
+internal fun isWaitingForStore(binding: ConversationBinding, session: com.barberflow.app.data.ConversationSessionEntity?): Boolean =
+    !binding.blocked && session?.step == "HANDOFF" && binding.attentionReason == AttentionReason.HUMAN.name
+
+/**
+ * Tracks WhatsApp Business conversations, operator overrides (pause/relink) and block list.
+ *
+ * [onLeftWaiting] é chamado (fora da transação) quando uma conversa deixa de esperar a loja por uma ação do dono
+ * (devolver, bloquear, separar, trocar ou desligar o cliente): quem monta a tela usa isso para tirar o aviso do celular.
+ */
+class ConversationBindings(
+    private val db: AppDatabase,
+    private val onLeftWaiting: (String) -> Unit = {},
+) {
     suspend fun observe(id: String, label: String, now: Long) = db.withTransaction {
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
@@ -51,12 +104,20 @@ class ConversationBindings(private val db: AppDatabase) {
         true
     }
     /** Atomically switches which registered customer owns this conversation, discarding in-flight session state. */
-    suspend fun relink(id: String, clientId: String, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun relink(id: String, clientId: String, now: Long = System.currentTimeMillis()): Boolean =
+        when (relinkInTransaction(id, clientId, now)) {
+            RelinkOutcome.REJECTED -> false
+            // Confirmou o cliente que já era: nada mudou, a conversa segue esperando a loja e o aviso fica.
+            RelinkOutcome.UNCHANGED -> true
+            RelinkOutcome.CHANGED -> { onLeftWaiting(id); true }
+        }
+    private enum class RelinkOutcome { REJECTED, UNCHANGED, CHANGED }
+    private suspend fun relinkInTransaction(id: String, clientId: String, now: Long): RelinkOutcome = db.withTransaction {
         require(now >= 0)
-        val current = get(id) ?: return@withTransaction false
-        if (db.dao().client(clientId) == null) return@withTransaction false
-        if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
-        if (current.clientId == clientId) return@withTransaction true
+        val current = get(id) ?: return@withTransaction RelinkOutcome.REJECTED
+        if (db.dao().client(clientId) == null) return@withTransaction RelinkOutcome.REJECTED
+        if (clientLinkedElsewhere(id, clientId)) return@withTransaction RelinkOutcome.REJECTED
+        if (current.clientId == clientId) return@withTransaction RelinkOutcome.UNCHANGED
         val session = db.dao().conversation(id)
         val keepPaused = current.paused || stepNeedsOwner(session?.step)
         db.dao().cancelPendingOutbox(id)
@@ -71,7 +132,7 @@ class ConversationBindings(private val db: AppDatabase) {
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
             ),
         )
-        true
+        RelinkOutcome.CHANGED
     }
     /**
      * Pauses automation for a single conversation. When [needsAttention] is true (e.g., per-conversation rate limit),
@@ -88,7 +149,41 @@ class ConversationBindings(private val db: AppDatabase) {
         db.dao().cancelPendingOutbox(id)
         true
     }
-    suspend fun resume(id: String, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun resume(id: String, now: Long = System.currentTimeMillis()): Boolean = resumeInTransaction(id, now).also { if (it) onLeftWaiting(id) }
+
+    /**
+     * "Devolver ao robô": o ÚNICO caminho do botão da tela Conversas, do cartão da tela Clientes e do botão da notificação.
+     * Quem devolve de fato é [resumeInTransaction], o mesmo passo de sempre (apaga a sessão e o carrinho, zera o aviso).
+     *
+     * Com [requireWaitingForStore] (cartão e notificação) só age se a conversa ainda está esperando a loja
+     * ([isWaitingForStore]). Sem sessão em `HANDOFF` por pedido de pessoa, pausada ou não, não mexe. Nunca toca a pausa
+     * geral do robô nem desbloqueia. Sem [requireWaitingForStore] (tela Conversas) devolve também a conversa que o dono
+     * pausou, como sempre fez.
+     */
+    suspend fun returnToRobot(
+        id: String,
+        requireWaitingForStore: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): ReturnToRobotResult {
+        if (requireWaitingForStore && DataMaintenanceLock.isMaintenanceActive) return ReturnToRobotResult.MAINTENANCE
+        val result = db.withTransaction {
+            val current = get(id)
+            if (requireWaitingForStore) {
+                val waiting = current != null && isWaitingForStore(current, db.dao().conversation(id))
+                if (!waiting) return@withTransaction ReturnToRobotResult.NOT_WAITING
+            }
+            val clientId = current?.clientId
+            when {
+                clientId != null && clientLinkedElsewhere(id, clientId) -> ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE
+                resumeInTransaction(id, now) -> ReturnToRobotResult.RETURNED
+                else -> ReturnToRobotResult.FAILED
+            }
+        }
+        if (result == ReturnToRobotResult.RETURNED) onLeftWaiting(id)
+        return result
+    }
+
+    private suspend fun resumeInTransaction(id: String, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         if (current.blocked) return@withTransaction false
@@ -112,7 +207,8 @@ class ConversationBindings(private val db: AppDatabase) {
         true
     }
     /** Blocks this conversation without deleting the customer record or existing orders. */
-    suspend fun block(id: String): Boolean = db.withTransaction {
+    suspend fun block(id: String): Boolean = blockInTransaction(id).also { if (it) onLeftWaiting(id) }
+    private suspend fun blockInTransaction(id: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(blocked = true, paused = true, invalidStreak = 0))
         db.dao().cancelPendingOutbox(id)
@@ -121,7 +217,9 @@ class ConversationBindings(private val db: AppDatabase) {
         true
     }
     /** Unblocks this conversation so the next incoming message is handled again. */
-    suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean =
+        unblockInTransaction(id, now).also { if (it) onLeftWaiting(id) }
+    private suspend fun unblockInTransaction(id: String, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         db.dao().cancelPendingOutbox(id)
@@ -140,15 +238,26 @@ class ConversationBindings(private val db: AppDatabase) {
     }
     /** Serializes the final effect with operator rebind/pause/block transactions. Claim is committed separately. */
     suspend fun deliverIfCurrent(expected: ConversationBinding, permitted: () -> Boolean, effect: () -> SendResult): SendResult = db.withTransaction {
+        val outboxId = currentCoroutineContext()[OutboxSend]?.outboxId
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
+        // Esperando a loja só deixa passar o aviso/lembrete que está sendo enviado AGORA: a linha que o despachante reivindicou
+        // ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de ser `handoff:`/`wait:` da própria conversa e estar
+        // reivindicada (UNCERTAIN). Uma linha velha esquecida em UNCERTAIN por uma queda, ou qualquer outra resposta, não abre.
+        val waiting = current != null && isWaitingForStore(current, session)
+        val legacyHuman = isLegacyHumanStep(session)
+        val noticeInFlight = waiting && outboxId != null &&
+            db.dao().outboxMessage(outboxId)?.let {
+                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.isNotice(it.deduplicationKey)
+            } == true
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
-            current.automationSince != expected.automationSince || session?.step == "HUMAN" ||
+            current.automationSince != expected.automationSince || (waiting && !noticeInFlight) || legacyHuman ||
             clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()
     }
-    suspend fun unlink(id: String): Boolean = db.withTransaction {
+    suspend fun unlink(id: String): Boolean = unlinkInTransaction(id).also { if (it) onLeftWaiting(id) }
+    private suspend fun unlinkInTransaction(id: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(clientId = null, paused = true, invalidStreak = 0))
         db.dao().cancelPendingOutbox(id)
@@ -157,7 +266,9 @@ class ConversationBindings(private val db: AppDatabase) {
         true
     }
     /** Unlinks this conversation and leaves it active so the next message creates a fresh customer record. */
-    suspend fun separate(id: String, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun separate(id: String, now: Long = System.currentTimeMillis()): Boolean =
+        separateInTransaction(id, now).also { if (it) onLeftWaiting(id) }
+    private suspend fun separateInTransaction(id: String, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         if (current.blocked) return@withTransaction false
