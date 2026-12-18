@@ -80,8 +80,11 @@ import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import com.barberflow.app.update.UPDATE_BANNER_TITLE
+import com.barberflow.app.update.rememberAvailableUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -131,6 +134,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val orderStore = remember(db) { OrderStore(db) }
     val storeRepo = remember(db) { RoomStoreRepository(db) }
     val robotStatus by rememberRobotStatus(db)
+    val availableUpdate by rememberAvailableUpdate()
     val enableAlerts = rememberEnableAlerts()
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(pedidosNowEpochMs()) }
@@ -231,6 +235,17 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
         }
 
+        // Aparelho ainda não ativado: atalho direto para a tela de ativação na Instalação.
+        buildActivationBanner(robotStatus)?.let { banner ->
+            item(key = "activation-banner") {
+                PedidosActionBanner(
+                    text = banner.text,
+                    actionLabel = banner.actionLabel,
+                    onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
+                )
+            }
+        }
+
         // O robô responde, mas se parar a dona não fica sabendo: um toque religa os avisos (mesma frase do Funcionamento).
         buildAlertsOffLine(robotStatus)?.let { line ->
             item(key = "alerts-off") {
@@ -244,6 +259,16 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         Text(text = line.actionLabel, style = MaterialTheme.typography.labelLarge)
                     }
                 }
+            }
+        }
+
+        if (availableUpdate != null) {
+            item(key = "update-available") {
+                PedidosActionBanner(
+                    text = UPDATE_BANNER_TITLE,
+                    actionLabel = "Ver",
+                    onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) },
+                )
             }
         }
 
@@ -531,6 +556,62 @@ private fun StatusChipsRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** Aviso "ative o aparelho" da tela de Pedidos: quando o Android suporta o robô mas o aparelho ainda não foi ativado. */
+internal data class ActivationBannerModel(val text: String, val actionLabel: String)
+
+internal fun buildActivationBanner(status: RobotStatus?): ActivationBannerModel? =
+    if (status != null && status.androidSupported && !status.licensed) {
+        ActivationBannerModel(
+            text = "Ative o aparelho para o robô responder",
+            actionLabel = "Ativar",
+        )
+    } else {
+        null
+    }
+
+@Composable
+private fun PedidosActionBanner(
+    text: String,
+    actionLabel: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
         }
     }
 }

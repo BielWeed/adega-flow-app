@@ -22,9 +22,13 @@ class UpdateAutoCheckerTest {
     )
     private val manifestUrl = "https://updates.example.test/manifest.json"
 
-    private class MemoryTimestampStore(var lastMs: Long = 0L) : UpdateCheckTimestampStore {
+    private class MemoryTimestampStore(
+        var lastMs: Long = 0L,
+        var lastFailureMs: Long = 0L,
+    ) : UpdateCheckTimestampStore {
         var reads = 0
         var writes = 0
+        var failureWrites = 0
 
         override fun readLastCheckMs(): Long {
             reads += 1
@@ -34,6 +38,13 @@ class UpdateAutoCheckerTest {
         override fun writeLastCheckMs(timestampMs: Long) {
             writes += 1
             lastMs = timestampMs
+        }
+
+        override fun readLastFailureMs(): Long = lastFailureMs
+
+        override fun writeLastFailureMs(timestampMs: Long) {
+            failureWrites += 1
+            lastFailureMs = timestampMs
         }
     }
 
@@ -110,10 +121,12 @@ class UpdateAutoCheckerTest {
     }
 
     @Test(timeout = 30_000)
-    fun `network failure during auto check is swallowed silently and still throttled for one hour`() {
+    fun `network failure during auto check waits 15 minutes without burning one hour window and clears on success`() {
         val store = MemoryTimestampStore()
         var currentNow = 2_000_000_000L
         var fetchCalls = 0
+        var failNetwork = true
+        val expected = sampleUpdate(expiresAt = currentNow + 86_400_000L)
 
         val checker = UpdateAutoChecker(
             manifestUrl = manifestUrl,
@@ -122,17 +135,34 @@ class UpdateAutoCheckerTest {
             now = { currentNow },
             fetcher = {
                 fetchCalls += 1
-                throw IOException("offline")
+                if (failNetwork) throw IOException("offline")
+                expected
             },
         )
 
         assertNull(checker.checkIfDue())
         assertEquals(1, fetchCalls)
+        assertEquals("falha não pode queimar a janela de 1 h de sucesso", 0L, store.lastMs)
+        assertEquals(currentNow, store.lastFailureMs)
 
-        // Reabrir o app antes de completar 1 h offline não tenta de novo.
-        currentNow += UpdateAutoChecker.INTERVAL_MS - 1L
+        // 1 ms antes de completar 15 min: ainda aguarda.
+        currentNow += UpdateAutoChecker.FAILURE_RETRY_INTERVAL_MS - 1L
+        assertFalse(checker.shouldRun())
         assertNull(checker.checkIfDue())
         assertEquals(1, fetchCalls)
+
+        // Exatamente 15 min depois da falha: tenta de novo e, no sucesso, limpa a falha e grava a janela de 1 h.
+        failNetwork = false
+        currentNow += 1L
+        assertTrue(checker.shouldRun())
+        assertEquals(expected, checker.checkIfDue())
+        assertEquals(2, fetchCalls)
+        assertEquals(currentNow, store.lastMs)
+        assertEquals(0L, store.lastFailureMs)
+
+        // 15 min depois de um sucesso: respeita a janela de 1 h.
+        currentNow += UpdateAutoChecker.FAILURE_RETRY_INTERVAL_MS
+        assertFalse(checker.shouldRun())
     }
 
     @Test(timeout = 30_000)
@@ -207,7 +237,9 @@ class UpdateAutoCheckerTest {
         }
         assertEquals(1, fetchCalls)
         assertEquals("Cancelamento não pode gravar lastCheckMs e queimar a janela de 1 h", 0, store.writes)
+        assertEquals("Cancelamento não pode gravar lastFailureMs", 0, store.failureWrites)
         assertEquals(0L, store.lastMs)
+        assertEquals(0L, store.lastFailureMs)
         assertTrue(checker.shouldRun(currentNow))
 
         shouldCancel = false
@@ -221,6 +253,8 @@ class UpdateAutoCheckerTest {
     @Test
     fun `update checks run at most one hour apart both on open and in the background`() {
         assertEquals(60L * 60_000L, UpdateAutoChecker.INTERVAL_MS)
+        assertEquals(15L * 60_000L, UpdateAutoChecker.FAILURE_RETRY_INTERVAL_MS)
         assertEquals(60L * 60_000L, UpdateBackgroundCheck.INTERVAL_MS)
+        assertEquals(4L * 60L * 60_000L, UpdateBackgroundCheck.ALARM_INTERVAL_MS)
     }
 }

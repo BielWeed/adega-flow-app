@@ -324,6 +324,41 @@ class PedidosScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `activation banner shows above the first order card without pushing its buttons out of the viewport`() {
+        runBlocking { createAnaCashOrder() }
+
+        // A casca de teste não tem licença: o banner "Ative o aparelho" aparece junto com a fila.
+        val activity = launch(null)
+        activity.shows(
+            "Ative o aparelho para o robô responder",
+            "Ativar",
+            "#1",
+            "Ana Paula",
+            "Dinheiro · troco p/ R$ 100",
+            "R$ 89,90",
+            "Recusar",
+            "Aceitar",
+        )
+
+        val windowHeight = activity.window.decorView.height
+        assertTrue("a janela de teste precisa ter altura medida", windowHeight > 0)
+        for (label in listOf("Ativar", "Recusar", "Aceitar")) {
+            val button = roots(activity).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                    }
+            } ?: error("nenhum botão '$label' na tela; tem: ${texts(activity)}")
+            val bounds = button.boundsInWindow
+            assertTrue("'$label' começa dentro da janela (top=${bounds.top})", bounds.top >= 0f)
+            assertTrue(
+                "'$label' cabe na janela de $windowHeight px (bottom=${bounds.bottom}): o banner empurrou o cartão para fora",
+                bounds.bottom <= windowHeight.toFloat(),
+            )
+        }
+    }
+
+    @Test
     fun `read failure shows retry instead of empty queue`() {
         val created = runBlocking { createAnaCashOrder() }
         db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'QUEBRADO' WHERE id = ?", arrayOf<Any>(created.order.id))

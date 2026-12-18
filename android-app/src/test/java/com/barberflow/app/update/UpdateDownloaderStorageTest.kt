@@ -148,6 +148,34 @@ class UpdateDownloaderStorageTest {
         assertFalse(File(updatesDir, "11.apk.part").exists())
     }
 
+    @Test(timeout = 30_000)
+    fun `assertionError during HTTPS download becomes NETWORK_ERROR and removes partial file`() {
+        val updatesDir = tempFolder.newFolder("updates-assertion-error")
+        val brokenStream = object : InputStream() {
+            override fun read(): Int = throw AssertionError("getsockname failed: EBADF")
+            override fun read(b: ByteArray, off: Int, len: Int): Int = throw AssertionError("getsockname failed: EBADF")
+        }
+        val connection = FakeHttpsConnection(
+            bodyStream = brokenStream,
+            contentLengthValue = samplePayload.size.toLong(),
+        )
+        val downloader = UpdateDownloader(
+            updatesDir = updatesDir,
+            open = { connection },
+        )
+
+        try {
+            downloader.download(sampleUpdate(versionCode = 12))
+            fail("Esperava NETWORK_ERROR em AssertionError da pilha HTTPS")
+        } catch (error: UpdateDownloadException) {
+            assertEquals(UpdateDownloadFailure.NETWORK_ERROR, error.failure)
+            assertEquals(UpdateFailureReason.DOWNLOAD_NETWORK, classifyDownloadFailure(error))
+            assertTrue(error.cause is AssertionError)
+        }
+        assertTrue(connection.disconnected)
+        assertFalse(File(updatesDir, "12.apk.part").exists())
+    }
+
     private class FakeHttpsConnection(
         private val responseCodeValue: Int = 200,
         private val bodyStream: InputStream,
