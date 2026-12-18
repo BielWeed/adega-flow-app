@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.data
 
 import androidx.room.withTransaction
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.Order
@@ -49,7 +50,13 @@ class OrderStore(private val db: AppDatabase) : OrderRepository {
         val hours = storeDao.hours().map { it.toDomain() }
         val zone = resolveStoreTimeZone(db)
         val storeStatus = StoreAvailability.evaluate(settings, hours, Instant.ofEpochMilli(now), zone)
-        val neighborhood = storeDao.neighborhood(draft.neighborhoodId)?.toDomain()
+        // "Outro bairro" não é linha da tabela: vem da taxa do resto da cidade que está gravada AGORA. Taxa tirada
+        // = sem bairro = NeighborhoodUnavailable; taxa mudada = total diferente = TotalChanged (nada é gravado).
+        val neighborhood = if (draft.neighborhoodId == CITY_NEIGHBORHOOD_ID) {
+            settings.cityNeighborhood()
+        } else {
+            storeDao.neighborhood(draft.neighborhoodId)?.toDomain()
+        }
         val customer = customersDao.client(draft.clientId)?.toCustomerProfile()
         val isNewCustomer = ordersDao.deliveredCountForClient(draft.clientId) == 0
         val openOrdersCount = ordersDao.openOrdersForClient(draft.clientId).size

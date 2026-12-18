@@ -261,7 +261,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 SettingsCard {
                     SettingsValueRow(
                         title = "Bairros e taxas",
-                        value = neighborhoodsLabel(neighborhoods),
+                        value = neighborhoodsLabel(neighborhoods, storeSettingsState.entity?.cityDeliveryFeeCents),
                         enabled = enabled,
                         onClick = { activeSheetName = AdegaSheet.NEIGHBORHOODS.name },
                     )
@@ -420,6 +420,8 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         }
                     }
                 },
+                settings = settings,
+                onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )
             AdegaSheet.MIN_ORDER -> AdegaMinOrderSheet(

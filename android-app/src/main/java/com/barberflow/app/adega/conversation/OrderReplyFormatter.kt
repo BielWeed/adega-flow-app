@@ -156,7 +156,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AskAddressText -> joinBlocks(
-            "${prefix("📍 ")}*Endereço em ${safe(reply.neighborhood)}*",
+            if (reply.askNeighborhood) {
+                "${prefix("📍 ")}*Endereço de entrega*"
+            } else {
+                "${prefix("📍 ")}*Endereço em ${safe(reply.neighborhood)}*"
+            },
             options(reply),
         )
 
@@ -405,11 +409,22 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.ChooseNeighborhood -> {
-            val lines = reply.neighborhoods.map { "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}" }
-            val footer = if (reply.afterLocation) {
-                "Responda com o *número* do bairro.\n0️⃣ Menu principal"
-            } else {
-                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.\n0️⃣ Menu principal"
+            // "Outro bairro" (taxa para o resto da cidade) é a última opção da lista; as demais mostram "taxa".
+            val lines = reply.neighborhoods.map {
+                if (it.isCityFallback) {
+                    "${it.name} — ${Brl.format(it.deliveryFeeCents)}"
+                } else {
+                    "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}"
+                }
+            }
+            val footer = when {
+                reply.afterLocation -> "Responda com o *número* do bairro.\n0️⃣ Menu principal"
+                reply.hasCityOption ->
+                    "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, " +
+                        "procure *Outro bairro* no fim da lista.\n0️⃣ Menu principal"
+                else ->
+                    "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, " +
+                        "responda *loja* para falar com a gente.\n0️⃣ Menu principal"
             }
             joinBlocks(
                 numberedLines(lines, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
@@ -418,7 +433,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AskAddressText -> joinBlocks(
-            "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).",
+            if (reply.askNeighborhood) {
+                "Informe *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul)."
+            } else {
+                "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul)."
+            },
             "Se preferir, pode mandar sua *localização* por aqui.\n0️⃣ Menu principal",
         )
 
