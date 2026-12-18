@@ -171,7 +171,8 @@ class UpdateNotificationNavigationTest {
         settle(activity)
         var on = texts(activity)
         var tries = 0
-        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 200) { // até 5 s: o caixa só aparece depois da leitura dos pedidos (lenta no CI com 2 processos)
+        // até 5 s: o caixa só aparece depois da leitura dos pedidos (lenta no CI com 2 processos)
+        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 200) {
             Thread.sleep(25)
             settle(activity)
             on = texts(activity)
