@@ -63,15 +63,27 @@ data class ProductVariant(
     val depositPriceCents: Long = 0L,
     val active: Boolean = true,
     val sortOrder: Int = 0,
+    /** "Estoque acabando": quantas unidades desta embalagem ainda há; `null` = contagem desligada (vende sem limite). */
+    val stockCount: Int? = null,
+    /** Quando a dona digitou [stockCount] pela última vez (epoch ms); decide se um cancelamento devolve unidades. */
+    val stockSetAt: Long? = null,
 ) {
     init {
         require(id.isNotBlank() && productId.isNotBlank()) { "id vazio" }
+        require(stockCount == null || stockCount in 0..MAX_STOCK_COUNT) { "estoque inválido" }
         require(label.isNotBlank() && label.length <= 60) { "embalagem inválida" }
         require(naturalPriceCents != null || coldPriceCents != null) { "variação sem nenhum preço" }
         require(naturalPriceCents == null || Cents.isValid(naturalPriceCents)) { "preço natural inválido" }
         require(coldPriceCents == null || Cents.isValid(coldPriceCents)) { "preço gelado inválido" }
         require(Cents.isValid(depositPriceCents)) { "preço do casco inválido" }
         require(hasReturnableDeposit || depositPriceCents == 0L) { "preço de casco sem casco" }
+    }
+
+    /** A contagem está ligada e chegou a zero: o robô não vende esta embalagem. */
+    val isSoldOut: Boolean get() = stockCount == 0
+
+    companion object {
+        const val MAX_STOCK_COUNT = 99_999
     }
 }
 
