@@ -99,4 +99,29 @@ class DataMaintenanceLockTest {
             assertFalse(DataMaintenanceLock.isMaintenanceActive)
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `withMaintenance notifies hooks even on failure and isolates runtime exceptions between hooks`() = runBlocking {
+        var secondHookCalls = 0
+        val failingHook: () -> Unit = { throw IllegalStateException("falha no gancho") }
+        val healthyHook: () -> Unit = { secondHookCalls++ }
+        DataMaintenanceLock.addMaintenanceHook(failingHook)
+        DataMaintenanceLock.addMaintenanceHook(healthyHook)
+        try {
+            val failure = runCatching {
+                DataMaintenanceLock.withMaintenance {
+                    throw IllegalArgumentException("falha na manutenção")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is IllegalArgumentException)
+            assertEquals("o gancho saudável deve rodar mesmo quando outro falha e o bloco lança", 1, secondHookCalls)
+
+            DataMaintenanceLock.removeMaintenanceHook(healthyHook)
+            DataMaintenanceLock.withMaintenance { }
+            assertEquals("gancho removido não é chamado novamente", 1, secondHookCalls)
+        } finally {
+            DataMaintenanceLock.removeMaintenanceHook(failingHook)
+            DataMaintenanceLock.removeMaintenanceHook(healthyHook)
+        }
+    }
 }

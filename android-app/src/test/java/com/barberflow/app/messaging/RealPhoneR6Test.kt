@@ -1,0 +1,402 @@
+package com.barberflow.app.messaging
+
+import com.barberflow.app.adega.conversation.OrderStep
+import com.barberflow.app.adega.conversation.RoomOrderSessionStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.domain.Temperature
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Condições reais de aparelho (r6) adaptadas à adega: processo morto durante espera de envio (J2), serviço
+ * desconectado no instante do despacho (J3) e reenvio de prompt/lista reconstruída carregado por outro balão (J6/K6).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RealPhoneR6Test : OwnerNoticeHarness() {
+    private lateinit var settings: MessagingSettings
+    private var t: Long = clock
+    private var expected: ConversationBinding? = null
+
+    private val gated = object : MessagingAdapter {
+        override suspend fun send(conversationId: String, body: String): SendResult = deliverOperationalReply(
+            bindings = bindings,
+            settings = settings,
+            expected = expected,
+            conversationId = conversationId,
+            now = { t },
+            extraPermitted = { true },
+            effect = {
+                fake.sent += conversationId to body
+                SendResult.Sent
+            },
+        )
+    }
+
+    private fun proc(
+        adapter: MessagingAdapter = gated,
+        pacing: ReplyPacing = ReplyPacing.None,
+        snapshotCurrent: suspend () -> Boolean = { true },
+        enabled: suspend () -> Boolean = { settings.operationalEnabled && !settings.paused && settings.listenerConnected },
+    ) = OperationalMessageProcessor(
+        db = db,
+        adapter = adapter,
+        enabled = enabled,
+        now = { t },
+        onDispatch = { expected = it },
+        settings = settings,
+        replyPacing = pacing,
+        snapshotCurrent = snapshotCurrent,
+        conversationEngine = orderEngine(),
+        onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
+    )
+
+    private fun sent(): List<String> = fake.sent.map { it.second }
+
+    private suspend fun clientSays(id: String, body: String, atMinutes: Long) {
+        t = clock + atMinutes * 60_000L
+        proc().process(batch(chat, event(id, body, t)))
+    }
+
+    private suspend fun goToReview() {
+        say(chat, *untilReview)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        fake.sent.clear()
+        t = clock + 60_000L
+    }
+
+    private inner class UnavailableOnce : MessagingAdapter {
+        var refuse = true
+        override suspend fun send(conversationId: String, body: String): SendResult =
+            if (refuse) {
+                refuse = false
+                SendResult.Unavailable("Sem ação de resposta compatível")
+            } else {
+                gated.send(conversationId, body)
+            }
+    }
+
+    @Before
+    fun setupR6() {
+        settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        t = clock
+        expected = null
+    }
+
+    @After
+    fun teardownR6() {
+        settings.setListenerConnected(false)
+    }
+
+    // ---------- J2: processo morto durante ReplyPacing ----------
+
+    @Test(timeout = 30_000)
+    fun `J2 - fresh process re-reading confirmation 10 minutes after kill during pacing still sends it`() = runBlocking {
+        goToReview()
+        t += 1_000L
+        val confirmTs = t
+        val confirmEvent = event("j2-confirm", "1", confirmTs)
+
+        // Processo #1: grava o pedido, inbound_events (receivedAt=confirmTs) e reply:j2-confirm PENDING,
+        // e morre durante ReplyPacing antes de enviar.
+        var snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, confirmEvent)),
+        )
+        assertEquals(1, allOrders().size)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:j2-confirm")?.state)
+        assertTrue(sent().isEmpty())
+
+        // Processo #2: 10 minutos depois, dispatcher novo (memória firstSeenAt vazia) relê a notificação.
+        t = confirmTs + 10 * 60_000L
+        val taken = CompletableDeferred<QueuedOperationalWork>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val freshDispatcher = OperationalEventDispatcher(
+            scope = scope,
+            now = { t },
+            processAttempt = { work ->
+                taken.complete(work)
+                null
+            },
+        )
+        try {
+            assertTrue(freshDispatcher.enqueue(batch(chat, confirmEvent), "key-after-restart"))
+            val work = withTimeout(10_000) { taken.await() }
+            // Confirma que a memória nova marcou a chegada como agora (+10 min).
+            assertEquals(t, work.receivedAt[confirmEvent.eventKey])
+            val effective = resolveOperationalReceivedAt(db, work.batch.events, work.receivedAt)
+            assertEquals("adaptador e processador devem enxergar o receivedAt gravado", confirmTs, effective[confirmEvent.eventKey])
+
+            val result = proc().process(work.batch, work.receivedAt, work.carriedOwnEvents)
+            assertEquals(SendResult.Sent, result)
+            assertEquals("SENT", db.dao().outboxMessage("reply:j2-confirm")?.state)
+            assertEquals(1, sent().size)
+            assertTrue("confirmação deve sair dentro da janela de 30 min: ${sent()}", sent().single().contains("Pedido #14 recebido"))
+            assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            freshDispatcher.stopAndJoin()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `J2 - confirmation still pending past 30-minute window warns owner instead of disappearing silently`() = runBlocking {
+        goToReview()
+        t += 1_000L
+        val confirmTs = t
+        val confirmEvent = event("j2-expired", "1", confirmTs)
+
+        var snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, confirmEvent)),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:j2-expired")?.state)
+        assertTrue(sent().isEmpty())
+
+        // 31 minutos depois (> ANSWER_LIMIT_MS): não envia, cancela a linha expirada e avisa o dono.
+        t = confirmTs + 31 * 60_000L
+        assertNull(proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertTrue(sent().isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:j2-expired")?.state)
+        val expectedWarning =
+            "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        assertEquals(
+            listOf(DismissedConfirmationWarning(expectedWarning, t)),
+            settings.dismissedConfirmationWarnings,
+        )
+        assertEquals(expectedWarning, settings.lastDiagnostic)
+
+        // Releitura posterior não dispara erro nem duplica o aviso.
+        t += 60_000L
+        assertNull(proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+    }
+
+    /** Deixa a confirmação do pedido PENDING (o processo "morreu" no ritmo de envio) e devolve a hora da mensagem. */
+    private suspend fun leavePendingConfirmation(id: String): Pair<OperationalEvent, Long> {
+        goToReview()
+        t += 1_000L
+        val confirmEvent = event(id, "1", t)
+        var snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, confirmEvent)),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:$id")?.state)
+        assertTrue(sent().isEmpty())
+        return confirmEvent to t
+    }
+
+    @Test
+    fun `J2 - the 30-minute limit is inclusive, the confirmation goes out once and a second read never resends it`() = runBlocking {
+        val (confirmEvent, confirmTs) = leavePendingConfirmation("j2-edge-in")
+
+        // Processo novo (memória vazia: chegada = agora) exatamente no limite de 30 min da mensagem.
+        t = confirmTs + OperationalEventAge.ANSWER_LIMIT_MS
+        assertEquals(SendResult.Sent, proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertEquals("SENT", db.dao().outboxMessage("reply:j2-edge-in")?.state)
+        assertEquals(1, sent().size)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Idempotência: ler a mesma notificação de novo não reenvia nem avisa.
+        t += 1_000L
+        assertNull(proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertEquals(1, sent().size)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test
+    fun `J2 - one millisecond past the 30-minute limit the confirmation is cancelled and the owner is warned exactly once`() = runBlocking {
+        val (confirmEvent, confirmTs) = leavePendingConfirmation("j2-edge-out")
+
+        t = confirmTs + OperationalEventAge.ANSWER_LIMIT_MS + 1L
+        assertNull(proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertTrue(sent().isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:j2-edge-out")?.state)
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+
+        // Outra leitura (de outro lote sem o evento já visto) não gera segundo aviso nem envia.
+        t += 1_000L
+        assertNull(proc().process(batch(chat, confirmEvent), receivedAt = mapOf(confirmEvent.eventKey to t)))
+        assertTrue(sent().isEmpty())
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+    }
+
+    @Test
+    fun `J2 - a read with the in-memory arrival already fresh does not need the stored receivedAt and does not touch other rows`() = runBlocking {
+        // Chegada fresca em memória (dentro de 5 min da mensagem): o prazo de 30 min já vale, sem consultar o banco.
+        goToReview()
+        t += 1_000L
+        val e = event("j2-fresh", "1", t)
+        assertEquals(mapOf(e.eventKey to t + 1_000L), resolveOperationalReceivedAt(db, listOf(e), mapOf(e.eventKey to t + 1_000L)))
+        // Evento nunca visto e sem memória: continua sem receivedAt (regra antiga de 5 min contados de agora).
+        assertEquals(emptyMap<String, Long>(), resolveOperationalReceivedAt(db, listOf(e), emptyMap()))
+    }
+
+    // ---------- J3: serviço desconectado no instante do despacho ----------
+
+    @Test
+    fun `J3 - listener disconnect right after outbox claim unclaims back to PENDING and sends on reconnect`() = runBlocking {
+        goToReview()
+        t += 1_000L
+        val confirmEvent = event("j3-disconnect", "1", t)
+
+        // Simula o ouvinte desconectando exatamente após claimOutbox (quando a linha vira UNCERTAIN).
+        val racingProc = proc(
+            enabled = {
+                if (db.dao().outboxMessage("reply:j3-disconnect")?.state == "UNCERTAIN") {
+                    settings.setListenerConnected(false)
+                }
+                settings.operationalEnabled && !settings.paused && settings.listenerConnected
+            },
+        )
+        assertNull(racingProc.process(batch(chat, confirmEvent)))
+        assertTrue("nada deve sair com o ouvinte desconectado", sent().isEmpty())
+        val unclaimed = requireNotNull(db.dao().outboxMessage("reply:j3-disconnect"))
+        assertEquals("queda temporária do ouvinte deve devolver a linha para PENDING, não CANCELLED", "PENDING", unclaimed.state)
+        assertEquals(0, unclaimed.attempts)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Ouvinte reconecta: reprocessar a notificação envia a confirmação normalmente.
+        settings.setListenerConnected(true)
+        t += 2_000L
+        assertEquals(SendResult.Sent, proc().process(batch(chat, confirmEvent)))
+        assertEquals("SENT", db.dao().outboxMessage("reply:j3-disconnect")?.state)
+        assertEquals(1, sent().size)
+        assertTrue(sent().single().contains("Pedido #14 recebido"))
+
+        // Controle: pausa real da dona continua cancelando a resposta.
+        t += 2_000L
+        val ownerPausedEvent = event("j3-owner-paused", "oi", t)
+        assertNull(
+            proc(pacing = ReplyPacing { settings.paused = true }).process(batch(chat, ownerPausedEvent)),
+        )
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:j3-owner-paused")?.state)
+        assertEquals(1, sent().size)
+    }
+
+    // ---------- J6/K6: prompt/lista reconstruída carregado por outro balão ----------
+
+    @Test
+    fun `J6-K6 - reprinted product list carried by a new number schedules retry after Unavailable and sends on retry`() = runBlocking {
+        clientSays("k1", "oi", 0)
+        clientSays("k2", "1", 1)
+        clientSays("k3", "1", 2)
+        assertEquals(OrderStep.PRODUCT, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken 350 ml (fardo c/ 12) · gelada"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
+
+        assertTrue(RoomCatalogRepository(db).setVariantInStock("v-heineken-fardo", Temperature.COLD, false))
+        val before = sent().size
+        var snapshotValid = true
+        t = clock + 5 * 60_000L
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, event("k6", "abc", t))),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:k6")?.state)
+        assertEquals(0, db.dao().outboxMessage("reply:k6")?.attempts)
+
+        // Notificação nova traz apenas o "1" (sem k6): carrega a lista reconstruída reply:k6, que falha 1 vez com Unavailable.
+        val adapter = UnavailableOnce()
+        t = clock + 5 * 60_000L + 1_000L
+        val second = batch(chat, event("k7", "1", t))
+        val firstProc = proc(adapter = adapter)
+        val firstResult = firstProc.process(second)
+        assertTrue(firstResult is SendResult.Unavailable)
+        val afterFirst = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+        assertEquals(OrderStep.PRODUCT, afterFirst.step)
+        assertTrue("1 da lista velha não pode escolher item da lista nova", afterFirst.cart.isEmpty())
+        assertEquals("reply:k6", firstProc.lastCarriedOutboxId)
+        val tried = requireNotNull(db.dao().outboxMessage("reply:k6"))
+        assertEquals("PENDING", tried.state)
+        assertEquals(1, tried.attempts)
+        assertEquals(before, sent().size)
+
+        assertEquals(tried.nextAttemptAt, findOperationalPendingRetryAt(db, second, orderEngine(), firstProc.lastCarriedOutboxId))
+        assertEquals(tried.nextAttemptAt, findOperationalPendingRetryAt(db, second, orderEngine()))
+        val directive = finalizeOperationalAttempt(
+            result = firstResult,
+            work = QueuedOperationalWork(second, "key-j6", attempt = 0),
+            settings = settings,
+            canRetry = { true },
+            findPendingRetryAt = { findOperationalPendingRetryAt(db, second, orderEngine(), firstProc.lastCarriedOutboxId) },
+        )
+        assertEquals(RetryDirective(tried.nextAttemptAt), directive)
+
+        // Temporizador de reenvio reprocessa a mesma notificação (k7 já foi lido): a lista reconstruída sai.
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc(adapter = adapter).process(second))
+        assertEquals("SENT", db.dao().outboxMessage("reply:k6")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
+        assertFalse(sent().last(), sent().last().contains("Heineken 350 ml (fardo c/ 12) · gelada"))
+
+        // Reprocessar de novo não duplica o envio.
+        assertNull(proc(adapter = adapter).process(second))
+        assertEquals(before + 1, sent().size)
+    }
+
+    @Test
+    fun `J6-K6 - ASK_NAME prompt carried by a follow-up balloon schedules retry after Unavailable and sends on retry`() = runBlocking {
+        val newChat = "wa:" + "c".repeat(64)
+        var snapshotValid = true
+        t = clock
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(newChat, event("a1", "Oi", t))),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:a1")?.state)
+        assertEquals("ASK_NAME", db.dao().conversation(newChat)?.step)
+
+        val adapter = UnavailableOnce()
+        t += 1_000L
+        val second = batch(newChat, event("a2", "Quero cerveja", t))
+        val firstProc = proc(adapter = adapter)
+        val firstResult = firstProc.process(second)
+        assertTrue(firstResult is SendResult.Unavailable)
+        assertEquals("reply:a1", firstProc.lastCarriedOutboxId)
+        val tried = requireNotNull(db.dao().outboxMessage("reply:a1"))
+        assertEquals("PENDING", tried.state)
+        assertEquals(1, tried.attempts)
+        assertEquals(tried.nextAttemptAt, findOperationalPendingRetryAt(db, second, orderEngine(), firstProc.lastCarriedOutboxId))
+        assertEquals(tried.nextAttemptAt, findOperationalPendingRetryAt(db, second, orderEngine()))
+
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc(adapter = adapter).process(second))
+        assertEquals("SENT", db.dao().outboxMessage("reply:a1")?.state)
+        assertEquals(1, sent().size)
+        assertTrue(sent().single().contains("nome", ignoreCase = true))
+    }
+}

@@ -1126,6 +1126,30 @@ class LocalDataTransferTest {
         }
     }
 
+    @Test(timeout = 30_000)
+    fun restoreAndEraseNotifyMaintenanceResetHooks() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow })
+        val backup = transfer.exportJson()
+        var resetCalls = 0
+        val hook: () -> Unit = { resetCalls++ }
+        DataMaintenanceLock.addMaintenanceHook(hook)
+        try {
+            // Validação que falha antes de entrar em manutenção não dispara reset de memória.
+            val invalid = JSONObject(backup).put("application", "Barber Flow").toString()
+            assertTrue(runCatching { transfer.restoreJson(invalid) }.exceptionOrNull() is BackupValidationException)
+            assertEquals(0, resetCalls)
+
+            transfer.restoreJson(backup)
+            assertEquals("restoreJson deve notificar o gancho de reset", 1, resetCalls)
+
+            transfer.erase()
+            assertEquals("erase deve notificar o gancho de reset", 2, resetCalls)
+        } finally {
+            DataMaintenanceLock.removeMaintenanceHook(hook)
+        }
+    }
+
     private suspend fun seedRichAdega(db: AppDatabase) {
         val catalogRepo = RoomCatalogRepository(db)
         val storeRepo = RoomStoreRepository(db)

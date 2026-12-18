@@ -539,4 +539,47 @@ class OrderThenStoreRequestTest : OwnerNoticeHarness() {
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:c3")?.state)
         assertTrue(step() != "HANDOFF")
     }
+
+    // K1 (porte do Barber Flow 0.5.15): o "0" que vem num lote POSTERIOR, com a confirmação de um pedido já gravado ainda na fila
+    // como linha própria, não pode apagá-la. Na adega isso é `cancelPendingOutboxExceptCommittedConfirmations` (só poupa
+    // `confirm:...|o:<pedido>`). A notificação real traz o histórico recente: o lote posterior repete as mensagens já lidas
+    // (a confirmação só vale enquanto o balão que a gerou está na notificação) e acrescenta o "0".
+    @Test fun `K1 - zero in a LATER batch keeps the committed confirmation that was still pending and sends it`() = runBlocking {
+        goToReview()
+        t += 2000
+        var valid = true
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, event("c1", "1", t)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:c1")?.state)
+        val bigConfirmation = "C".repeat(3950)
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE outbox SET body = ? WHERE id = ?",
+            arrayOf<Any>(bigConfirmation, "reply:c1"),
+        )
+        t += 2000
+        val c1At = t - 2000
+        val c2At = t
+        deliver(event("c1", "1", c1At), event("c2", "atendente", c2At))
+        assertEquals("HANDOFF", step())
+        assertEquals("passou de 4000: só o aviso saiu", listOf(confirmation), sent())
+        assertEquals("a confirmação do pedido gravado segue pendente", "PENDING", db.dao().outboxMessage("reply:c1")?.state)
+
+        // Lote POSTERIOR (notificação com o histórico + o "0"): o cliente devolve ao robô.
+        t += 60_000L
+        deliver(event("c1", "1", c1At), event("c2", "atendente", c2At), event("z1", "0", t))
+        assertTrue("saiu do atendimento da loja", step() != "HANDOFF")
+        assertEquals("a confirmação do pedido gravado NÃO foi cancelada pelo 0", "SENT", db.dao().outboxMessage("reply:c1")?.state)
+        assertTrue("o cliente recebeu a confirmação: ${sent().map { it.take(30) }}", sent().contains(bigConfirmation))
+        assertEquals("a confirmação sai uma vez só", 1, sent().count { it == bigConfirmation })
+    }
+
+    @Test fun `K1 - the cancel used when the client returns with zero spares only a confirmation with a saved order`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        db.dao().enqueue(OutboxEntity("reply:committed", chat, "Pedido gravado", "confirm:committed|o:ord-1"))
+        db.dao().enqueue(OutboxEntity("reply:ghost", chat, "Sem pedido", "confirm:ghost"))
+        db.dao().enqueue(OutboxEntity("reply:other", chat, "Qualquer outra", "reply:other"))
+        db.dao().cancelPendingOutboxExceptCommittedConfirmations(chat)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:committed")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ghost")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:other")?.state)
+    }
 }

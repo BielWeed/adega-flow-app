@@ -14,6 +14,7 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -296,6 +297,17 @@ internal class OperationalEventDispatcher(
         if (register) retryJob.start() else retryJob.cancel()
     }
 
+    fun resetState() {
+        val snapshot = synchronized(lock) {
+            waiting.clear()
+            firstSeenAt.clear()
+            ownMemory.clear()
+            if (inFlight != null) inFlightSuperseded = true
+            pendingRetries.values.toList().also { pendingRetries.clear() }
+        }
+        snapshot.forEach { it.cancel() }
+    }
+
     fun close() {
         synchronized(lock) { closed.set(true) }
         val snapshot = pendingRetries.values.toList()
@@ -399,16 +411,32 @@ internal suspend fun findOperationalPendingRetryAt(
     db: AppDatabase,
     batch: OperationalBatch,
     engine: InboundConversationEngine = ProductionOrderEngine,
+    carriedOutboxId: String? = null,
 ): Long? {
     val batchOutboxIds = batch.events.asSequence()
         .filter { !it.own && processorHandles(it, engine) }
         .map { "reply:${it.eventKey}" }
         .toSet()
     if (batchOutboxIds.isEmpty()) return null
+    val binding = db.dao().messagingBinding(batch.identityHash)
+    val session = db.dao().conversation(batch.identityHash)
+    val activePromptSession = session != null &&
+        binding != null &&
+        !binding.paused &&
+        !binding.blocked &&
+        !isWaitingForStore(binding, session) &&
+        session.step != "HANDOFF" &&
+        !isLegacyHumanStep(session)
     return db.dao().pendingOutboxForConversation(batch.identityHash)
-        // O aviso/lembrete do pedido da loja que saiu de carona neste lote tem o id do balão em que foi criado, não o de agora.
+        // O aviso/lembrete do pedido da loja ou um prompt preservado (lista reconstruída, pergunta do nome)
+        // que saiu de carona neste lote tem o id do balão em que foi criado, não o de agora.
         .firstOrNull {
-            (it.id in batchOutboxIds || HumanWaiting.isNotice(it.deduplicationKey)) && it.attempts in 1..2 && it.nextAttemptAt > 0L
+            val matchesBatch = it.id in batchOutboxIds ||
+                (carriedOutboxId != null && it.id == carriedOutboxId) ||
+                HumanWaiting.isNotice(it.deduplicationKey) ||
+                (activePromptSession &&
+                    !it.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
+            matchesBatch && it.attempts in 1..2 && it.nextAttemptAt > 0L
         }
         ?.nextAttemptAt
 }
@@ -419,6 +447,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private val settings by lazy { MessagingSettings(this) }
     private val dispatcherLock = Any()
     @Volatile private var operationalDispatcher: OperationalEventDispatcher? = null
+    private val maintenanceResetHook: () -> Unit = {
+        synchronized(dispatcherLock) { operationalDispatcher }?.resetState()
+    }
     @Volatile private var serviceDestroyed = false
     @Volatile private var fatalPauseFailed = false
     internal var databaseProvider: (() -> AppDatabase)? = null
@@ -435,6 +466,20 @@ class WhatsAppNotificationService : NotificationListenerService() {
         NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
     }
     internal val operationalDispatcherFatalHandled: Boolean get() = operationalDispatcher?.isFatalHandled == true
+    private fun markListenerConnected() {
+        synchronized(activeInstanceLock) {
+            activeInstance = this
+            settings.setListenerConnected(true)
+        }
+    }
+
+    private fun clearListenerConnectedIfCurrent(): Boolean = synchronized(activeInstanceLock) {
+        if (activeInstance != null && activeInstance !== this) return false
+        activeInstance = null
+        settings.setListenerConnected(false)
+        true
+    }
+
     private fun serial(user: UserHandle): Long = profileSerialProvider?.invoke(user) ?: try {
         getSystemService(UserManager::class.java).getSerialNumberForUser(user)
     } catch (_: RuntimeException) { -1 }
@@ -502,6 +547,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         if (!currentMatches()) return null
         val bindings = ConversationBindings(db)
+        val effectiveReceivedAt = resolveOperationalReceivedAt(db, batch.events, work.receivedAt)
         var expectedBinding: ConversationBinding? = null
         var pacingElapsedMs = 0L
         val pacedRunner = ReplyPacing {
@@ -531,7 +577,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 )
             },
             maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
-            eventReceivedAt = work.receivedAt,
+            eventReceivedAt = effectiveReceivedAt,
         )
         // O MESMO motor decide o que o processador atende e o que o reenvio considera.
         val engine = ProductionOrderEngine
@@ -548,13 +594,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
         )
-        val result = processor.process(batch, work.receivedAt, work.carriedOwnEvents)
+        val result = processor.process(batch, effectiveReceivedAt, work.carriedOwnEvents)
         return finalizeOperationalAttempt(
             result = result,
             work = work,
             settings = settings,
             canRetry = { authorized() && currentMatches() },
-            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine) },
+            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) },
         )
     }
 
@@ -572,7 +618,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
             } catch (_: RuntimeException) {
                 fatalPauseFailed = true
-                settings.setListenerConnected(false)
+                clearListenerConnectedIfCurrent()
                 Log.e("BarberFlow", "Não foi possível persistir a pausa; serviço interrompido.")
             }
         },
@@ -594,6 +640,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             fatalPauseFailed = false
             operationalDispatcher = createOperationalDispatcher()
         }
+        DataMaintenanceLock.addMaintenanceHook(maintenanceResetHook)
         scope.launch {
             for ((message, notification) in events) {
                 try {
@@ -604,7 +651,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 } catch (_: IllegalStateException) {
                     // Persistence failure: stop consuming before any additional external effect.
                     Log.e("BarberFlow", "Armazenamento de segurança indisponível; processamento interrompido.")
-                    settings.setListenerConnected(false)
+                    clearListenerConnectedIfCurrent()
                     events.close()
                     break
                 }
@@ -613,7 +660,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        settings.setListenerConnected(true)
+        markListenerConnected()
         robotIsBack()
         val active = try {
             activeNotificationsProvider?.invoke() ?: activeNotifications
@@ -623,7 +670,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         active.sortedBy { it.postTime }.forEach { handlePosted(it) }
     }
     override fun onListenerDisconnected() {
-        settings.setListenerConnected(false)
+        if (!clearListenerConnectedIfCurrent()) return
         settings.diagnostic(LISTENER_DISCONNECTED_DIAGNOSTIC)
         // `null` = o sistema falhou ao responder: NÃO é "permissão tirada". Sem prova, não avisa e ainda pede para religar.
         val hasPermission: Boolean? = try {
@@ -738,6 +785,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     override fun onDestroy() {
         // Stop the worker first: it must never see "listener disconnected" while it still drains the queue.
+        DataMaintenanceLock.removeMaintenanceHook(maintenanceResetHook)
         events.close()
         val dispatcher = synchronized(dispatcherLock) {
             serviceDestroyed = true
@@ -745,7 +793,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         dispatcher?.close()
         scope.cancel()
-        settings.setListenerConnected(false)
+        clearListenerConnectedIfCurrent()
         super.onDestroy()
+    }
+
+    companion object {
+        private val activeInstanceLock = Any()
+        @Volatile internal var activeInstance: WhatsAppNotificationService? = null
     }
 }
