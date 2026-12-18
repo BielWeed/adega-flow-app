@@ -71,7 +71,9 @@ import com.barberflow.app.adega.domain.StoreClosedReason
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.StoreStatus
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.instalacao.ALERTS_OFF_TEXT
 import com.barberflow.app.messaging.RobotStatus
+import com.barberflow.app.messaging.rememberEnableAlerts
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
@@ -129,6 +131,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val orderStore = remember(db) { OrderStore(db) }
     val storeRepo = remember(db) { RoomStoreRepository(db) }
     val robotStatus by rememberRobotStatus(db)
+    val enableAlerts = rememberEnableAlerts()
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(pedidosNowEpochMs()) }
 
@@ -226,6 +229,22 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     }
                 },
             )
+        }
+
+        // O robô responde, mas se parar a dona não fica sabendo: um toque religa os avisos (mesma frase do Funcionamento).
+        buildAlertsOffLine(robotStatus)?.let { line ->
+            item(key = "alerts-off") {
+                Column {
+                    Text(
+                        text = line.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = enableAlerts, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(text = line.actionLabel, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
         }
 
         // Caixa só aparece com leitura boa: R$ 0 durante falha/carregamento pareceria dinheiro real.
@@ -515,6 +534,12 @@ private fun StatusChipsRow(
         }
     }
 }
+
+/** Linha "avisos desligados" da tela de Pedidos: só com o robô atendendo e os avisos do celular desligados. */
+internal data class AlertsOffLine(val text: String, val actionLabel: String)
+
+internal fun buildAlertsOffLine(status: RobotStatus?): AlertsOffLine? =
+    if (status != null && status.isActive && !status.alertsEnabled) AlertsOffLine(ALERTS_OFF_TEXT, "Ligar avisos") else null
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
