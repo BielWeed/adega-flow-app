@@ -644,12 +644,13 @@ internal object OrderCheckout {
             }
 
             token == "more" -> openNeighborhoods(state, ctx, page = state.page + 1, afterLocation = state.hasLocationPin)
+                .asPageChangeFrom(state)
             token == "prev" -> openNeighborhoods(
                 state,
                 ctx,
                 page = (state.page - 1).coerceAtLeast(0),
                 afterLocation = state.hasLocationPin,
-            )
+            ).asPageChangeFrom(state)
 
             token.startsWith("nb:") -> {
                 val nbId = token.removePrefix("nb:")

@@ -1375,4 +1375,47 @@ class OrderStateMachineTest {
         assertFalse(paymentReply.currentOptions.contains("R$ 86,90"))
         assertTrue(paymentReply.currentOptions.contains("1️⃣ *Pix*"))
     }
+
+    @Test
+    fun `pagination marks menuRebuilt only when displayed page changes`() {
+        val elevenCategories = (1..11).map { i -> Category("cat-$i", "Categoria $i", sortOrder = i) }
+        val elevenProducts = elevenCategories.mapIndexed { idx, cat ->
+            Product("prod-${idx + 1}", cat.id, "Item ${idx + 1}", temperatureApplies = false, sortOrder = 1)
+        }
+        val elevenVariants = elevenProducts.mapIndexed { idx, prod ->
+            ProductVariant("var-${idx + 1}", prod.id, "un", naturalPriceCents = 1500L, coldPriceCents = null)
+        }
+        val bigCatalog = CatalogSnapshot(elevenCategories, elevenProducts, elevenVariants)
+        val ctx = AdegaTestFixture.context(catalog = bigCatalog)
+
+        // Mudança real de página (0 -> 1 e 1 -> 0) marca menuRebuilt = true.
+        val page0 = machine.handle(startState().copy(step = OrderStep.MAIN_MENU), OrderInput("1"), ctx) as OrderDecision.Reply
+        assertFalse("abertura inicial do menu não marca menuRebuilt", page0.menuRebuilt)
+
+        val page1 = machine.handle(page0.next, OrderInput("10"), ctx) as OrderDecision.Reply
+        assertEquals(1, page1.next.page)
+        assertTrue("avançar para página 2 deve marcar menuRebuilt", page1.menuRebuilt)
+
+        val backTo0 = machine.handle(page1.next, OrderInput("3"), ctx) as OrderDecision.Reply
+        assertEquals(0, backTo0.next.page)
+        assertTrue("voltar para página 1 deve marcar menuRebuilt", backTo0.menuRebuilt)
+
+        // Quando o catálogo esvazia e sai da lista selecionável, menuRebuilt permanece false.
+        val emptyCatalog = bigCatalog.copy(products = bigCatalog.products.map { it.copy(inStock = false) })
+        val emptied = machine.handle(page0.next, OrderInput("10"), AdegaTestFixture.context(catalog = emptyCatalog)) as OrderDecision.Reply
+        assertEquals(OrderStep.START, emptied.next.step)
+        assertFalse("sem lista selecionável, não marca menuRebuilt", emptied.menuRebuilt)
+
+        // Quando step, page e menu permanecem idênticos, menuRebuilt permanece false.
+        val samePageState = page0.next.copy(page = 0, menu = listOf("cat:cat-1", "prev"))
+        val oneCategoryCatalog = CatalogSnapshot(
+            categories = listOf(elevenCategories.first()),
+            products = listOf(elevenProducts.first()),
+            variants = listOf(elevenVariants.first()),
+        )
+        val unchanged = openCategories(samePageState, AdegaTestFixture.context(catalog = oneCategoryCatalog), page = 0)
+            .let { it.copy(next = samePageState) }
+            .asPageChangeFrom(samePageState)
+        assertFalse("página exibida idêntica não marca menuRebuilt", unchanged.menuRebuilt)
+    }
 }

@@ -843,8 +843,8 @@ class OrderStateMachine(
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         return when {
-            token == "more" -> openCategories(state, ctx, page = state.page + 1)
-            token == "prev" -> openCategories(state, ctx, page = (state.page - 1).coerceAtLeast(0))
+            token == "more" -> openCategories(state, ctx, page = state.page + 1).asPageChangeFrom(state)
+            token == "prev" -> openCategories(state, ctx, page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
             token.startsWith("cat:") -> {
                 val categoryId = token.removePrefix("cat:")
                 openProducts(state, ctx, categoryId = categoryId, page = 0).fallbackToCategoriesAsRebuilt()
@@ -867,12 +867,13 @@ class OrderStateMachine(
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         return when {
             token == "more" -> openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = state.page + 1)
+                .asPageChangeFrom(state)
             token == "prev" -> openProducts(
                 state,
                 ctx,
                 categoryId = state.categoryId.orEmpty(),
                 page = (state.page - 1).coerceAtLeast(0),
-            )
+            ).asPageChangeFrom(state)
 
             token.startsWith("offer:") -> {
                 val (productId, variantId, temperature) = decodeOfferToken(token)
@@ -957,10 +958,10 @@ class OrderStateMachine(
     ): OrderDecision.Reply {
         val textCommand = normalized.trimEnd { it in "?!.,;:" }.trim()
         if (textCommand == "ver mais" && "more" in state.menu) {
-            return openCart(state, state.cart, ctx, feedback = "", page = state.page + 1)
+            return openCart(state, state.cart, ctx, feedback = "", page = state.page + 1).asPageChangeFrom(state)
         }
         if (textCommand == "anteriores" && "prev" in state.menu) {
-            return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0))
+            return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         return when {
@@ -1037,13 +1038,14 @@ class OrderStateMachine(
                 val token = state.menu.getOrNull(choice - 4) ?: return invalidForCurrentStep(state, ctx)
                 when {
                     token == "more" -> openCart(state, state.cart, ctx, feedback = "", page = state.page + 1)
+                        .asPageChangeFrom(state)
                     token == "prev" -> openCart(
                         state,
                         state.cart,
                         ctx,
                         feedback = "",
                         page = (state.page - 1).coerceAtLeast(0),
-                    )
+                    ).asPageChangeFrom(state)
 
                     token.startsWith("cat:") ->
                         openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0).fallbackToCategoriesAsRebuilt()
@@ -1609,6 +1611,18 @@ private fun OrderConversationState.hasSelectableMenu(): Boolean = step.isListSte
 /** Marca a resposta como "lista refeita" quando ela deixa uma lista numerada no estado (só aí há o que segurar). */
 internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
     if (next.hasSelectableMenu()) copy(menuRebuilt = true) else this
+
+/**
+ * Marca a paginação ("Ver mais"/"Anteriores") como lista refeita só quando a página ou a lista exibida
+ * realmente mudar, para que um número digitado em rajada antes de a nova página sair nunca escolha um item
+ * que o cliente não viu.
+ */
+internal fun OrderDecision.Reply.asPageChangeFrom(previous: OrderConversationState): OrderDecision.Reply =
+    if (next.step != previous.step || next.page != previous.page || next.menu != previous.menu) {
+        asRebuiltMenu()
+    } else {
+        this
+    }
 
 /** Categoria escolhida que sumiu: `openProducts` volta à lista de categorias, que é uma lista refeita. */
 internal fun OrderDecision.Reply.fallbackToCategoriesAsRebuilt(): OrderDecision.Reply =

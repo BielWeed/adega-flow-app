@@ -5,16 +5,22 @@ import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.Temperature
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 /**
  * Porte do teste da corrida do menu do Barber Flow (2137f5b, 37f2bae) para a adega, no processador de verdade: o número
@@ -26,7 +32,22 @@ import org.robolectric.annotation.Config
 class MenuRebuildRaceTest : OwnerNoticeHarness() {
     private var t: Long = clock + 60_000L
 
-    private fun proc() = processor(now = { t })
+    private fun proc(
+        pacing: ReplyPacing = ReplyPacing.None,
+        snapshotCurrent: suspend () -> Boolean = { true },
+    ) = OperationalMessageProcessor(
+        db = db,
+        adapter = fake,
+        enabled = { true },
+        now = { t },
+        replyPacing = pacing,
+        snapshotCurrent = snapshotCurrent,
+        conversationEngine = orderEngine(),
+        onOwnerNotice = { notice ->
+            delivered++
+            OwnerNoticeDelivery.deliver(context, db, notice)
+        },
+    )
 
     private fun sent(): List<String> = fake.sent.map { it.second }
 
@@ -107,5 +128,329 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
 
         clientSays("b5", "2")
         assertEquals("o 2 da lista nova é Jardim América", "nb-jardim-america", state().neighborhoodId)
+    }
+
+    private suspend fun seedElevenCategories() {
+        val catalog = RoomCatalogRepository(db)
+        SampleCatalog.adegaDoZe().categories.forEach { catalog.saveCategory(it.copy(active = false)) }
+        for (i in 1..11) {
+            val code = "%02d".format(Locale.ROOT, i)
+            catalog.saveCategory(Category("cat-$code", "Categoria $code", sortOrder = i, active = true))
+            assertTrue(
+                catalog.saveProduct(
+                    Product(
+                        id = "p-cat-$code",
+                        categoryId = "cat-$code",
+                        name = "Item $code",
+                        temperatureApplies = false,
+                        sortOrder = 1,
+                    ),
+                ),
+            )
+            assertTrue(
+                catalog.saveVariant(
+                    ProductVariant(
+                        id = "v-cat-$code",
+                        productId = "p-cat-$code",
+                        label = "un",
+                        naturalPriceCents = 3500L,
+                        coldPriceCents = null,
+                        sortOrder = 1,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `categories pagination - burst 10 then 1 does not select page 2 item until page 2 is sent`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("cp1", "oi")
+        clientSays("cp2", "1")
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+        assertFalse(sent().last(), sent().last().contains("Categoria 10"))
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evMore = event("cp3", "10", t - 1)
+        val evPick = event("cp4", "1", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evMore, evPick)),
+        )
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertEquals(1, state().page)
+        assertNull("enquanto a página 2 está PENDING, 1 não escolhe cat-10", state().categoryId)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:cp3")?.state)
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evMore, evPick)))
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertNull("o 1 do burst não selecionou cat-10", state().categoryId)
+        assertEquals("SENT", db.dao().outboxMessage("reply:cp3")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+
+        clientSays("cp5", "1")
+        val afterSent = state()
+        assertEquals(OrderStep.PRODUCT, afterSent.step)
+        assertEquals("depois de SENT, 1 seleciona o primeiro item da página 2", "cat-10", afterSent.categoryId)
+    }
+
+    @Test
+    fun `categories pagination - burst previous then 1 does not select page 1 item until page 1 is sent`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("cb1", "oi")
+        clientSays("cb2", "1")
+        clientSays("cb3", "10")
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+
+        val before = sent().size
+        clientBursts("cb4", "3", "cb5", "1")
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertEquals(0, state().page)
+        assertNull("o 1 do burst não escolhe cat-01 antes de a página 1 sair", state().categoryId)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
+        assertEquals("SENT", db.dao().outboxMessage("reply:cb4")?.state)
+
+        clientSays("cb6", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        assertEquals("cat-01", state().categoryId)
+    }
+
+    @Test
+    fun `products pagination - burst more or previous then 1 does not select unseen page item until sent`() = runBlocking<Unit> {
+        val catalog = RoomCatalogRepository(db)
+        SampleCatalog.adegaDoZe().products
+            .filter { it.categoryId == SampleCatalog.CAT_CERVEJAS_ID }
+            .forEach { assertTrue(catalog.saveProduct(it.copy(active = false))) }
+        for (i in 1..11) {
+            val code = "%02d".format(Locale.ROOT, i)
+            assertTrue(
+                catalog.saveProduct(
+                    Product(
+                        id = "prod-$code",
+                        categoryId = SampleCatalog.CAT_CERVEJAS_ID,
+                        name = "Produto $code",
+                        temperatureApplies = false,
+                        sortOrder = i,
+                    ),
+                ),
+            )
+            assertTrue(
+                catalog.saveVariant(
+                    ProductVariant(
+                        id = "var-$code",
+                        productId = "prod-$code",
+                        label = "un",
+                        naturalPriceCents = 3500L,
+                        coldPriceCents = null,
+                        sortOrder = 1,
+                    ),
+                ),
+            )
+        }
+        clientSays("pp1", "oi")
+        clientSays("pp2", "1")
+        clientSays("pp3", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+
+        val beforeMore = sent().size
+        clientBursts("pp4", "10", "pp5", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        assertEquals(1, state().page)
+        assertTrue("o 1 do burst não escolhe prod-10", state().cart.isEmpty())
+        assertEquals(beforeMore + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+
+        val beforePrev = sent().size
+        clientBursts("pp6", "3", "pp7", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        assertEquals(0, state().page)
+        assertTrue("o 1 do burst não escolhe prod-01", state().cart.isEmpty())
+        assertEquals(beforePrev + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 01"))
+
+        clientSays("pp8", "10")
+        clientSays("pp9", "1")
+        val picked = state()
+        assertEquals(OrderStep.CART, picked.step)
+        assertEquals(listOf("prod-10"), picked.cart.map { it.productId })
+    }
+
+    @Test
+    fun `neighborhoods pagination - burst more or previous then 1 does not select unseen page item until sent`() = runBlocking<Unit> {
+        val store = RoomStoreRepository(db)
+        SampleCatalog.adegaDoZe().neighborhoods.forEach { store.saveNeighborhood(it.copy(active = false)) }
+        for (i in 1..11) {
+            val code = "%02d".format(Locale.ROOT, i)
+            store.saveNeighborhood(
+                Neighborhood(
+                    id = "nb-$code",
+                    name = "Bairro $code",
+                    deliveryFeeCents = 100L * i,
+                    sortOrder = i,
+                    active = true,
+                ),
+            )
+        }
+        toProductList()
+        clientSays("np1", "1")
+        clientSays("np2", "1")
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+
+        val beforeMore = sent().size
+        clientBursts("np3", "10", "np4", "1")
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertEquals(1, state().page)
+        assertNull("o 1 do burst não escolhe nb-10", state().neighborhoodId)
+        assertEquals(beforeMore + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+
+        val beforePrev = sent().size
+        clientBursts("np5", "3", "np6", "1")
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertEquals(0, state().page)
+        assertNull("o 1 do burst não escolhe nb-01", state().neighborhoodId)
+        assertEquals(beforePrev + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 01"))
+
+        clientSays("np7", "10")
+        clientSays("np8", "1")
+        val picked = state()
+        assertEquals(OrderStep.ADDRESS_TEXT, picked.step)
+        assertEquals("nb-10", picked.neighborhoodId)
+    }
+
+    @Test
+    fun `cart categories pagination - burst more or previous then 4 does not select unseen page category until sent`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("cc1", "oi")
+        clientSays("cc2", "1")
+        clientSays("cc3", "1")
+        clientSays("cc4", "1")
+        assertEquals(OrderStep.CART, state().step)
+        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+
+        val beforeMore = sent().size
+        clientBursts("cc5", "10", "cc6", "4")
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(1, state().page)
+        assertNull("o 4 do burst não abre cat-07 antes de a página 2 sair", state().categoryId)
+        assertEquals(beforeMore + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 07"))
+        assertTrue(sent().last(), sent().last().contains("9️⃣ Anteriores"))
+
+        val beforePrev = sent().size
+        clientBursts("cc7", "9", "cc8", "4")
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(0, state().page)
+        assertNull("o 4 do burst não abre cat-01 antes de a página 1 sair", state().categoryId)
+        assertEquals(beforePrev + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 01"))
+
+        val beforeTextMore = sent().size
+        clientBursts("cc9", "ver mais", "cc10", "4")
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(1, state().page)
+        assertNull("o 4 do burst após texto 'ver mais' não abre cat-07", state().categoryId)
+        assertEquals(beforeTextMore + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 07"))
+
+        clientSays("cc11", "4")
+        val picked = state()
+        assertEquals(OrderStep.PRODUCT, picked.step)
+        assertEquals("cat-07", picked.categoryId)
+    }
+
+    // ---------- K4, bordas: o que a paginação NÃO pode quebrar ----------
+
+    @Test
+    fun `categories pagination - if page 2 never reaches the client the next number reprints it instead of choosing an unseen item, and nothing stays stuck`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("pn1", "oi")
+        clientSays("pn2", "1")
+
+        var snapshotValid = true
+        t += 5_000L
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, event("pn3", "10", t))),
+        )
+        assertEquals(1, state().page)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:pn3")?.state)
+        assertNotNull("a página 2 ficou marcada como lista refeita que ainda não saiu", state().rebuiltOutboxId)
+        // A notificação sumiu e a resposta nunca vai sair: a linha é cancelada.
+        db.dao().cancelOutboxById("reply:pn3")
+
+        val before = sent().size
+        clientSays("pn4", "1")
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertEquals(1, state().page)
+        assertNull("o 1 não escolhe cat-10, que o cliente nunca viu", state().categoryId)
+        assertEquals("a lista é reenviada em vez de o número ficar mudo", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
+
+        clientSays("pn5", "1")
+        assertEquals("depois de ver a lista, o 1 escolhe", OrderStep.PRODUCT, state().step)
+        assertEquals("cat-10", state().categoryId)
+        assertNull("a marca de lista refeita foi solta", state().rebuiltOutboxId)
+    }
+
+    @Test
+    fun `categories pagination - on the last page the old Ver mais slot is invalid, marks nothing and the next valid number still selects`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("lp1", "oi")
+        clientSays("lp2", "1")
+        clientSays("lp3", "10")
+        assertEquals(1, state().page)
+        assertEquals("a página 2 já saiu: a marca de lista refeita só aponta para uma linha enviada", "SENT", db.dao().outboxMessage(requireNotNull(state().rebuiltOutboxId))?.state)
+
+        val before = sent().size
+        clientSays("lp4", "10")
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertEquals(1, state().page)
+        assertNull(state().categoryId)
+        assertEquals("o 10 não existe na última página: a lista é repetida", before + 1, sent().size)
+        assertNull("um número inválido numa lista que não mudou não marca lista refeita", state().rebuiltOutboxId)
+
+        clientSays("lp5", "1")
+        assertEquals("o número seguinte NÃO é engolido", OrderStep.PRODUCT, state().step)
+        assertEquals("cat-10", state().categoryId)
+    }
+
+    @Test
+    fun `voltar - returns to the first categories page without leaving a held number behind`() = runBlocking<Unit> {
+        seedElevenCategories()
+        clientSays("vb1", "oi")
+        clientSays("vb2", "1")
+        clientSays("vb3", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+
+        clientSays("vb4", "voltar")
+        assertEquals(OrderStep.CATEGORY, state().step)
+        assertEquals(0, state().page)
+        assertNull("voltar não deixa número preso", state().rebuiltOutboxId)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
+
+        clientSays("vb5", "1")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        assertEquals("cat-01", state().categoryId)
     }
 }
