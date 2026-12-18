@@ -7,6 +7,11 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.conversation.joinBands
 import com.barberflow.app.conversation.joinBlocks
+import com.barberflow.app.messaging.truncateWithEllipsis
+
+/** Limite de caracteres por linha exibida nos menus numerados e listas de itens (evita mensagens acima de 4096 com nomes longos). */
+internal const val MAX_MENU_LINE_LENGTH = 80
+private val MENU_LINE_BREAKS = Regex("[\r\n]+")
 
 /**
  * Formata cada [OrderReply] nos textos exatos do roteiro da adega, nos dois estilos
@@ -321,8 +326,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.ChooseProduct -> joinBlocks(
-            numberedLines(
-                reply.offers.map(::formatOfferLine),
+            numberedEntries(
+                reply.offers.map(::offerMenuLine),
                 hasMore = reply.hasMore,
                 hasPrevious = reply.hasPrevious,
             ),
@@ -412,7 +417,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.ChooseNeighborhood -> {
             // "Outro bairro" (taxa para o resto da cidade) é a última opção da lista, no mesmo formato dos demais.
             val lines = reply.neighborhoods.map {
-                "${it.name} — taxa ${Brl.format(it.deliveryFeeCents)}"
+                MenuLine(it.name, "— taxa ${Brl.format(it.deliveryFeeCents)}")
             }
             val footer = when {
                 reply.afterLocation -> "Responda com o *número* do bairro.\n0️⃣ Menu principal"
@@ -424,7 +429,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                         "responda *loja* para falar com a gente.\n0️⃣ Menu principal"
             }
             joinBlocks(
-                numberedLines(lines, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
+                numberedEntries(lines, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),
                 footer,
             )
         }
@@ -645,22 +650,41 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
     private fun safe(s: String): String = s.replace("*", "").replace("_", "").replace("~", "")
 
-    private fun formatOfferLine(offer: OfferLine): String {
+    private data class MenuLine(val label: String, val detail: String = "")
+
+    private fun cleanMenuPart(value: String): String = MENU_LINE_BREAKS.replace(value, " ")
+
+    private fun formatMenuEntry(label: String, detail: String, maxLength: Int): String {
+        val cleanLabel = cleanMenuPart(label)
+        val cleanDetail = cleanMenuPart(detail)
+        if (cleanDetail.isBlank()) return truncateWithEllipsis(cleanLabel, maxLength)
+        val suffix = " $cleanDetail"
+        val labelBudget = maxLength - suffix.length
+        return if (labelBudget >= 2) {
+            "${truncateWithEllipsis(cleanLabel, labelBudget)}$suffix"
+        } else {
+            truncateWithEllipsis("$cleanLabel$suffix", maxLength)
+        }
+    }
+
+    private fun offerMenuLine(offer: OfferLine): MenuLine {
         val deposit = if (offer.hasReturnableDeposit) " (casco)" else ""
-        return "${offer.label} — ${Brl.format(offer.unitPriceCents)}$deposit"
+        return MenuLine(offer.label, "— ${Brl.format(offer.unitPriceCents)}$deposit")
     }
 
     private fun cartLines(cart: List<CartLine>): String = cart.joinToString("\n") { line ->
-        "• ${line.quantity}x ${line.label} — ${Brl.format(line.lineTotalCents)}"
+        val prefix = "• ${line.quantity}x "
+        val available = (MAX_MENU_LINE_LENGTH - prefix.length).coerceAtLeast(1)
+        "$prefix${formatMenuEntry(line.label, "— ${Brl.format(line.lineTotalCents)}", available)}"
     }
 
     private fun changeQuantityOption(cart: List<CartLine>): String {
-        val shortName = cart.lastOrNull()?.productName.orEmpty()
-        return if (shortName.isNotEmpty()) {
-            "2️⃣ *Mudar quantidade* ($shortName)"
-        } else {
-            "2️⃣ *Mudar quantidade*"
-        }
+        val shortName = cleanMenuPart(cart.lastOrNull()?.productName.orEmpty())
+        if (shortName.isEmpty()) return "2️⃣ *Mudar quantidade*"
+        val prefix = "2️⃣ *Mudar quantidade* ("
+        val suffix = ")"
+        val available = (MAX_MENU_LINE_LENGTH - prefix.length - suffix.length).coerceAtLeast(1)
+        return "$prefix${truncateWithEllipsis(shortName, available)}$suffix"
     }
 
     private fun minOrderNotice(minOrderCents: Long, missingCents: Long): String =
@@ -720,14 +744,16 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         return numberedLines(labels)
     }
 
-    private fun numberedLines(
-        items: List<String>,
+    private fun numberedEntries(
+        items: List<MenuLine>,
         startIndex: Int = 1,
         hasMore: Boolean = false,
         hasPrevious: Boolean = false,
     ): String {
         val optionLines = items.mapIndexed { i, item ->
-            "${MenuCopy.numberPrefix(startIndex + i)} $item"
+            val prefix = "${MenuCopy.numberPrefix(startIndex + i)} "
+            val available = (MAX_MENU_LINE_LENGTH - prefix.length).coerceAtLeast(1)
+            "$prefix${formatMenuEntry(item.label, item.detail, available)}"
         }.joinToString("\n")
         val navStart = startIndex + items.size
         val nav = buildList {
@@ -740,7 +766,23 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         return joinBlocks(optionLines, nav)
     }
 
-    private fun bullets(items: List<String>): String = items.joinToString("\n") { "• $it" }
+    private fun numberedLines(
+        items: List<String>,
+        startIndex: Int = 1,
+        hasMore: Boolean = false,
+        hasPrevious: Boolean = false,
+    ): String = numberedEntries(
+        items = items.map { MenuLine(it) },
+        startIndex = startIndex,
+        hasMore = hasMore,
+        hasPrevious = hasPrevious,
+    )
+
+    private fun bullets(items: List<String>): String = items.joinToString("\n") { item ->
+        val prefix = "• "
+        val available = (MAX_MENU_LINE_LENGTH - prefix.length).coerceAtLeast(1)
+        "$prefix${formatMenuEntry(item, "", available)}"
+    }
 
     private fun joinInline(items: List<String>): String = when (items.size) {
         0 -> ""

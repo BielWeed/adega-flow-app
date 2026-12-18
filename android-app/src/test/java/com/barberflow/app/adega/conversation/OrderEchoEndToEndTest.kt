@@ -10,12 +10,17 @@ import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.messaging.MAX_OUTBOUND_BODY_LENGTH
 import com.barberflow.app.messaging.OperationalMessageProcessor
+import com.barberflow.app.messaging.SendResult
+import com.barberflow.app.messaging.truncateOutboundBody
 import com.barberflow.app.messaging.WhatsAppTestNotifications.customer
 import com.barberflow.app.messaging.WhatsAppTestNotifications.own
 import com.barberflow.app.messaging.WhatsAppTestNotifications.ownAttachment
@@ -199,6 +204,58 @@ class OrderEchoEndToEndTest {
         now = at + 5_000L
         proc.process(parse(context, customer("Oi", at), ownAttachment(reply, at + 4_000L)))
         assertTrue("anexo de verdade nunca é eco", bindings.get(chat)!!.paused)
+    }
+
+    @Test fun `owner message over 4096 chars pauses the robot instead of being skipped`() = runBlocking<Unit> {
+        val proc = processor()
+        val (at, _, _) = afterFirstReply(proc)
+        val repliesBefore = fake.sent.size
+
+        // Nenhum envio do robô passa de 4000: uma fala própria de 5000 caracteres só pode ser o dono escrevendo.
+        now = at + 5_000L
+        val batch = parse(context, own("R".repeat(5000), at + 2_000L), customer("Lucas", at + 4_000L))
+        assertEquals(listOf(true, false), batch.events.map { it.own })
+        assertTrue("a fala do dono segue cortada", batch.events.first().body.length <= 4096)
+
+        proc.process(batch)
+        assertTrue("o dono falou: o robô se cala", bindings.get(chat)!!.paused)
+        assertEquals("o robô não responde por cima do dono", repliesBefore, fake.sent.size)
+    }
+
+    @Test fun `truncated oversized outbox reply is recognized as robot echo when echoed back`() = runBlocking<Unit> {
+        val proc = processor()
+        val (at, _, _) = afterFirstReply(proc)
+
+        // 1) Envio pelo OutboxDispatcher trunca para 4000 e o eco devolvido pelo WhatsApp é reconhecido.
+        val dispatchedId = "oversized-dispatch"
+        db.dao().enqueue(OutboxEntity(dispatchedId, chat, "M".repeat(4500), dispatchedId))
+        assertEquals(
+            SendResult.Sent,
+            OutboxDispatcher(db, fake, pauseGate = { false }, now = { at + 1_000L }).dispatch(dispatchedId),
+        )
+        val sentTruncated = fake.sent.last().second
+        assertEquals(MAX_OUTBOUND_BODY_LENGTH, sentTruncated.length)
+        assertTrue(sentTruncated.endsWith("…"))
+
+        now = at + 3_000L
+        val batch1 = parse(context, own(sentTruncated, at + 2_000L), customer("Lucas", at + 3_000L))
+        assertEquals(SendResult.Sent, proc.process(batch1))
+        assertFalse("eco do texto truncado é reconhecido e não pausa a conversa", bindings.get(chat)!!.paused)
+        assertEquals(OrderStep.ASK_AGE_18, RoomOrderSessionStore(db).load(chat)?.state?.step)
+
+        // 2) Linha SENT gravada na outbox com > 4000 chars: o eco truncado em 4000 também é reconhecido.
+        val rawId = "oversized-raw-outbox"
+        val rawBody = "N".repeat(4500)
+        db.dao().enqueue(OutboxEntity(rawId, chat, rawBody, rawId, state = "SENT"))
+        val echoedTruncated = truncateOutboundBody(rawBody)
+        assertEquals(MAX_OUTBOUND_BODY_LENGTH, echoedTruncated.length)
+        assertTrue(echoedTruncated.endsWith("…"))
+
+        now = at + 6_000L
+        val batch2 = parse(context, own(echoedTruncated, at + 5_000L), customer("1", at + 6_000L))
+        assertEquals(SendResult.Sent, proc.process(batch2))
+        assertFalse("eco do texto truncado de outbox longa é reconhecido e não pausa a conversa", bindings.get(chat)!!.paused)
+        assertEquals(OrderStep.CATEGORY, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
 
     private companion object {

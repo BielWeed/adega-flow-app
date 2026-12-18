@@ -1,13 +1,23 @@
 package com.barberflow.app.adega.conversation
 
+import com.barberflow.app.adega.conversation.sample.InMemoryAdega
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.conversation.MenuCopy
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 class OrderReplyFormatterTest {
     private val withEmojis = OrderReplyFormatter(withEmojis = true)
@@ -1797,5 +1807,296 @@ class OrderReplyFormatterTest {
                 "0️⃣ Menu principal",
             withEmojis.options(changeWithoutTotal),
         )
+    }
+
+    @Test
+    fun `menus with 300-character names keep every product, category, neighborhood and cart line at most 80 chars with intact surrogates`() {
+        val longProduct = "P".repeat(300)
+        val longEmojiProduct = "A".repeat(63) + "😀" + "B".repeat(200)
+        val productReply = withEmojis.format(
+            OrderReply.ChooseProduct(
+                categoryName = "Cervejas",
+                offers = listOf(
+                    OfferLine(longProduct, 3500L, hasReturnableDeposit = true),
+                    OfferLine(longEmojiProduct, 3500L),
+                    OfferLine("Cerveja\nArtesanal\r\nEspecial", 1200L),
+                ),
+            ),
+        )
+        val productLines = productReply.lines().filter { line ->
+            (1..3).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") }
+        }
+        assertEquals(3, productLines.size)
+        for (line in productLines) {
+            assertTrue("Linha de produto passou de 80 caracteres (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+        }
+        assertTrue("Produto longo precisa de reticências: ${productLines[0]}", productLines[0].contains("…"))
+        assertTrue("Produto mantém prefixo numérico", productLines[0].startsWith("1️⃣ "))
+        assertTrue("Produto mantém preço e casco", productLines[0].endsWith("— R$ 35,00 (casco)"))
+        assertTrue("Produto com emoji mantém preço", productLines[1].endsWith("— R$ 35,00"))
+        assertTrue("Emoji no corte do produto não deixa surrogate órfão", productLines[1].none { it.isSurrogate() })
+        assertEquals("3️⃣ Cerveja Artesanal Especial — R$ 12,00", productLines[2])
+
+        val longCategory = "C".repeat(300)
+        val longEmojiCategory = "A".repeat(74) + "😀" + "B".repeat(224)
+        val categoryReply = withEmojis.format(
+            OrderReply.ChooseCategory(
+                storeName = "Adega do Zé",
+                categories = listOf(longCategory, longEmojiCategory),
+            ),
+        )
+        val categoryLines = categoryReply.lines().filter { line ->
+            (1..2).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") }
+        }
+        assertEquals(2, categoryLines.size)
+        for (line in categoryLines) {
+            assertTrue("Linha de categoria passou de 80 caracteres (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+            assertTrue("Categoria longa precisa de reticências: $line", line.contains("…"))
+        }
+        assertTrue(categoryLines[0].startsWith("1️⃣ "))
+        assertTrue(categoryLines[0].endsWith("…"))
+        assertTrue("Emoji no corte da categoria não deixa surrogate órfão", categoryLines[1].none { it.isSurrogate() })
+
+        val longNeighborhood = "B".repeat(300)
+        val longEmojiNeighborhood = "A".repeat(59) + "😀" + "B".repeat(200)
+        val neighborhoodReply = withEmojis.format(
+            OrderReply.ChooseNeighborhood(
+                neighborhoods = listOf(
+                    NeighborhoodLine(longNeighborhood, 700L),
+                    NeighborhoodLine(longEmojiNeighborhood, 700L),
+                ),
+            ),
+        )
+        val neighborhoodLines = neighborhoodReply.lines().filter { line ->
+            (1..2).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") }
+        }
+        assertEquals(2, neighborhoodLines.size)
+        for (line in neighborhoodLines) {
+            assertTrue("Linha de bairro passou de 80 caracteres (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+            assertTrue("Bairro longo precisa de reticências: $line", line.contains("…"))
+            assertTrue("Bairro mantém taxa: $line", line.endsWith("— taxa R$ 7,00"))
+        }
+        assertTrue("Emoji no corte do bairro não deixa surrogate órfão", neighborhoodLines[1].none { it.isSurrogate() })
+
+        val longCartItem = CartLine(
+            productId = "p-long",
+            variantId = "v-long",
+            temperature = Temperature.COLD,
+            quantity = 2,
+            unitPriceCents = 6490L,
+            productName = "H".repeat(200),
+            variantLabel = "V".repeat(200),
+        )
+        val longCartCategories = (1..7).map { i -> "Categoria $i " + "K".repeat(280) }
+        val cartReply = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "Adicionado",
+                cart = listOf(longCartItem),
+                categoriesFrom4 = longCartCategories,
+            ),
+        )
+        assertTrue("Menu do carrinho precisa ficar bem abaixo de 4000 caracteres (${cartReply.length})", cartReply.length <= 4000)
+        val cartItemLine = cartReply.lines().single { it.startsWith("• 2x ") }
+        assertTrue("Linha do carrinho passou de 80 caracteres (${cartItemLine.length}): $cartItemLine", cartItemLine.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue("Linha do carrinho precisa de reticências: $cartItemLine", cartItemLine.contains("…"))
+        assertTrue("Linha do carrinho mantém total: $cartItemLine", cartItemLine.endsWith("— R$ 129,80"))
+
+        val changeQtyLine = cartReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        assertTrue("Opção Mudar quantidade passou de 80 caracteres (${changeQtyLine.length}): $changeQtyLine", changeQtyLine.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue("Opção Mudar quantidade precisa de reticências e fechar parêntese: $changeQtyLine", changeQtyLine.endsWith("…)"))
+
+        val cartCategoryLines = cartReply.lines().filter { line ->
+            (4..10).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") }
+        }
+        assertEquals(7, cartCategoryLines.size)
+        for (line in cartCategoryLines) {
+            assertTrue("Categoria do carrinho passou de 80 caracteres (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+            assertTrue("Categoria longa do carrinho precisa de reticências: $line", line.contains("…"))
+        }
+
+        val minOrderReply = withEmojis.format(
+            OrderReply.MinOrderNotMet(
+                minOrderCents = 50_000L,
+                missingCents = 37_020L,
+                cart = listOf(longCartItem),
+                categoriesFrom4 = longCartCategories,
+            ),
+        )
+        val minOrderChangeQty = minOrderReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        assertTrue(minOrderChangeQty.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue(minOrderChangeQty.endsWith("…)"))
+        val minOrderCartLine = minOrderReply.lines().single { it.startsWith("• 2x ") }
+        assertTrue(minOrderCartLine.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue(minOrderCartLine.endsWith("— R$ 129,80"))
+    }
+
+    @Test
+    fun `end to end menus with ten long-named categories, products and neighborhoods keep every option line at most 80 chars and preserve selection`() = runBlocking {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val baseNow = LocalDate.of(2026, 12, 17).atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+        val adega = InMemoryAdega(nextOrderNumber = 1, zone = zone)
+        adega.saveSettings(
+            StoreSettings(
+                storeName = "Adega do Zé",
+                isOpen = true,
+                minOrderCents = 0L,
+                acceptPix = true,
+                pixKey = "12.345.678/0001-90",
+            ),
+        )
+        for (i in 1..10) {
+            val code = "%02d".format(java.util.Locale.ROOT, i)
+            adega.saveCategory(Category("cat-$code", "Categoria $code " + "C".repeat(47), sortOrder = i))
+            adega.saveNeighborhood(Neighborhood("nb-$code", "Bairro $code " + "B".repeat(50), 15_000L, sortOrder = i))
+            if (i > 1) {
+                adega.saveProduct(Product("p-other-$code", "cat-$code", "Item $code", isAlcoholic = false, temperatureApplies = false, sortOrder = 1))
+                adega.saveVariant(ProductVariant("v-other-$code", "p-other-$code", "Unidade", naturalPriceCents = 1000L, coldPriceCents = null, sortOrder = 1))
+            }
+        }
+        for (i in 1..10) {
+            val code = "%02d".format(java.util.Locale.ROOT, i)
+            adega.saveProduct(Product("prod-$code", "cat-01", "Produto $code " + "P".repeat(69), isAlcoholic = false, temperatureApplies = true, sortOrder = i))
+            adega.saveVariant(ProductVariant("var-$code", "prod-$code", "Embalagem $code " + "E".repeat(47), naturalPriceCents = null, coldPriceCents = 3500L, sortOrder = 1))
+        }
+        adega.addCustomer(
+            clientId = "c-1",
+            name = "Lucas",
+            nameConfirmed = true,
+            age18ConfirmedAt = baseNow - 86_400_000L,
+        )
+        val runner = OrderTurnRunner(adega, adega, adega, adega, adega, adega, DefaultStoreStatusProvider)
+        var stepTime = baseNow
+        suspend fun send(text: String): OrderTurnOutcome {
+            stepTime += 1_000L
+            return runner.run("wa:long", "c-1", OrderInput(text), stepTime, withEmojis = true, timeoutMinutes = 30)
+        }
+
+        assertEquals(OrderStep.MAIN_MENU, send("oi").step)
+
+        val categoriesStep = send("1")
+        assertEquals(OrderStep.CATEGORY, categoriesStep.step)
+        val categoriesReply = requireNotNull(categoriesStep.reply)
+        assertTrue("Menu de categorias precisa ficar abaixo de 4000 (${categoriesReply.length})", categoriesReply.length <= 4000)
+        val catLines = categoriesReply.lines().filter { line -> (1..10).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") } }
+        assertEquals(10, catLines.size)
+        for (line in catLines) {
+            assertTrue("Linha de categoria passou de 80 (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+        }
+
+        val productsStep = send("1")
+        assertEquals(OrderStep.PRODUCT, productsStep.step)
+        assertEquals("cat-01", productsStep.state.categoryId)
+        val productsReply = requireNotNull(productsStep.reply)
+        assertTrue("Menu de produtos precisa ficar abaixo de 4000 (${productsReply.length})", productsReply.length <= 4000)
+        val prodLines = productsReply.lines().filter { line -> (1..9).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") } }
+        assertEquals(9, prodLines.size)
+        for (line in prodLines) {
+            assertTrue("Linha de produto passou de 80 (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+            assertTrue("Linha longa de produto precisa de reticências: $line", line.contains("…"))
+            assertTrue("Linha longa de produto mantém preço: $line", line.endsWith("— R$ 35,00"))
+        }
+
+        val cartStep = send("1")
+        assertEquals(OrderStep.CART, cartStep.step)
+        assertEquals("número 1 continua escolhendo prod-01", "prod-01", cartStep.state.cart.single().productId)
+        val cartReply = requireNotNull(cartStep.reply)
+        assertTrue("Menu do carrinho precisa ficar abaixo de 4000 (${cartReply.length})", cartReply.length <= 4000)
+        val cartItemLine = cartReply.lines().single { it.startsWith("• 1x ") }
+        assertTrue("Item no carrinho passou de 80 (${cartItemLine.length}): $cartItemLine", cartItemLine.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue(cartItemLine.contains("…"))
+        assertTrue(cartItemLine.endsWith("— R$ 35,00"))
+        val changeQtyLine = cartReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        assertTrue("Mudar quantidade passou de 80 (${changeQtyLine.length}): $changeQtyLine", changeQtyLine.length <= MAX_MENU_LINE_LENGTH)
+        assertTrue(changeQtyLine.endsWith("…)"))
+
+        val neighborhoodsStep = send("1")
+        assertEquals(OrderStep.NEIGHBORHOOD, neighborhoodsStep.step)
+        val neighborhoodsReply = requireNotNull(neighborhoodsStep.reply)
+        assertTrue("Menu de bairros precisa ficar abaixo de 4000 (${neighborhoodsReply.length})", neighborhoodsReply.length <= 4000)
+        val nbLines = neighborhoodsReply.lines().filter { line -> (1..9).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") } }
+        assertEquals(9, nbLines.size)
+        for (line in nbLines) {
+            assertTrue("Linha de bairro passou de 80 (${line.length}): $line", line.length <= MAX_MENU_LINE_LENGTH)
+            assertTrue("Linha longa de bairro precisa de reticências: $line", line.contains("…"))
+            assertTrue("Linha longa de bairro mantém taxa: $line", line.endsWith("— taxa R$ 150,00"))
+        }
+
+        val addressStep = send("1")
+        assertEquals(OrderStep.ADDRESS_TEXT, addressStep.step)
+        assertEquals("número 1 continua escolhendo nb-01", "nb-01", addressStep.state.neighborhoodId)
+    }
+    @Test
+    fun `a menu line of exactly 80 chars is left alone, one char more is cut, and each line keeps its own number`() {
+        val room = MAX_MENU_LINE_LENGTH - "${MenuCopy.numberPrefix(1)} ".length
+        val exact = "E".repeat(room)
+        val over = "O".repeat(room + 1)
+        val reply = withEmojis.format(
+            OrderReply.ChooseCategory(storeName = "Adega do Zé", categories = listOf(exact, over, "Curta")),
+        )
+        val lines = reply.lines().filter { line -> (1..3).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") } }
+        assertEquals(
+            listOf(
+                "${MenuCopy.numberPrefix(1)} $exact",
+                "${MenuCopy.numberPrefix(2)} ${"O".repeat(room - 1)}…",
+                "${MenuCopy.numberPrefix(3)} Curta",
+            ),
+            lines,
+        )
+        assertEquals(MAX_MENU_LINE_LENGTH, lines[0].length)
+        assertEquals(MAX_MENU_LINE_LENGTH, lines[1].length)
+    }
+
+    @Test
+    fun `products whose names only differ after the cut still resolve by number to the product the customer chose`() = runBlocking {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val baseNow = LocalDate.of(2026, 12, 17).atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+        val adega = InMemoryAdega(nextOrderNumber = 1, zone = zone)
+        adega.saveSettings(StoreSettings(storeName = "Adega do Zé", isOpen = true, minOrderCents = 0L, acceptPix = true, pixKey = "12.345.678/0001-90"))
+        adega.saveCategory(Category("cat-1", "Cervejas", sortOrder = 1))
+        // Os três nomes (e preços) são iguais nos primeiros 70 caracteres: depois do corte as três linhas ficam com o MESMO texto.
+        for (i in 1..3) {
+            adega.saveProduct(Product("prod-$i", "cat-1", "Z".repeat(70) + i, isAlcoholic = false, temperatureApplies = false, sortOrder = i))
+            adega.saveVariant(ProductVariant("var-$i", "prod-$i", "Unidade", naturalPriceCents = 1000L, coldPriceCents = null, sortOrder = 1))
+        }
+        adega.addCustomer(clientId = "c-1", name = "Lucas", nameConfirmed = true, age18ConfirmedAt = baseNow - 86_400_000L)
+        val runner = OrderTurnRunner(adega, adega, adega, adega, adega, adega, DefaultStoreStatusProvider)
+        var stepTime = baseNow
+        suspend fun send(text: String): OrderTurnOutcome {
+            stepTime += 1_000L
+            return runner.run("wa:dup", "c-1", OrderInput(text), stepTime, withEmojis = true, timeoutMinutes = 30)
+        }
+
+        assertEquals(OrderStep.MAIN_MENU, send("oi").step)
+        assertEquals(OrderStep.CATEGORY, send("1").step)
+        val products = send("1")
+        assertEquals(OrderStep.PRODUCT, products.step)
+        val lines = requireNotNull(products.reply).lines().filter { line -> (1..3).any { n -> line.startsWith("${MenuCopy.numberPrefix(n)} ") } }
+        assertEquals(3, lines.size)
+        assertEquals("depois do corte o texto das três linhas é igual", 1, lines.map { it.substringAfter(' ') }.toSet().size)
+        // O número escolhido (2) aponta para o segundo produto, mesmo com os nomes cortados indistinguíveis.
+        val cart = send("2")
+        assertEquals(OrderStep.CART, cart.step)
+        assertEquals("prod-2", cart.state.cart.single().productId)
+    }
+    @Test
+    fun `bullet lists of removed items are cut at 80 chars too, and short items stay exactly as they were`() {
+        val long = "L".repeat(300)
+        val partial = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "",
+                cart = emptyList(),
+                removedItems = listOf("Cerveja Lata", long),
+                variant = CartVariant.REPEAT_PARTIAL,
+            ),
+        )
+        val partialBullets = partial.lines().filter { it.startsWith("• ") }
+        assertEquals("• Cerveja Lata", partialBullets[0])
+        assertEquals("• ${"L".repeat(77)}…", partialBullets[1])
+        assertEquals(MAX_MENU_LINE_LENGTH, partialBullets[1].length)
+
+        val cutoff = withEmojis.format(OrderReply.AlcoholCutoffMidOrder(cutoff = "22:00", removed = listOf("Vinho Tinto", long)))
+        val cutoffBullets = cutoff.lines().filter { it.startsWith("• ") }
+        assertEquals("• Vinho Tinto", cutoffBullets[0])
+        assertEquals("• ${"L".repeat(77)}…", cutoffBullets[1])
     }
 }

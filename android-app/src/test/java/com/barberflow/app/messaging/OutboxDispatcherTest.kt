@@ -115,6 +115,44 @@ class OutboxDispatcherTest {
         assertEquals(3, sends)
     }
 
+    @Test fun `a single row over 4000 chars goes out cut without splitting a surrogate pair and the row keeps the text that went out`() = runBlocking {
+        // O emoji (par substituto) cai exatamente no ponto de corte: o corte recua para antes dele, nunca o parte ao meio.
+        val oversized = "a".repeat(3998) + "😀" + "z".repeat(600)
+        db.dao().enqueue(OutboxEntity("big", "chat", oversized, "big"))
+        val fake = FakeMessagingAdapter()
+        assertEquals(SendResult.Sent, OutboxDispatcher(db, fake).dispatch("big"))
+        val delivered = fake.sent.single().second
+        assertEquals("a".repeat(3998) + "…", delivered)
+        assertTrue(delivered.length <= MAX_OUTBOUND_BODY_LENGTH)
+        assertTrue("sem surrogate órfão", delivered.none { it.isSurrogate() })
+        // O eco do robô é reconhecido pelo texto gravado na linha: tem de ser o que de fato foi entregue.
+        val row = db.dao().outboxMessage("big")!!
+        assertEquals("SENT", row.state)
+        assertEquals(delivered, row.body)
+    }
+
+    @Test fun `a row over 4000 chars that was not delivered goes back with its full original text and is cut again on the next try`() = runBlocking {
+        val oversized = "y".repeat(4500)
+        db.dao().enqueue(OutboxEntity("big", "chat", oversized, "big"))
+        var time = 1000L
+        val received = mutableListOf<String>()
+        val adapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                received += body
+                return if (received.size == 1) SendResult.Unavailable("Sem ação") else SendResult.Sent
+            }
+        }
+        val dispatcher = OutboxDispatcher(db, adapter, retryUnavailable = true, now = { time })
+        assertTrue(dispatcher.dispatch("big") is SendResult.Unavailable)
+        val back = db.dao().outboxMessage("big")!!
+        assertEquals("PENDING", back.state)
+        assertEquals("nada foi entregue: a linha volta com o texto inteiro, não com o cortado", oversized, back.body)
+        time = 2000
+        assertEquals(SendResult.Sent, dispatcher.dispatch("big"))
+        assertEquals(listOf("y".repeat(3999) + "…", "y".repeat(3999) + "…"), received)
+        assertEquals("y".repeat(3999) + "…", db.dao().outboxMessage("big")!!.body)
+    }
+
     @Test fun `retry option cannot replay an uncertain or explicit failed send`() = runBlocking {
         for (throws in listOf(false, true)) {
             val id = "failure:$throws"
