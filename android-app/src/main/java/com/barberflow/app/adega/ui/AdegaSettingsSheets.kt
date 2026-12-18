@@ -6,10 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -51,9 +51,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
@@ -75,36 +78,26 @@ private const val INVALID_MONEY_MESSAGE = "Valor inválido. Ex.: 7,00"
 private const val CITY_FEE_EXPLANATION =
     "Cobrada de quem mora fora dos bairros da lista. Deixe em branco para atender só os bairros da lista."
 private const val INVALID_PIX_KEY_MESSAGE = "Chave Pix inválida."
-private const val INVALID_CLOCK_MESSAGE = "Informe o horário em HH:MM. Ex.: 17:00"
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
-private val CLOCK_REGEX = Regex("^(\\d{1,2}):(\\d{2})$")
-private val WEEKDAY_OPTIONS = listOf(
-    1 to "Segunda",
-    2 to "Terça",
-    3 to "Quarta",
-    4 to "Quinta",
-    5 to "Sexta",
-    6 to "Sábado",
-    7 to "Domingo",
+
+private data class WeekdayOption(
+    val dayOfWeek: Int,
+    val fullName: String,
+    val shortLabel: String,
 )
 
-private fun parseClockMinute(raw: String): Int? {
-    val match = CLOCK_REGEX.matchEntire(raw.trim()) ?: return null
-    val hour = match.groupValues[1].toIntOrNull() ?: return null
-    val minute = match.groupValues[2].toIntOrNull() ?: return null
-    if (hour !in 0..23 || minute !in 0..59) return null
-    return hour * 60 + minute
-}
-
-private fun formatClockMinute(minute: Int): String {
-    val clamped = minute.coerceIn(0, 1439)
-    val hour = (clamped / 60).toString().padStart(2, '0')
-    val mins = (clamped % 60).toString().padStart(2, '0')
-    return "$hour:$mins"
-}
+private val WEEKDAY_OPTIONS = listOf(
+    WeekdayOption(1, "Segunda", "Seg"),
+    WeekdayOption(2, "Terça", "Ter"),
+    WeekdayOption(3, "Quarta", "Qua"),
+    WeekdayOption(4, "Quinta", "Qui"),
+    WeekdayOption(5, "Sexta", "Sex"),
+    WeekdayOption(6, "Sábado", "Sáb"),
+    WeekdayOption(7, "Domingo", "Dom"),
+)
 
 private fun weekdayLabel(dayOfWeek: Int): String =
-    WEEKDAY_OPTIONS.firstOrNull { it.first == dayOfWeek }?.second ?: "Dia $dayOfWeek"
+    WEEKDAY_OPTIONS.firstOrNull { it.dayOfWeek == dayOfWeek }?.fullName ?: "Dia $dayOfWeek"
 
 @Composable
 private fun sheetSwitchColors() = SwitchDefaults.colors(
@@ -921,7 +914,6 @@ internal fun AdegaPixSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdegaStoreHoursSheet(
     settings: StoreSettings,
@@ -946,10 +938,9 @@ internal fun AdegaStoreHoursSheet(
     var editingOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDay by rememberSaveable { mutableIntStateOf(1) }
-    var openText by rememberSaveable { mutableStateOf("") }
-    var closeText by rememberSaveable { mutableStateOf("") }
-    var openError by rememberSaveable { mutableStateOf<String?>(null) }
-    var closeError by rememberSaveable { mutableStateOf<String?>(null) }
+    var openMinute by rememberSaveable { mutableStateOf<Int?>(null) }
+    var closeMinute by rememberSaveable { mutableStateOf<Int?>(null) }
+    var activeTile by rememberSaveable { mutableIntStateOf(0) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetNotice by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -982,10 +973,9 @@ internal fun AdegaStoreHoursSheet(
                 onClick = {
                     editingId = null
                     selectedDay = 1
-                    openText = ""
-                    closeText = ""
-                    openError = null
-                    closeError = null
+                    openMinute = null
+                    closeMinute = null
+                    activeTile = 0
                     sheetError = null
                     sheetNotice = null
                     editingOpen = true
@@ -1036,10 +1026,9 @@ internal fun AdegaStoreHoursSheet(
                                         .clickable(enabled = !busy, role = Role.Button) {
                                             editingId = shift.id
                                             selectedDay = shift.dayOfWeek
-                                            openText = formatClockMinute(shift.openMinute)
-                                            closeText = formatClockMinute(shift.closeMinute)
-                                            openError = null
-                                            closeError = null
+                                            openMinute = shift.openMinute
+                                            closeMinute = shift.closeMinute
+                                            activeTile = 0
                                             sheetError = null
                                             sheetNotice = null
                                             editingOpen = true
@@ -1091,117 +1080,111 @@ internal fun AdegaStoreHoursSheet(
 
             SheetSecondaryButton(label = "Fechar", enabled = !busy, onClick = onDismiss)
         } else {
-            Text(
-                text = "Dia em que o turno abre",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                WEEKDAY_OPTIONS.forEach { (dow, label) ->
-                    val selected = selectedDay == dow
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .selectable(
-                                selected = selected,
-                                enabled = !busy,
-                                role = Role.RadioButton,
-                                onClick = {
-                                    selectedDay = dow
-                                    sheetError = null
-                                },
-                            ),
-                    ) {
+                Text(
+                    text = "Dia",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WEEKDAY_OPTIONS.forEach { option ->
+                        val selected = selectedDay == option.dayOfWeek
+                        // A célula inteira (>= 44dp em celular de 360dp) é o alvo de toque; o círculo visível fica 4dp menor.
                         Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = option.fullName }
+                                .selectable(
+                                    selected = selected,
+                                    enabled = !busy,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        selectedDay = option.dayOfWeek
+                                        sheetError = null
+                                    },
                                 ),
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                            )
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(2.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = option.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            letterSpacing = 0.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        ),
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = openText,
-                onValueChange = {
-                    openText = it
-                    openError = null
+            val currentOpen = openMinute
+            val currentClose = closeMinute
+            val closeHint = if (currentOpen != null && currentClose != null && currentClose < currentOpen) {
+                "dia seguinte"
+            } else {
+                null
+            }
+
+            ClockTilePair(
+                firstLabel = "ABRE",
+                firstMinute = currentOpen,
+                secondLabel = "FECHA",
+                secondMinute = currentClose,
+                secondHint = closeHint,
+                activeIndex = activeTile,
+                enabled = !busy,
+                onSelectTile = { index ->
+                    activeTile = index
                     sheetError = null
                 },
-                label = { Text("Abre (HH:MM)") },
-                placeholder = { Text("17:00") },
-                singleLine = true,
-                enabled = !busy,
-                isError = openError != null,
-                supportingText = openError?.let { msg ->
-                    {
-                        Text(
-                            text = msg,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                        )
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Next,
-                ),
-                modifier = Modifier.fillMaxWidth(),
             )
 
-            val previewOpen = parseClockMinute(openText)
-            val previewClose = parseClockMinute(closeText)
-            val previewOvernight = previewOpen != null && previewClose != null && previewClose < previewOpen
-
-            OutlinedTextField(
-                value = closeText,
-                onValueChange = {
-                    closeText = it
-                    closeError = null
-                    sheetError = null
-                },
-                label = { Text("Fecha (HH:MM)") },
-                placeholder = { Text("02:00") },
-                singleLine = true,
+            ClockPicker(
+                title = if (activeTile == 0) "Hora de abrir" else "Hora de fechar",
+                selectedMinute = if (activeTile == 0) currentOpen else currentClose,
                 enabled = !busy,
-                isError = closeError != null,
-                supportingText = {
-                    val msg = closeError
-                    if (msg != null) {
-                        Text(
-                            text = msg,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                        )
-                    } else if (previewOvernight) {
-                        Text("Fecha no dia seguinte (vira a meia-noite).")
+                onChange = { nextMinute ->
+                    sheetError = null
+                    if (activeTile == 0) {
+                        // Só avança automaticamente ao definir a hora de abrir de um turno novo ainda sem fechamento.
+                        val advanceToClose = editingId == null && openMinute == null && closeMinute == null
+                        openMinute = nextMinute
+                        if (advanceToClose) {
+                            activeTile = 1
+                        }
                     } else {
-                        Text("Se fechar depois da meia-noite, digite o horário da madrugada. Ex.: 02:00")
+                        closeMinute = nextMinute
                     }
                 },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier.fillMaxWidth(),
             )
 
             SheetErrorText(sheetError)
@@ -1210,39 +1193,40 @@ internal fun AdegaStoreHoursSheet(
                 label = "Salvar",
                 enabled = !busy,
                 onClick = {
-                    val parsedOpen = parseClockMinute(openText)
-                    val parsedClose = parseClockMinute(closeText)
-                    val nextOpenError = if (parsedOpen == null) INVALID_CLOCK_MESSAGE else null
-                    val nextCloseError = when {
-                        parsedClose == null -> INVALID_CLOCK_MESSAGE
-                        parsedOpen != null && parsedOpen == parsedClose -> "Abertura e fechamento não podem ser iguais."
-                        else -> null
-                    }
-                    openError = nextOpenError
-                    closeError = nextCloseError
-                    sheetError = null
-                    if (nextOpenError == null && nextCloseError == null && parsedOpen != null && parsedClose != null) {
-                        val shift = try {
-                            StoreHours(
-                                id = editingId ?: UUID.randomUUID().toString(),
-                                dayOfWeek = selectedDay,
-                                openMinute = parsedOpen,
-                                closeMinute = parsedClose,
-                            )
-                        } catch (_: IllegalArgumentException) {
-                            sheetError = "Confira o dia e os horários do turno."
-                            null
+                    val open = openMinute
+                    val close = closeMinute
+                    when {
+                        open == null || close == null -> {
+                            sheetError = "Escolha o horário de abrir e o de fechar."
                         }
-                        if (shift != null) {
-                            onSaveShift(
-                                shift,
-                                { sheetError = it },
-                                {
-                                    editingOpen = false
-                                    editingId = null
-                                    sheetError = null
-                                },
-                            )
+                        open == close -> {
+                            sheetError = "Abertura e fechamento não podem ser iguais."
+                        }
+                        else -> {
+                            sheetError = null
+                            val shift = try {
+                                StoreHours(
+                                    id = editingId ?: UUID.randomUUID().toString(),
+                                    dayOfWeek = selectedDay,
+                                    openMinute = open,
+                                    closeMinute = close,
+                                )
+                            } catch (_: IllegalArgumentException) {
+                                sheetError = "Confira o dia e os horários do turno."
+                                null
+                            }
+                            if (shift != null) {
+                                onSaveShift(
+                                    shift,
+                                    { sheetError = it },
+                                    {
+                                        editingOpen = false
+                                        editingId = null
+                                        activeTile = 0
+                                        sheetError = null
+                                    },
+                                )
+                            }
                         }
                     }
                 },
@@ -1254,8 +1238,7 @@ internal fun AdegaStoreHoursSheet(
                 onClick = {
                     editingOpen = false
                     editingId = null
-                    openError = null
-                    closeError = null
+                    activeTile = 0
                     sheetError = null
                 },
             )
@@ -1278,11 +1261,13 @@ internal fun AdegaAlcoholCutoffSheet(
     // Em StoreSettings, álcool é permitido de alcoholStartMinute até alcoholEndMinute;
     // portanto o corte (parar de vender) começa em alcoholEndMinute e termina em alcoholStartMinute.
     var enabled by rememberSaveable { mutableStateOf(settings.alcoholCutoffEnabled) }
-    var stopText by rememberSaveable { mutableStateOf(formatClockMinute(settings.alcoholEndMinute)) }
-    var resumeText by rememberSaveable { mutableStateOf(formatClockMinute(settings.alcoholStartMinute)) }
-    var stopError by rememberSaveable { mutableStateOf<String?>(null) }
-    var resumeError by rememberSaveable { mutableStateOf<String?>(null) }
+    var stopMinute by rememberSaveable { mutableIntStateOf(settings.alcoholEndMinute) }
+    var resumeMinute by rememberSaveable { mutableIntStateOf(settings.alcoholStartMinute) }
+    var activeTile by rememberSaveable { mutableIntStateOf(0) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val pickerEnabled = !busy && enabled
+    val resumeHint = if (resumeMinute < stopMinute) "dia seguinte" else null
 
     SettingsModalSheet(title = "Parar álcool a partir de", busy = busy, onDismiss = onDismiss) {
         SheetSwitchRow(
@@ -1292,64 +1277,36 @@ internal fun AdegaAlcoholCutoffSheet(
             enabled = !busy,
             onCheckedChange = {
                 enabled = it
-                stopError = null
-                resumeError = null
                 sheetError = null
             },
         )
 
-        OutlinedTextField(
-            value = stopText,
-            onValueChange = {
-                stopText = it
-                stopError = null
+        ClockTilePair(
+            firstLabel = "PARA ÀS",
+            firstMinute = stopMinute,
+            secondLabel = "VOLTA ÀS",
+            secondMinute = resumeMinute,
+            secondHint = resumeHint,
+            activeIndex = activeTile,
+            enabled = pickerEnabled,
+            onSelectTile = { index ->
+                activeTile = index
                 sheetError = null
             },
-            label = { Text("Parar a partir de (HH:MM)") },
-            placeholder = { Text("22:00") },
-            singleLine = true,
-            enabled = !busy && enabled,
-            isError = stopError != null,
-            supportingText = stopError?.let { msg ->
-                {
-                    Text(
-                        text = msg,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.Next,
-            ),
-            modifier = Modifier.fillMaxWidth(),
         )
 
-        OutlinedTextField(
-            value = resumeText,
-            onValueChange = {
-                resumeText = it
-                resumeError = null
+        ClockPicker(
+            title = if (activeTile == 0) "Hora de parar" else "Hora de voltar",
+            selectedMinute = if (activeTile == 0) stopMinute else resumeMinute,
+            enabled = pickerEnabled,
+            onChange = { nextMinute ->
                 sheetError = null
-            },
-            label = { Text("Voltar a vender às (HH:MM)") },
-            placeholder = { Text("08:00") },
-            singleLine = true,
-            enabled = !busy && enabled,
-            isError = resumeError != null,
-            supportingText = resumeError?.let { msg ->
-                {
-                    Text(
-                        text = msg,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
+                if (activeTile == 0) {
+                    stopMinute = nextMinute
+                } else {
+                    resumeMinute = nextMinute
                 }
             },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Text,
-                imeAction = ImeAction.Done,
-            ),
-            modifier = Modifier.fillMaxWidth(),
         )
 
         SheetErrorText(sheetError)
@@ -1358,49 +1315,37 @@ internal fun AdegaAlcoholCutoffSheet(
             label = "Salvar",
             enabled = !busy,
             onClick = {
-                val parsedStop = parseClockMinute(stopText)
-                val parsedResume = parseClockMinute(resumeText)
                 if (!enabled) {
-                    stopError = null
-                    resumeError = null
                     sheetError = null
                     onSaveSettings(
                         "Corte de álcool salvo.",
                         { sheetError = it },
                         onDismiss,
                     ) { current ->
-                        if (parsedStop != null && parsedResume != null && parsedStop != parsedResume) {
+                        if (stopMinute != resumeMinute) {
                             current.copy(
                                 alcoholCutoffEnabled = false,
-                                alcoholStartMinute = parsedResume,
-                                alcoholEndMinute = parsedStop,
+                                alcoholStartMinute = resumeMinute,
+                                alcoholEndMinute = stopMinute,
                             )
                         } else {
                             current.copy(alcoholCutoffEnabled = false)
                         }
                     }
+                } else if (stopMinute == resumeMinute) {
+                    sheetError = "Os dois horários não podem ser iguais."
                 } else {
-                    val nextStopError = if (parsedStop == null) INVALID_CLOCK_MESSAGE else null
-                    val nextResumeError = when {
-                        parsedResume == null -> INVALID_CLOCK_MESSAGE
-                        parsedStop != null && parsedStop == parsedResume -> "Os dois horários não podem ser iguais."
-                        else -> null
-                    }
-                    stopError = nextStopError
-                    resumeError = nextResumeError
                     sheetError = null
-                    if (nextStopError == null && nextResumeError == null && parsedStop != null && parsedResume != null) {
-                        onSaveSettings(
-                            "Corte de álcool salvo.",
-                            { sheetError = it },
-                            onDismiss,
-                        ) { current ->
-                            current.copy(
-                                alcoholCutoffEnabled = true,
-                                alcoholStartMinute = parsedResume,
-                                alcoholEndMinute = parsedStop,
-                            )
-                        }
+                    onSaveSettings(
+                        "Corte de álcool salvo.",
+                        { sheetError = it },
+                        onDismiss,
+                    ) { current ->
+                        current.copy(
+                            alcoholCutoffEnabled = true,
+                            alcoholStartMinute = resumeMinute,
+                            alcoholEndMinute = stopMinute,
+                        )
                     }
                 }
             },

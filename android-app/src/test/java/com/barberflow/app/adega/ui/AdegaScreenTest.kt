@@ -73,6 +73,14 @@ class AdegaScreenTest : ShellHarness() {
                 }
         }?.config?.getOrNull(SemanticsProperties.ToggleableState)
 
+    private fun ShellTestActivity.isSelected(label: String): Boolean =
+        roots(this).asReversed().flatMap { it.walk().toList() }.any { node ->
+            node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                node.walk().any { child ->
+                    child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                }
+        }
+
     private fun ShellTestActivity.awaitEnabled(label: String) {
         var tries = 0
         while (tries++ < 40) {
@@ -262,12 +270,14 @@ class AdegaScreenTest : ShellHarness() {
         activity.shows("Seguir horário", "+ Turno")
 
         activity.click("+ Turno")
-        activity.shows("Novo turno", "Sexta", "Abre (HH:MM)", "Fecha (HH:MM)")
+        activity.shows("Novo turno", "Dia", "ABRE", "FECHA", "Hora de abrir")
 
-        activity.click("Sexta")
-        activity.setText("Abre (HH:MM)", "17:00")
-        activity.setText("Fecha (HH:MM)", "02:00")
-        activity.shows("Fecha no dia seguinte (vira a meia-noite).")
+        activity.clickByContentDescription("Sexta")
+        activity.click("17")
+        activity.shows("Hora de fechar")
+        assertTrue(activity.isSelected("FECHA"))
+        activity.click("02")
+        activity.shows("dia seguinte")
         activity.click("Salvar")
 
         val hours = awaitDb({ repo.hours() }, { it.size == 1 })
@@ -277,6 +287,81 @@ class AdegaScreenTest : ShellHarness() {
         assertEquals(1020, shift.openMinute)
         assertEquals(120, shift.closeMinute)
         assertTrue(shift.crossesMidnight)
+    }
+
+    @Test
+    fun `new shift without chosen hours shows error and does not save`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+
+        activity.click("Horário de funcionamento")
+        activity.click("+ Turno")
+        activity.shows("Novo turno", "--:--")
+
+        activity.click("Salvar")
+        activity.shows("Escolha o horário de abrir e o de fechar.")
+        assertTrue(runBlocking { repo.hours() }.isEmpty())
+    }
+
+    @Test
+    fun `shift picker applies selected minutes to opening time`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+
+        activity.click("Horário de funcionamento")
+        activity.click("+ Turno")
+        activity.shows("Novo turno", "Hora de abrir")
+
+        activity.click("10")
+        // Em turno novo, escolher a hora de abrir avança para FECHA; voltamos para ABRE para ajustar os minutos.
+        activity.click("ABRE")
+        activity.shows("Hora de abrir")
+        activity.click(":30")
+        activity.shows("10:30")
+        activity.click("FECHA")
+        activity.click("18")
+        activity.click("Salvar")
+
+        val hours = awaitDb({ repo.hours() }, { it.size == 1 })
+        val shift = hours.single()
+        assertEquals(630, shift.openMinute)
+        assertEquals(1080, shift.closeMinute)
+    }
+
+    @Test
+    fun `editing legacy shift with non-quarter minute keeps minute selected and preserves value`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking {
+            repo.saveHours(
+                StoreHours(
+                    id = "h-legacy",
+                    dayOfWeek = 5,
+                    openMinute = 17 * 60 + 20,
+                    closeMinute = 2 * 60,
+                ),
+            )
+        }
+
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+
+        activity.click("Horário de funcionamento")
+        activity.shows("Sexta", "17:20 às 02:00")
+        activity.click("Sexta")
+
+        activity.shows("Editar turno", "17:20", ":20")
+        assertTrue(activity.isSelected(":20"))
+        assertTrue(activity.isSelected("17"))
+        activity.click("Salvar")
+
+        activity.shows("Seguir horário", "17:20 às 02:00")
+        val saved = runBlocking { repo.hours() }.single()
+        assertEquals("h-legacy", saved.id)
+        assertEquals(5, saved.dayOfWeek)
+        assertEquals(1040, saved.openMinute)
+        assertEquals(120, saved.closeMinute)
     }
 
     @Test
@@ -340,12 +425,16 @@ class AdegaScreenTest : ShellHarness() {
         activity.shows("Parar álcool a partir de")
 
         activity.click("Parar álcool a partir de")
-        activity.shows("Parar venda de álcool neste horário")
+        activity.shows("Parar venda de álcool neste horário", "PARA ÀS", "VOLTA ÀS")
         if (activity.toggleState("Parar venda de álcool neste horário") != ToggleableState.On) {
             activity.click("Parar venda de álcool neste horário")
         }
-        activity.setText("Parar a partir de (HH:MM)", "22:00")
-        activity.setText("Voltar a vender às (HH:MM)", "09:00")
+        activity.shows("Hora de parar")
+        activity.click("22")
+        activity.click("VOLTA ÀS")
+        activity.shows("Hora de voltar")
+        activity.click("09")
+        activity.shows("dia seguinte")
         activity.click("Salvar")
 
         val saved = awaitDb({ repo.settings() }, { it.alcoholCutoffEnabled })
