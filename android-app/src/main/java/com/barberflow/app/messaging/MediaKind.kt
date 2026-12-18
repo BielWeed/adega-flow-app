@@ -9,5 +9,6 @@ enum class MediaKind {
     LOCATION,
     DOCUMENT,
     DELETED,
+    REACTION,
     OTHER,
 }

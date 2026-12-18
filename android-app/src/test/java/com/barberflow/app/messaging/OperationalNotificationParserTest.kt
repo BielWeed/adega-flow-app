@@ -732,4 +732,89 @@ class OperationalNotificationParserTest {
         )
         assertNull(mixed.detectedPhone)
     }
+
+    @Test fun `reactions in PT-BR EN and ES are flagged as non-text REACTION while normal text with reagiu stays text`() {
+        val reactions = listOf(
+            "Reagiu com 👍 a: \"Pedido #1 recebido\"",
+            "Reagiu com ❤️ à \"Seu pedido está pronto\"",
+            "Reagiu com 😂 a: \u201COi\u201D",
+            "Reacted 👍 to \"Hi\"",
+            "Reacted ❤️ to: \"Order confirmed\"",
+            "Reaccionó con 👍 a \"Hola\"",
+            "Reacciono con 😂 a «Gracias»",
+        )
+        reactions.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 4000L + idx)))).events.single()
+            assertTrue("Reação '$text' deve ser marcada como mídia", event.media)
+            assertTrue("Reação sem anexo deve marcar mediaFromBodyOnly", event.mediaFromBodyOnly)
+            assertEquals("Reação '$text' deve ser MediaKind.REACTION", MediaKind.REACTION, event.mediaKind)
+        }
+
+        val normalTexts = listOf(
+            "Ele reagiu com 👍 a: \"oi\"",
+            "Reagiu bem à entrega",
+            "Reacted fast",
+            "Reagiu com atraso",
+        )
+        normalTexts.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 5000L + idx)))).events.single()
+            assertFalse("Texto comum '$text' não pode virar mídia", event.media)
+            assertEquals(MediaKind.TEXT, event.mediaKind)
+        }
+    }
+
+    @Test fun `alien gif headphone audio poll and ES or PT-PT deleted messages are flagged as non-text`() {
+        val alienGif = requireBatch(notification(listOf(message("👾 GIF animado", 6000L)))).events.single()
+        assertTrue(alienGif.media)
+        assertEquals(MediaKind.OTHER, alienGif.mediaKind)
+
+        val headphone = requireBatch(notification(listOf(message("🎧 Áudio (0:12)", 6001L)))).events.single()
+        assertTrue(headphone.media)
+        assertEquals(MediaKind.AUDIO, headphone.mediaKind)
+
+        val poll = requireBatch(notification(listOf(message("📊 Enquete: Qual cerveja?", 6002L)))).events.single()
+        assertTrue(poll.media)
+        assertEquals(MediaKind.OTHER, poll.mediaKind)
+
+        val deletedBodies = listOf(
+            "Se eliminó este mensaje",
+            "Eliminaste este mensaje",
+            "Mensaje eliminado",
+            "Esta mensagem foi eliminada",
+            "Eliminaste esta mensagem",
+            "Apagou esta mensagem.",
+        )
+        deletedBodies.forEachIndexed { idx, body ->
+            val event = requireBatch(notification(listOf(message(body, 6100L + idx)))).events.single()
+            assertTrue("Mensagem apagada '$body' deve ser marcada como mídia", event.media)
+            assertEquals("Mensagem apagada '$body' deve ser MediaKind.DELETED", MediaKind.DELETED, event.mediaKind)
+        }
+    }
+
+    @Test fun `blank or invisible-space client message is skipped without dropping siblings while blank own fails closed`() {
+        // Mensagem só com espaço invisível do cliente sozinha devolve null (lote vazio).
+        assertNull(parse(notification(listOf(message("\u3000", 1000, peer)))))
+        assertNull(parse(notification(listOf(message("\u00A0  \t", 1000, peer)))))
+
+        // No meio do lote, a mensagem vazia/invisível do cliente é pulada sem derrubar as mensagens válidas dele.
+        val mixed = requireBatch(
+            notification(
+                listOf(
+                    message("Oi", 1000, peer),
+                    message("\u3000", 2000, peer),
+                    message("1", 3000, peer),
+                ),
+            ),
+        )
+        assertEquals(listOf("Oi", "1"), mixed.events.map { it.body })
+        assertEquals(listOf(false, false), mixed.events.map { it.own })
+
+        // Fala própria vazia sem anexo continua falhando fechado para não responder por cima do dono.
+        assertNull(parse(notification(listOf(message(" ", 1000, self), message("Oi", 2000, peer)))))
+        assertNull(parse(notification(listOf(message("\u3000", 1000, null), message("Oi", 2000, peer)))))
+
+        // Lote ambíguo com outro remetente mandando espaço invisível continua recusado.
+        val other = person("Outro", "other")
+        assertNull(parse(notification(listOf(message("\u3000", 1000, other), message("Oi", 2000, peer)))))
+    }
 }

@@ -565,6 +565,24 @@ class OrderStateMachineTest {
     }
 
     @Test
+    fun `reaction message is ignored without touching counters or effects`() {
+        val ctx = AdegaTestFixture.context()
+        // invalidCount e mediaCount já > 0: reação não pode somar nem zerar nada (a próxima mídia real ainda conta).
+        val state = startState().copy(step = OrderStep.MAIN_MENU, invalidCount = 1, mediaCount = 1)
+
+        val decision = machine.handle(state, OrderInput("Reagiu com 👍 a: \"Oi\"", MediaKind.REACTION), ctx) as OrderDecision.Reply
+        assertEquals(state, decision.next)
+        assertNull(decision.reply)
+        assertTrue(decision.effects.isEmpty())
+        assertFalse(decision.unrecognizedInput)
+
+        // Controle: a mesma posição com um áudio de verdade ainda soma entrada inválida e responde.
+        val audio = machine.handle(state, OrderInput("", MediaKind.AUDIO), ctx) as OrderDecision.Reply
+        assertTrue(audio.reply is OrderReply.MediaNotSupported)
+        assertEquals(2, audio.next.invalidCount)
+    }
+
+    @Test
     fun `pix receipt only with open pix order`() {
         val pixNew = AdegaTestFixture.sampleOrder(orderNumber = 15, status = OrderStatus.NEW, paymentMethod = PaymentMethod.PIX)
         val pixOut = AdegaTestFixture.sampleOrder(orderNumber = 16, status = OrderStatus.OUT_FOR_DELIVERY, paymentMethod = PaymentMethod.PIX)

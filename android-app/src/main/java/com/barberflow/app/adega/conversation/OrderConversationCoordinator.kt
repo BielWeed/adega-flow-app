@@ -20,14 +20,14 @@ private val WHITESPACE_COLLAPSE = Regex("\\s+")
 /**
  * Motor de entrada da adega plugado na porta [InboundConversationEngine] da Fase 1.
  * Encaminha para o coordenador todas as mídias exceto [MediaKind.TEXT] (tratado como texto
- * comum pelo processador) e [MediaKind.DELETED] (ignorado em silêncio).
+ * comum pelo processador), [MediaKind.DELETED] e [MediaKind.REACTION] (ignorados em silêncio).
  */
 class OrderInboundEngine(
     private val runnerFactory: (AppDatabase) -> OrderTurnRunner,
 ) : InboundConversationEngine {
 
     override fun handlesMedia(kind: MediaKind): Boolean =
-        kind != MediaKind.TEXT && kind != MediaKind.DELETED
+        kind != MediaKind.TEXT && kind != MediaKind.DELETED && kind != MediaKind.REACTION
 
     /**
      * Cliente anonimizado pelo APAGAR (`eraseClient` grava `anonymizedAt`) está aposentado: o
@@ -137,8 +137,8 @@ class OrderConversationCoordinator(
             null
         }
 
-        // Mensagem apagada não responde nem cancela um prompt pendente.
-        if (turn.mediaKind == MediaKind.DELETED) {
+        // Mensagem apagada ou reação não responde nem cancela um prompt pendente.
+        if (turn.mediaKind == MediaKind.DELETED || turn.mediaKind == MediaKind.REACTION) {
             return@withTransaction InboundTurnResult(
                 duplicate = false,
                 reply = null,
