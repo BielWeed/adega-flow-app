@@ -45,6 +45,6 @@ internal suspend fun seedAdegaCatalog(db: AppDatabase) {
  * Fase 3. O próximo "1" confirma o pedido.
  */
 internal val ADEGA_UNTIL_REVIEW: List<String> = listOf(
-    "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+    "Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1", "1", "1",
     "Rua das Flores, 120, portão azul", "4", "100",
 )

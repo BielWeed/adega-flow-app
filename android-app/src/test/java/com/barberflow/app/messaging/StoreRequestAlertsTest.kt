@@ -279,7 +279,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
 
     @Test fun `giving back a waiting conversation returns it, clears the cart and cancels only its notice`() = runBlocking {
         // Carrinho cheio antes do pedido de atendente: o item precisa sumir na devolução, como sempre sumiu.
-        say(chat, "Oi", "1", "1", "1")
+        say(chat, "Oi", "1", "1", "1", "1", "1")
         assertEquals(OrderStep.CART, step())
         assertNotNull(db.menus().get(chat))
         processor(now = { clock + 10_000L }).process(batch(chat, event("ask", "loja", clock + 10_000L)))

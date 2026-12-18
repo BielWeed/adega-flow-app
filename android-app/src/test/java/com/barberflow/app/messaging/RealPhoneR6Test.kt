@@ -3,7 +3,6 @@ package com.barberflow.app.messaging
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
-import com.barberflow.app.adega.domain.Temperature
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -310,10 +309,11 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         clientSays("k2", "1", 1)
         clientSays("k3", "1", 2)
         assertEquals(OrderStep.PRODUCT, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken 350 ml (fardo c/ 12) · gelada"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken — a partir de R$ 59,90"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ Brahma"))
 
-        assertTrue(RoomCatalogRepository(db).setVariantInStock("v-heineken-fardo", Temperature.COLD, false))
+        // A Heineken some da lista: a Brahma passa a ser o 1, e o 1 da tela velha não pode escolhê-la.
+        assertTrue(RoomCatalogRepository(db).setProductInStock("p-heineken", false))
         val before = sent().size
         var snapshotValid = true
         t = clock + 5 * 60_000L
@@ -336,6 +336,7 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         val afterFirst = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
         assertEquals(OrderStep.PRODUCT, afterFirst.step)
         assertTrue("1 da lista velha não pode escolher item da lista nova", afterFirst.cart.isEmpty())
+        assertNull("nem deixar produto da lista nova pendente de escolha", afterFirst.selectedProductId)
         assertEquals("reply:k6", firstProc.lastCarriedOutboxId)
         val tried = requireNotNull(db.dao().outboxMessage("reply:k6"))
         assertEquals("PENDING", tried.state)
@@ -358,8 +359,8 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals(SendResult.Sent, proc(adapter = adapter).process(second))
         assertEquals("SENT", db.dao().outboxMessage("reply:k6")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
-        assertFalse(sent().last(), sent().last().contains("Heineken 350 ml (fardo c/ 12) · gelada"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Brahma"))
+        assertFalse(sent().last(), sent().last().contains("Heineken —"))
 
         // Reprocessar de novo não duplica o envio.
         assertNull(proc(adapter = adapter).process(second))

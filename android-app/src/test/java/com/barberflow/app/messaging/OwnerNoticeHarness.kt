@@ -132,7 +132,7 @@ abstract class OwnerNoticeHarness {
     }
 
     /** Roteiro do exemplo (a) do desenho até o resumo (REVIEW): o próximo "1" grava o pedido. */
-    protected val untilReview: Array<String> = arrayOf("Oi", "1", "1", "1", "1", "1", "Rua das Flores, 120, portão azul", "4", "100")
+    protected val untilReview: Array<String> = arrayOf("Oi", "1", "1", "1", "1", "1", "1", "1", "Rua das Flores, 120, portão azul", "4", "100")
 
     @Before
     fun setupOwnerNotices() = runBlocking<Unit> {

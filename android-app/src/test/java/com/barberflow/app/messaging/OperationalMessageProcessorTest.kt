@@ -665,7 +665,9 @@ class OperationalMessageProcessorTest {
             setListenerConnected(true)
         }
         fun untilReview(customerName: String): List<String> = listOf(
-            "Oi, boa noite", customerName, "1", "1", "1", "7", "1", "1", "1",
+            // 18+, menu, categoria, produto, temperatura, quantidade (CART), fechar, bairro. Aqui o cliente chega com o
+            // nome conhecido: o 2º texto cai na pergunta de 18+ como resposta inválida, como sempre caiu.
+            "Oi, boa noite", customerName, "1", "1", "1", "1", "1", "1", "1", "1",
             "Rua das Flores, 120, portão azul", "4", "100",
         )
         suspend fun advanceToReview(targetChat: String, label: String, customerName: String, prefix: String) {
@@ -842,7 +844,7 @@ class OperationalMessageProcessorTest {
         }
         try {
             val script = listOf(
-                "Oi, boa noite", "Ana", "1", "1", "1", "7", "1", "1", "1",
+                "Oi, boa noite", "Ana", "1", "1", "1", "1", "1", "1", "1", "1",
                 "Rua das Flores, 120, portão azul", "4", "100",
             )
             script.forEachIndexed { i, text ->

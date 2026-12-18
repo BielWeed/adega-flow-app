@@ -9,7 +9,6 @@ import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
-import com.barberflow.app.adega.domain.Temperature
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,49 +68,86 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("p2", "1")
         clientSays("p3", "1")
         assertEquals(OrderStep.PRODUCT, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken 350 ml (fardo c/ 12) · gelada"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Brahma"))
+        // Pedido em etapas: uma linha por produto (Heineken, Brahma, Skol Litrão, Heineken Long Neck).
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken — a partir de R$ 59,90"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ Brahma"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ Skol Litrão"))
+    }
+
+    /** Da lista de produtos até o CART, escolhendo o 1º produto, a 1ª temperatura e 1 unidade (Heineken gelada, 1x). */
+    private suspend fun fromProductListToCart(prefix: String) {
+        clientSays("${prefix}1", "1")
+        assertEquals(OrderStep.TEMPERATURE, state().step)
+        clientSays("${prefix}2", "1")
+        assertEquals(OrderStep.QUANTITY, state().step)
+        clientSays("${prefix}3", "1")
+        assertEquals(OrderStep.CART, state().step)
     }
 
     @Test
     fun `deactivated product - the number typed from the list on screen is never silently remapped`() = runBlocking<Unit> {
         toProductList()
         val before = sent().size
-        assertTrue(RoomCatalogRepository(db).setVariantInStock("v-heineken-fardo", Temperature.COLD, false))
+        assertTrue(RoomCatalogRepository(db).setProductInStock("p-heineken", false))
 
         clientBursts("d1", "abc", "d2", "3")
 
-        assertTrue("o 3 da tela velha (Brahma) não escolhe nada", state().cart.isEmpty())
+        // O 3 da tela velha é a Skol Litrão; na lista nova o 3 seria a Heineken Long Neck, que o cliente não viu.
+        assertTrue("o 3 da tela velha (Skol) não escolhe nada", state().cart.isEmpty())
+        assertNull("nem deixa um produto pendente de escolha", state().selectedProductId)
         assertEquals(OrderStep.PRODUCT, state().step)
         assertEquals("uma resposta só", before + 1, sent().size)
         val shown = sent().last()
-        assertFalse(shown, shown.contains("Heineken 350 ml (fardo c/ 12) · gelada"))
-        assertTrue(shown, shown.contains("1️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
-        assertTrue(shown, shown.contains("2️⃣ Brahma"))
+        assertFalse(shown, shown.contains("Heineken —"))
+        assertTrue(shown, shown.contains("1️⃣ Brahma"))
+        assertTrue(shown, shown.contains("2️⃣ Skol Litrão"))
         assertNull("a fila não guarda nada", db.dao().pendingOutboxForConversation(chat).firstOrNull())
 
         clientSays("d3", "2")
-        assertEquals("depois de ver a lista nova, o 2 é a Brahma", listOf("p-brahma"), state().cart.map { it.productId })
+        // A Skol só tem uma embalagem e uma temperatura: vai direto para a quantidade, ainda sem entrar no carrinho.
+        assertEquals("depois de ver a lista nova, o 2 é a Skol", "p-skol-litrao", state().selectedProductId)
+        assertEquals(OrderStep.QUANTITY, state().step)
+        assertTrue(state().cart.isEmpty())
+        clientSays("d4", "1")
+        assertEquals(listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product added later - the number typed from the list on screen keeps the item the client saw`() = runBlocking<Unit> {
         toProductList()
         val catalog = RoomCatalogRepository(db)
-        val brahma = catalog.snapshot().variant("v-brahma-fardo")!!
-        assertTrue(catalog.saveVariant(brahma.copy(naturalPriceCents = 4000L)))
+        // Produto novo no INÍCIO da lista: o 3 da lista nova seria a Brahma, mas o 3 da tela é a Skol Litrão.
+        assertTrue(
+            catalog.saveProduct(
+                Product(
+                    id = "p-novo",
+                    categoryId = SampleCatalog.CAT_CERVEJAS_ID,
+                    name = "Amstel",
+                    temperatureApplies = false,
+                    sortOrder = 0,
+                ),
+            ),
+        )
+        assertTrue(
+            catalog.saveVariant(
+                ProductVariant(id = "v-novo", productId = "p-novo", label = "un", naturalPriceCents = 900L, coldPriceCents = null, sortOrder = 1),
+            ),
+        )
 
-        clientBursts("n1", "abc", "n2", "4")
+        clientBursts("n1", "abc", "n2", "3")
 
-        assertEquals("o 4 da tela é a Skol", listOf("p-skol-litrao"), state().cart.map { it.productId })
+        assertEquals("o 3 da tela é a Skol", "p-skol-litrao", state().selectedProductId)
+        assertEquals(OrderStep.QUANTITY, state().step)
+        assertTrue(state().cart.isEmpty())
+        clientSays("n3", "1")
+        assertEquals(listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `deactivated neighborhood - the number typed from the list on screen never picks another fee`() = runBlocking<Unit> {
         toProductList()
+        fromProductListToCart("bq")
         clientSays("b1", "1")
-        clientSays("b2", "1")
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Centro"))
         val before = sent().size
@@ -269,6 +305,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.PRODUCT, state().step)
         assertEquals(1, state().page)
         assertTrue("o 1 do burst não escolhe prod-10", state().cart.isEmpty())
+        assertNull("nem deixa prod-10 pendente de quantidade", state().selectedProductId)
         assertEquals(beforeMore + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 10"))
         assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
@@ -278,14 +315,20 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.PRODUCT, state().step)
         assertEquals(0, state().page)
         assertTrue("o 1 do burst não escolhe prod-01", state().cart.isEmpty())
+        assertNull("nem deixa prod-01 pendente de quantidade", state().selectedProductId)
         assertEquals(beforePrev + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 01"))
 
         clientSays("pp8", "10")
         clientSays("pp9", "1")
         val picked = state()
-        assertEquals(OrderStep.CART, picked.step)
-        assertEquals(listOf("prod-10"), picked.cart.map { it.productId })
+        // Uma embalagem e uma temperatura: o produto escolhido vai direto para a pergunta da quantidade.
+        assertEquals(OrderStep.QUANTITY, picked.step)
+        assertEquals("prod-10", picked.selectedProductId)
+        assertTrue(picked.cart.isEmpty())
+        clientSays("pp10", "1")
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(listOf("prod-10"), state().cart.map { it.productId })
     }
 
     @Test
@@ -305,8 +348,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
             )
         }
         toProductList()
+        fromProductListToCart("nq")
         clientSays("np1", "1")
-        clientSays("np2", "1")
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 01"))
         assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
@@ -342,6 +385,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("cc2", "1")
         clientSays("cc3", "1")
         clientSays("cc4", "1")
+        assertEquals(OrderStep.QUANTITY, state().step)
+        clientSays("cc4b", "1")
         assertEquals(OrderStep.CART, state().step)
         assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 01"))
         assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
