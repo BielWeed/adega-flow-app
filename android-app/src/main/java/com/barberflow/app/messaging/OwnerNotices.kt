@@ -134,17 +134,22 @@ internal class OrderAlerts(
             false
         } else {
             ensureChannel()
-            val tag = tagFor(notice)
-            val notification = build(notice, tag)
-            val send = notifier
-            if (send != null) {
-                send(tag, NOTIFICATION_ID, notification)
+            // Canal desligado pelo dono: o Android descarta o aviso sem erro, então não é "avisei".
+            if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
+                false
             } else {
-                val manager = context.getSystemService(NotificationManager::class.java)
-                    ?: throw IllegalStateException("NotificationManager unavailable")
-                manager.notify(tag, NOTIFICATION_ID, notification)
+                val tag = tagFor(notice)
+                val notification = build(notice, tag)
+                val send = notifier
+                if (send != null) {
+                    send(tag, NOTIFICATION_ID, notification)
+                } else {
+                    val manager = context.getSystemService(NotificationManager::class.java)
+                        ?: throw IllegalStateException("NotificationManager unavailable")
+                    manager.notify(tag, NOTIFICATION_ID, notification)
+                }
+                true
             }
-            true
         }
     } catch (error: Exception) {
         Log.w(TAG, "aviso de pedido não saiu: ${error.javaClass.simpleName}")

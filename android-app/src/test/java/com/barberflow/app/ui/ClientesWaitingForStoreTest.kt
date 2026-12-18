@@ -114,7 +114,7 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         val activity = clientes()
         activity.shows("Esperando atendimento (2)")
         val on = texts(activity)
-        assertTrue("Pediram para falar com a loja. O robô não responde eles até você devolver." in on)
+        assertTrue("Pediram para falar com a loja. Enquanto você não devolver, o robô só avisa o cliente que a loja vai responder." in on)
         assertTrue("Pediu há 12 min" in on)
         assertTrue("Pediu há 3 h" in on)
         assertEquals(2, activity.returnButtons().size)

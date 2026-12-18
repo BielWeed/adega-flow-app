@@ -1089,7 +1089,7 @@ private fun WaitingStatusLine() {
 }
 
 internal const val WAITING_STATUS_TEXT = "Robô parado — esperando atendimento"
-internal const val WAITING_HELP_TEXT = "Pediram para falar com a loja. O robô não responde eles até você devolver."
+internal const val WAITING_HELP_TEXT = "Pediram para falar com a loja. Enquanto você não devolver, o robô só avisa o cliente que a loja vai responder."
 internal const val WAITING_RETURN_LABEL = "Devolver ao robô"
 
 /**

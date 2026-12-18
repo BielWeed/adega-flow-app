@@ -46,8 +46,14 @@ internal class StoreRequestAlerts(
             false
         } else {
             ensureChannel()
-            deliver(conversationId, build(conversationId, displayName, silent))
-            true
+            // Canal desligado pelo dono: o Android descarta o aviso sem erro. Devolver `false` evita gastar a janela de 30 min
+            // de toque com um aviso que nunca apareceu.
+            if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
+                false
+            } else {
+                deliver(conversationId, build(conversationId, displayName, silent))
+                true
+            }
         }
     } catch (error: Exception) {
         Log.w(TAG, "aviso de pedido da loja não saiu: ${error.javaClass.simpleName}")
@@ -89,8 +95,10 @@ internal class StoreRequestAlerts(
     }
 
     private fun build(conversationId: String, displayName: String, silent: Boolean = false): Notification {
-        val title = title(displayName)
-        val text = text(firstNameOf(displayName))
+        // Sem nome de verdade (rótulo que o próprio app inventa, ou vazio): título genérico e "essa pessoa" no corpo.
+        val named = !isPlaceholderName(displayName)
+        val title = if (named) title(displayName) else PUBLIC_TITLE
+        val text = text(if (named) firstNameOf(displayName) else null)
         val data = dataFor(conversationId)
         val open = PendingIntent.getActivity(
             context,
@@ -133,7 +141,7 @@ internal class StoreRequestAlerts(
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-                description = "Avisa quando um cliente pede para falar com a loja e o robô para de responder."
+                description = "Avisa quando um cliente pede para falar com a loja e o robô passa a só avisar que a loja vai responder."
             },
         )
     }
@@ -149,8 +157,20 @@ internal class StoreRequestAlerts(
 
         fun title(name: String): String = "$name quer falar com a loja"
 
+        /**
+         * Rótulos que o PRÓPRIO app põe no lugar de um nome que não veio: "Conversa" (o WhatsApp não mandou nome do contato:
+         * `OperationalNotificationParser` e `OperationalMessageProcessor`), "Contato" (`safeConversationName`, sem rótulo
+         * nenhum) e "Cliente WhatsApp" (o cadastro provisório do robô). Comparação pelo texto inteiro: um contato que se
+         * chama "Conversa Fiada Adega" é um nome de verdade.
+         */
+        internal fun isPlaceholderName(name: String): Boolean =
+            name.isBlank() || PLACEHOLDER_NAMES.any { it.equals(name.trim(), ignoreCase = true) }
+
+        private val PLACEHOLDER_NAMES = listOf("Conversa", "Contato", "Cliente WhatsApp")
+
+        /** O robô segue respondendo (aviso e lembrete), mas só isso: não é mais "parou de responder". */
         fun text(firstName: String?): String =
-            "O robô parou de responder ${firstName ?: "essa pessoa"}. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes."
+            "Até você devolver, o robô só avisa ${firstName ?: "essa pessoa"} que a loja vai responder. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes."
 
         /** `data` única por conversa: sem isso o Android trataria as intenções de duas conversas como a mesma. */
         internal fun dataFor(conversationId: String): Uri =

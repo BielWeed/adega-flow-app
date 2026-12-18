@@ -75,8 +75,12 @@ internal class RobotAlerts(
             // Relógio que voltou (ajuste manual, rede): "tocou no futuro" não é "tocou há pouco". Sem isto, tudo ficava mudo.
             val guarded = lastSound != 0L && current >= lastSound && current - lastSound < SOUND_GUARD_MS
             val withSound = wantsSound && !guarded
+            val channel = if (withSound) CHANNEL_PARADO else CHANNEL_PAUSA
             ensureChannels()
-            val notification = build(kind, resumeAt, current, if (withSound) CHANNEL_PARADO else CHANNEL_PAUSA)
+            // Canal desligado pelo dono nas configurações do celular: o Android descarta o aviso sem erro. Não é "avisei":
+            // gravar o aviso ativo e a guarda de som aqui deixaria a mesma parada muda depois que ele religar o canal.
+            if (isChannelBlocked(context, channel)) return@synchronized false
+            val notification = build(kind, resumeAt, current, channel)
             deliver(notification)
             // Só marca depois de entregar: uma falha do sistema não deixa estado preso nem gasta a guarda de som.
             state.activeAlertKind = kind.name
@@ -219,6 +223,17 @@ internal class RobotAlerts(
         fun pauseText(resumeAt: Long, zone: ZoneId): String =
             "Chegaram muitas mensagens de uma vez. Para proteger o número da adega, ele volta sozinho às ${clock(resumeAt, zone)}. " +
                 "Quem escrever até lá fica sem resposta automática."
+
+        /**
+         * O dono desligou este canal nas configurações do celular (importância "nenhuma")? Canal que ainda não existe, ou
+         * uma falha ao perguntar ao sistema, contam como NÃO bloqueado: na dúvida, avisa como sempre avisou.
+         */
+        internal fun isChannelBlocked(context: Context, channelId: String): Boolean = try {
+            context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(channelId)?.importance ==
+                NotificationManager.IMPORTANCE_NONE
+        } catch (_: Exception) {
+            false
+        }
 
         internal fun canPost(context: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

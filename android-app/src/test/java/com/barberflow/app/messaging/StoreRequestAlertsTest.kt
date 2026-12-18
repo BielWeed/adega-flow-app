@@ -43,7 +43,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
         val notification = requireNotNull(storeRequestPosted())
         assertEquals("Lucas Teste quer falar com a loja", notification.title())
         assertEquals(
-            "O robô parou de responder Lucas. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes.",
+            "Até você devolver, o robô só avisa Lucas que a loja vai responder. Responda no WhatsApp e, quando terminar, devolva ao robô na tela Clientes.",
             notification.bigText(),
         )
         assertEquals("pedido_loja", notification.channelId)
@@ -135,7 +135,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
         processor().process(batch(otherChat, event("ask2", "loja")))
         val notification = requireNotNull(storeRequestPosted(otherChat))
         assertEquals("Marcos Teste quer falar com a loja", notification.title())
-        assertTrue(notification.bigText().startsWith("O robô parou de responder Marcos."))
+        assertTrue(notification.bigText().startsWith("Até você devolver, o robô só avisa Marcos que a loja vai responder."))
     }
 
     // ---------- uma vez só ----------
