@@ -451,6 +451,74 @@ class OrderProcessorSafetyTest {
         }
     }
 
+    /** Processa um lote em que o envio fica adiado (o aviso nasce PENDING e não sai), como no deferGate real. */
+    private suspend fun processAndDeferDelivery(batch: OperationalBatch, at: Long) {
+        var hold = false
+        processor(gate = { !hold }, now = { at }, onDispatch = { hold = true }).process(batch)
+    }
+
+    @Test
+    fun `closed store burst of three texts in one batch sends exactly one notice`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val t = clock + 1_000L
+        val result = processor(now = { t + 2_000L }).process(
+            batch(
+                event("burst-1", "Oi", time = t),
+                event("burst-2", "tem cerveja?", time = t + 1_000L),
+                event("burst-3", "alguem?", time = t + 2_000L),
+            ),
+        )
+        assertEquals(SendResult.Sent, result)
+        assertEquals("rajada com a loja fechada: exatamente 1 aviso", 1, fake.sent.size)
+        assertTrue(fake.sent.single().second.contains("fechados"))
+        assertFalse(bindings.get(chat)!!.paused)
+    }
+
+    @Test
+    fun `closed store notice deferred in the first batch is not lost when the second batch arrives`() = runBlocking<Unit> {
+        setStoreOpen(false)
+        val t = clock + 1_000L
+        processAndDeferDelivery(batch(event("def-1", "Oi", time = t)), at = t)
+        assertTrue("o aviso do 1º lote ficou na fila sem sair", fake.sent.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:def-1")?.state)
+
+        val result = processor(now = { t + 3_000L }).process(batch(event("def-2", "tem cerveja?", time = t + 3_000L)))
+        assertEquals(SendResult.Sent, result)
+        assertEquals("exatamente 1 aviso no total", 1, fake.sent.size)
+        assertTrue(fake.sent.single().second.contains("fechados"))
+
+        // Agora o aviso saiu: o próximo texto fica em silêncio.
+        assertNull(processor(now = { t + 6_000L }).process(batch(event("def-3", "kkk", time = t + 6_000L))))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test
+    fun `closed store notice that ended cancelled or failed does not open the silence window`() = runBlocking<Unit> {
+        for ((idx, ending) in listOf("CANCELLED", "FAILED").withIndex()) {
+            fake.sent.clear()
+            val targetChat = chatFor(40 + idx)
+            registerLinkedClient(targetChat, "ending-$idx", "Cliente $idx")
+            setStoreOpen(false)
+            val t = clock + 1_000L + idx * 10_000L
+            val first = event("end-$idx-1", "Oi", time = t)
+            var hold = false
+            processor(gate = { !hold }, now = { t }, onDispatch = { hold = true })
+                .process(batch(first, conversationId = targetChat, label = "Cliente $idx"))
+            assertTrue(fake.sent.isEmpty())
+            db.openHelper.writableDatabase.execSQL(
+                "UPDATE outbox SET state = '$ending' WHERE id = 'reply:end-$idx-1'",
+            )
+            assertEquals(ending, db.dao().outboxMessage("reply:end-$idx-1")?.state)
+
+            val second = event("end-$idx-2", "e aí?", time = t + 2_000L)
+            val result = processor(now = { t + 2_000L })
+                .process(batch(second, conversationId = targetChat, label = "Cliente $idx"))
+            assertEquals("aviso $ending não vale: o próximo texto recebe o aviso", SendResult.Sent, result)
+            assertEquals(1, fake.sent.size)
+            assertTrue(fake.sent.single().second.contains("fechados"))
+        }
+    }
+
     @Test
     fun `closed store warns again only after 60 minutes`() = runBlocking<Unit> {
         setStoreOpen(false)

@@ -54,22 +54,30 @@ class OrderStateMachine(
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         val until = state.closedNoticeUntil
+        val noticeId = state.closedNoticeOutboxId
         if (ctx.storeStatus.open) {
-            return if (decision.next.closedNoticeUntil == null) decision
-            else decision.copy(next = decision.next.copy(closedNoticeUntil = null))
+            return if (decision.next.closedNoticeUntil == null && decision.next.closedNoticeOutboxId == null) decision
+            else decision.copy(next = decision.next.copy(closedNoticeUntil = null, closedNoticeOutboxId = null))
         }
         if (decision.reply !is OrderReply.StoreClosed) {
             // Loja fechada e outra resposta (status, atendente, nome...): a janela do aviso segue valendo.
-            return if (decision.next.closedNoticeUntil == until) decision
-            else decision.copy(next = decision.next.copy(closedNoticeUntil = until))
+            return if (decision.next.closedNoticeUntil == until && decision.next.closedNoticeOutboxId == noticeId) decision
+            else decision.copy(next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId))
         }
-        if (until != null && ctx.now < until) {
-            return decision.copy(reply = null, next = decision.next.copy(closedNoticeUntil = until))
+        if (until != null && ctx.now < until && ctx.closedNoticeDelivered) {
+            return decision.copy(
+                reply = null,
+                next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId),
+            )
         }
         val windowEnd = ctx.now + CLOSED_NOTICE_WINDOW_MS
         val reopensAt = ctx.storeStatus.nextOpeningAt?.toInstant()?.toEpochMilli()
         val newUntil = if (reopensAt != null && reopensAt < windowEnd) reopensAt else windowEnd
-        return decision.copy(next = decision.next.copy(closedNoticeUntil = newUntil))
+        // O id da outbox do aviso novo só existe depois que o coordenador enfileira; ele grava em seguida.
+        return decision.copy(
+            next = decision.next.copy(closedNoticeUntil = newUntil, closedNoticeOutboxId = null),
+            closedNoticeIssued = true,
+        )
     }
 
     private fun decide(

@@ -114,6 +114,12 @@ data class OrderConversationState(
      * abertura; volta a `null` assim que um turno encontra a loja aberta.
      */
     val closedNoticeUntil: Long? = null,
+    /**
+     * Outbox do aviso "loja fechada" que abriu a janela de [closedNoticeUntil]. A janela só silencia se essa
+     * mensagem SAIU (SENT/UNCERTAIN): aviso cancelado, falho ou ainda na fila não vale, e o próximo texto
+     * recebe o aviso de novo. Estado antigo sem o id lê como "não entregue".
+     */
+    val closedNoticeOutboxId: String? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

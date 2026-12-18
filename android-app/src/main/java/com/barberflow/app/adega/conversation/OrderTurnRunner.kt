@@ -66,6 +66,8 @@ data class OrderTurnOutcome(
     val isConfirmation: Boolean,
     val orderId: String?,
     val state: OrderConversationState,
+    /** true quando a resposta é um aviso "loja fechada" novo (o coordenador grava o id da outbox no estado). */
+    val closedNoticeIssued: Boolean = false,
 )
 
 /**
@@ -123,6 +125,7 @@ class OrderTurnRunner(
         withEmojis: Boolean,
         timeoutMinutes: Int,
         reviewUndelivered: Boolean = false,
+        closedNoticeDelivered: Boolean = false,
     ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
@@ -134,6 +137,7 @@ class OrderTurnRunner(
             withEmojis = withEmojis,
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
+            closedNoticeDelivered = closedNoticeDelivered,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -193,6 +197,7 @@ class OrderTurnRunner(
             isConfirmation = replyDecision.isConfirmation,
             orderId = replyDecision.orderId,
             state = finalState,
+            closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
         )
     }
 
@@ -232,6 +237,7 @@ class OrderTurnRunner(
         withEmojis: Boolean,
         timedOut: Boolean,
         reviewUndelivered: Boolean,
+        closedNoticeDelivered: Boolean = false,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -263,6 +269,7 @@ class OrderTurnRunner(
             zone = zone,
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
+            closedNoticeDelivered = closedNoticeDelivered,
             withEmojis = withEmojis,
         )
     }

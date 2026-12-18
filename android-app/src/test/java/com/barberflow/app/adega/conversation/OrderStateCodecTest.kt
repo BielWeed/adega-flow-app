@@ -79,6 +79,7 @@ class OrderStateCodecTest {
             reviewOutboxId = "reply:ev-8",
             priceUpdatePending = true,
             closedNoticeUntil = 1_797_556_200_000L,
+            closedNoticeOutboxId = "reply:ev-10",
             version = 1,
         )
 
@@ -104,7 +105,17 @@ class OrderStateCodecTest {
     fun `state saved before the closed notice existed decodes without a notice window`() {
         val legacy = JSONObject(OrderStateCodec.encode(OrderConversationState(orderKey = "k-legacy")))
         assertFalse(legacy.has("closedNoticeUntil"))
-        assertNull(OrderStateCodec.decode(legacy.toString()) { "unused" }.closedNoticeUntil)
+        assertFalse(legacy.has("closedNoticeOutboxId"))
+        val decoded = OrderStateCodec.decode(legacy.toString()) { "unused" }
+        assertNull(decoded.closedNoticeUntil)
+        assertNull(decoded.closedNoticeOutboxId)
+
+        // Estado gravado pela versão anterior (só a janela, sem o id do aviso): lê como "não entregue".
+        val windowOnly = JSONObject(OrderStateCodec.encode(OrderConversationState(orderKey = "k-window")))
+            .put("closedNoticeUntil", 1_797_556_200_000L)
+        val windowDecoded = OrderStateCodec.decode(windowOnly.toString()) { "unused" }
+        assertEquals(1_797_556_200_000L, windowDecoded.closedNoticeUntil)
+        assertNull(windowDecoded.closedNoticeOutboxId)
     }
 
     @Test

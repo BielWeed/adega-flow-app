@@ -216,6 +216,12 @@ class OrderConversationCoordinator(
                 id == null || dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
                     .none { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
             }
+        // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
+        val closedNoticeDelivered = stored != null &&
+            stored.state.closedNoticeOutboxId.let { id ->
+                id != null && dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
+                    .any { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+            }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
         val outcome = runner.executeWithSession(
@@ -227,6 +233,7 @@ class OrderConversationCoordinator(
             withEmojis = withEmojis,
             timeoutMinutes = timeoutMinutes,
             reviewUndelivered = reviewUndelivered,
+            closedNoticeDelivered = closedNoticeDelivered,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }
@@ -274,7 +281,13 @@ class OrderConversationCoordinator(
         val summaryShown = outcome.step == OrderStep.REVIEW &&
             outcome.state.reviewedTotalCents != null &&
             outcome.state.orderKey != previousOrderKey
-        val finalState = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
+        val reviewTrackedState = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
+        // Aviso "loja fechada" novo: guarda a outbox que o carrega (a janela só vale quando ela sair).
+        val finalState = if (outcome.closedNoticeIssued && outboxId != null) {
+            reviewTrackedState.copy(closedNoticeOutboxId = outboxId)
+        } else {
+            reviewTrackedState
+        }
         runner.saveSession(
             conversationId = turn.conversationId,
             clientId = turn.clientId,
