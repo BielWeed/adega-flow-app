@@ -120,6 +120,13 @@ data class OrderConversationState(
      * recebe o aviso de novo. Estado antigo sem o id lê como "não entregue".
      */
     val closedNoticeOutboxId: String? = null,
+    /**
+     * Outbox da lista (produtos, categorias, bairros, pagamento) que a conversa REFEZ a partir do catálogo de agora
+     * porque um item mostrado ao cliente deixou de valer (porte do Barber Flow 05a9e04). Enquanto essa mensagem não
+     * SAIU (SENT/UNCERTAIN), número digitado não escolhe nada: ele foi lido da tela VELHA e cairia num item que o
+     * cliente não viu. `null` = nenhuma lista refeita aguardando saída; estado antigo sem o campo lê como `null`.
+     */
+    val rebuiltOutboxId: String? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

@@ -155,7 +155,7 @@ class OrderConversationCoordinator(
             // (1) ASK_NAME sem nenhuma resposta do robô desta fase que tenha SAÍDO: engole texto que não é comando global.
             if (state.step == OrderStep.ASK_NAME &&
                 !isGlobalCommand(normalized) &&
-                !nameQuestionReachedClient(turn.conversationId)
+                !nameQuestionReachedClient(turn.conversationId, turn.clientId, state.orderKey)
             ) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
@@ -193,7 +193,9 @@ class OrderConversationCoordinator(
 
             // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
             // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
-            if (!isEffectiveInputForStep(state, turn.body, normalized)) {
+            // Lista refeita ainda na fila: número NÃO escolhe item (vem da tela velha), então também é engolido aqui.
+            val rebuiltReached = rebuiltMenuReachedClient(turn.conversationId, state)
+            if (!isEffectiveInputForStep(state, turn.body, normalized, rebuiltReached)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,
@@ -222,6 +224,9 @@ class OrderConversationCoordinator(
                 id != null && dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
                     .any { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
             }
+        // Lista refeita (item mostrado deixou de valer) só libera os números quando a mensagem dela SAIU.
+        val rebuiltMenuUndelivered = stored != null && !timedOut &&
+            !rebuiltMenuReachedClient(turn.conversationId, stored.state)
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
         val outcome = runner.executeWithSession(
@@ -234,6 +239,7 @@ class OrderConversationCoordinator(
             timeoutMinutes = timeoutMinutes,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
+            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }
@@ -243,6 +249,9 @@ class OrderConversationCoordinator(
                 // Aviso do pedido de uma pessoa da loja: a hora vai na chave (a fila não tem coluna de hora) e é uma das
                 // duas únicas linhas que saem enquanto a conversa espera a loja (ver HumanWaiting).
                 outcome.humanRequested -> HumanWaiting.handoffKey(turn.conversationId, turn.now, turn.eventId)
+                // Pergunta do nome: a chave leva o cliente e a chave do pedido, para só ELA valer como "pergunta que saiu".
+                outcome.step == OrderStep.ASK_NAME && !outcome.isConfirmation ->
+                    "${askNamePrefix(turn.clientId, outcome.state.orderKey)}${turn.eventId}"
                 !outcome.isConfirmation -> id
                 !outcome.orderId.isNullOrBlank() ->
                     "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}$CONFIRMATION_ORDER_MARKER${outcome.orderId}"
@@ -286,10 +295,22 @@ class OrderConversationCoordinator(
             outcome.state.orderKey != previousOrderKey
         val reviewTrackedState = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
         // Aviso "loja fechada" novo: guarda a outbox que o carrega (a janela só vale quando ela sair).
-        val finalState = if (outcome.closedNoticeIssued && outboxId != null) {
+        val closedTrackedState = if (outcome.closedNoticeIssued && outboxId != null) {
             reviewTrackedState.copy(closedNoticeOutboxId = outboxId)
         } else {
             reviewTrackedState
+        }
+        // Lista refeita neste turno: guarda a outbox que a carrega (sem outbox, id que nunca sai: segura até reenviar).
+        // Lista refeita antes que ainda não saiu e a conversa segue no mesmo passo e na mesma lista (mídia, status,
+        // comando global): o cliente continua com a tela velha, o gate segue valendo.
+        val previousRebuiltId = stored?.state?.rebuiltOutboxId
+        val finalState = when {
+            outcome.menuRebuilt -> closedTrackedState.copy(rebuiltOutboxId = outboxId ?: REBUILT_UNSENT)
+            previousRebuiltId != null && stored != null && rebuiltMenuUndelivered &&
+                outcome.state.step == stored.state.step && outcome.state.menu == stored.state.menu ->
+                closedTrackedState.copy(rebuiltOutboxId = previousRebuiltId)
+
+            else -> closedTrackedState.copy(rebuiltOutboxId = null)
         }
         runner.saveSession(
             conversationId = turn.conversationId,
@@ -328,9 +349,13 @@ class OrderConversationCoordinator(
         state: OrderConversationState,
         text: String,
         normalized: String,
+        rebuiltReached: Boolean,
     ): Boolean {
         if (isGlobalCommand(normalized)) return true
         val choice = parseMenuNumber(text)
+        // Lista refeita que ainda não saiu: número de lista não é entrada efetiva (a tela do cliente é a velha).
+        // Mesma regra que a máquina usa para reenviar a lista (uma definição só).
+        if (!rebuiltReached && isListDependentChoice(state, text, normalized)) return false
         return when (state.step) {
             OrderStep.START,
             OrderStep.ASK_NAME,
@@ -379,19 +404,44 @@ class OrderConversationCoordinator(
      * mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei a loja".
      * A fila vem da linha mais nova para a mais antiga.
      */
-    private suspend fun nameQuestionReachedClient(conversationId: String): Boolean =
-        db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
+    private suspend fun nameQuestionReachedClient(conversationId: String, clientId: String, orderKey: String): Boolean {
+        val prefix = askNamePrefix(clientId, orderKey)
+        return db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
             .takeWhile { !it.deduplicationKey.startsWith(HumanWaiting.HANDOFF_PREFIX) }
-            .any { !HumanWaiting.isNotice(it.deduplicationKey) && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+            .any { it.deduplicationKey.startsWith(prefix) && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+    }
+
+    /**
+     * A lista refeita guardada no estado (`rebuiltOutboxId`) já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)?
+     * Sem lista refeita pendente, vale `true`. A linha precisa ser desta conversa; id que não existe mais ou cancelado
+     * não conta (a tela do cliente segue sendo a velha).
+     */
+    private suspend fun rebuiltMenuReachedClient(conversationId: String, state: OrderConversationState): Boolean {
+        val id = state.rebuiltOutboxId ?: return true
+        return db.dao().outboxMessage(id)?.let {
+            it.conversationId == conversationId && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN)
+        } == true
+    }
+
 
     companion object {
         internal const val REPLY_ID_PREFIX: String = "reply:"
         internal const val CONFIRMATION_DEDUP_PREFIX: String = "confirm:"
         internal const val CONFIRMATION_ORDER_MARKER: String = "|o:"
+
+        /**
+         * Prefixo da chave de dedup da pergunta do nome: leva o cliente e a chave do pedido (com o tamanho de cada um, para
+         * a chave ser inequívoca), para que resposta de OUTRO cadastro da mesma conversa nunca conte como "a pergunta saiu".
+         */
+        internal fun askNamePrefix(clientId: String, orderKey: String): String =
+            "askname:${clientId.length}:$clientId:${orderKey.length}:$orderKey:"
         private const val OUTBOX_STATE_PENDING: String = "PENDING"
         private const val OUTBOX_STATE_SENT: String = "SENT"
         private const val OUTBOX_STATE_UNCERTAIN: String = "UNCERTAIN"
         private const val MAX_OUTBOX_ATTEMPTS: Int = 3
         private const val OUTBOX_HISTORY_LIMIT: Int = 100
+
+        /** Marca "lista refeita sem outbox": nunca existe na fila, então o gate só cai quando uma lista nova sair. */
+        private const val REBUILT_UNSENT: String = "rebuilt:unsent"
     }
 }

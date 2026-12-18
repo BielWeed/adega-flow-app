@@ -506,6 +506,104 @@ class OrderConversationCoordinatorTest {
         assertFalse(RoomOrderCustomerWrites(db).confirmName("missing-client", "Ana"))
     }
 
+    // ---------- Pergunta do nome: só vale a que saiu para ESTE cadastro (porte da caça G do Barber Flow, b192b50) ----------
+
+    @Test
+    fun `replies of an old registration never count as the name question that reached the client`() = runBlocking<Unit> {
+        seedClient(clientId = "c-new", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
+        // Respostas antigas desta conversa que SAÍRAM (de um cadastro anterior, apagado ou trocado): não são a pergunta do nome.
+        db.dao().enqueue(OutboxEntity("old-sent-1", chat, "Resposta antiga 1", "reply:old-sent-1"))
+        db.dao().enqueue(OutboxEntity("old-sent-2", chat, "Resposta antiga 2", "reply:old-sent-2"))
+        markSent("old-sent-1")
+        markSent("old-sent-2")
+        val coord = coordinator()
+
+        val first = coord.process(turn("Oi", eventId = "oq-1", clientId = "c-new"), preservePendingPrompt = true)
+        assertEquals("reply:oq-1", first.outboxId)
+        assertTrue(first.reply!!.contains("qual é o seu *nome*?"))
+
+        val swallowed = coord.process(
+            turn("Heineken gelada", eventId = "oq-2", clientId = "c-new", now = baseNow + 500L),
+            preservePendingPrompt = true,
+        )
+        assertEquals(
+            InboundTurnResult(duplicate = false, reply = null, outboxId = "reply:oq-1", unrecognizedInput = false),
+            swallowed,
+        )
+        assertFalse("a palavra solta não vira o nome", db.dao().client("c-new")!!.nameConfirmed)
+
+        markSent("reply:oq-1")
+        val afterSent = coord.process(
+            turn("Lucas", eventId = "oq-3", clientId = "c-new", now = baseNow + 2_000L),
+            preservePendingPrompt = true,
+        )
+        assertTrue(afterSent.reply!!.contains("18 anos ou mais"))
+        assertEquals("Lucas", db.dao().client("c-new")!!.name)
+    }
+
+    @Test
+    fun `the name question that reached ANOTHER client of the same conversation does not count for the new one`() = runBlocking<Unit> {
+        seedClient(clientId = "c-old", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
+        seedClient(clientId = "c-swap", name = "Contato 2", nameConfirmed = false, age18ConfirmedAt = null)
+        val coord = coordinator()
+
+        val oldAsk = coord.process(turn("Oi", eventId = "sw-1", clientId = "c-old"), preservePendingPrompt = true)
+        markSent(requireNotNull(oldAsk.outboxId))
+
+        // O dono troca o cliente da conversa: o novo cadastro pede o nome de novo e a pergunta ainda está na fila.
+        val newAsk = coord.process(turn("0", eventId = "sw-2", clientId = "c-swap", now = baseNow + 1_000L), preservePendingPrompt = true)
+        assertTrue(newAsk.reply!!.contains("qual é o seu *nome*?"))
+
+        val swallowed = coord.process(
+            turn("Heineken gelada", eventId = "sw-3", clientId = "c-swap", now = baseNow + 1_500L),
+            preservePendingPrompt = true,
+        )
+        assertNull(swallowed.reply)
+        assertEquals(newAsk.outboxId, swallowed.outboxId)
+        assertFalse(db.dao().client("c-swap")!!.nameConfirmed)
+    }
+
+    @Test
+    fun `after a timeout the old name question does not count for the new one`() = runBlocking<Unit> {
+        seedClient(clientId = "c-new", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
+        val coord = coordinator()
+
+        val firstAsk = coord.process(turn("Oi", eventId = "to-1", clientId = "c-new"), preservePendingPrompt = true)
+        markSent(requireNotNull(firstAsk.outboxId))
+
+        val later = baseNow + 31 * 60_000L
+        val secondAsk = coord.process(turn("Oi", eventId = "to-2", clientId = "c-new", now = later), preservePendingPrompt = true)
+        assertTrue(secondAsk.reply!!.contains("qual é o seu *nome*?"))
+
+        val swallowed = coord.process(
+            turn("Heineken gelada", eventId = "to-3", clientId = "c-new", now = later + 500L),
+            preservePendingPrompt = true,
+        )
+        assertNull(swallowed.reply)
+        assertEquals(secondAsk.outboxId, swallowed.outboxId)
+        assertFalse(db.dao().client("c-new")!!.nameConfirmed)
+
+        markSent(requireNotNull(secondAsk.outboxId))
+        coord.process(turn("Lucas", eventId = "to-4", clientId = "c-new", now = later + 2_000L), preservePendingPrompt = true)
+        assertEquals("Lucas", db.dao().client("c-new")!!.name)
+    }
+
+    @Test
+    fun `atendente in bold or with an emoji while the name question is queued calls the store instead of being swallowed`() = runBlocking<Unit> {
+        seedClient(clientId = "c-new", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
+        val coord = coordinator()
+        coord.process(turn("Oi", eventId = "hu-1", clientId = "c-new"), preservePendingPrompt = true)
+
+        val human = coord.process(
+            turn("*Atendente* 🙏", eventId = "hu-2", clientId = "c-new", now = baseNow + 500L),
+            preservePendingPrompt = true,
+        )
+        assertTrue(human.humanRequested)
+        assertTrue(human.reply!!.contains("Já avisei a *Adega do Zé*"))
+        assertEquals("HANDOFF", db.dao().conversation(chat)?.step)
+        assertFalse(db.dao().client("c-new")!!.nameConfirmed)
+    }
+
     @Test
     fun `handoff farewell stays deliverable`() = runBlocking<Unit> {
         seedClient()

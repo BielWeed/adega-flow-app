@@ -639,7 +639,7 @@ internal object OrderCheckout {
             token == CITY_TOKEN -> {
                 // Taxa tirada depois que a lista foi mostrada: não cobra nada, mostra a lista de novo.
                 val city = ctx.settings.cityNeighborhood()
-                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
                 selectCity(state, city)
             }
 
@@ -654,7 +654,7 @@ internal object OrderCheckout {
             token.startsWith("nb:") -> {
                 val nbId = token.removePrefix("nb:")
                 val nb = activeNeighborhood(ctx, nbId)
-                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
                 if (state.hasLocationPin) {
                     OrderDecision.Reply(
                         next = state.copy(
@@ -880,7 +880,7 @@ internal object OrderCheckout {
         return when (token) {
             "pay:PIX" -> {
                 if (!ctx.settings.accepts(PaymentMethod.PIX)) {
-                    openPayment(state, ctx)
+                    openPayment(state, ctx).asRebuiltMenu()
                 } else {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.PIX, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
@@ -892,7 +892,7 @@ internal object OrderCheckout {
 
             "pay:CARD" -> {
                 if (pixOnly || !ctx.settings.accepts(PaymentMethod.CARD)) {
-                    openPayment(state, ctx)
+                    openPayment(state, ctx).asRebuiltMenu()
                 } else {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.CARD, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
@@ -904,7 +904,7 @@ internal object OrderCheckout {
 
             "pay:CASH" -> {
                 if (pixOnly || !ctx.settings.accepts(PaymentMethod.CASH)) {
-                    openPayment(state, ctx)
+                    openPayment(state, ctx).asRebuiltMenu()
                 } else {
                     openReview(
                         state.copy(paymentMethod = PaymentMethod.CASH, cashChangeForCents = null, reviewedTotalCents = null, softErrorCount = 0),
@@ -916,10 +916,10 @@ internal object OrderCheckout {
 
             "pay:CASH_CHANGE" -> {
                 if (pixOnly || !ctx.settings.accepts(PaymentMethod.CASH)) {
-                    openPayment(state, ctx)
+                    openPayment(state, ctx).asRebuiltMenu()
                 } else {
                     val nb = activeNeighborhood(ctx, state.neighborhoodId)
-                        ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+                        ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
                     val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
                         is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
                         CartQuote.Overflow -> return handoffHuman(state, ctx)

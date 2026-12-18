@@ -35,7 +35,8 @@ private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
 private fun isEdgeNoiseCodePoint(cp: Int): Boolean {
     if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) return true
     if (cp == '!'.code || cp == '.'.code || cp == ','.code || cp == ';'.code ||
-        cp == ':'.code || cp == '~'.code || cp == '*'.code || cp == '_'.code
+        cp == ':'.code || cp == '~'.code || cp == '*'.code || cp == '_'.code ||
+        cp == '-'.code || cp == '\''.code
     ) return true
     if (cp == 0x200D || cp == 0x20E3 || cp in 0xFE00..0xFE0F || cp in 0xE0020..0xE007F) return true
     return when (Character.getType(cp)) {
@@ -103,12 +104,16 @@ internal fun parseClientName(raw: String): String? {
     val cleaned = stripIntroPhrase(collapsed)
     if (cleaned.length !in 2..40) return null
     if (cleaned.none { it.isLetter() } || cleaned.any { it.isDigit() }) return null
-    val words = cleaned.split(" ")
-    if (words.size > 4) return null
+    val rawWords = cleaned.split(" ")
+    if (rawWords.size > 4) return null
+    // Hífen e apóstrofo soltos nas pontas de cada palavra ("-Lucas-", "Ana- Maria") não fazem parte do nome.
+    val words = rawWords.map { word -> word.trim { it == '-' || it == '\'' } }
     if (words.any { word -> word.none { it.isLetter() } || !word.all { it.isLetter() || it == '-' || it == '\'' } }) {
         return null
     }
-    val normalized = stripAccentsLower(cleaned).trimStart { !it.isLetter() }
+    val joined = words.joinToString(" ")
+    if (joined.length !in 2..40) return null
+    val normalized = stripAccentsLower(joined).trimStart { !it.isLetter() }
     if (REJECTED_NAME_PREFIXES.any { prefix ->
             normalized == prefix ||
                 (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())

@@ -448,7 +448,9 @@ class ProcessorConcurrencyGuardsTest {
                         // "e1" no banco 2 é uma resposta comum (a pergunta do nome); "e2" chega antes de ela sair e é
                         // consumido em silêncio. Nada da confirmação do banco 1 vazou para cá.
                         assertEquals("SENT", db2.dao().outboxMessage("reply:e1")?.state)
-                        assertEquals("reply:e1", db2.dao().outboxMessage("reply:e1")?.deduplicationKey)
+                        // A pergunta do nome leva a chave "askname:" (cliente + pedido): é o que a faz valer como "a pergunta saiu".
+                        val askKey = db2.dao().outboxMessage("reply:e1")!!.deduplicationKey
+                        assertTrue(askKey, askKey.startsWith("askname:") && askKey.endsWith(":e1"))
                         assertNull(db2.dao().outboxMessage("reply:e2"))
                         assertEquals(1, adapter2.repliesFor(sharedChat).size)
                         assertTrue(db2.dao().pendingConfirmations(sharedChat).isEmpty())

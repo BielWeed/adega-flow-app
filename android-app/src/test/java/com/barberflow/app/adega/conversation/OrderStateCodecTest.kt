@@ -119,6 +119,26 @@ class OrderStateCodecTest {
     }
 
     @Test
+    fun `rebuilt menu outbox id travels inside the state json and old json without it decodes as none`() {
+        val rebuilt = OrderConversationState(
+            step = OrderStep.PRODUCT,
+            orderKey = "k-rebuilt",
+            menu = listOf("offer:p-a|v-a|COLD", "more"),
+            categoryId = "cat-a",
+            rebuiltOutboxId = "reply:ev-9",
+        )
+        val json = JSONObject(OrderStateCodec.encode(rebuilt))
+        assertEquals("reply:ev-9", json.getString("rebuiltOutboxId"))
+        assertEquals(rebuilt, OrderStateCodec.decode(json.toString()) { "unused" })
+
+        // Sem lista refeita o campo nem é gravado, e estado de antes do campo lê como "nenhuma lista refeita pendente".
+        val plain = JSONObject(OrderStateCodec.encode(OrderConversationState(orderKey = "k-plain")))
+        assertFalse(plain.has("rebuiltOutboxId"))
+        assertNull(OrderStateCodec.decode(plain.toString()) { "unused" }.rebuiltOutboxId)
+        assertEquals(OrderConversationState.CURRENT_VERSION, OrderStateCodec.decode(json.toString()) { "unused" }.version)
+    }
+
+    @Test
     fun `broken json starts fresh`() {
         val zeroQuantityJson = JSONObject(
             OrderStateCodec.encode(OrderConversationState(orderKey = "k-valid", cart = listOf(heinekenCold))),
