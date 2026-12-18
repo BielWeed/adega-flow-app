@@ -108,7 +108,7 @@ fun pointsToBarberFlow(raw: String, target: java.io.File): Boolean =
         barberFlowPath.containsMatchIn(target.absolutePath) ||
         runCatching { barberFlowPath.containsMatchIn(target.canonicalPath) }.getOrDefault(false) ||
         runCatching { barberFlowPath.containsMatchIn(target.toPath().toRealPath().toString()) }.getOrDefault(false)
-fun refuseBarberFlowKeys(): Nothing = throw GradleException("Esta pasta é do Barber Flow. O Adega Flow tem chaves próprias em Documents\\AdegaFlow-Licencas; nunca assine o Adega Flow com a chave do Barber Flow.")
+fun refuseBarberFlowKeys(): Nothing = throw GradleException("Esta pasta é do Barber Flow. O Adega Flow tem chaves próprias em Documents\\AdegaFlow-Release; nunca assine o Adega Flow com a chave do Barber Flow.")
 
 val releaseDir: java.io.File? = providers.environmentVariable("ADEGA_FLOW_RELEASE_DIR").orNull
     ?.takeIf { it.isNotBlank() }
@@ -185,8 +185,8 @@ android {
         applicationId = "com.adegaflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
         // Modo "robô ligado" (serviço em primeiro plano, ADR-0011): reforço removível. A versão da Play Store
@@ -224,9 +224,11 @@ android {
 }
 
 // Teste que trava não pode mais consumir o CI inteiro em silêncio: no CI (Linux) a tarefa travou 30 min sem
-// imprimir nada. Nome de cada teste ao começar/terminar + teto de 15 min + log de download do Robolectric.
+// imprimir nada. Nome de cada teste ao começar/terminar + teto de 30 min + log de download do Robolectric.
 tasks.withType<Test>().configureEach {
-    timeout.set(Duration.ofMinutes(15))
+    // 18/12/2026: a suíte passou de ~1.400 testes e estourava os 15 min locais por volta do teste 1.390 (CI roda 2 forks).
+    // O teto continua: é ele que mata teste pendurado.
+    timeout.set(Duration.ofMinutes(30))
     // O worker de teste vem com 512 MB por padrão e cada teste Robolectric de sandbox novo (FreshSandboxRunner) deixa
     // classes carregadas: perto do fim da suíte o heap fica 99% cheio e o GC roda sem parar (1.337 coletas completas
     // vistas no jstack), o teste "trava" até o teto de 15 min. 1 GB dá folga sem mudar nenhum teste.
