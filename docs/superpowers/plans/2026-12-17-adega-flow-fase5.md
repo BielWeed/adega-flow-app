@@ -77,7 +77,7 @@ Robolectric (`forkEvery=25`, heap 2 GB), JUnit 4.
 adega ou pela infraestrutura (mensageria, ativação, atualização, instalação, cópia) fica, movido
 para um arquivo de nome neutro se o arquivo original sair. Um teste sai se testa comportamento de
 agenda; se ele é a única prova de uma trava anti-ban/infra (eco, pausa manual, rajada, outbox
-incerta, freios 30/h e 300/h, snapshot velho), a trava tem de estar provada em
+incerta, freios 90/h por conversa e 300/h global, snapshot velho), a trava tem de estar provada em
 `OrderProcessorSafetyTest` ou ser portada para lá — listar no commit cada teste apagado e onde a
 garantia dele mora agora.
 

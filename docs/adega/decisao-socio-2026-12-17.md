@@ -23,7 +23,13 @@ pôr o nome num produto que fere uma regra escrita do WhatsApp, e o preço final
 ## 2. Escopo
 **Achado que molda o escopo:** o freio de segurança é de 300 respostas por hora no total e 30 por
 hora por conversa (`MessagingSettings.kt:403-405`). Com uns 10 envios por pedido, dá cerca de 30
-pedidos por hora. Por isso: pedido em poucas mensagens, e o alvo é a **adega pequena** (69% são MEI).
+pedidos por hora (esse teto vem dos 300 globais). Por isso: pedido em poucas mensagens, e o alvo é a
+**adega pequena** (69% são MEI).
+
+> **Atualização 17/12/2026, 23h:** no celular real o robô calou no meio de um pedido, porque o freio
+> por conversa (12 por minuto, 30 por hora) veio da barbearia. Passou para **20 por minuto e 90 por
+> hora** por conversa; os 300 globais não mudaram, então o teto de ~30 pedidos por hora no total
+> continua o mesmo.
 
 **Versão 1**
 - Cardápio por categoria, com preço. Embalagem com preço próprio (unidade, fardo, caixa) e

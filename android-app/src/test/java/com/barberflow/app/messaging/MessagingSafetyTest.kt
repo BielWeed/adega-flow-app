@@ -39,11 +39,50 @@ class MessagingSafetyTest {
     }
     @Test fun `operational rate limit persists across instances and isolates conversations`() {
         val settings = MessagingSettings(context)
-        repeat(12) { assertTrue(settings.claimOperationalReply("chat", 1000L + it)) }
+        repeat(20) { assertTrue(settings.claimOperationalReply("chat", 1000L + it)) }
         assertFalse(MessagingSettings(context).claimOperationalReply("chat", 2000))
         assertTrue(settings.claimOperationalReply("other", 2000))
         assertFalse(settings.claimOperationalReply("chat", 999))
         assertTrue(settings.claimOperationalReply("chat", 61000))
+    }
+    @Test(timeout = 30_000) fun `a normal long order of 25 replies at 3 seconds apart is never cut by the per conversation limits`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val base = 10_000L
+        // Caso medido no celular (17/12): o cliente escolheu o bairro e o robô calou. Um pedido de adega
+        // passa de 12 respostas num minuto; 3 s entre respostas respeita o espaçamento mínimo de 2,5 s.
+        repeat(25) { i ->
+            assertEquals(
+                "resposta $i de um pedido normal não pode ser barrada",
+                OperationalQuotaResult.ALLOWED,
+                settings.claimOperationalReplyOutcome("pedido", base + i * 3_000L, generation = 1L),
+            )
+        }
+        assertNull(settings.conversationPauseReason("pedido"))
+        assertFalse(settings.paused)
+    }
+    @Test(timeout = 30_000) fun `a long conversation of 45 replies in 4 and a half minutes is never cut by the per conversation limits`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val base = 10_000L
+        // 45 respostas a cada 6 s = 10 por minuto: não toca no limite por minuto, mas passava das 30 por hora antigas.
+        repeat(45) { i ->
+            assertEquals(
+                "resposta $i de um pedido longo não pode ser barrada",
+                OperationalQuotaResult.ALLOWED,
+                settings.claimOperationalReplyOutcome("pedido-longo", base + i * 6_000L, generation = 1L),
+            )
+        }
+        assertNull(settings.conversationPauseReason("pedido-longo"))
+    }
+    @Test fun `per conversation limits are 20 per minute and 90 per hour while the global cap stays 300`() {
+        assertEquals(20, MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES)
+        assertEquals(90, MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES)
+        assertEquals(300, MessagingSettings.MAX_HOURLY_REPLIES)
     }
     @Test(timeout = 30_000) fun `global hourly cap pauses automation with safety diagnostic and resets after one hour`() {
         val settings = MessagingSettings(context).apply {
@@ -99,8 +138,8 @@ class MessagingSafetyTest {
             paused = false
         }
         val base = 10_000L
-        // 30 replies in 3 minutes (10 per minute: below 12/min, hits 30/h per conversation).
-        for (minute in 0 until 3) {
+        // 90 replies in 9 minutes (10 per minute: below 20/min, hits 90/h per conversation).
+        for (minute in 0 until 9) {
             for (i in 0 until 10) {
                 val at = base + minute * 60_000L + i
                 assertEquals(
@@ -109,7 +148,7 @@ class MessagingSafetyTest {
                 )
             }
         }
-        val afterLimit = base + 180_000L
+        val afterLimit = base + 540_000L
         assertEquals(
             OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT,
             settings.checkOperationalQuota("busy", afterLimit, generation = 1L),
@@ -137,7 +176,7 @@ class MessagingSafetyTest {
         assertNull(settings.conversationPauseReason("busy"))
 
         // Without generation bump, per-conversation hourly cap naturally resets after 1 hour.
-        for (minute in 0 until 3) {
+        for (minute in 0 until 9) {
             for (i in 0 until 10) {
                 val at = base + minute * 60_000L + i
                 assertEquals(OperationalQuotaResult.ALLOWED, settings.claimOperationalReplyOutcome("slow", at))
