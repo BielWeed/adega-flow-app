@@ -101,6 +101,7 @@ import com.barberflow.app.clientes.formatLastOrderLabel
 import com.barberflow.app.clientes.formatPhone
 import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.clientes.nameInitials
+import com.barberflow.app.clientes.neighborhoodLabelsById
 import com.barberflow.app.clientes.sortClientsForDisplay
 import com.barberflow.app.clientes.visibleClients
 import com.barberflow.app.conversas.WaitingForStore
@@ -204,9 +205,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val neighborhoods by remember(db) {
         safeDatabaseFlow({ db.store().neighborhoodsFlow() })
     }.collectAsState(initial = emptyList())
-    val neighborhoodNamesById = remember(neighborhoods) {
-        neighborhoods.associate { it.id to it.name }
-    }
+    val neighborhoodNamesById = remember(neighborhoods) { neighborhoodLabelsById(neighborhoods) }
 
     var query by rememberSaveable { mutableStateOf("") }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }

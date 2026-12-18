@@ -190,6 +190,10 @@ interface AdegaCustomerDao {
         at: Long,
     ): Int
 
+    /** Só o bairro salvo: o endereço, a referência e a data do último pedido ficam como estão. */
+    @Query("UPDATE clients SET savedNeighborhoodId = NULL WHERE savedNeighborhoodId = :neighborhoodId")
+    suspend fun forgetSavedNeighborhood(neighborhoodId: String): Int
+
     @Query("UPDATE clients SET age18ConfirmedAt = :at WHERE id = :id AND age18ConfirmedAt IS NULL")
     suspend fun confirmAge18(id: String, at: Long): Int
 
