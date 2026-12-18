@@ -72,6 +72,38 @@ class OperationalMessageProcessorTest {
         assertEquals(1, fake.sent.size)
     }
 
+    private fun clientCount(): Int =
+        db.openHelper.writableDatabase.query(SimpleSQLiteQuery("SELECT COUNT(*) FROM clients")).use { c ->
+            c.moveToFirst(); c.getInt(0)
+        }
+
+    @Test fun `store not registered keeps robot silent without creating a provisional client`() = runBlocking {
+        val newChat = "wa:" + "e".repeat(64)
+        bindings.observe(newChat, "Maria", clock - 2_000)
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "  "))
+        val before = clientCount()
+        val first = batch(event("novo-oi", time = clock - 1_000)).copy(identityHash = newChat, displayLabel = "Maria")
+
+        processor().process(first)
+
+        assertEquals("nenhum cliente provisório pode nascer com a loja sem cadastro", before, clientCount())
+        assertNull("a conversa continua sem cliente ligado", bindings.get(newChat)?.clientId)
+        assertTrue("o evento fica reivindicado", hasInboundEvent("novo-oi"))
+        assertNull(db.dao().conversation(newChat))
+        assertTrue(db.dao().outboxMessages().isEmpty())
+        assertTrue(fake.sent.isEmpty())
+
+        // Cadastrar a loja depois não faz o robô responder atrasado a mesma mensagem.
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
+        processor().process(first)
+        assertTrue("mensagem antiga não ganha resposta atrasada", fake.sent.isEmpty())
+
+        // Controle positivo: mensagem nova com a loja cadastrada é atendida normalmente.
+        val second = batch(event("novo-oi-2", time = clock)).copy(identityHash = newChat, displayLabel = "Maria")
+        assertEquals(SendResult.Sent, processor().process(second))
+        assertEquals(before + 1, clientCount())
+    }
+
     @Test fun `consent disabled paused unlinked and blocked never create session or send`() = runBlocking {
         val blockedChat = "wa:" + "b".repeat(64)
         bindings.observe(blockedChat, "Spam", clock - 10)

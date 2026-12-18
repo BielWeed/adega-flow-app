@@ -35,6 +35,9 @@ class OrderInboundEngine(
     override suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean =
         db.adegaCustomers().client(clientId)?.anonymizedAt != null
 
+    /** Loja sem cadastro (sem linha ou nome em branco): o robô fica calado. */
+    override suspend fun acceptsTurns(db: AppDatabase): Boolean = storeRegistered(db)
+
     override fun open(
         db: AppDatabase,
         isBlocked: suspend (conversationId: String) -> Boolean,

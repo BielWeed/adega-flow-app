@@ -17,6 +17,9 @@ internal fun processorHandles(
     engine: InboundConversationEngine,
 ): Boolean = !event.media || engine.handlesMedia(event.mediaKind)
 
+internal const val STORE_NOT_REGISTERED_SILENCE =
+    "Loja não cadastrada; o robô não respondeu. Cadastre a loja na aba Adega."
+
 class OperationalMessageProcessor(
     private val db: AppDatabase,
     private val adapter: MessagingAdapter,
@@ -187,6 +190,17 @@ class OperationalMessageProcessor(
                 for (event in ignoredInbound) {
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 }
+            }
+            if (!conversationEngine.acceptsTurns(db)) {
+                // Loja sem cadastro: calado, sem cliente provisório, sem cota, sem reenviar resposta pendente.
+                if (eligibleInbound.isEmpty()) return@withTransaction TransactionOutcome.Nothing
+                if (!snapshotCurrent()) throw StaleBatchException()
+                dao.cancelPendingOutbox(batch.identityHash)
+                for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                dao.saveMessagingBinding(
+                    initialBinding.copy(lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp })),
+                )
+                return@withTransaction TransactionOutcome.Silent(STORE_NOT_REGISTERED_SILENCE)
             }
             if (eligibleInbound.isEmpty()) {
                 val existingClient = initialBinding.clientId ?: return@withTransaction TransactionOutcome.Nothing

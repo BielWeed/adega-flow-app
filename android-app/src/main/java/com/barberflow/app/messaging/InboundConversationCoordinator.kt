@@ -47,5 +47,10 @@ interface InboundConversationEngine {
      * não tem cliente. Nunca troca o cliente no meio do lote (isso viraria StaleBatchException e desfaria o APAGAR).
      */
     suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean = false
+    /**
+     * false = o robô não atende NENHUMA conversa agora (ex.: loja da adega sem cadastro). O processador
+     * reivindica os eventos e fica calado ANTES de criar cliente provisório, mexer na cota ou responder.
+     */
+    suspend fun acceptsTurns(db: AppDatabase): Boolean = true
     fun open(db: AppDatabase, isBlocked: suspend (conversationId: String) -> Boolean): InboundConversationCoordinator
 }
