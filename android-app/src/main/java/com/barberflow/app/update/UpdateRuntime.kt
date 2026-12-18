@@ -28,7 +28,7 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * Coordena no processo o ciclo completo de atualizações dentro do app:
- * faxina de arquivos antigos ao abrir, checagem automática silenciosa (máx. 1 vez / 12 h),
+ * faxina de arquivos antigos ao abrir, checagem automática silenciosa (máx. 1 vez / 1 h),
  * consulta manual, download com progresso, conferência do APK e instalação via `PackageInstaller`.
  */
 object UpdateRuntime {
@@ -175,7 +175,7 @@ object UpdateRuntime {
         activeJob?.isActive == true || downloadActive.get() || isBusyState(_state.value)
 
     /**
-     * Executa faxina (1 vez por processo) e checagem automática (máx. 1 vez / 12 h, só se configurado),
+     * Executa faxina (1 vez por processo) e checagem automática (máx. 1 vez / 1 h, só se configurado),
      * sempre em [workScope] (independente da aba atual) e sem propagar erro de rede.
      */
     suspend fun runStartupTasks(context: Context) {
@@ -217,7 +217,8 @@ object UpdateRuntime {
         val checker = UpdateAutoChecker(
             manifestUrl = activeConfig.manifestUrl,
             publicKey = activeConfig.publicKey,
-            store = store,
+            // A janela de 1 h conta também a consulta que o vigia acabou de fazer em segundo plano.
+            store = StartupCheckTimestampStore(store, clockMillis),
             now = clockMillis,
             fetcher = { config ->
                 manifestFetcher(config).also { fetchSucceeded = true }
@@ -328,6 +329,11 @@ object UpdateRuntime {
         runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(update) }
     }
 
+    private fun recordCheckDone(context: Context?) {
+        val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
+        runCatching { SharedPrefsUpdateCheckStore(target).writeLastCheckMs(clockMillis()) }
+    }
+
     private fun clearCachedUpdate(context: Context?) {
         val target = context?.let { it.applicationContext ?: it } ?: lastAppContext ?: return
         runCatching { SharedPrefsUpdateCheckStore(target).writeCachedUpdate(null) }
@@ -397,6 +403,9 @@ object UpdateRuntime {
                         if (activeJob === self) {
                             activeJob = null
                             val targetContext = appContext ?: lastAppContext
+                            // Consulta manual que chegou ao fim: abrir o app e o vigia não repetem a rede dentro da hora.
+                            // Só no sucesso: com falha de rede a próxima abertura ainda tenta.
+                            recordCheckDone(targetContext)
                             if (candidate == null) {
                                 _availableBannerUpdate.value = null
                                 clearCachedUpdate(targetContext)
@@ -848,7 +857,7 @@ object UpdateRuntime {
 }
 
 /**
- * Roda faxina + checagem automática (12 h, silenciosa e só se configurado) ao entrar na tela inicial
+ * Roda faxina + checagem automática (1 h, silenciosa e só se configurado) ao entrar na tela inicial
  * e expõe a versão disponível para o aviso discreto "Nova versão disponível".
  */
 @Composable
