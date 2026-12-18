@@ -108,6 +108,15 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.ChooseNeighborhood(neighborhoods, hasMore = true, hasPrevious = true))
         add(OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = true))
         add(OrderReply.AskAddressText("Centro"))
+        // Taxa para o resto da cidade: a opção "Outro bairro" e o pedido de endereço completo.
+        add(
+            OrderReply.ChooseNeighborhood(
+                neighborhoods + NeighborhoodLine("Outro bairro", 900L, isCityFallback = true),
+                hasCityOption = true,
+            ),
+        )
+        add(OrderReply.ChooseNeighborhood(neighborhoods, hasMore = true, hasCityOption = true))
+        add(OrderReply.AskAddressText("Outro bairro", askNeighborhood = true))
         add(OrderReply.AddressInvalid)
         add(OrderReply.LocationReceivedAskComplement)
         add(OrderReply.LocationNoted("1 para continuar"))

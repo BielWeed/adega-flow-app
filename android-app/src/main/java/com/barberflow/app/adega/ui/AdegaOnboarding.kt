@@ -115,6 +115,9 @@ internal fun evaluateAdegaOnboarding(
     val robotOn = robot?.isActive == true
     val hasActiveProduct = products.any { it.active }
     val hasActiveNeighborhood = neighborhoods.any { it.active }
+    // Loja que só atende "o resto da cidade" (taxa preenchida, 0 = grátis) também está pronta para entregar.
+    val cityFeeSet = storeSettings?.cityDeliveryFeeCents != null
+    val canDeliver = hasActiveNeighborhood || cityFeeSet
     val paymentReady = isPaymentStepDone(storeSettings)
 
     val steps = listOf(
@@ -158,12 +161,12 @@ internal fun evaluateAdegaOnboarding(
             id = AdegaOnboardingStepId.NEIGHBORHOODS,
             number = 4,
             title = "Bairros e taxas",
-            subtitle = if (hasActiveNeighborhood) {
-                "Bairros de entrega cadastrados"
-            } else {
-                "Cadastre pelo menos um bairro e a taxa de entrega"
+            subtitle = when {
+                hasActiveNeighborhood -> "Bairros de entrega cadastrados"
+                cityFeeSet -> "Taxa para o resto da cidade definida"
+                else -> "Cadastre pelo menos um bairro e a taxa de entrega"
             },
-            done = hasActiveNeighborhood,
+            done = canDeliver,
             target = Destination.Tab(MainTab.ADEGA),
         ),
         AdegaOnboardingStep(

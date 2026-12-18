@@ -50,10 +50,16 @@ internal fun hoursLabel(useSchedule: Boolean, hours: List<StoreHours>): String {
     return "${hours.size} turnos"
 }
 
-/** Resume os bairros ativos e a faixa de taxa de entrega ("8 bairros · R$ 5 a 12", "1 bairro · R$ 7", "Nenhum bairro"). */
-internal fun neighborhoodsLabel(list: List<Neighborhood>): String {
+/**
+ * Resume os bairros ativos e a faixa de taxa de entrega ("8 bairros · R$ 5 a 12", "1 bairro · R$ 7", "Nenhum bairro")
+ * e, quando a loja atende o resto da cidade ([cityFeeCents] preenchida; `0` é grátis), a taxa dele.
+ */
+internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = null): String {
     val active = list.filter { it.active }
-    if (active.isEmpty()) return "Nenhum bairro"
+    val cityText = cityFeeCents?.let { if (it == 0L) "Grátis" else AdegaMoney.formatShort(it) }
+    if (active.isEmpty()) {
+        return if (cityText != null) "Só o resto da cidade · $cityText" else "Nenhum bairro"
+    }
     val countText = if (active.size == 1) "1 bairro" else "${active.size} bairros"
     val minFee = active.minOf { it.deliveryFeeCents }
     val maxFee = active.maxOf { it.deliveryFeeCents }
@@ -62,7 +68,8 @@ internal fun neighborhoodsLabel(list: List<Neighborhood>): String {
     } else {
         "${AdegaMoney.formatShort(minFee)} a ${AdegaMoney.formatShort(maxFee).removePrefix("R$ ")}"
     }
-    return "$countText · $rangeText"
+    val base = "$countText · $rangeText"
+    return if (cityText != null) "$base · resto da cidade $cityText" else base
 }
 
 /**

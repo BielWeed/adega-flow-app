@@ -32,6 +32,11 @@ data class StoreSettings(
     val maxOpenOrdersPerClient: Int = 2,
     val maxUnitsPerItem: Int = 50,
     val inactiveClientRetentionDays: Int = 180,
+    /**
+     * "Taxa para o resto da cidade": cobrada de quem mora fora dos bairros da lista. `null` = a loja
+     * não atende fora da lista (nada muda); `0` = entrega grátis para o resto da cidade (NÃO é `null`).
+     */
+    val cityDeliveryFeeCents: Long? = null,
 ) {
     init {
         require(storeName.length <= 60) { "nome da loja longo demais" }
@@ -45,6 +50,21 @@ data class StoreSettings(
         require(maxOpenOrdersPerClient in 1..20) { "limite de pedidos abertos inválido" }
         require(maxUnitsPerItem in 1..999) { "limite de unidades inválido" }
         require(inactiveClientRetentionDays in 30..3650) { "retenção inválida" }
+        require(cityDeliveryFeeCents == null || Cents.isValid(cityDeliveryFeeCents)) { "taxa do resto da cidade inválida" }
+    }
+
+    /**
+     * O "bairro" sintético que cobra [cityDeliveryFeeCents]: existe só enquanto a taxa estiver preenchida.
+     * Nunca é gravado na tabela de bairros: quem recebe o id [CITY_NEIGHBORHOOD_ID] pergunta a esta função, com a taxa de AGORA.
+     */
+    fun cityNeighborhood(): Neighborhood? = cityDeliveryFeeCents?.let {
+        Neighborhood(
+            id = CITY_NEIGHBORHOOD_ID,
+            name = CITY_NEIGHBORHOOD_NAME,
+            deliveryFeeCents = it,
+            sortOrder = Int.MAX_VALUE,
+            active = true,
+        )
     }
 
     /** Pix só vale com chave cadastrada. */
@@ -80,6 +100,13 @@ data class StoreHours(
 
     val crossesMidnight: Boolean get() = closeMinute < openMinute
 }
+
+/**
+ * Id reservado do "Outro bairro" (resto da cidade). Começa com `@` para nunca colidir com o id de um bairro
+ * cadastrado (a tela gera UUID). O pedido grava este id e o nome [CITY_NEIGHBORHOOD_NAME] congelados.
+ */
+const val CITY_NEIGHBORHOOD_ID: String = "@resto-da-cidade"
+const val CITY_NEIGHBORHOOD_NAME: String = "Outro bairro"
 
 /** Bairro atendido e a taxa de entrega dele (0 = grátis; "Retirar na loja" é um bairro a R$ 0,00). */
 data class Neighborhood(

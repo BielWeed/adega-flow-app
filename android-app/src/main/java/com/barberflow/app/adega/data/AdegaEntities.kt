@@ -114,6 +114,7 @@ data class StoreSettingsEntity(
     val maxUnitsPerItem: Int = 50,
     val inactiveClientRetentionDays: Int = 180,
     val nextOrderNumber: Int = 1,
+    val cityDeliveryFeeCents: Long? = null,
 ) {
     init {
         require(singleton == 1 && nextOrderNumber >= 1)
@@ -344,6 +345,7 @@ fun StoreSettingsEntity.toDomain(): StoreSettings = StoreSettings(
     maxOpenOrdersPerClient = maxOpenOrdersPerClient,
     maxUnitsPerItem = maxUnitsPerItem,
     inactiveClientRetentionDays = inactiveClientRetentionDays,
+    cityDeliveryFeeCents = cityDeliveryFeeCents,
 )
 
 fun StoreSettings.toEntity(nextOrderNumber: Int): StoreSettingsEntity = StoreSettingsEntity(
@@ -367,6 +369,7 @@ fun StoreSettings.toEntity(nextOrderNumber: Int): StoreSettingsEntity = StoreSet
     maxUnitsPerItem = maxUnitsPerItem,
     inactiveClientRetentionDays = inactiveClientRetentionDays,
     nextOrderNumber = nextOrderNumber,
+    cityDeliveryFeeCents = cityDeliveryFeeCents,
 )
 
 fun StoreHoursEntity.toDomain(): StoreHours = StoreHours(

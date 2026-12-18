@@ -53,7 +53,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `RETURNABLE_BOTTLE` | Não | Quantidade de garrafas retornáveis no carrinho + pergunta única: `1️⃣ Sim, tenho X casco(s) para trocar` / `2️⃣ Não tenho casco (+ R$ YY,YY)` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | `1`: marca `exchangeBottles = true`, `bottleFee = 0` → `ADDRESS_CHOICE` (se tem endereço salvo) ou `NEIGHBORHOOD`. `2`: marca `exchangeBottles = false`, `bottleFee = qty * price` → `ADDRESS_CHOICE` ou `NEIGHBORHOOD`. `voltar` → `CART` |
 | `REPEAT_ADDRESS` | Não | Resumo dos itens do último pedido (preços atualizados) + endereço salvo + taxa: `1️⃣ Entregar no mesmo endereço`, `2️⃣ Informar outro endereço`, `3️⃣ Alterar itens` + `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1`: se há item c/ casco → `RETURNABLE_BOTTLE` (com endereço já travado, pulando endereço depois); senão → `PAYMENT` (ou direto para `REVIEW` se loja exige Pix no 1º pedido — não se aplica a repetição). `2` → `NEIGHBORHOOD`. `3` → `CART` |
 | `ADDRESS_CHOICE` | Não | Endereço salvo da última vez + bairro + taxa: `1️⃣ Usar este endereço`, `2️⃣ Informar outro endereço` + `0️⃣ Menu principal` | `1` · `2` · `📍` (salva pin e vai a `NEIGHBORHOOD`) · `voltar` · `0` | `1` → `PAYMENT`. `2` → `NEIGHBORHOOD`. `voltar` → `RETURNABLE_BOTTLE` (se aplicável) ou `CART` |
-| `NEIGHBORHOOD` | Não | Lista numerada de bairros atendidos com taxa (`Centro — R$ 5,00`, etc.) + paginação `Ver mais`/`Anteriores` + aviso *"Se seu bairro não estiver na lista, responda loja."* + `0️⃣ Menu principal` | `1`..`N` (bairro) · `Ver mais`/`Anteriores` · `📍` (salva pin e mantém `NEIGHBORHOOD`) · `voltar` · `0` | Bairro válido: se já mandou `📍` → `ADDRESS_LOCATION_COMPLEMENT`; senão → `ADDRESS_TEXT`. `voltar` → `ADDRESS_CHOICE` (se tinha salvo) ou `CART` |
+| `NEIGHBORHOOD` | Não | Lista numerada de bairros atendidos com taxa (`Centro — R$ 5,00`, etc.) + paginação `Ver mais`/`Anteriores` + aviso *"Se o seu bairro não estiver na lista, responda loja para falar com a gente."* (com "Taxa para o resto da cidade" preenchida: última opção `Outro bairro — taxa R$ X` e o aviso passa a mandar procurar *Outro bairro*; sem bairro ativo e com a taxa da cidade, a tela é pulada) + `0️⃣ Menu principal` | `1`..`N` (bairro) · `Ver mais`/`Anteriores` · `📍` (salva pin e mantém `NEIGHBORHOOD`) · `voltar` · `0` | Bairro válido: se já mandou `📍` → `ADDRESS_LOCATION_COMPLEMENT`; senão → `ADDRESS_TEXT`. `voltar` → `ADDRESS_CHOICE` (se tinha salvo) ou `CART` |
 | `ADDRESS_TEXT` | **Sim** | Pede *rua, número e ponto de referência* no bairro escolhido (aceita também localização 📍) + `0️⃣ Menu principal` | Texto com ≥ 5 chars e ≤ 240 chars · `📍` (mídia) · `voltar` · `0` | Texto válido → salva endereço → `PAYMENT`. `📍` → salva flag `locationSent = true` → `ADDRESS_LOCATION_COMPLEMENT`. Muito curto/inválido → `address_invalid` (`unrecognizedInput = true`). `voltar` → `NEIGHBORHOOD` |
 | `ADDRESS_LOCATION_COMPLEMENT` | **Sim** | Confirma que a localização 📍 foi recebida na conversa e pede só *número da casa/prédio e ponto de referência* + `0️⃣ Menu principal` | Texto com ≥ 2 chars e ≤ 200 chars · `voltar` · `0` | Válido → grava `"Localização na conversa — <texto>"` → `PAYMENT`. Inválido → `address_location_invalid`. `voltar` → `NEIGHBORHOOD` |
 | `PAYMENT` | Não | Mostra total (itens + casco + taxa) e opções: `1️⃣ Pix`, `2️⃣ Cartão na maquininha`, `3️⃣ Dinheiro (sem troco)`, `4️⃣ Dinheiro (preciso de troco)` + `0️⃣ Menu principal`. *(Se opção anti-trote "cliente novo paga Pix" estiver LIGADA e for 1º pedido: avisa e mostra só `1️⃣ Continuar com Pix` + `0️⃣ Menu principal`.)* | `1` · `2` · `3` · `4` · `voltar` · `0` | `1` (Pix), `2` (Cartão), `3` (Dinheiro sem troco) → `REVIEW`. `4` (Dinheiro c/ troco) → `CHANGE`. `voltar` → `ADDRESS_CHOICE` ou `ADDRESS_TEXT` |
@@ -523,7 +523,7 @@ Responda com o *número* da opção.
 
 {{neighborhood_lines}}
 
-Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.
+Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
 0️⃣ Menu principal
 ```
 *(Cada linha: `1️⃣ Centro — taxa R$ 5,00`.)*
@@ -533,9 +533,15 @@ Responda com o *número* do bairro. Se o seu bairro não estiver na lista, respo
 
 {{neighborhood_lines}}
 
-Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.
+Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
 0️⃣ Menu principal
 ```
+
+##### Variante com "Taxa para o resto da cidade" (opcional da loja)
+- A loja pode preencher **"Taxa para o resto da cidade"** (Bairros e taxas). Em branco, nada muda; `R$ 0,00` é entrega grátis para o resto da cidade.
+- **Só a taxa da cidade (nenhum bairro ativo):** o robô não pergunta o bairro: cobra a taxa da cidade e vai direto ao endereço (`ADDRESS_TEXT`).
+- **Bairros + taxa da cidade:** a lista termina em `Outro bairro — taxa R$ X` (na última página; conta como um item da paginação, então nunca passa de 10 opções nem cai em cima do `0️⃣`). Ao escolher, cobra a taxa da cidade e pede o endereço completo, **com o bairro**.
+- O pedido grava o bairro como **"Outro bairro"** e a taxa cobrada. Se o dono tirar a taxa no meio da conversa, o pedido não é gravado: o cliente volta a escolher o bairro.
 
 #### `ask_address_text` (tela `ADDRESS_TEXT`)
 - **Com emojis:**
@@ -1117,7 +1123,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3️⃣ Jardim América — taxa R$ 6,00
 > 4️⃣ São José — taxa R$ 8,00
 >
-> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.
+> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
 > 0️⃣ Menu principal
 
 > **Cliente (21:13):**
@@ -1430,7 +1436,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3️⃣ Jardim América — taxa R$ 6,00
 > 4️⃣ São José — taxa R$ 8,00
 >
-> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.
+> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
 > 0️⃣ Menu principal
 
 > **Cliente (22:33):**

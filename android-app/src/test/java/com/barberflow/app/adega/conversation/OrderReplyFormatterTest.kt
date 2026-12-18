@@ -677,7 +677,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
                 "4️⃣ São José — taxa R$ 8,00\n\n" +
-                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.\n" +
+                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
         )
@@ -687,7 +687,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
                 "4️⃣ São José — taxa R$ 8,00\n\n" +
-                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja*.\n" +
+                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.\n" +
                 "0️⃣ Menu principal",
             plain.format(reply),
         )

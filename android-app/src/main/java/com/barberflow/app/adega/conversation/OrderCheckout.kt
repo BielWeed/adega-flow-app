@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.conversation
 
+import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.MenuOffer
@@ -58,6 +59,9 @@ internal fun quoteCart(
 private const val ADDRESS_MIN_LEN = 5
 private const val ADDRESS_MAX_LEN = 240
 private const val COMPLEMENT_MIN_LEN = 2
+
+/** Token de menu do "Outro bairro" (o id sintético nunca vai ao estado salvo da conversa). */
+internal const val CITY_TOKEN = "city"
 private const val COMPLEMENT_MAX_LEN = 200
 
 private val STANDARD_BILLS_CENTS = listOf(2_000L, 5_000L, 10_000L, 20_000L)
@@ -72,10 +76,71 @@ internal object OrderCheckout {
     fun activeNeighborhoods(ctx: OrderTurnContext): List<Neighborhood> =
         ctx.neighborhoods.filter { it.active }.sortedBy { it.sortOrder }
 
+    /**
+     * Bairro ativo, ou o "Outro bairro" sintético quando [neighborhoodId] é o [CITY_NEIGHBORHOOD_ID] e a loja
+     * AINDA tem a taxa do resto da cidade (taxa tirada no meio da conversa = bairro inativo = volta à escolha).
+     */
     fun activeNeighborhood(ctx: OrderTurnContext, neighborhoodId: String?): Neighborhood? {
         if (neighborhoodId.isNullOrBlank()) return null
+        if (neighborhoodId == CITY_NEIGHBORHOOD_ID) return ctx.settings.cityNeighborhood()
         return ctx.neighborhoods.firstOrNull { it.id == neighborhoodId && it.active }
     }
+
+    /** Como [activeNeighborhood], mas também devolve bairro pausado (o `createOrder` é quem recusa). */
+    private fun knownNeighborhood(ctx: OrderTurnContext, neighborhoodId: String?): Neighborhood? {
+        if (neighborhoodId == CITY_NEIGHBORHOOD_ID) return ctx.settings.cityNeighborhood()
+        return ctx.neighborhoods.firstOrNull { it.id == neighborhoodId }
+    }
+
+    /** Loja sem bairro ativo mas com taxa para o resto da cidade: o robô nem pergunta o bairro. */
+    private fun isCityOnly(ctx: OrderTurnContext): Boolean =
+        activeNeighborhoods(ctx).isEmpty() && ctx.settings.cityNeighborhood() != null
+
+    /** O passo antes de escolher o bairro (usado também pelo "voltar" no modo só-cidade, que pula a lista). */
+    private fun backFromNeighborhood(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
+        when {
+            !state.hasLocationPin && savedAddressAndNeighborhood(ctx) != null -> openAddressChoice(state, ctx)
+            state.bottleQuantity > 0 -> askBottleReturn(state, ctx)
+            else -> openCart(state, state.cart, ctx, feedback = "")
+        }
+
+    /** Escolhe o "Outro bairro": cobra a taxa da cidade e segue ao endereço (ou ao complemento do pin). */
+    private fun selectCity(state: OrderConversationState, city: Neighborhood): OrderDecision.Reply =
+        if (state.hasLocationPin) {
+            OrderDecision.Reply(
+                next = state.copy(
+                    step = OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+                    neighborhoodId = city.id,
+                    address = LOCATION_PLACEHOLDER,
+                    hasLocationPin = true,
+                    addressLocked = false,
+                    reviewedTotalCents = null,
+                    menu = emptyList(),
+                    page = 0,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                ),
+                reply = OrderReply.LocationReceivedAskComplement,
+            )
+        } else {
+            OrderDecision.Reply(
+                next = state.copy(
+                    step = OrderStep.ADDRESS_TEXT,
+                    neighborhoodId = city.id,
+                    address = null,
+                    hasLocationPin = false,
+                    addressLocked = false,
+                    reviewedTotalCents = null,
+                    menu = emptyList(),
+                    page = 0,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                ),
+                reply = OrderReply.AskAddressText(city.name, askNeighborhood = true),
+            )
+        }
 
     fun savedAddressAndNeighborhood(ctx: OrderTurnContext): Pair<String, Neighborhood>? {
         val baseAddress = ctx.customer.savedAddress?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -518,16 +583,21 @@ internal object OrderCheckout {
         afterLocation: Boolean,
     ): OrderDecision.Reply {
         val active = activeNeighborhoods(ctx)
+        val city = ctx.settings.cityNeighborhood()
         if (active.isEmpty()) {
-            return handoffHuman(state, ctx)
+            // Só a taxa da cidade: não há o que perguntar, cobra a taxa da cidade e vai ao endereço.
+            return if (city != null) selectCity(state, city) else handoffHuman(state, ctx)
         }
-        val pages = paginateMenuItems(active)
+        // "Outro bairro" é o ÚLTIMO item da lista e entra na paginação como um item comum: nunca passa de 10
+        // opções por tela e nunca cai em cima de "Ver mais"/"Anteriores" nem do "0" (menu).
+        val items = if (city != null) active + city else active
+        val pages = paginateMenuItems(items)
         val effectivePage = page.coerceIn(0, pages.lastIndex)
         val pageItems = pages[effectivePage]
         val hasMore = effectivePage < pages.lastIndex
         val hasPrevious = effectivePage > 0
         val tokens = buildList {
-            pageItems.forEach { add("nb:${it.id}") }
+            pageItems.forEach { add(if (it.id == CITY_NEIGHBORHOOD_ID) CITY_TOKEN else "nb:${it.id}") }
             if (hasMore) add("more")
             if (hasPrevious) add("prev")
         }
@@ -543,10 +613,13 @@ internal object OrderCheckout {
                 softErrorCount = 0,
             ),
             reply = OrderReply.ChooseNeighborhood(
-                neighborhoods = pageItems.map { NeighborhoodLine(it.name, it.deliveryFeeCents) },
+                neighborhoods = pageItems.map {
+                    NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = it.id == CITY_NEIGHBORHOOD_ID)
+                },
                 afterLocation = afterLocation,
                 hasMore = hasMore,
                 hasPrevious = hasPrevious,
+                hasCityOption = city != null,
             ),
         )
     }
@@ -558,15 +631,18 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
-            return when {
-                !state.hasLocationPin && savedAddressAndNeighborhood(ctx) != null -> openAddressChoice(state, ctx)
-                state.bottleQuantity > 0 -> askBottleReturn(state, ctx)
-                else -> openCart(state, state.cart, ctx, feedback = "")
-            }
+            return backFromNeighborhood(state, ctx)
         }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         return when {
+            token == CITY_TOKEN -> {
+                // Taxa tirada depois que a lista foi mostrada: não cobra nada, mostra a lista de novo.
+                val city = ctx.settings.cityNeighborhood()
+                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+                selectCity(state, city)
+            }
+
             token == "more" -> openNeighborhoods(state, ctx, page = state.page + 1, afterLocation = state.hasLocationPin)
             token == "prev" -> openNeighborhoods(
                 state,
@@ -627,6 +703,8 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
+            // Modo só-cidade não tem lista de bairros para onde voltar: volta ao passo antes dela.
+            if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
             return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         }
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
@@ -652,6 +730,7 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
+            if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
             return openNeighborhoods(state, ctx, page = 0, afterLocation = true)
         }
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
@@ -787,7 +866,7 @@ internal object OrderCheckout {
                                 mediaCount = 0,
                                 softErrorCount = 0,
                             ),
-                            reply = OrderReply.AskAddressText(nb.name),
+                            reply = OrderReply.AskAddressText(nb.name, askNeighborhood = nb.id == CITY_NEIGHBORHOOD_ID),
                         )
                     } else {
                         openNeighborhoods(state, ctx, page = 0, afterLocation = false)
@@ -1069,7 +1148,7 @@ internal object OrderCheckout {
             return openCategories(state, ctx, page = 0)
         }
         val reviewedTotal = state.reviewedTotalCents ?: return openReview(state, ctx, newOrderKey)
-        val nb = ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
+        val nb = knownNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
@@ -1459,7 +1538,7 @@ internal object OrderCheckout {
             return handoffHuman(state, ctx)
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
-            ?: ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
+            ?: knownNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
@@ -1551,7 +1630,7 @@ internal object OrderCheckout {
         newOrderKey: () -> String,
     ): OrderDecision.Reply {
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
-            ?: ctx.neighborhoods.firstOrNull { it.id == state.neighborhoodId }
+            ?: knownNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
