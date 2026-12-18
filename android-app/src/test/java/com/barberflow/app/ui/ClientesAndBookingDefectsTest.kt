@@ -5,16 +5,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
-import com.barberflow.app.agenda.agendaNowEpochMs
-import com.barberflow.app.conversation.PersistentConversationCoordinator
-import com.barberflow.app.conversation.Step
-import com.barberflow.app.data.AppointmentEntity
-import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ReminderEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
@@ -26,11 +17,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.ZoneId
 
 /**
  * Testes de tela em Robolectric/Compose para os defeitos K1, K3, K4 e K5
@@ -202,230 +188,22 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
     }
 
     @Test
-    fun `duplicate phone in NovoAgendamentoScreen warns without saving and supports Usar esse cliente and Salvar mesmo assim`() {
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "(34) 99123-4567"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-        }
-
-        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03")))
-        activity.shows("Cadastrar novo cliente")
-
-        // 1) Telefone duplicado com +55 avisa sem criar novo cliente
-        activity.click("Cadastrar novo cliente")
-        activity.shows("Salvar cliente")
-        activity.setText("Nome do cliente", "João")
-        activity.setText("Telefone", "+55 34 99123-4567")
-        activity.click("Salvar cliente")
-        activity.shows(
-            "Já existe um cliente com esse telefone: Maria.",
-            "Usar esse cliente",
-            "Salvar mesmo assim",
-        )
-        Thread.sleep(100)
-        settle()
-        assertEquals(1, runBlocking { db.dao().clients().first() }.size)
-
-        // 2) "Usar esse cliente" seleciona a Maria existente sem gravar duplicata
-        activity.click("Usar esse cliente")
-        activity.doesNotShow("Já existe um cliente com esse telefone: Maria.", "Usar esse cliente")
-        activity.shows("Maria", "Trocar")
-        assertEquals(1, runBlocking { db.dao().clients().first() }.size)
-
-        // 3) "Salvar mesmo assim" grava o novo cliente e já o deixa selecionado
-        activity.click("Trocar")
-        activity.shows("Cadastrar novo cliente")
-        activity.click("Cadastrar novo cliente")
-        activity.setText("Nome do cliente", "João Filho")
-        activity.setText("Telefone", "5534991234567")
-        activity.click("Salvar cliente")
-        activity.shows("Já existe um cliente com esse telefone: Maria.", "Salvar mesmo assim")
-        activity.click("Salvar mesmo assim")
-        activity.shows("Cliente salvo.", "João Filho", "Trocar")
-        val clients = awaitDb({ db.dao().clients().first() }, { it.size == 2 })
-        assertTrue(clients.any { it.name == "João Filho" })
-    }
-
-    @Test
-    fun `rescheduling appointment with pending reminder notifies that the reminder was cancelled`() {
-        val zone = ZoneId.of("America/Sao_Paulo")
-        val day = LocalDate.of(2031, 2, 12) // quarta-feira
-        val fakeNow = LocalDateTime.of(day, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
-        val start17 = LocalDateTime.of(day, LocalTime.of(17, 0)).atZone(zone).toInstant().toEpochMilli()
-        val start16 = LocalDateTime.of(day, LocalTime.of(16, 0)).atZone(zone).toInstant().toEpochMilli()
-        val expected15 = LocalDateTime.of(day, LocalTime.of(15, 0)).atZone(zone).toInstant().toEpochMilli()
-        agendaNowEpochMs = { fakeNow }
-        try {
-            runBlocking {
-                db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
-                db.dao().saveClient(ClientEntity("c2", "Carlos", "34998887777"))
-                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", day.dayOfWeek.value, 9 * 60, 18 * 60))
-                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start17, start17 + 1_800_000L, "CONFIRMED"))
-                db.dao().insertReminder(ReminderEntity("r1", "a1", start17 - 1_800_000L, "PENDING", "req-remarcar-pending"))
-                db.dao().insertAppointment(AppointmentEntity("a2", "c2", "p1", "s1", start16, start16 + 1_800_000L, "CONFIRMED"))
-                db.dao().insertReminder(ReminderEntity("r2", "a2", start16 - 1_800_000L, "DONE", "req-remarcar-done"))
-            }
-
-            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-            activity.shows("Maria", "Carlos")
-
-            // 1) Com lembrete PENDING: avisa que o lembrete marcado foi cancelado
-            val expectedWarning =
-                "Agendamento atualizado. O lembrete que estava marcado foi cancelado; crie outro se quiser."
-            activity.click("Maria")
-            activity.click("Remarcar horário")
-            activity.shows("Confirmar novo horário", "14:00")
-            activity.click("14:00")
-            activity.click("Confirmar novo horário")
-            activity.shows(expectedWarning)
-            val cancelledReminder = awaitDb({ db.dao().reminder("r1") }, { it?.status == "CANCELLED" })
-            assertEquals("CANCELLED", cancelledReminder?.status)
-            activity.click(expectedWarning)
-            activity.doesNotShow(expectedWarning)
-
-            // 2) Apenas com lembrete DONE (sem PENDING): mantém a mensagem padrão
-            activity.click("Carlos")
-            activity.click("Remarcar horário")
-            activity.shows("Confirmar novo horário", "15:00")
-            activity.click("15:00")
-            activity.click("Confirmar novo horário")
-            activity.shows("Agendamento atualizado.")
-            activity.doesNotShow(expectedWarning)
-            assertTrue(
-                "esperava exatamente 'Agendamento atualizado.' sem aviso de lembrete; textos: ${texts(activity)}",
-                texts(activity).any { it == "Agendamento atualizado." },
-            )
-            awaitDb({ db.dao().appointment("a2") }, { it?.startsAtEpochMs == expected15 })
-            assertEquals("DONE", runBlocking { db.dao().reminder("r2")?.status })
-        } finally {
-            agendaNowEpochMs = System::currentTimeMillis
-        }
-    }
-
-    @Test
-    fun `NovoAgendamento opens on today instead of past date and DatePicker blocks past days only in NovoAgendamento and Remarcar`() {
-        val zone = ZoneId.of("America/Sao_Paulo")
-        val today = LocalDate.of(2031, 2, 12) // quarta-feira; ontem = terça 11, amanhã = quinta 13
-        var fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
-        val appointmentStart = LocalDateTime.of(today, LocalTime.of(11, 0)).atZone(zone).toInstant().toEpochMilli()
-        agendaNowEpochMs = { fakeNow }
-        try {
-            runBlocking {
-                db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
-                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-                db.dao().saveWorkingHours(WorkingHoursEntity("w-tue", "p1", today.minusDays(1).dayOfWeek.value, 9 * 60, 12 * 60))
-                db.dao().saveWorkingHours(WorkingHoursEntity("w-wed", "p1", today.dayOfWeek.value, 9 * 60, 12 * 60))
-                db.dao().insertAppointment(
-                    AppointmentEntity("a1", "c1", "p1", "s1", appointmentStart, appointmentStart + 1_800_000L, "CONFIRMED"),
-                )
-            }
-
-            // 1) Agenda num dia passado -> Novo agendamento abre em Hoje (com horários livres)
-            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-            activity.shows("Maria")
-            activity.clickByContentDescription("Ter, dia 11")
-            activity.shows("Ir para hoje", "Nenhum agendamento neste dia.")
-            activity.click("Novo agendamento")
-            activity.shows("Confirmar agendamento", "Horários livres de Rafael", "09:30")
-            activity.doesNotShow("Sem horários livres neste dia. Escolha outra data ou outro profissional.")
-            assertTrue("chip Hoje deve iniciar selecionado", activity.isSelected("Hoje"))
-
-            // 2) Seletor de data em Novo agendamento bloqueia ontem (11) e libera amanhã (13)
-            activity.scrollHorizontallyUntilShown("Outra data")
-            activity.click("Outra data")
-            activity.shows("Selecione a data", "12/02/2031")
-            val novoDay11 = activity.awaitDatePickerDay(11, 2031)
-            val novoDay13 = activity.awaitDatePickerDay(13, 2031)
-            assertTrue("dia passado (11) precisa ficar desabilitado em Novo agendamento", novoDay11.config.contains(SemanticsProperties.Disabled))
-            assertFalse("dia futuro (13) precisa ficar habilitado em Novo agendamento", novoDay13.config.contains(SemanticsProperties.Disabled))
-            activity.click("Cancelar")
-
-            // 3) Mesmo abrindo NovoAgendamento direto com data passada e fuso salvo diferente de Brasília perto da meia-noite, abre no "hoje" salvo
-            // 2031-02-12T02:30:00Z = quarta 12/02 00:30 em America/Noronha, ainda terça 11/02 23:30 em Brasília
-            fakeNow = Instant.parse("2031-02-12T02:30:00Z").toEpochMilli()
-            runBlocking { db.dao().saveSettings(BotSettingsEntity(timezone = "America/Noronha")) }
-            val directPast = relaunch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-11")))
-            directPast.shows("Horários livres de Rafael", "09:00")
-            directPast.doesNotShow("Sem horários livres neste dia. Escolha outra data ou outro profissional.")
-            assertTrue("chip Hoje (12/02 em Noronha) deve estar selecionado", directPast.isSelected("Hoje"))
-
-            // 4) Volta para Brasília: aba Agenda mantém dia passado habilitado no DatePicker, enquanto Remarcar bloqueia
-            fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
-            runBlocking { db.dao().saveSettings(BotSettingsEntity(timezone = "America/Sao_Paulo")) }
-            val agenda = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-            agenda.shows("Maria")
-            agenda.clickByContentDescription("Escolher outra data")
-            agenda.shows("Selecione a data", "12/02/2031")
-            val agendaDay11 = agenda.awaitDatePickerDay(11, 2031)
-            assertFalse("na aba Agenda o dia passado (11) deve continuar habilitado", agendaDay11.config.contains(SemanticsProperties.Disabled))
-            agenda.click("Cancelar")
-
-            agenda.click("Maria")
-            agenda.click("Remarcar horário")
-            agenda.shows("Confirmar novo horário")
-            agenda.scrollHorizontallyUntilShown("Outra data")
-            agenda.click("Outra data")
-            agenda.shows("Selecione a data", "12/02/2031")
-            val remarcarDay11 = agenda.awaitDatePickerDay(11, 2031)
-            val remarcarDay13 = agenda.awaitDatePickerDay(13, 2031)
-            assertTrue("dia passado (11) precisa ficar desabilitado em Remarcar", remarcarDay11.config.contains(SemanticsProperties.Disabled))
-            assertFalse("dia futuro (13) precisa ficar habilitado em Remarcar", remarcarDay13.config.contains(SemanticsProperties.Disabled))
-        } finally {
-            agendaNowEpochMs = System::currentTimeMillis
-        }
-    }
-
-    @Test
-    fun `Clientes, NovoAgendamento and TrocarCliente display clients in pt-BR alphabetical order`() {
-        val zone = ZoneId.of("America/Sao_Paulo")
-        val today = LocalDate.of(2031, 2, 12)
-        val fakeNow = LocalDateTime.of(today, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
-        val start = LocalDateTime.of(today, LocalTime.of(12, 0)).atZone(zone).toInstant().toEpochMilli()
+    fun `Clientes displays clients in pt-BR alphabetical order`() {
         val expectedOrder = listOf("ana", "Átila", "Carlos", "Érico", "Zélia")
-        agendaNowEpochMs = { fakeNow }
-        try {
-            runBlocking {
-                db.dao().saveClient(ClientEntity("c1", "Carlos", ""))
-                db.dao().saveClient(ClientEntity("c2", "Zélia", ""))
-                db.dao().saveClient(ClientEntity("c3", "ana", ""))
-                db.dao().saveClient(ClientEntity("c4", "Átila", ""))
-                db.dao().saveClient(ClientEntity("c5", "Érico", ""))
-                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-                db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-            }
-
-            // 1) Aba Clientes
-            val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-            clientes.assertTopWindowClientOrder(expectedOrder)
-
-            // 2) Novo agendamento
-            val novo = relaunch(AppNavigationState().navigate(Destination.NovoAgendamento(date = today.toString())))
-            novo.assertTopWindowClientOrder(expectedOrder)
-
-            // 3) Trocar cliente (dentro do RemarcarSheet)
-            val agenda = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-            agenda.shows("Carlos")
-            agenda.click("Carlos")
-            agenda.click("Trocar cliente")
-            agenda.shows("ESCOLHA O CLIENTE")
-            agenda.assertTopWindowClientOrder(expectedOrder)
-        } finally {
-            agendaNowEpochMs = System::currentTimeMillis
+        runBlocking {
+            db.dao().saveClient(ClientEntity("c1", "Carlos", ""))
+            db.dao().saveClient(ClientEntity("c2", "Zélia", ""))
+            db.dao().saveClient(ClientEntity("c3", "ana", ""))
+            db.dao().saveClient(ClientEntity("c4", "Átila", ""))
+            db.dao().saveClient(ClientEntity("c5", "Érico", ""))
         }
+        val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        clientes.assertTopWindowClientOrder(expectedOrder)
     }
 
     @Test
     fun `editing only phone of provisional WhatsApp client keeps nameConfirmed false and renaming confirms it`() {
-        val now = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
         runBlocking {
-            db.dao().saveSettings(BotSettingsEntity(paused = false))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
             db.dao().saveClient(
                 ClientEntity(
                     id = "wa-provisional",
@@ -451,20 +229,6 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
         assertEquals("Caloteiro", afterPhoneEdit?.name)
         assertEquals("whatsapp", afterPhoneEdit?.source)
         assertFalse("editar só o telefone não pode marcar nameConfirmed=true", afterPhoneEdit?.nameConfirmed == true)
-
-        // O robô continua perguntando o nome e não vaza o apelido interno na saudação.
-        val botBeforeRename = runBlocking {
-            PersistentConversationCoordinator(db).process("evt-k1-1", "chat-k1-1", "wa-provisional", "oi", now)
-        }
-        assertEquals(Step.ASK_NAME, botBeforeRename.session.step)
-        assertTrue(
-            "robô deve perguntar o nome do cliente provisório; veio: ${botBeforeRename.reply}",
-            botBeforeRename.reply?.contains("qual é o seu *nome*?") == true,
-        )
-        assertFalse(
-            "apelido interno não pode vazar na resposta do robô; veio: ${botBeforeRename.reply}",
-            botBeforeRename.reply?.contains("Caloteiro") == true,
-        )
 
         // 2) Salvar com espaços extras em volta do mesmo nome (trim igual) também preserva nameConfirmed=false.
         activity.click("Cliente salvo.")
@@ -493,19 +257,6 @@ class ClientesAndBookingDefectsTest : ShellHarness() {
         val afterRename = awaitDb({ db.dao().client("wa-provisional") }, { it?.name == "Carlos Silva" })
         assertEquals("whatsapp", afterRename?.source)
         assertTrue("alterar o nome deve marcar nameConfirmed=true", afterRename?.nameConfirmed == true)
-
-        val botAfterRename = runBlocking {
-            PersistentConversationCoordinator(db).process("evt-k1-2", "chat-k1-2", "wa-provisional", "oi", now)
-        }
-        assertEquals(Step.SERVICE, botAfterRename.session.step)
-        assertFalse(
-            "após nome confirmado o robô não deve perguntar o nome; veio: ${botAfterRename.reply}",
-            botAfterRename.reply?.contains("qual é o seu *nome*?") == true,
-        )
-        assertTrue(
-            "após nome confirmado o robô deve cumprimentar pelo novo nome; veio: ${botAfterRename.reply}",
-            botAfterRename.reply?.contains("Olá, Carlos!") == true,
-        )
 
         // 4) Novo cliente manual nasce com nameConfirmed=true e source=null.
         activity.click("Cliente salvo.")

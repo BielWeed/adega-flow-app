@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,12 +41,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
 import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.data.StoreSettingsEntity
+import com.barberflow.app.adega.data.isStoreRegistered
+import com.barberflow.app.adega.data.toDomain
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreHours
@@ -79,6 +85,11 @@ private enum class AdegaSheet {
     STORE_NAME,
 }
 
+private data class LoadedStoreSettings(
+    val loaded: Boolean,
+    val entity: StoreSettingsEntity?,
+)
+
 private data class LoadedPreferences(
     val loaded: Boolean,
     val value: ConversationPreferencesEntity?,
@@ -94,9 +105,21 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     // "Testar o robô" (Fase 3) mora em Instalação › Mensagens, que a adega esconde; aqui fica ao alcance do dono.
     var robotDialogOpen by rememberSaveable { mutableStateOf(false) }
 
-    val settingsOrNull: StoreSettings? by remember(repo, readRetry) {
-        safeDatabaseFlow({ repo.observeSettings() }, onReadFailure)
-    }.collectAsState(initial = null)
+    val storeSettingsState: LoadedStoreSettings by remember(db, readRetry) {
+        safeDatabaseFlow(
+            {
+                db.store().settingsFlow().map { entity ->
+                    LoadedStoreSettings(loaded = true, entity = entity)
+                }
+            },
+            onReadFailure,
+        )
+    }.collectAsState(initial = LoadedStoreSettings(loaded = false, entity = null))
+    val settingsOrNull: StoreSettings? = if (storeSettingsState.loaded) {
+        storeSettingsState.entity?.toDomain() ?: StoreSettings()
+    } else {
+        null
+    }
     val hoursOrNull: List<StoreHours>? by remember(repo, readRetry) {
         safeDatabaseFlow({ repo.observeHours() }, onReadFailure)
     }.collectAsState(initial = null)
@@ -167,7 +190,6 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 db.dao().saveConversationPreferences(
                     current.copy(
                         stylePresetId = if (enabled) ConversationStyles.PADRAO else ConversationStyles.ENXUTO,
-                        styleEmojis = enabled,
                     ),
                 )
             }
@@ -230,6 +252,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 val emojisEnabled = ConversationStyles.usesDecorativeEmojis(
                     prefsState.value?.stylePresetId ?: ConversationStyles.PADRAO,
                 )
+
+                if (!isStoreRegistered(storeSettingsState.entity)) {
+                    UnregisteredStoreBanner()
+                }
 
                 SectionLabel("Entrega")
                 SettingsCard {
@@ -464,6 +490,38 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 onDismiss = closeSheet,
             )
             null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun UnregisteredStoreBanner() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = UNREGISTERED_STORE_WARNING,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

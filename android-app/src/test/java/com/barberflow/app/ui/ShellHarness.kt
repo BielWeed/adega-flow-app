@@ -22,11 +22,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.data.AppDatabase
-import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
 import kotlinx.coroutines.runBlocking
-import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -64,7 +61,6 @@ class ShellTestActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val db = requireNotNull(database)
         val scale = fontScale
-        val currentMode = mode
         setContent {
             val currentDensity = LocalDensity.current
             val currentConfig = LocalConfiguration.current
@@ -74,10 +70,10 @@ class ShellTestActivity : ComponentActivity() {
                     LocalConfiguration provides scaledConfig,
                     LocalDensity provides Density(currentDensity.density, scale),
                 ) {
-                    BarberTheme { OperationalApp(db, initialState = initial, mode = currentMode) }
+                    BarberTheme { OperationalApp(db, initialState = initial) }
                 }
             } else {
-                BarberTheme { OperationalApp(db, initialState = initial, mode = currentMode) }
+                BarberTheme { OperationalApp(db, initialState = initial) }
             }
         }
     }
@@ -85,7 +81,6 @@ class ShellTestActivity : ComponentActivity() {
         var database: AppDatabase? = null
         var initial: AppNavigationState? = null
         var fontScale: Float? = null
-        var mode: AppMode = AppMode.BARBEARIA
     }
 }
 
@@ -106,24 +101,16 @@ abstract class ShellHarness {
         ShellTestActivity.database = db
         ShellTestActivity.initial = null
         ShellTestActivity.fontScale = null
-        ShellTestActivity.mode = AppMode.BARBEARIA
-        finishOnboarding(true)
     }
 
     @After fun tearDown() {
         controller?.let { runCatching { it.pause().stop().destroy() } }
         ShellTestActivity.database = null
         ShellTestActivity.fontScale = null
-        ShellTestActivity.mode = AppMode.BARBEARIA
         db.close()
     }
 
-    protected fun finishOnboarding(done: Boolean) {
-        ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("onboarding", Context.MODE_PRIVATE)
-            .edit().putBoolean("completed", done).commit()
-    }
-
-    /** `null` = abre como o app abre de verdade (a orientação inicial vem das preferências). */
+    /** `null` = abre como o app abre de verdade (na aba Pedidos). */
     protected fun launch(state: AppNavigationState?): ShellTestActivity {
         ShellTestActivity.initial = state
         val started = Robolectric.buildActivity(ShellTestActivity::class.java).setup()
@@ -194,7 +181,7 @@ abstract class ShellHarness {
         settle()
     }
 
-    protected val barLabels: List<String> get() = ShellTestActivity.mode.tabs.map { it.label }
+    protected val barLabels: List<String> get() = MainTab.entries.map { it.label }
 
     protected fun relaunch(state: AppNavigationState?): ShellTestActivity {
         controller?.let { runCatching { it.pause().stop().destroy() } }

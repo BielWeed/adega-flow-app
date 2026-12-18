@@ -14,9 +14,6 @@ import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_MARKET_URI
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PLAY_WEB_URI
@@ -63,11 +60,15 @@ class RoboGuiaScreenTest : ShellHarness() {
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
         activity.shows(
-            "Use um número só da barbearia",
-            "Use um chip só da barbearia, não o seu número pessoal",
-            "Para o WhatsApp confiar no número",
+            "Use um número só da adega",
+            "Use um chip só da adega, não o seu número pessoal, para a família e os amigos não receberem o cardápio.",
+            "preencha o perfil da adega no Business",
+            "responder quem escrever para fazer pedido",
             "Instalar WhatsApp Business",
         )
+        val allGuideTexts = texts(activity).joinToString("\n")
+        assertFalse("Guia do robô não deve citar barbearia; tem: $allGuideTexts", allGuideTexts.contains("barbear", ignoreCase = true))
+        assertFalse("Guia do robô não deve citar marcar horário; tem: $allGuideTexts", allGuideTexts.contains("marcar horário", ignoreCase = true))
 
         activity.click("Instalar WhatsApp Business")
         val started = shadowOf(activity).nextStartedActivity
@@ -109,8 +110,8 @@ class RoboGuiaScreenTest : ShellHarness() {
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
         activity.shows(
-            "Use um número só da barbearia",
-            "Use um chip só da barbearia, não o seu número pessoal",
+            "Use um número só da adega",
+            "Use um chip só da adega, não o seu número pessoal",
             "Para o WhatsApp confiar no número",
         )
         activity.doesNotShow("Instalar WhatsApp Business")
@@ -123,7 +124,7 @@ class RoboGuiaScreenTest : ShellHarness() {
         assertFalse(isWhatsAppBusinessInstalled(context))
 
         val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
-        activity.shows("Use um número só da barbearia", "Instalar WhatsApp Business")
+        activity.shows("Use um número só da adega", "Instalar WhatsApp Business")
     }
 
     @Test
@@ -161,10 +162,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             )
             guideWithoutBusiness.doesNotShow("Pronto! O robô está respondendo seus clientes.")
 
-            val hojeWithoutBusiness = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hojeWithoutBusiness.shows("Instale o WhatsApp Business para o robô responder", "Instalar")
-            hojeWithoutBusiness.doesNotShow("Robô respondendo no WhatsApp")
-
             installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE)
             assertTrue(isWhatsAppBusinessInstalled(context))
 
@@ -172,9 +169,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             guideWithBusiness.shows("Pronto! O robô está respondendo seus clientes.")
             guideWithBusiness.doesNotShow("Instalar WhatsApp Business")
 
-            val hojeWithBusiness = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hojeWithBusiness.shows("Robô respondendo no WhatsApp")
-            hojeWithBusiness.doesNotShow("Instale o WhatsApp Business para o robô responder")
         } finally {
             ActivationRuntime.resetForTest()
             settings.setListenerConnected(false)
@@ -219,9 +213,6 @@ class RoboGuiaScreenTest : ShellHarness() {
             runBlocking {
                 activationController.initialize()
                 assertEquals(ActivationResult.ACTIVATED, activationController.activate(keys.issuer().issue(deviceId)))
-                db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-                db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-                db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60))
                 db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
             }
             ActivationRuntime.setForTest(activationController)
@@ -256,15 +247,6 @@ class RoboGuiaScreenTest : ShellHarness() {
                 "Feito",
             )
 
-            // 3) Hoje: banner mostra UNSUPPORTED_ANDROID_ROBOT_MESSAGE sem "Robô respondendo" nem botão "Ligar".
-            val hoje = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.HOJE)))
-            hoje.shows(UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
-            hoje.doesNotShow("Robô respondendo no WhatsApp", "Robô desligado no WhatsApp", "Ligar")
-
-            // 4) Onboarding: mesmo com os outros 4 passos prontos, passo 5 não marca feito nem mostra botão "Ligar o robô".
-            val onboarding = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
-            onboarding.shows("4 de 5 prontos", UNSUPPORTED_ANDROID_ROBOT_MESSAGE)
-            onboarding.doesNotShow("Tudo pronto!", "5 de 5 prontos", "Ligar o robô")
         } finally {
             robotSdkIntProvider = previousSdkProvider
             ActivationRuntime.resetForTest()

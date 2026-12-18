@@ -4,13 +4,21 @@ import android.os.Build
 import com.barberflow.app.data.DataMaintenanceLock
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.conversation.OutboxDispatcher
-import com.barberflow.app.conversation.PersistentConversationCoordinator
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
 import java.util.UUID
+
+internal fun processorHandles(
+    event: OperationalEvent,
+    engine: InboundConversationEngine,
+): Boolean = !event.media || engine.handlesMedia(event.mediaKind)
+
+internal const val STORE_NOT_REGISTERED_SILENCE =
+    "Loja não cadastrada; o robô não respondeu. Cadastre a loja na aba Adega."
 
 class OperationalMessageProcessor(
     private val db: AppDatabase,
@@ -30,8 +38,8 @@ class OperationalMessageProcessor(
     private val resetBackoffOnEmpty: Boolean = false,
     // Pass by name only: Android API level (defaults to Build.VERSION.SDK_INT).
     private val sdkInt: Int = Build.VERSION.SDK_INT,
-    // Pass by name only: conversation engine that handles routable inbound turns (defaults to the agenda engine).
-    private val conversationEngine: InboundConversationEngine = AgendaInboundEngine,
+    // Pass by name only: conversation engine that handles routable inbound turns (defaults to the order engine).
+    private val conversationEngine: InboundConversationEngine = ProductionOrderEngine,
 ) {
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(batch: OperationalBatch): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
@@ -183,6 +191,17 @@ class OperationalMessageProcessor(
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 }
             }
+            if (!conversationEngine.acceptsTurns(db)) {
+                // Loja sem cadastro: calado, sem cliente provisório, sem cota, sem reenviar resposta pendente.
+                if (eligibleInbound.isEmpty()) return@withTransaction TransactionOutcome.Nothing
+                if (!snapshotCurrent()) throw StaleBatchException()
+                dao.cancelPendingOutbox(batch.identityHash)
+                for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                dao.saveMessagingBinding(
+                    initialBinding.copy(lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp })),
+                )
+                return@withTransaction TransactionOutcome.Silent(STORE_NOT_REGISTERED_SILENCE)
+            }
             if (eligibleInbound.isEmpty()) {
                 val existingClient = initialBinding.clientId ?: return@withTransaction TransactionOutcome.Nothing
                 val inboundEvents = inboundInWindow.filter { routable(it) }
@@ -199,7 +218,7 @@ class OperationalMessageProcessor(
                         ?.takeIf { it.conversationId == batch.identityHash && it.state == "PENDING" && it.attempts < 3 }
                         ?: dao.pendingOutboxForConversation(batch.identityHash)
                             .lastOrNull {
-                                !it.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX) &&
+                                !it.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX) &&
                                     it.id in batchOutboxIds &&
                                     it.attempts < 3
                             }
@@ -237,7 +256,7 @@ class OperationalMessageProcessor(
                 }
             }
             val initialSession = dao.conversation(batch.identityHash)
-            if (initialSession?.paused == true || initialSession?.step == "HUMAN") {
+            if (initialSession?.step == "HUMAN") {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
@@ -310,7 +329,7 @@ class OperationalMessageProcessor(
             for (event in eligibleInbound) {
                 if (externallyBlocked(batch.identityHash, clientId, generation)) throw StaleBatchException()
                 val session = dao.conversation(batch.identityHash)
-                if (loopPaused || session?.paused == true || session?.step == "HUMAN") {
+                if (loopPaused || session?.step == "HUMAN") {
                     // Handoff or loop breaker is an intentional transition, not a stale external snapshot. Preserve it and consume history.
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     dao.cancelPendingOutbox(batch.identityHash)
@@ -360,7 +379,7 @@ class OperationalMessageProcessor(
             )
             dao.saveMessagingBinding(savedBinding)
             val finalSession = dao.conversation(batch.identityHash)
-            if (savedBinding.paused || finalSession?.paused == true || finalSession?.step == "HUMAN") {
+            if (savedBinding.paused || finalSession?.step == "HUMAN") {
                 dao.cancelPendingOutbox(batch.identityHash)
                 val reason = when {
                     loopPaused -> "O cliente mandou mensagens que o robô não entendeu; a conversa precisa de você"
@@ -519,7 +538,7 @@ class OperationalMessageProcessor(
     }
 
     private fun routable(event: OperationalEvent): Boolean =
-        !event.media || conversationEngine.handlesMedia(event.mediaKind)
+        processorHandles(event, conversationEngine)
 
     private fun recordSilence(batch: OperationalBatch, reason: String) {
         val label = batch.displayLabel.trim().ifBlank { "Conversa" }
@@ -534,7 +553,7 @@ class OperationalMessageProcessor(
         if (items.drop(fromIndex).none { it.isConfirmation }) return
         val clientName = db.dao().client(clientId)?.name?.trim()?.takeIf { it.isNotBlank() } ?: "cliente"
         val message =
-            "A resposta para $clientName já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de $clientName já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         settings?.recordDismissedConfirmationWarning(message, now())
         settings?.diagnostic(message)
     }
@@ -555,7 +574,7 @@ class OperationalMessageProcessor(
                 row.state == ManualNotifyEcho.STATE ||
                 (row.state == "CANCELLED" &&
                     row.attempts > 0 &&
-                    row.deduplicationKey.startsWith(PersistentConversationCoordinator.CONFIRMATION_DEDUP_PREFIX))
+                    row.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
             echoCandidate && normalizeBody(row.body) == normalized
         }
     }
@@ -589,7 +608,7 @@ class OperationalMessageProcessor(
     private suspend fun blocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
         if (externallyBlocked(conversationId, expectedClient, generation)) return true
         val session = db.dao().conversation(conversationId)
-        return session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")
+        return session != null && (session.clientId != expectedClient || session.step == "HUMAN")
     }
 
     private suspend fun externallyBlocked(conversationId: String, expectedClient: String, generation: Long): Boolean {
@@ -610,7 +629,7 @@ class OperationalMessageProcessor(
         if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
             dao.client(expectedClient) == null || dao.bindingsForClient(expectedClient).any { it.conversationId != conversationId }) return true
         val session = dao.conversation(conversationId)
-        return session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")
+        return session != null && (session.clientId != expectedClient || session.step == "HUMAN")
     }
 
     private suspend fun evaluateDispatchGate(
@@ -640,7 +659,7 @@ class OperationalMessageProcessor(
             return DispatchGate.Cancel("Cliente ligado a mais de uma conversa; o robô pausou por segurança")
         }
         val session = dao.conversation(row.conversationId)
-        if (session != null && (session.clientId != expectedClient || session.paused || session.step == "HUMAN")) {
+        if (session != null && (session.clientId != expectedClient || session.step == "HUMAN")) {
             val reason = if (session.clientId != expectedClient) {
                 "Vínculo da conversa mudou; o robô não respondeu"
             } else {

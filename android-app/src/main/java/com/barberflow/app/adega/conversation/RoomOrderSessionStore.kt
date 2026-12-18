@@ -7,10 +7,9 @@ import com.barberflow.app.data.ConversationSessionEntity
 import java.util.UUID
 
 /**
- * Persistência Room da sessão de conversa da adega sobre o esquema congelado da Fase 2:
- * o passo atual e o `orderKey` ficam em `conversation_sessions` (com `paused = false` e sem
- * nunca gravar `step = "HUMAN"`), e o estado completo serializado em JSON vai em
- * `conversation_menus` com `kind = "ORDER_STATE"`.
+ * Persistência Room da sessão de conversa da adega:
+ * o passo atual e o `orderKey` ficam em `conversation_sessions` (sem nunca gravar `step = "HUMAN"`),
+ * e o estado completo serializado em JSON vai em `conversation_menus` com `kind = "ORDER_STATE"`.
  */
 class RoomOrderSessionStore(
     private val db: AppDatabase,
@@ -47,13 +46,8 @@ class RoomOrderSessionStore(
                     conversationId = conversationId,
                     clientId = clientId,
                     step = state.step.name,
-                    service = null,
-                    professional = null,
-                    date = null,
-                    time = null,
-                    paused = false,
                     updatedAt = now,
-                    bookingKey = state.orderKey,
+                    orderKey = state.orderKey,
                 ),
             )
             db.menus().save(

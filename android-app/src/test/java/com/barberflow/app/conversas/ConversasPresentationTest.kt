@@ -97,13 +97,8 @@ class ConversasPresentationTest {
                 conversationId = "wa:5",
                 clientId = "c5",
                 step = "HUMAN",
-                service = null,
-                professional = null,
-                date = null,
-                time = null,
-                paused = true,
                 updatedAt = 600,
-                bookingKey = "bk5",
+                orderKey = "bk5",
             ),
         )
 
@@ -237,6 +232,20 @@ class ConversasPresentationTest {
     }
 
     @Test
+    fun `summarizeConversationStates counts HANDOFF as needsYou and REVIEW as robotActive`() {
+        val bindings = listOf(
+            MessagingBindingEntity("wa:1", "Ana", "c1", paused = false, lastSeenAt = 500),
+            MessagingBindingEntity("wa:2", "Bruno", "c2", paused = false, lastSeenAt = 400),
+        )
+        val sessions = mapOf(
+            "wa:1" to ConversationSessionEntity("wa:1", "c1", "HANDOFF", 500, "ord-1"),
+            "wa:2" to ConversationSessionEntity("wa:2", "c2", "REVIEW", 400, "ord-2"),
+        )
+        val counts = summarizeConversationStates(bindings, sessions)
+        assertEquals(ConversasSummaryCounts(robotActive = 1, ownerTookOver = 0, needsYou = 1), counts)
+    }
+
+    @Test
     fun `safeContactName safeClientName and separate confirmation copy never leak technical ids`() {
         val client = ClientEntity("c1", "Carlos", "", nameConfirmed = true)
         val binding = MessagingBindingEntity("wa:abc", "João Zap", "c1", paused = false, lastSeenAt = 100)
@@ -244,7 +253,7 @@ class ConversasPresentationTest {
         assertEquals("Carlos", safeClientName(client))
         assertEquals("Separar João Zap do cadastro Carlos?", separateConfirmationTitle("João Zap", "Carlos"))
         assertEquals(
-            "Os horários continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
+            "Os pedidos continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
             separateConfirmationMessage("Carlos"),
         )
         assertEquals(

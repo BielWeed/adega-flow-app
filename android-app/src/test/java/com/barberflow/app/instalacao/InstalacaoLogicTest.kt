@@ -499,7 +499,7 @@ class InstalacaoLogicTest {
             MessagingBindingEntity(id, "Contato $id", clientId, paused, 0L)
 
         fun session(id: String, step: String) =
-            ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0L, "k")
+            ConversationSessionEntity(id, "c", step, 0L, "k")
 
         assertEquals(ConversationCounts(0, 0, 0), summarizeConversations(emptyList(), emptyList()))
         assertEquals("Nenhuma conversa ainda", formatConversationCounts(ConversationCounts(0, 0, 0)))
@@ -515,13 +515,20 @@ class InstalacaoLogicTest {
         assertEquals(ConversationCounts(active = 2, paused = 1, unlinked = 1), counts)
         assertEquals("2 ativas · 1 pausada · 1 sem vínculo", formatConversationCounts(counts))
 
-        // Conversa em atendimento humano conta como pausada.
+        // Conversa em atendimento humano (HUMAN ou HANDOFF) conta como pausada; REVIEW continua ativa.
         val withHuman = summarizeConversations(
             bindings = listOf(binding("h1", "c1", paused = false), binding("h2", "c2", paused = false)),
             sessions = listOf(session("h1", "HUMAN")),
         )
         assertEquals(ConversationCounts(active = 1, paused = 1, unlinked = 0), withHuman)
         assertEquals("1 ativa · 1 pausada", formatConversationCounts(withHuman))
+
+        val withHandoff = summarizeConversations(
+            bindings = listOf(binding("o1", "c1", paused = false), binding("o2", "c2", paused = false)),
+            sessions = listOf(session("o1", "HANDOFF"), session("o2", "REVIEW")),
+        )
+        assertEquals(ConversationCounts(active = 1, paused = 1, unlinked = 0), withHandoff)
+        assertEquals("1 ativa · 1 pausada", formatConversationCounts(withHandoff))
 
         assertEquals("3 ativas", formatConversationCounts(ConversationCounts(3, 0, 0)))
         assertEquals("2 pausadas · 2 sem vínculo", formatConversationCounts(ConversationCounts(0, 2, 2)))
@@ -533,7 +540,7 @@ class InstalacaoLogicTest {
             MessagingBindingEntity(id, "Contato $id", clientId, paused, 0L, blocked = blocked)
 
         fun session(id: String, step: String) =
-            ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0L, "k")
+            ConversationSessionEntity(id, "c", step, 0L, "k")
 
         val onlyBlocked = summarizeConversations(
             bindings = listOf(
@@ -669,7 +676,7 @@ class InstalacaoLogicTest {
 
     @Test
     fun `unsupported android triggers attention disables switch and marks robot checklist pending`() {
-        val expected = "O robô precisa do Android 9 ou mais novo para responder. A agenda funciona normalmente."
+        val expected = "O robô precisa do Android 9 ou mais novo para responder. O resto do app funciona normalmente."
         val unsupported = activeRobot.copy(androidSupported = false)
 
         val summary = summarizeInstallation(
@@ -715,7 +722,10 @@ class InstalacaoLogicTest {
         assertEquals(InstallStatus.ATTENTION, one.status)
         assertEquals("Atenção", one.title)
         assertEquals(InstallItem.FUNCIONAMENTO, one.actionItem)
-        assertTrue(one.detail.contains("1 confirmação gravada na agenda que não foi enviada"))
+        assertEquals(
+            "Há 1 confirmação de pedido que não foi enviada. Confira a conversa e marque Já conferi em Funcionamento.",
+            one.detail,
+        )
         assertTrue(shouldShowSummaryCard(one))
 
         val many = summarizeInstallation(
@@ -726,6 +736,9 @@ class InstalacaoLogicTest {
         )
         assertEquals(InstallStatus.ATTENTION, many.status)
         assertEquals(InstallItem.FUNCIONAMENTO, many.actionItem)
-        assertTrue(many.detail.contains("3 confirmações gravadas na agenda que não foram enviadas"))
+        assertEquals(
+            "Há 3 confirmações de pedido que não foram enviadas. Confira as conversas e marque Já conferi em Funcionamento.",
+            many.detail,
+        )
     }
 }

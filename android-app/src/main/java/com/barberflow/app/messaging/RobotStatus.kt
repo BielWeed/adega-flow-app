@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 
 internal const val WHATSAPP_BUSINESS_PACKAGE = "com.whatsapp.w4b"
 const val UNSUPPORTED_ANDROID_ROBOT_MESSAGE =
-    "O robô precisa do Android 9 ou mais novo para responder. A agenda funciona normalmente."
+    "O robô precisa do Android 9 ou mais novo para responder. O resto do app funciona normalmente."
 
 @Volatile
 internal var robotSdkIntProvider: () -> Int = { Build.VERSION.SDK_INT }
@@ -49,9 +49,9 @@ internal fun isWhatsAppBusinessInstalled(context: Context): Boolean = try {
 }
 
 /**
- * O robô do WhatsApp está respondendo ou não? UMA resposta só, lida por Hoje e por Instalação, para as duas
- * telas nunca discordarem. O robô só está ativo quando TODOS os sinais estão a favor; basta um falhar para
- * a tela dizer "desligado".
+ * O robô do WhatsApp está respondendo ou não? UMA resposta só, lida pela tela principal e pela Instalação,
+ * para as duas telas nunca discordarem. O robô só está ativo quando TODOS os sinais estão a favor; basta um
+ * falhar para a tela dizer "desligado".
  *
  * `paused` é o de [MessagingSettings] (o que o WhatsAppNotificationService obedece). O `paused` da tabela
  * `bot_settings` só vale para o simulador e não entra aqui.
@@ -66,9 +66,9 @@ data class RobotStatus(
     val paused: Boolean,
     /** Mantido por compatibilidade; aguardando vínculo deixou de existir como alerta. */
     val awaitingLink: Int = 0,
-    /** Conversas não bloqueadas que precisam do barbeiro (cadastro compartilhado, pausadas, atendimento humano ou corta-loop). */
+    /** Conversas não bloqueadas que precisam da dona (cadastro compartilhado, pausadas, atendimento humano ou corta-loop). */
     val pausedConversations: Int = 0,
-    /** Conversas bloqueadas pelo barbeiro (não geram alerta). */
+    /** Conversas bloqueadas pela dona (não geram alerta). */
     val blockedConversations: Int = 0,
     /** WhatsApp Business (`com.whatsapp.w4b`) instalado neste aparelho. */
     val whatsappBusinessInstalled: Boolean = true,
@@ -89,6 +89,9 @@ data class RobotStatus(
 
 /** Estado exibido na tela Conversas para cada conversa observada. */
 enum class ConversationDisplayState { ROBOT_ACTIVE, OWNER_TOOK_OVER, NEEDS_YOU, BLOCKED }
+
+/** Passos de sessão em que o cliente pediu a dona ou o motor entregou a conversa para atendimento humano. */
+internal fun stepNeedsOwner(step: String?): Boolean = step == "HUMAN" || step == "HANDOFF"
 
 /** Clientes ligados a mais de uma conversa não bloqueada. */
 fun sharedClientIds(bindings: List<MessagingBindingEntity>): Set<String> {
@@ -115,13 +118,13 @@ fun conversationDisplayState(
     binding.blocked -> ConversationDisplayState.BLOCKED
     binding.clientId != null && binding.clientId in sharedClients ->
         ConversationDisplayState.NEEDS_YOU
-    binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || session?.step == "HUMAN" ->
+    binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || stepNeedsOwner(session?.step) ->
         ConversationDisplayState.NEEDS_YOU
     binding.paused -> ConversationDisplayState.OWNER_TOOK_OVER
     else -> ConversationDisplayState.ROBOT_ACTIVE
 }
 
-/** Contagens atuais: conversas que precisam do barbeiro e conversas bloqueadas. */
+/** Contagens atuais: conversas que precisam da dona e conversas bloqueadas. */
 data class ConversationStatusCounts(
     val needsYou: Int = 0,
     val blocked: Int = 0,
@@ -132,7 +135,7 @@ fun conversationStatusCounts(
     sessions: List<ConversationSessionEntity>,
 ): ConversationStatusCounts {
     val sharedClients = sharedClientIds(bindings)
-    val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
+    val human = sessions.asSequence().filter { stepNeedsOwner(it.step) }.map { it.conversationId }.toHashSet()
     val blocked = bindings.count { it.blocked }
     val needsYou = bindings.count { binding ->
         !binding.blocked && (
@@ -148,9 +151,9 @@ fun conversationStatusCounts(
 /** Compatibilidade com `instalacao/InstalacaoLogic.kt`: retorna `(semVínculo, pausadasOuHumanas)` ignorando bloqueados. */
 fun conversationAttention(bindings: List<MessagingBindingEntity>, sessions: List<ConversationSessionEntity>): Pair<Int, Int> {
     val awaiting = bindings.count { !it.blocked && it.clientId == null }
-    // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela Hoje aberta o dia inteiro.
+    // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela aberta o dia inteiro.
     val sharedClients = sharedClientIds(bindings)
-    val human = sessions.asSequence().filter { it.step == "HUMAN" }.map { it.conversationId }.toHashSet()
+    val human = sessions.asSequence().filter { stepNeedsOwner(it.step) }.map { it.conversationId }.toHashSet()
     val stopped = bindings.count { binding ->
         !binding.blocked && binding.clientId != null &&
             (binding.clientId in sharedClients || binding.paused || binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || binding.conversationId in human)

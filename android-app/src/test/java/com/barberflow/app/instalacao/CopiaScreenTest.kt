@@ -182,13 +182,59 @@ class CopiaScreenTest {
         val texts = allTexts(activity)
         val combined = texts.joinToString("\n")
         assertTrue(
-            "Diálogo deve informar que jeito de falar e pagamento vêm da cópia; tinha: $texts",
-            combined.contains("Lembretes, histórico e conversas atuais serão apagados. O jeito de falar do robô e o pagamento vêm da cópia, e o robô fica pausado."),
+            "Diálogo deve informar os dados da adega, exclusão preservada, jeito de falar e pagamento; tinha: $texts",
+            combined.contains(
+                "Os clientes, o cardápio, os bairros, os pedidos e as configurações da adega deste celular serão substituídos pelo arquivo escolhido. As conversas em andamento serão limpas, e clientes que pediram exclusão continuam excluídos. O jeito de falar do robô e o pagamento vêm da cópia, e o robô fica pausado. O arquivo deve ser uma cópia do Adega Flow de até 25 MB.",
+            ),
+        )
+        assertTrue(
+            "Título do diálogo deve falar de dados da adega; tinha: $texts",
+            combined.contains("Restaurar substitui os dados atuais da adega. Continuar?"),
         )
         assertFalse(
             "Diálogo não pode mais dizer que as mensagens voltam ao padrão; tinha: $texts",
             combined.contains("voltam ao padrão", ignoreCase = true),
         )
+        assertFalse(
+            "Tela de cópia não pode citar agenda ou agendamento; tinha: $texts",
+            combined.contains("agend", ignoreCase = true),
+        )
+    }
+
+    @Test(timeout = 30_000)
+    fun `erase card and dialog state that erased clients remain excluded and never promise to erase everything`() {
+        CopiaPanelTestActivity.reset()
+        val activity = launch()
+
+        val screenCombined = allTexts(activity).joinToString("\n")
+        assertTrue(
+            screenCombined.contains(
+                "Guarde uma cópia dos pedidos, do cardápio, dos clientes e das configurações da adega fora do celular. Se trocar de aparelho, é só restaurar.",
+            ),
+        )
+        assertTrue(
+            screenCombined.contains(
+                "Restaurar substitui os pedidos, o cardápio, os clientes e os dados atuais da adega deste celular. Faça uma cópia antes se precisar guardar o que já existe.",
+            ),
+        )
+        assertTrue(
+            screenCombined.contains(
+                "Apaga clientes, cardápio, bairros, pedidos e configurações da adega deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.",
+            ),
+        )
+        assertFalse(screenCombined.contains("Apagar todos os dados", ignoreCase = true))
+        assertFalse(screenCombined.contains("agend", ignoreCase = true))
+
+        click(activity, "Apagar dados do aparelho")
+        val dialogCombined = allTexts(activity).joinToString("\n")
+        assertTrue(dialogCombined.contains("Apagar dados deste aparelho?"))
+        assertTrue(
+            dialogCombined.contains(
+                "Clientes, cardápio, bairros, pedidos e configurações da adega serão apagados deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.",
+            ),
+        )
+        assertFalse(dialogCombined.contains("Apagar tudo", ignoreCase = true))
+        assertFalse(dialogCombined.contains("Apagar todos os dados", ignoreCase = true))
     }
 
     @Test(timeout = 30_000)
@@ -207,7 +253,7 @@ class CopiaScreenTest {
         assertTrue("Cancelar restaurar deve ficar desabilitado enquanto busy", isDisabled(activity, "Cancelar"))
         assertTrue("Botão Fazer cópia agora deve ficar desabilitado enquanto busy", isDisabled(activity, "Fazer cópia agora"))
         assertTrue("Botão Restaurar cópia deve ficar desabilitado enquanto busy", isDisabled(activity, "Restaurar cópia"))
-        assertTrue("Botão Apagar todos os dados deve ficar desabilitado enquanto busy", isDisabled(activity, "Apagar todos os dados"))
+        assertTrue("Botão Apagar dados do aparelho deve ficar desabilitado enquanto busy", isDisabled(activity, "Apagar dados do aparelho"))
     }
 
     @Test(timeout = 30_000)
@@ -215,14 +261,14 @@ class CopiaScreenTest {
         CopiaPanelTestActivity.reset()
         val activity = launch()
 
-        click(activity, "Apagar todos os dados")
-        assertFalse("Confirmar apagar deve começar habilitado", isDisabled(activity, "Apagar tudo"))
+        click(activity, "Apagar dados do aparelho")
+        assertFalse("Confirmar apagar deve começar habilitado", isDisabled(activity, "Apagar dados"))
         assertFalse("Cancelar apagar deve começar habilitado", isDisabled(activity, "Cancelar"))
 
         CopiaPanelTestActivity.busyState.value = true
         settle()
 
-        assertTrue("Confirmar apagar deve ficar desabilitado enquanto busy", isDisabled(activity, "Apagar tudo"))
+        assertTrue("Confirmar apagar deve ficar desabilitado enquanto busy", isDisabled(activity, "Apagar dados"))
         assertTrue("Cancelar apagar deve ficar desabilitado enquanto busy", isDisabled(activity, "Cancelar"))
     }
 
@@ -240,12 +286,7 @@ class CopiaScreenTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val testDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also { db = it }
         val emptyData = AppData(
-            services = emptyList(),
-            professionals = emptyList(),
             clients = emptyList(),
-            appointments = emptyList(),
-            workingHours = emptyList(),
-            timeBlocks = emptyList(),
             messagingBindings = emptyList(),
             botSettings = null,
             zone = ZoneId.of("America/Sao_Paulo"),
@@ -260,7 +301,6 @@ class CopiaScreenTest {
                     busy = CopiaPanelTestActivity.busyState.value,
                     execute = {},
                     navigate = {},
-                    onOpenAppointment = {},
                 ),
                 copia = CopiaActions(
                     restoreUri = null,
@@ -271,9 +311,6 @@ class CopiaScreenTest {
                     onEraseConfirmed = {},
                 ),
                 onBack = { backCalls++ },
-                onboardingNavigate = {},
-                onOpenBarbearia = {},
-                onboardingFinish = {},
                 backBlocked = CopiaPanelTestActivity.busyState.value,
             )
         }

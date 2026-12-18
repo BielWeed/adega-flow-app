@@ -3,15 +3,11 @@ package com.barberflow.app.ui
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.data.AppointmentEntity
-import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import android.content.Context
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,37 +24,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ShellScreensTest : ShellHarness() {
-    @Test fun `each tab opens its own screen with the bottom bar and the Instalacao pill`() {
-        val expected = mapOf(
-            MainTab.HOJE to "PREVISTO NO DIA",
-            MainTab.AGENDA to "Novo agendamento",
-            MainTab.CLIENTES to "Novo cliente",
-            MainTab.BARBEARIA to "+ Adicionar",
-        )
-        for ((tab, marker) in expected) {
-            controller?.let { runCatching { it.pause().stop().destroy() } }
-            val activity = launch(AppNavigationState().navigate(Destination.Tab(tab)))
-            activity.shows(marker, "Instalação", *barLabels.toTypedArray())
-            assertFalse("a aba ${tab.name} não pode estar vazia", activity.isFinishing)
-        }
-    }
-
-    @Test fun `Barbearia carries both services and team`() {
-        launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA))).shows("Serviços", "Equipe", "+ Adicionar")
-    }
-
     // --- cada item da Instalação abre, sem barra inferior ---
 
     @Test fun `each install item opens its existing panel under a header that goes back`() {
         val marker = mapOf(
             InstallItem.ATIVACAO to "Ativação",
             InstallItem.CONVERSAS to "Robô respondendo",
-            InstallItem.MENSAGENS to "Escolha como o robô fala com seus clientes.",
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",
             InstallItem.COPIA to "Fazer cópia agora",
-            InstallItem.HISTORICO to "Lembretes e histórico",
-            InstallItem.AJUDA to "Vamos preparar sua barbearia",
+            InstallItem.AJUDA to "Primeiros passos da adega",
         )
         assertEquals("todo item precisa de um teste", InstallItem.entries.toSet(), marker.keys)
         for ((item, text) in marker) {
@@ -71,7 +46,7 @@ class ShellScreensTest : ShellHarness() {
 
     @Test fun `Copia keeps the three data actions and hides demo data`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
-        activity.shows("Fazer cópia agora", "Restaurar cópia", "Apagar todos os dados")
+        activity.shows("Fazer cópia agora", "Restaurar cópia", "Apagar dados do aparelho")
         activity.doesNotShow("Dados de exemplo", "Adicionar dados de demonstração")
         val allTexts = texts(activity)
         assertTrue(
@@ -88,56 +63,37 @@ class ShellScreensTest : ShellHarness() {
         )
     }
 
-    @Test fun `Ajuda shows 5 steps and hides demo texts`() {
+    @Test fun `Ajuda shows the five adega onboarding steps and never talks about the barbershop`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
         activity.shows(
-            "Vamos preparar sua barbearia",
-            "5 passos. Leva uns 10 minutos.",
-            "0 de 5 prontos",
-            "Serviços",
-            "Equipe e horários",
-            "Primeiro cliente",
+            "Primeiros passos da adega",
             "Ativar o aparelho",
-            "Ligar o robô no WhatsApp",
-            "Ver como o robô responde ›",
-            "Ir para a agenda",
-            "Dá para rever isto em Instalação › Ajuda.",
-        )
-        activity.doesNotShow(
-            "4. Experimente sem WhatsApp",
-            "Opcional: dados de exemplo e prévia",
-            "Ver dados de demonstração",
-            "Adicionar dados de demonstração",
-            "Usar agenda local",
-            "Concluir orientação",
-            "Atualizar estados locais",
-            "Consultando seus cadastros locais…",
+            "Ligar o robô",
+            "Cadastrar o cardápio",
+            "Bairros e taxas",
+            "Pagamento e Pix",
         )
         val allTexts = texts(activity)
         assertTrue(
-            "Ajuda não deve citar demonstração; tem: $allTexts",
-            allTexts.none { it.contains("demonstração", ignoreCase = true) },
+            "Ajuda não deve citar a barbearia; tem: $allTexts",
+            allTexts.none { it.contains("barbearia", ignoreCase = true) || it.contains("agenda", ignoreCase = true) },
         )
-        assertTrue(
-            "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
-            allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
+    }
+
+    @Test fun `each tab opens its own screen with the bottom bar and the Instalacao pill`() {
+        val expected = mapOf(
+            MainTab.PEDIDOS to "Pedidos",
+            MainTab.CARDAPIO to "Cardápio",
+            MainTab.CLIENTES to "Novo cliente",
+            MainTab.ADEGA to "Sua adega",
         )
-        assertTrue(
-            "Ajuda não deve mandar vincular manualmente; tem: $allTexts",
-            allTexts.none { it.contains("vincule manualmente", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar somente as conversas escolhidas; tem: $allTexts",
-            allTexts.none { it.contains("somente as conversas escolhidas", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar teste técnico; tem: $allTexts",
-            allTexts.none { it.contains("teste técnico", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar validação em aparelho físico; tem: $allTexts",
-            allTexts.none { it.contains("validação em aparelho físico", ignoreCase = true) },
-        )
+        assertEquals("toda aba precisa de um teste", MainTab.entries.toSet(), expected.keys)
+        for ((tab, marker) in expected) {
+            controller?.let { runCatching { it.pause().stop().destroy() } }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(tab)))
+            activity.shows(marker, "Instalação", *barLabels.toTypedArray())
+            assertFalse("a aba ${tab.name} não pode estar vazia", activity.isFinishing)
+        }
     }
 
     @Test fun `Instalacao lists every item and Ajuda`() {

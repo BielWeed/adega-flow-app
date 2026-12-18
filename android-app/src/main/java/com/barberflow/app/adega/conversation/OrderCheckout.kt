@@ -47,6 +47,7 @@ internal fun quoteCart(
             isAlcoholic = offer.product.isAlcoholic,
             hasReturnableDeposit = offer.variant.hasReturnableDeposit,
             depositUnitCents = offer.depositUnitCents,
+            priceUpdated = line.priceUpdated || line.unitPriceCents != offer.unitPriceCents,
         )
     }
     val quote = OrderRules.quote(pairs, state.customerBringsDeposit, deliveryFeeCents)
@@ -105,6 +106,9 @@ internal object OrderCheckout {
         oldCart.zip(refreshedCart).mapNotNull { (old, updated) ->
             if (old.unitPriceCents != updated.unitPriceCents) updated.label else null
         }.distinct()
+
+    private fun markedChangedPrices(cart: List<CartLine>): List<String> =
+        cart.filter { it.priceUpdated }.map { it.label }.distinct()
 
     private fun detectChangedDeposits(
         oldCart: List<CartLine>,
@@ -192,6 +196,7 @@ internal object OrderCheckout {
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
+            priceUpdatePending = false,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
@@ -270,6 +275,7 @@ internal object OrderCheckout {
                     page = 0,
                     categoryId = null,
                     reviewedTotalCents = null,
+                    priceUpdatePending = false,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
@@ -293,6 +299,7 @@ internal object OrderCheckout {
                 page = 0,
                 categoryId = null,
                 reviewedTotalCents = null,
+                priceUpdatePending = false,
                 invalidCount = 0,
                 mediaCount = 0,
                 softErrorCount = 0,
@@ -959,32 +966,41 @@ internal object OrderCheckout {
         }
         val refreshedCart = quoted.refreshedCart
         val quote = quoted.quote
+        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
+        val priceUpdatePending = state.priceUpdatePending || depositChanged
         if (refreshedCart.any { it.hasReturnableDeposit } && state.customerBringsDeposit == null) {
-            return askBottleReturn(state.copy(cart = refreshedCart, reviewedTotalCents = null), ctx)
+            return askBottleReturn(
+                state.copy(
+                    cart = refreshedCart,
+                    reviewedTotalCents = null,
+                    priceUpdatePending = priceUpdatePending,
+                ),
+                ctx,
+            )
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
-                state = state.copy(cart = refreshedCart),
+                state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
             )
         }
-        val changedItems = detectChangedPrices(state.cart, refreshedCart)
-        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
+        val changedItems = markedChangedPrices(refreshedCart)
         val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         val nextState = state.copy(
             step = OrderStep.REVIEW,
             orderKey = newOrderKey(),
             cart = refreshedCart,
             reviewedTotalCents = quote.totalCents,
+            priceUpdatePending = priceUpdatePending,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
         )
-        val reply: OrderReply = if (changedItems.isNotEmpty() || depositChanged) {
+        val reply: OrderReply = if (changedItems.isNotEmpty() || priceUpdatePending) {
             OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review)
         } else {
             review
@@ -1065,21 +1081,30 @@ internal object OrderCheckout {
         }
         val refreshedCart = quoted.refreshedCart
         val quote = quoted.quote
+        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
+        val priceUpdatePending = state.priceUpdatePending || depositChanged
         val hasDeposit = refreshedCart.any { it.hasReturnableDeposit }
         if (hasDeposit && state.customerBringsDeposit == null) {
-            return askBottleReturn(state.copy(cart = refreshedCart, reviewedTotalCents = null), ctx)
+            return askBottleReturn(
+                state.copy(
+                    cart = refreshedCart,
+                    reviewedTotalCents = null,
+                    priceUpdatePending = priceUpdatePending,
+                ),
+                ctx,
+            )
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
-                state = state.copy(cart = refreshedCart),
+                state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
             )
         }
-        val changedItems = detectChangedPrices(state.cart, refreshedCart)
-        val depositChanged = detectChangedDeposits(state.cart, refreshedCart, state.customerBringsDeposit)
-        if (changedItems.isNotEmpty() || depositChanged) {
+        val newlyChangedItems = detectChangedPrices(state.cart, refreshedCart)
+        if (newlyChangedItems.isNotEmpty() || depositChanged) {
+            val changedItems = markedChangedPrices(refreshedCart).ifEmpty { newlyChangedItems }
             val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
             return OrderDecision.Reply(
                 next = state.copy(
@@ -1087,6 +1112,7 @@ internal object OrderCheckout {
                     orderKey = newOrderKey(),
                     cart = refreshedCart,
                     reviewedTotalCents = quote.totalCents,
+                    priceUpdatePending = priceUpdatePending,
                     menu = emptyList(),
                     page = 0,
                     invalidCount = 0,
@@ -1178,6 +1204,7 @@ internal object OrderCheckout {
                 next = cleanBase.copy(
                     step = OrderStep.CATEGORY,
                     cart = emptyList(),
+                    priceUpdatePending = false,
                     menu = tokens,
                     page = 0,
                     categoryId = null,
@@ -1193,6 +1220,7 @@ internal object OrderCheckout {
             next = cleanBase.copy(
                 step = OrderStep.START,
                 cart = emptyList(),
+                priceUpdatePending = false,
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
@@ -1327,6 +1355,8 @@ internal object OrderCheckout {
                     mediaCount = 0,
                     softErrorCount = 0,
                     firstContact = remaining.isEmpty(),
+                    // Carrinho esvaziado: o aviso "valor atualizado" não vale para o próximo carrinho.
+                    priceUpdatePending = state.priceUpdatePending && remaining.isNotEmpty(),
                 ),
                 reply = OrderReply.AskAge18(ctx.customer.name),
                 isConfirmation = false,
@@ -1460,15 +1490,21 @@ internal object OrderCheckout {
                 val isTarget = line.productId == reason.productId &&
                     line.variantId == reason.variantId &&
                     line.temperature == reason.temperature
-                if (isTarget) line.copy(unitPriceCents = reason.currentUnitPriceCents) else line
+                if (isTarget) line.copy(unitPriceCents = reason.currentUnitPriceCents, priceUpdated = true) else line
             }
             patchedQuote to patchedCart
         } else {
             baseOk.quote to baseOk.refreshedCart
         }
 
-        val changedItems = detectChangedPrices(state.cart, refreshedCart).toMutableList()
-        val targetLabel = refreshedCart.firstOrNull {
+        val markedCart = refreshedCart.map { line ->
+            val isTarget = line.productId == reason.productId &&
+                line.variantId == reason.variantId &&
+                line.temperature == reason.temperature
+            if (isTarget) line.copy(priceUpdated = true) else line
+        }
+        val changedItems = markedChangedPrices(markedCart).toMutableList()
+        val targetLabel = markedCart.firstOrNull {
             it.productId == reason.productId &&
                 it.variantId == reason.variantId &&
                 it.temperature == reason.temperature
@@ -1482,7 +1518,7 @@ internal object OrderCheckout {
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
-                state = state.copy(cart = refreshedCart),
+                state = state.copy(cart = markedCart),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
             )
@@ -1491,7 +1527,7 @@ internal object OrderCheckout {
         val updatedState = state.copy(
             step = OrderStep.REVIEW,
             orderKey = newOrderKey(),
-            cart = refreshedCart,
+            cart = markedCart,
             reviewedTotalCents = quote.totalCents,
             menu = emptyList(),
             page = 0,
@@ -1499,7 +1535,7 @@ internal object OrderCheckout {
             mediaCount = 0,
             softErrorCount = 0,
         )
-        val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
+        val review = buildReviewReply(quote, markedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
         return OrderDecision.Reply(
             next = updatedState,
             reply = OrderReply.PriceChangedConfirm(changedItems = changedItems, review = review),
@@ -1528,12 +1564,12 @@ internal object OrderCheckout {
         }
         val refreshedCart = quoted.refreshedCart
         val quote = quoted.quote
-        val changedItems = detectChangedPrices(state.cart, refreshedCart)
+        val changedItems = markedChangedPrices(refreshedCart)
 
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
-                state = state.copy(cart = refreshedCart),
+                state = state.copy(cart = refreshedCart, priceUpdatePending = true),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
             )
@@ -1544,6 +1580,7 @@ internal object OrderCheckout {
             orderKey = newOrderKey(),
             cart = refreshedCart,
             reviewedTotalCents = quote.totalCents,
+            priceUpdatePending = true,
             menu = emptyList(),
             page = 0,
             invalidCount = 0,

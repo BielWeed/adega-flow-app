@@ -56,7 +56,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Guarde uma cópia da agenda e dos clientes fora do celular. Se trocar de aparelho, é só restaurar.",
+                text = "Guarde uma cópia dos pedidos, do cardápio, dos clientes e das configurações da adega fora do celular. Se trocar de aparelho, é só restaurar.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -106,7 +106,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = "Restaurar substitui a agenda e os clientes atuais deste celular. Faça uma cópia antes se precisar guardar o que já existe.",
+                        text = "Restaurar substitui os pedidos, o cardápio, os clientes e os dados atuais da adega deste celular. Faça uma cópia antes se precisar guardar o que já existe.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f),
@@ -138,10 +138,10 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
     if (restoreUri != null) {
         AlertDialog(
             onDismissRequest = { if (!busy) actions.onRestoreDismiss() },
-            title = { Text("Restaurar substitui a agenda atual. Continuar?") },
+            title = { Text("Restaurar substitui os dados atuais da adega. Continuar?") },
             text = {
                 Text(
-                    text = "Os clientes, serviços, equipe e agendamentos deste celular serão substituídos pelo arquivo escolhido. Lembretes, histórico e conversas atuais serão apagados. O jeito de falar do robô e o pagamento vêm da cópia, e o robô fica pausado. O arquivo deve ser uma cópia do Adega Flow de até 25 MB.",
+                    text = "Os clientes, o cardápio, os bairros, os pedidos e as configurações da adega deste celular serão substituídos pelo arquivo escolhido. As conversas em andamento serão limpas, e clientes que pediram exclusão continuam excluídos. O jeito de falar do robô e o pagamento vêm da cópia, e o robô fica pausado. O arquivo deve ser uma cópia do Adega Flow de até 25 MB.",
                     modifier = Modifier
                         .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState()),
@@ -181,7 +181,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Apaga clientes, serviços, equipe, horários e agendamentos deste aparelho. Faça uma cópia antes se precisar guardar.",
+                text = "Apaga clientes, cardápio, bairros, pedidos e configurações da adega deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -194,7 +194,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 onClick = { eraseDialog = true },
             ) {
                 Text(
-                    text = "Apagar todos os dados",
+                    text = "Apagar dados do aparelho",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -204,9 +204,9 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
     if (eraseDialog) {
         AlertDialog(
             onDismissRequest = { if (!busy) eraseDialog = false },
-            title = { Text("Apagar todos os dados?") },
+            title = { Text("Apagar dados deste aparelho?") },
             text = {
-                Text("Clientes, serviços, equipe, horários e agendamentos serão apagados deste aparelho. Faça uma cópia antes se precisar guardar.")
+                Text("Clientes, cardápio, bairros, pedidos e configurações da adega serão apagados deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.")
             },
             confirmButton = {
                 TextButton(
@@ -216,7 +216,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                         eraseDialog = false
                         actions.onEraseConfirmed()
                     },
-                ) { Text("Apagar tudo") }
+                ) { Text("Apagar dados") }
             },
             dismissButton = {
                 TextButton(

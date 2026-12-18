@@ -4,8 +4,6 @@ import com.barberflow.app.conversationDisplayName
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
-import com.barberflow.app.screens.RobotBannerKind
-import com.barberflow.app.screens.buildRobotBannerModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,7 +55,7 @@ class RobotStatusTest {
     @Test fun `status counts separate needs-you from blocked and never alert on unlinked or blocked`() {
         fun binding(id: String, client: String?, paused: Boolean, blocked: Boolean = false, streak: Int = 0) =
             MessagingBindingEntity(id, "x", client, paused, 0, blocked = blocked, invalidStreak = streak)
-        fun session(id: String, step: String) = ConversationSessionEntity(id, "c", step, null, null, null, null, false, 0, "k")
+        fun session(id: String, step: String) = ConversationSessionEntity(id, "c", step, 0, "k")
         val bindings = listOf(
             binding("a", null, paused = false),                      // livre (sem alerta)
             binding("b", "c1", paused = true),                       // você assumiu -> needsYou
@@ -78,7 +76,7 @@ class RobotStatusTest {
         val tookOver = active.copy(paused = true)
         val loopPaused = active.copy(paused = true, invalidStreak = 3)
         val blocked = active.copy(blocked = true, paused = true)
-        val humanSession = ConversationSessionEntity(active.conversationId, "c1", "HUMAN", null, null, null, null, false, 1, "k")
+        val humanSession = ConversationSessionEntity(active.conversationId, "c1", "HUMAN", 1, "k")
 
         assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(active, null))
         assertEquals(ConversationDisplayState.OWNER_TOOK_OVER, conversationDisplayState(tookOver, null))
@@ -133,7 +131,7 @@ class RobotStatusTest {
         val unsupported = ok.copy(androidSupported = false)
         assertFalse(unsupported.isActive)
         assertEquals(
-            "O robô precisa do Android 9 ou mais novo para responder. A agenda funciona normalmente.",
+            "O robô precisa do Android 9 ou mais novo para responder. O resto do app funciona normalmente.",
             unsupported.unsupportedAndroidMessage,
         )
         assertNull(ok.unsupportedAndroidMessage)
@@ -142,37 +140,54 @@ class RobotStatusTest {
         assertTrue(isAndroidSupportedForRobot(28))
     }
 
-    @Test fun `Hoje robot banner shows unsupported android message without active state or Ligar action below api 28`() {
-        for (sdk in listOf(26, 27)) {
-            val supported = isAndroidSupportedForRobot(sdk)
-            for (candidate in listOf(
-                ok.copy(androidSupported = supported),
-                ok.copy(androidSupported = supported, paused = true),
-                ok.copy(androidSupported = supported, whatsappBusinessInstalled = false),
-            )) {
-                val banner = buildRobotBannerModel(candidate)
-                assertEquals(RobotBannerKind.UNSUPPORTED_ANDROID, banner.kind)
-                assertEquals(UNSUPPORTED_ANDROID_ROBOT_MESSAGE, banner.text)
-                assertNull(banner.actionLabel)
-            }
-        }
+    @Test fun `HANDOFF session counts as needs-you across display state status counts and attention while REVIEW does not`() {
+        assertTrue(stepNeedsOwner("HUMAN"))
+        assertTrue(stepNeedsOwner("HANDOFF"))
+        assertFalse(stepNeedsOwner("REVIEW"))
+        assertFalse(stepNeedsOwner(null))
 
-        val activeBanner = buildRobotBannerModel(ok.copy(androidSupported = isAndroidSupportedForRobot(28)))
-        assertEquals(RobotBannerKind.ACTIVE, activeBanner.kind)
-        assertEquals("Robô respondendo no WhatsApp", activeBanner.text)
-        assertNull(activeBanner.actionLabel)
+        val handoffBinding = MessagingBindingEntity("wa:" + "1".repeat(64), "Ana", "c1", paused = false, lastSeenAt = 200)
+        val reviewBinding = MessagingBindingEntity("wa:" + "2".repeat(64), "Bruno", "c2", paused = false, lastSeenAt = 100)
+        val blockedHandoffBinding = MessagingBindingEntity("wa:" + "3".repeat(64), "Spam", "c3", paused = true, lastSeenAt = 50, blocked = true)
 
-        val offBanner = buildRobotBannerModel(ok.copy(paused = true))
-        assertEquals(RobotBannerKind.OFF, offBanner.kind)
-        assertEquals("Robô desligado no WhatsApp", offBanner.text)
-        assertEquals("Ligar", offBanner.actionLabel)
+        val handoffSession = ConversationSessionEntity(handoffBinding.conversationId, "c1", "HANDOFF", 200, "ord-1")
+        val reviewSession = ConversationSessionEntity(reviewBinding.conversationId, "c2", "REVIEW", 100, "ord-2")
+        val blockedHandoffSession = ConversationSessionEntity(blockedHandoffBinding.conversationId, "c3", "HANDOFF", 50, "ord-3")
 
-        val missingBusinessBanner = buildRobotBannerModel(ok.copy(whatsappBusinessInstalled = false))
-        assertEquals(RobotBannerKind.MISSING_WHATSAPP_BUSINESS, missingBusinessBanner.kind)
-        assertEquals("Instalar", missingBusinessBanner.actionLabel)
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(handoffBinding, handoffSession))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(reviewBinding, reviewSession))
+        assertEquals(ConversationDisplayState.BLOCKED, conversationDisplayState(blockedHandoffBinding, blockedHandoffSession))
 
-        val checkingBanner = buildRobotBannerModel(null)
-        assertEquals(RobotBannerKind.CHECKING, checkingBanner.kind)
-        assertNull(checkingBanner.actionLabel)
+        assertEquals(
+            ConversationStatusCounts(needsYou = 1, blocked = 0),
+            conversationStatusCounts(listOf(handoffBinding), listOf(handoffSession)),
+        )
+        assertEquals(
+            0 to 1,
+            conversationAttention(listOf(handoffBinding), listOf(handoffSession)),
+        )
+        assertEquals(
+            ConversationStatusCounts(needsYou = 0, blocked = 0),
+            conversationStatusCounts(listOf(reviewBinding), listOf(reviewSession)),
+        )
+        assertEquals(
+            0 to 0,
+            conversationAttention(listOf(reviewBinding), listOf(reviewSession)),
+        )
+        assertEquals(
+            ConversationStatusCounts(needsYou = 1, blocked = 1),
+            conversationStatusCounts(
+                listOf(handoffBinding, reviewBinding, blockedHandoffBinding),
+                listOf(handoffSession, reviewSession, blockedHandoffSession),
+            ),
+        )
+        assertEquals(
+            0 to 1,
+            conversationAttention(
+                listOf(handoffBinding, reviewBinding, blockedHandoffBinding),
+                listOf(handoffSession, reviewSession, blockedHandoffSession),
+            ),
+        )
     }
+
 }

@@ -230,6 +230,17 @@ data class OrderEventEntity(
     }
 }
 
+@Entity(tableName = "erased_clients")
+data class ErasedClientEntity(
+    @PrimaryKey val clientId: String,
+    val erasedAt: Long,
+) {
+    init {
+        require(clientId.isNotBlank())
+        require(erasedAt >= 0L)
+    }
+}
+
 fun CategoryEntity.toDomain(): Category = Category(
     id = id,
     name = name,

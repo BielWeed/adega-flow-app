@@ -217,7 +217,9 @@ class OperationalConversationsPanelTest : ShellHarness() {
 
         // Tentar devolver ao robô antes de separar orienta a usar "Separar do cliente".
         activity.click("Devolver ao robô")
-        activity.shows("Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo.")
+        activity.shows(
+            "Esse cliente já está ligado a outra conversa. Cada cliente só pode ter uma conversa, para ninguém ver os pedidos de outra pessoa. Use \"Separar do cliente\" para o robô cadastrar essa pessoa de novo.",
+        )
 
         // Menu ⋮ mostra "Separar do cliente", que abre confirmação antes de mexer no banco.
         activity.clickByContentDescription("Mais opções de Carlos")
@@ -225,7 +227,7 @@ class OperationalConversationsPanelTest : ShellHarness() {
         activity.click("Separar do cliente")
         activity.shows(
             "Separar João Zap do cadastro Carlos?",
-            "Os horários continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
+            "Os pedidos continuam no cadastro Carlos. Na próxima mensagem, o robô pergunta o nome dessa pessoa e cria um cadastro novo para ela.",
             "Cancelar",
             "Separar",
         )

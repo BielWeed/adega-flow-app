@@ -228,7 +228,7 @@ class MessagingSafetyTest {
         assertTrue(settings.paused)
         assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
 
-        settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
+        settings.diagnostic("Notificação sem metadados seguros; nenhum pedido processado.")
         assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
 
         settings.recordOperationalResult(SendResult.Unavailable("Vínculo ou autorização alterados"))
@@ -239,7 +239,7 @@ class MessagingSafetyTest {
         settings.paused = false
         settings.diagnostic("Robô retomado.")
         assertEquals("Robô retomado.", settings.lastDiagnostic)
-        settings.recordOperationalResult(SendResult.Unavailable("Notificação indisponível"))
+        settings.recordOperationalResult(SendResult.Unavailable("Sem ação de resposta"))
         assertEquals(1, prefs.getInt("op_failures", 0))
     }
     @Test fun `resuming after three failures needs three new failures to pause again`() {
@@ -266,7 +266,7 @@ class MessagingSafetyTest {
         settings.diagnostic("Robô desligado; não respondeu (Cliente)")
         assertEquals(MessagingSettings.FAILURE_PAUSE_DIAGNOSTIC, settings.lastDiagnostic)
 
-        settings.recordOperationalResult(SendResult.Unavailable("Notificação indisponível"))
+        settings.recordOperationalResult(SendResult.Unavailable("Sem ação de resposta"))
         assertEquals(MessagingSettings.FAILURE_PAUSE_DIAGNOSTIC, settings.lastDiagnostic)
 
         // Religar limpa a proteção e volta a permitir novos diagnósticos.
@@ -286,9 +286,9 @@ class MessagingSafetyTest {
             paused = false
         }
         val warningJoao =
-            "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         val warningMaria =
-            "A resposta para Maria já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de Maria já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
 
         settings.recordDismissedConfirmationWarning(warningJoao, 1_700_000_001_000L)
         settings.diagnostic(warningJoao)
@@ -314,7 +314,7 @@ class MessagingSafetyTest {
             MessagingSettings(context).dismissedConfirmationWarnings,
         )
 
-        // Só some quando o barbeiro toca "Já conferi" (clearDismissedConfirmationWarnings).
+        // Só some quando a dona toca "Já conferi" (clearDismissedConfirmationWarnings).
         assertEquals(2, settings.clearDismissedConfirmationWarnings())
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
         assertEquals("Resposta encaminhada à ação Android; entrega não confirmada.", settings.lastDiagnostic)
@@ -352,7 +352,7 @@ class MessagingSafetyTest {
             displayLabel = "Cliente",
             events = listOf(OperationalEvent("m1", "oi", 1_000L, own = false)),
         )
-        val unavailable = SendResult.Unavailable("Notificação indisponível")
+        val unavailable = SendResult.Unavailable("Sem ação de resposta")
 
         // Tentativa 0: retry agendado -> não contabiliza falha.
         val retry0 = finalizeOperationalAttempt(
@@ -486,7 +486,7 @@ class MessagingSafetyTest {
         // Três mensagens distintas com falha terminal pausam o robô apenas na 3ª.
         assertNull(
             finalizeOperationalAttempt(
-                result = SendResult.Unavailable("Notificação indisponível"),
+                result = SendResult.Unavailable("Sem ação de resposta"),
                 work = work("t1", attempt = 0),
                 settings = settings,
                 canRetry = { false },
@@ -510,7 +510,7 @@ class MessagingSafetyTest {
 
         assertNull(
             finalizeOperationalAttempt(
-                result = SendResult.Unavailable("Notificação indisponível"),
+                result = SendResult.Unavailable("Sem ação de resposta"),
                 work = work("t3", attempt = OperationalEventDispatcher.MAX_RETRIES),
                 settings = settings,
                 canRetry = { true },
@@ -545,6 +545,7 @@ class MessagingSafetyTest {
         val settings = enabled()
         val adapter = FakeMessagingAdapter()
         val processor = TestReplyProcessor(settings, adapter) { 2000L }
+        assertEquals("Adega Flow: resposta de teste recebida. Nenhum pedido foi criado.", TestReplyProcessor.REPLY)
         processor.process(event().copy(body = "Olá"))
         processor.process(event("echo").copy(body = TestReplyProcessor.REPLY))
         assertTrue(adapter.sent.isEmpty())

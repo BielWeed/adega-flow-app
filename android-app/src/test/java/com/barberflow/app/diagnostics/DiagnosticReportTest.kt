@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
+import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -27,22 +28,22 @@ class DiagnosticReportTest {
     @Test fun `allowlisted aggregate report excludes malicious personal and message fields`() = runBlocking {
         val secrets = listOf("Cliente Sigiloso", "+5511987654321", "token=private_bearer_value", "pessoa@example.invalid", "secret-id", "C:/private/secret.txt")
         db.dao().saveClient(ClientEntity(secrets[4], secrets[0], secrets[1]))
-        db.dao().insertAppointment(AppointmentEntity("appointment-secret", secrets[4], "professional-secret", "service-secret", 1000, 2000, "CONFIRMED"))
-        db.dao().insertAppointment(AppointmentEntity("cancelled-secret", secrets[4], "professional-secret", "service-secret", 3000, 4000, "CANCELLED"))
+        db.orders().insertOrder(testOrderEntity("order-secret", 1, secrets[4], "NEW"))
+        db.orders().insertOrder(testOrderEntity("cancelled-secret", 2, secrets[4], "CANCELLED"))
         listOf("PENDING", "SENT", "FAILED", "UNCERTAIN", "CANCELLED").forEachIndexed { index, state ->
             db.dao().enqueue(OutboxEntity("private-$index", "conversation-secret", secrets.joinToString(" "), "dedupe-private-$index", state))
         }
         db.dao().enqueue(OutboxEntity("evil", "conversation-secret", "body", "evil-key", "token=unknown_secret_state"))
         val report = DiagnosticReport.capture(db, safety)
         assertEquals(1L, report.totalClients)
-        assertEquals(2L, report.totalAppointments)
+        assertEquals(2L, report.totalOrders)
         assertEquals(DiagnosticOutboxCounts(1, 1, 1, 1, 1, 1), report.outbox)
         val json = report.toJson()
-        (secrets + listOf("appointment-secret", "conversation-secret", "unknown_secret_state", "professional-secret", "service-secret")).forEach {
+        (secrets + listOf("order-secret", "conversation-secret", "unknown_secret_state")).forEach {
             assertFalse("Sensitive seed must not appear", json.contains(it))
         }
         val parsed = JSONObject(json)
-        assertEquals(2L, parsed.getJSONObject("totals").getLong("appointmentsIncludingCancelled"))
+        assertEquals(2L, parsed.getJSONObject("totals").getLong("ordersIncludingCancelled"))
         assertEquals(1L, parsed.getJSONObject("outbox").getLong("unknown"))
         assertEquals(setOf("reportVersion", "appVersionCode", "androidApi", "schemaVersion", "safety", "totals", "outbox"), parsed.keys().asSequence().toSet())
     }
@@ -51,7 +52,7 @@ class DiagnosticReportTest {
         val report = DiagnosticReport.capture(db, safety)
         assertEquals(db.openHelper.readableDatabase.version, report.schemaVersion)
         assertEquals(0L, report.totalClients)
-        assertEquals(0L, report.totalAppointments)
+        assertEquals(0L, report.totalOrders)
         assertEquals(DiagnosticOutboxCounts(0, 0, 0, 0, 0, 0), report.outbox)
         val json = JSONObject(report.toJson())
         assertEquals(28, json.getInt("androidApi"))

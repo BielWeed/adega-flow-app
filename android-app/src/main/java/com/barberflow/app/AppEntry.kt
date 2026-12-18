@@ -1,6 +1,5 @@
 package com.barberflow.app
 
-import com.barberflow.app.ui.shell.AppMode
 import com.barberflow.app.ui.theme.BarberTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,7 +18,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Sem login: o app abre direto na área de trabalho. A ativação só liga ou desliga o robô do WhatsApp
- * (Instalação › Ativar o aparelho); agenda, clientes e exportação nunca dependem dela.
+ * (Instalação › Ativar o aparelho); pedidos, cardápio, clientes e exportação nunca dependem dela.
  */
 @Composable
 fun AppEntry(db: AppDatabase) {
@@ -29,7 +28,7 @@ fun AppEntry(db: AppDatabase) {
     LaunchedEffect(Unit) {
         try {
             withContext(Dispatchers.IO) {
-                // Primeiro uso do processo: lê o código guardado e limpa restos da conta antiga.
+                // Primeiro uso do processo: lê o código de ativação guardado.
                 ActivationRuntime.get(context).initialize()
                 AppStartup.recover(context)
             }
@@ -61,5 +60,5 @@ fun AppEntry(db: AppDatabase) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    BarberTheme { OperationalApp(db, mode = AppMode.ADEGA) }
+    BarberTheme { OperationalApp(db) }
 }

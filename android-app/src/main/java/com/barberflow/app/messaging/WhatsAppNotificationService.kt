@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.adega.conversation.ProductionOrderEngine
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val LISTENER_DISCONNECTED_DIAGNOSTIC =
     "Android desligou a leitura de notificações; tentando religar"
+internal const val UNSAFE_METADATA_DIAGNOSTIC =
+    "Notificação sem metadados seguros; nenhum pedido processado."
 
 internal data class QueuedOperationalWork(
     val batch: OperationalBatch,
@@ -206,9 +209,10 @@ internal suspend fun finalizeOperationalAttempt(
 internal suspend fun findOperationalPendingRetryAt(
     db: AppDatabase,
     batch: OperationalBatch,
+    engine: InboundConversationEngine = ProductionOrderEngine,
 ): Long? {
     val batchOutboxIds = batch.events.asSequence()
-        .filter { !it.own && !it.media }
+        .filter { !it.own && processorHandles(it, engine) }
         .map { "reply:${it.eventKey}" }
         .toSet()
     if (batchOutboxIds.isEmpty()) return null
@@ -306,6 +310,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             },
             maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
         )
+        // O MESMO motor decide o que o processador atende e o que o reenvio considera.
+        val engine = ProductionOrderEngine
         val processor = OperationalMessageProcessor(
             db = db,
             adapter = adapter,
@@ -316,6 +322,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             snapshotCurrent = { currentMatches() },
             notificationDismissed = { currentNotification() == null },
             resetBackoffOnEmpty = work.attempt == 0,
+            conversationEngine = engine,
         )
         val result = processor.process(batch)
         return finalizeOperationalAttempt(
@@ -323,7 +330,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             work = work,
             settings = settings,
             canRetry = { authorized() && currentMatches() },
-            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch) },
+            findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine) },
         )
     }
 
@@ -376,7 +383,15 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
-    override fun onListenerConnected() { settings.setListenerConnected(true) }
+    override fun onListenerConnected() {
+        settings.setListenerConnected(true)
+        val active = try {
+            activeNotificationsProvider?.invoke() ?: activeNotifications
+        } catch (_: RuntimeException) {
+            null
+        } ?: return
+        active.sortedBy { it.postTime }.forEach { handlePosted(it) }
+    }
     override fun onListenerDisconnected() {
         settings.setListenerConnected(false)
         settings.diagnostic(LISTENER_DISCONNECTED_DIAGNOSTIC)
@@ -399,6 +414,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        handlePosted(sbn)
+    }
+
+    private fun handlePosted(sbn: StatusBarNotification?) {
         val value = sbn ?: return
         if (value.packageName != "com.whatsapp.w4b") return
         if (value.user != Process.myUserHandle()) return
@@ -420,7 +439,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         null
                     }
                     if (style != null && !style.isGroupConversation && style.conversationTitle == null) {
-                        settings.diagnostic("Notificação sem metadados seguros; nenhum agendamento processado.")
+                        settings.diagnostic(UNSAFE_METADATA_DIAGNOSTIC)
                     }
                 }
                 return

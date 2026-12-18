@@ -95,6 +95,35 @@ class OrderTurnRunner(
         reviewUndelivered: Boolean = false,
     ): OrderTurnOutcome {
         val stored = sessions.load(conversationId)
+        val outcome = executeWithSession(
+            stored = stored,
+            conversationId = conversationId,
+            clientId = clientId,
+            input = input,
+            now = now,
+            withEmojis = withEmojis,
+            timeoutMinutes = timeoutMinutes,
+            reviewUndelivered = reviewUndelivered,
+        )
+        sessions.save(conversationId, clientId, outcome.state, now)
+        return outcome
+    }
+
+    /**
+     * Executa o turno sem gravar a sessão no [OrderSessionStore], permitindo ao coordenador Room
+     * anexar identificadores de outbox (`handoffOutboxId`, `addressPromptOutboxId`, `reviewOutboxId`)
+     * e persistir o estado final uma única vez na transação.
+     */
+    internal suspend fun executeWithSession(
+        stored: StoredOrderSession?,
+        conversationId: String,
+        clientId: String,
+        input: OrderInput,
+        now: Long,
+        withEmojis: Boolean,
+        timeoutMinutes: Int,
+        reviewUndelivered: Boolean = false,
+    ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
 
@@ -155,7 +184,6 @@ class OrderTurnRunner(
         } else {
             replyDecision.next
         }
-        sessions.save(conversationId, clientId, finalState, now)
 
         val formattedReply = finalReply?.let { OrderReplyFormatter(withEmojis).format(it) }
         return OrderTurnOutcome(

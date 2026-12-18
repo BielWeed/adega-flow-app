@@ -5,12 +5,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.data.AppointmentEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.OutboxEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -90,46 +86,15 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("seletor deve aceitar application/octet-stream; veio: $mimeTypes", "application/octet-stream" in mimeTypes)
     }
 
-    @Test fun `Ajuda pill reopens the orientation`() {
-        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
-        activity.click("Ajuda")
-        activity.shows(
-            "Vamos preparar sua barbearia",
-            "5 passos. Leva uns 10 minutos.",
-            "Serviços",
-            "Cadastrar serviço",
-            "Ver como o robô responde ›",
-            "Ir para a agenda",
-        )
-        activity.doesNotShow("4. Experimente sem WhatsApp", "Ver dados de demonstração")
-        val allTexts = texts(activity)
-        assertTrue(
-            "Ajuda não deve citar demonstração; tem: $allTexts",
-            allTexts.none { it.contains("demonstração", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar Experimente sem WhatsApp; tem: $allTexts",
-            allTexts.none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar teste técnico; tem: $allTexts",
-            allTexts.none { it.contains("teste técnico", ignoreCase = true) },
-        )
-        assertTrue(
-            "Ajuda não deve citar validação em aparelho físico; tem: $allTexts",
-            allTexts.none { it.contains("validação em aparelho físico", ignoreCase = true) },
-        )
-    }
-
     @Test fun `Funcionamento shows simple status, saves chosen timezone, and keeps support tools collapsed`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
-        activity.shows("Como está o robô", "Horário da agenda", "Horário de Brasília", "Salvar horário", "Ferramentas de suporte")
+        activity.shows("Como está o robô", "Horário da adega", "Horário de Brasília", "Salvar horário", "Ferramentas de suporte")
         assertFalse("as ferramentas de suporte começam recolhidas", texts(activity).any { it == "Saúde do sistema" })
         assertFalse("o teste de mensagens não pode estar aberto sem o dono pedir", texts(activity).any { it == "Teste de mensagens" })
 
         activity.click("Acre")
         activity.click("Salvar horário")
-        activity.shows("Fuso horário salvo. Instantes dos agendamentos foram preservados.")
+        activity.shows("Fuso horário salvo. O horário dos pedidos já registrados foi preservado.")
         val saved = awaitDb({ db.dao().settingsValue() }, { it?.timezone == "America/Rio_Branco" })
         assertEquals("America/Rio_Branco", saved?.timezone)
 
@@ -181,7 +146,7 @@ class ShellInteractionTest : ShellHarness() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = com.barberflow.app.messaging.MessagingSettings(context)
         val warning =
-            "A resposta para João já foi gravada na agenda, mas não foi enviada. Confira a conversa no WhatsApp."
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         try {
             settings.clearLocalData()
             settings.recordDismissedConfirmationWarning(warning, System.currentTimeMillis() - 60_000L)
@@ -189,7 +154,7 @@ class ShellInteractionTest : ShellHarness() {
 
             val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
             activity.shows(
-                "1 confirmação gravada na agenda não foi enviada — confira no WhatsApp",
+                "1 confirmação de pedido não foi enviada — confira no WhatsApp",
                 "Último aviso do robô",
                 warning,
                 "O robô respondeu a última mensagem.",
@@ -208,8 +173,8 @@ class ShellInteractionTest : ShellHarness() {
 
     // --- o botão voltar do Android (Foco 4) ---
 
-    @Test fun `back walks item to Instalacao to the origin tab to Hoje and then leaves the app`() {
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)).navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
+    @Test fun `back walks item to Instalacao to the origin tab to Pedidos and then leaves the app`() {
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CARDAPIO)).navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
         activity.shows("Fazer cópia agora")
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
@@ -217,15 +182,14 @@ class ShellInteractionTest : ShellHarness() {
         assertFalse(activity.isFinishing)
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Novo agendamento", *barLabels.toTypedArray())
+        activity.shows(*barLabels.toTypedArray())
         assertFalse(activity.isFinishing)
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("PREVISTO NO DIA")
-        assertFalse(activity.isFinishing)
+        assertFalse("do Cardápio o voltar vai para Pedidos", activity.isFinishing)
 
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        assertTrue("de Hoje o voltar sai do app", activity.isFinishing)
+        assertTrue("de Pedidos o voltar sai do app", activity.isFinishing)
     }
 
     @Test fun `bottom bar tap moves between tabs`() {
@@ -233,127 +197,12 @@ class ShellInteractionTest : ShellHarness() {
         activity.click("Clientes")
         activity.shows("Novo cliente", "Buscar por nome ou telefone")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("PREVISTO NO DIA")
+        activity.doesNotShow("Novo cliente")
     }
 
-    // --- novo agendamento e remarcar/cancelar (contrato para as Tasks 3-5) ---
 
-    @Test fun `new appointment opens from Agenda and from Hoje, hides the bottom bar and goes back to where it came from`() {
-        val fromAgenda = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        fromAgenda.click("Novo agendamento")
-        fromAgenda.shows("Confirmar agendamento", "Cliente".uppercase(), "Quando".uppercase())
-        // "Hoje" também é um dia da tela de novo agendamento: a barra inferior some se as outras abas somem
-        fromAgenda.doesNotShow(*barLabels.filter { it != "Hoje" }.toTypedArray())
-        fromAgenda.onBackPressedDispatcher.onBackPressed(); settle()
-        fromAgenda.shows("Semana", *barLabels.toTypedArray())
-
-        controller?.let { runCatching { it.pause().stop().destroy() } }
-        val fromHoje = launch(AppNavigationState())
-        fromHoje.click("Novo agendamento")
-        fromHoje.shows("Confirmar agendamento")
-        fromHoje.onBackPressedDispatcher.onBackPressed(); settle()
-        fromHoje.shows("PREVISTO NO DIA")
-    }
 
     // Mora aqui (e não no ShellScreensTest) porque lê dados do Room, e só o FreshSandboxRunner recompõe quando eles chegam.
-    @Test fun `new appointment arrives with what the tap already knew`() {
-        // 2031-02-03 é segunda-feira; serviço de 15 min na janela 09:00-18:00 tem um horário às 14:45.
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 5_000L))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", 1, 9 * 60, 18 * 60))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03", time = "14:45", professionalId = "p2")))
-        // o profissional do toque vem escolhido (com 2 ativos nada o escolheria sozinho) e a data e a hora viram o resumo do rodapé
-        activity.shows("Horários livres de Bruno", "14:45 às 15:00")
-        activity.doesNotShow("Horários livres de Rafael")
-        val summary = texts(activity).first { "14:45 às 15:00" in it }
-        assertTrue("o resumo precisa trazer a data pedida (3 de fev de 2031); veio: $summary", "3 de fev" in summary && "2031" in summary)
-    }
-
-    @Test fun `a prefilled time survives when the working hours arrive after the screen opened`() {
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 5_000L))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.NovoAgendamento(date = "2031-02-03", time = "14:45", professionalId = "p1")))
-        activity.shows("Horários livres de Rafael")
-        Thread.sleep(300); settle() // tempo para o efeito de reconciliar rodar, ainda sem expediente
-        runBlocking { db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", 1, 9 * 60, 18 * 60)) }
-        // o expediente chegou: o horário trazido pelo toque (14:45) tem de continuar escolhido
-        activity.shows("14:45 às 15:00")
-    }
-
-    @Test fun `an appointment opens the cancel and reschedule actions from the host`() {
-        // a Agenda abre no dia de hoje: o agendamento é de hoje (meio-dia no fuso padrão do app)
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", ""))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria") // o cartão inteiro é o botão
-        // folha curta: o resumo, "Remarcar horário" já ligado e "Cancelar agendamento" à vista, sem grade de horários
-        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
-        activity.doesNotShow("Confirmar novo horário", "Novo dia".uppercase(), "Novo horário".uppercase())
-        assertFalse("Remarcar horário nasce desligado", activity.isDisabled("Remarcar horário"))
-        activity.click("Cancelar agendamento")
-        activity.shows("Cancelar este agendamento?", "O horário será liberado na agenda.")
-    }
-
-    @Test fun `Remarcar horario opens the second step with the grid and a confirm button that waits for a time`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        // o telefone aparece com máscara, nunca cru
-        activity.shows("(11) 90000-0001", "Remarcar horário")
-        activity.doesNotShow("11900000001")
-        activity.click("Remarcar horário")
-        // passo 2: a grade de novo dia/horário e o botão de confirmar (desligado até escolher horário); sai a escolha de cancelar
-        activity.shows("Remarcar", "Novo dia".uppercase(), "Novo horário".uppercase(), "Confirmar novo horário")
-        activity.doesNotShow("Cancelar agendamento", "Remarcar horário")
-        assertTrue("sem horário escolhido o botão de confirmar fica desligado", activity.isDisabled("Confirmar novo horário"))
-    }
-
-    @Test fun `reschedule sheet closes when its appointment is deleted from the database`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Maria")
-        activity.click("Maria")
-        activity.shows("Confirmado", "Remarcar horário", "Cancelar agendamento")
-
-        runBlocking {
-            db.withTransaction {
-                db.openHelper.writableDatabase.execSQL("DELETE FROM appointments WHERE id = 'a1'")
-            }
-        }
-        settle()
-        activity.shows("Nenhum agendamento neste dia.")
-        settle()
-        activity.doesNotShow("Remarcar horário", "Cancelar agendamento")
-    }
-
     /** O botão com este texto está desligado (a semântica do Compose marca `disabled`)? */
     private fun ShellTestActivity.isDisabled(label: String): Boolean {
         val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
@@ -363,38 +212,7 @@ class ShellInteractionTest : ShellHarness() {
         return node.config.contains(SemanticsProperties.Disabled)
     }
 
-    // --- Hoje ---
 
-    @Test fun `Hoje never says the robot is on without proof, and Ligar goes to Conversas`() {
-        val activity = launch(AppNavigationState())
-        // num aparelho novo (sem ativação, sem permissão, sem consentimento) o robô não pode aparecer como ligado
-        activity.shows("Robô desligado no WhatsApp", "Ligar")
-        activity.doesNotShow("Robô respondendo no WhatsApp")
-        activity.click("Ligar")
-        activity.shows("Robô respondendo")
-        activity.doesNotShow(*barLabels.toTypedArray())
-    }
-
-    @Config(sdk = [34], qualifiers = "w360dp-h800dp") // tela alta: a lista de Hoje só compõe o que cabe na janela
-    @Test fun `the next appointment of today shows up on Hoje and a tap on it opens cancel and reschedule`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", ""))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = now.plusMinutes(10).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-            // cancelado e de outro dia não podem entrar na conta de hoje
-            db.dao().insertAppointment(AppointmentEntity("a2", "c1", "p1", "s1", start + 600_000L, start + 2_400_000L, "CANCELLED"))
-        }
-        val activity = launch(AppNavigationState())
-        activity.shows("Maria", "Corte · Rafael", "R$ 50")
-        activity.click("Maria")
-        activity.shows("Confirmado", "Cancelar agendamento")
-    }
 
     // --- Instalação: o robô nunca aparece ligado sem prova ---
 
@@ -670,14 +488,6 @@ class ShellInteractionTest : ShellHarness() {
         }
     }
 
-    @Test fun `OperationsHistoryPanel explains no alarm and Outro chip opens custom minutes input`() {
-        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.HISTORICO)))
-        activity.shows("Lembretes e histórico", "Não toca alarme: o lembrete aparece aqui nesta tela.", "Outro")
-        activity.doesNotShow("Quantos minutos antes?")
-        activity.click("Outro")
-        activity.shows("Quantos minutos antes?")
-    }
-
     // --- Clientes e Barbearia ---
 
     /** Espera o Room (outra thread) gravar: devolve o primeiro valor que satisfaz [ok], ou o último lido. */
@@ -711,17 +521,10 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("nenhum cliente pode ser gravado sem nome", runBlocking { db.dao().clients().first() }.isEmpty())
     }
 
-    @Test fun `clients list shows masked phone and today time, and feedback banner announces politely and dismisses on tap`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L))
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
+    @Test fun `clients list shows masked phone, and feedback banner announces politely and dismisses on tap`() {
+        runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567")) }
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.shows("Maria", "(34) 99123-4567", "Hoje, 12:00")
+        activity.shows("Maria", "(34) 99123-4567")
         activity.click("Maria")
         activity.shows("Editar cliente", "Salvar cliente")
         activity.click("Salvar cliente")
@@ -733,31 +536,6 @@ class ShellInteractionTest : ShellHarness() {
         assertTrue("a faixa de confirmação precisa usar liveRegion Polite", politeBanner != null)
         activity.click("Cliente salvo.")
         activity.doesNotShow("Cliente salvo.")
-    }
-
-    @Test fun `warning feedback banner stays visible after the success timeout and dismisses on tap`() {
-        runBlocking { db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael")) }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
-        activity.shows("Rafael")
-        activity.click("Rafael")
-        activity.shows("Folgas e bloqueios")
-        activity.click("Folgas e bloqueios")
-        activity.shows("Salvar bloqueio")
-        activity.click("Salvar bloqueio")
-        val expected = "Bloqueio salvo. Confira os agendamentos já marcados."
-        activity.shows(expected)
-        val politeWarning = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
-                node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == expected } }
-        }
-        assertTrue("o aviso precisa anunciar com liveRegion Polite", politeWarning != null)
-        // O delay do LaunchedEffect roda no DefaultExecutor (tempo REAL): o relógio do Robolectric não o
-        // move, então a espera é real e passa dos 4 s em que um SUCESSO já teria sumido.
-        Thread.sleep(4_500)
-        settle()
-        activity.shows(expected)
-        activity.click(expected)
-        activity.doesNotShow(expected)
     }
 
     @Test fun `success feedback disappears by itself after about four seconds`() {
@@ -772,57 +550,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.doesNotShow("Cliente salvo.")
     }
 
-    @Test fun `editing a deactivated service keeps it deactivated`() {
-        runBlocking { db.dao().saveService(ServiceEntity("s1", "Corte", 30, 3_500L, active = false)) }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
-        activity.shows("Corte", "Inativo")
-        activity.click("Corte")
-        activity.shows("Serviço ativo", "Desativado para novos agendamentos", "Salvar serviço")
-        activity.click("Salvar serviço")
-        activity.shows("Serviço salvo.")
-        val saved = awaitDb({ db.dao().service("s1") }, { it != null })
-        assertEquals("salvar uma edição não pode reativar o serviço", false, saved?.active)
-        assertEquals(3_500L, saved?.priceCents)
-    }
-
-    @Test fun `a professional opens its own detail with the schedule and back returns to Barbearia`() {
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.BARBEARIA)))
-        activity.shows("Rafael", "Bruno", "Pausado")
-        activity.click("Bruno")
-        // quem está pausado também abre: o dono precisa conseguir religar as novas reservas
-        activity.shows("Aceita novas reservas", "Pausado para novos agendamentos", "Horários de atendimento", "Salvar nome")
-        activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Serviços", "Equipe", "Rafael")
-        assertFalse("o voltar do detalhe não pode sair do app", activity.isFinishing)
-    }
-
     // --- rotação ---
-
-    @Test fun `the orientation does not come back after rotation once the user left it`() {
-        finishOnboarding(false)
-        val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
-        ShellTestActivity.initial = null
-        started.setup(); settle()
-        started.get().shows("Vamos preparar sua barbearia")
-        started.get().click("Clientes")
-        started.get().shows("Novo cliente", "Buscar por nome ou telefone")
-        started.recreate(); settle()
-        started.get().shows("Novo cliente", "Buscar por nome ou telefone")
-        started.get().doesNotShow("Vamos preparar sua barbearia")
-    }
-
-    @Test fun `the orientation itself survives rotation while it is open`() {
-        finishOnboarding(false)
-        val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
-        ShellTestActivity.initial = null
-        started.setup(); settle()
-        started.recreate(); settle()
-        started.get().shows("Vamos preparar sua barbearia")
-    }
 
     @Test fun `the place survives rotation`() {
         val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
@@ -833,7 +561,7 @@ class ShellInteractionTest : ShellHarness() {
         first.click("Cópia de segurança")
         first.shows("Fazer cópia agora")
 
-        // a nova instância nasce com o estado inicial do teste (Hoje); só o estado salvo pode levá-la à Cópia de segurança
+        // a nova instância nasce com o estado inicial do teste (Pedidos); só o estado salvo pode levá-la à Cópia de segurança
         ShellTestActivity.initial = null
         started.recreate(); settle()
         val second = started.get()
@@ -843,87 +571,6 @@ class ShellInteractionTest : ShellHarness() {
         second.shows("Novo cliente", "Buscar por nome ou telefone")
     }
 
-    @Test fun `reschedule sheet survives rotation on step two`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        runBlocking {
-            db.dao().saveClient(ClientEntity("c1", "Maria", "11900000001"))
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael"))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 30, 5_000L))
-            val start = java.time.LocalDate.now(zone).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            db.dao().insertAppointment(AppointmentEntity("a1", "c1", "p1", "s1", start, start + 1_800_000L, "CONFIRMED"))
-        }
-        val started = Robolectric.buildActivity(ShellTestActivity::class.java).also { controller = it }
-        ShellTestActivity.initial = AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA))
-        started.setup(); settle()
-        val first = started.get()
-        first.shows("Maria")
-        first.click("Maria")
-        first.shows("Remarcar horário")
-        first.click("Remarcar horário")
-        first.shows("Confirmar novo horário")
-
-        ShellTestActivity.initial = null
-        started.recreate(); settle()
-        val second = started.get()
-        second.shows("Confirmar novo horário")
-    }
-
-    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
-    @Test fun `agenda with single active barber shows free gap and hides empty day message`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = false))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", now.toLocalDate().dayOfWeek.value, 0, 1440))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
-    }
-
-    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
-    @Test fun `agenda under Todos hides free gaps with two active barbers and shows empty day message when no free gap exists`() {
-        val zone = java.time.ZoneId.of("America/Sao_Paulo")
-        val now = java.time.ZonedDateTime.now(zone)
-        val minutesToMidnight = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay(zone)).toMinutes()
-        org.junit.Assume.assumeTrue("perto da meia-noite o 'hoje' do teste e o do app podem divergir", minutesToMidnight > 20)
-        val dow = now.toLocalDate().dayOfWeek.value
-        runBlocking {
-            db.dao().saveProfessional(ProfessionalEntity("p1", "Rafael", active = true))
-            db.dao().saveProfessional(ProfessionalEntity("p2", "Bruno", active = true))
-            db.dao().saveService(ServiceEntity("s1", "Corte", 15, 3_500L))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w1", "p1", dow, 0, 1440))
-            db.dao().saveWorkingHours(WorkingHoursEntity("w2", "p2", dow, 0, 1440))
-        }
-        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.AGENDA)))
-        activity.shows("Todos", "Rafael", "Bruno", "Nenhum agendamento neste dia.")
-        Thread.sleep(300); settle()
-        assertTrue(
-            "em Todos com 2 barbeiros ativos não deve mostrar blocos de livre; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("Livre até") },
-        )
-
-        activity.click("Rafael")
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
-
-        // Abrir Novo agendamento pelo livre e fechar no X: a Agenda volta com "Rafael" ainda escolhido.
-        activity.click("+ Agendar")
-        activity.shows("Confirmar agendamento")
-        val closeButton = roots(activity).flatMap { it.walk().toList() }.first { node ->
-            node.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick) &&
-                node.walk().any { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Fechar") }
-        }
-        closeButton.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
-        settle()
-        activity.shows("Livre até")
-        activity.doesNotShow("Nenhum agendamento neste dia.")
-    }
-
     @Test fun `activation screen title does not claim the device is activated`() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         activity.shows("Ativação")
@@ -931,87 +578,6 @@ class ShellInteractionTest : ShellHarness() {
     }
 
     // --- orientação inicial (Foco 5) ---
-
-    @Test fun `first run shows the orientation inside the shell and its buttons go to the named places`() {
-        finishOnboarding(false)
-        val activity = launch(null)
-        activity.shows(
-            "Vamos preparar sua barbearia",
-            "5 passos. Leva uns 10 minutos.",
-            "0 de 5 prontos",
-            "Serviços",
-            "Cadastrar serviço",
-            "Ativar o aparelho",
-            "Ver como o robô responde ›",
-            "Ir para a agenda",
-            *barLabels.toTypedArray(),
-        )
-        activity.doesNotShow(
-            "Abrir o teste do robô",
-            "4. Experimente sem WhatsApp",
-            "Ver dados de demonstração",
-            "Usar agenda local",
-            "Concluir orientação",
-            "Atualizar estados locais",
-        )
-        assertTrue(
-            "a orientação inicial não deve citar Testar o robô; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("Testar o robô", ignoreCase = true) },
-        )
-        assertTrue(
-            "a orientação inicial não deve citar demonstração; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("demonstração", ignoreCase = true) },
-        )
-        assertTrue(
-            "a orientação inicial não deve citar Experimente sem WhatsApp; tem: ${texts(activity)}",
-            texts(activity).none { it.contains("Experimente sem WhatsApp", ignoreCase = true) },
-        )
-        val activationRow = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Button &&
-                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Ativar o aparelho, pendente")
-        }
-        assertNotNull("linha compacta deve expor Role.Button e rótulo acessível", activationRow)
-        activity.click("Ativar o aparelho")
-        activity.shows("Ativação")
-        activity.doesNotShow("Vamos preparar sua barbearia")
-        // do item aberto pela orientação o voltar passa pela Instalação e volta à aba de origem
-        activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("Para o robô funcionar", "Cópia de segurança")
-        activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.shows("PREVISTO NO DIA")
-    }
-
-    @Test fun `orientation buttons for services team clients and agenda land on the right tab`() {
-        for ((button, marker) in listOf(
-            "Cadastrar serviço" to "Serviços",
-            "Equipe e horários" to "Equipe",
-            "Primeiro cliente" to "Buscar por nome ou telefone",
-            "Ver como o robô responde ›" to "Jeito de falar",
-            "Ligar o robô no WhatsApp" to "Robô respondendo",
-        )) {
-            finishOnboarding(false)
-            controller?.let { runCatching { it.pause().stop().destroy() } }
-            val activity = launch(null)
-            activity.shows("Vamos preparar sua barbearia", button)
-            activity.click(button)
-            activity.shows(marker)
-            activity.doesNotShow("Vamos preparar sua barbearia")
-        }
-    }
-
-    @Test fun `finishing the orientation records it and lands on Hoje`() {
-        finishOnboarding(false)
-        val activity = launch(null)
-        activity.shows("Vamos preparar sua barbearia", "Ir para a agenda")
-        activity.click("Ir para a agenda")
-        activity.shows(*barLabels.toTypedArray())
-        activity.doesNotShow("Vamos preparar sua barbearia")
-        // Depois deste toque o Robolectric não refaz o layout, e a lista de Hoje (LazyColumn) só compõe o que cabe;
-        // por isso "estar em Hoje" se prova pela aba selecionada da barra, não pelo texto da tela.
-        assertTrue("Hoje precisa ser a aba selecionada", activity.selectedBarTab() == "Hoje")
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        assertTrue(context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).getBoolean("completed", false))
-    }
 
     private fun ShellTestActivity.selectedBarTab(): String? = roots(this).flatMap { it.walk().toList() }
         .filter { it.config.getOrNull(SemanticsProperties.Selected) == true }

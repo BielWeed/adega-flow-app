@@ -25,6 +25,7 @@ object OrderStateCodec {
             .put("mediaCount", state.mediaCount)
             .put("softErrorCount", state.softErrorCount)
             .put("firstContact", state.firstContact)
+            .put("priceUpdatePending", state.priceUpdatePending)
         state.categoryId?.let { root.put("categoryId", it) }
         state.customerBringsDeposit?.let { root.put("customerBringsDeposit", it) }
         state.neighborhoodId?.let { root.put("neighborhoodId", it) }
@@ -79,6 +80,7 @@ object OrderStateCodec {
             handoffOutboxId = root.optionalString("handoffOutboxId"),
             addressPromptOutboxId = root.optionalString("addressPromptOutboxId"),
             reviewOutboxId = root.optionalString("reviewOutboxId"),
+            priceUpdatePending = root.optionalBoolean("priceUpdatePending", false),
             version = version,
         )
     }
@@ -94,6 +96,7 @@ object OrderStateCodec {
         .put("isAlcoholic", line.isAlcoholic)
         .put("hasReturnableDeposit", line.hasReturnableDeposit)
         .put("depositUnitCents", line.depositUnitCents)
+        .put("priceUpdated", line.priceUpdated)
 
     private fun decodeCart(array: JSONArray?): List<CartLine> {
         if (array == null) return emptyList()
@@ -114,6 +117,7 @@ object OrderStateCodec {
                 isAlcoholic = item.optionalBoolean("isAlcoholic", false),
                 hasReturnableDeposit = item.optionalBoolean("hasReturnableDeposit", false),
                 depositUnitCents = item.optionalLong("depositUnitCents") ?: 0L,
+                priceUpdated = item.optionalBoolean("priceUpdated", false),
             )
         }
     }

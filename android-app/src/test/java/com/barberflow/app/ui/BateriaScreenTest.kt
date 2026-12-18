@@ -82,7 +82,7 @@ class BateriaScreenTest : ShellHarness() {
             activity.shows(
                 "Seu celular: Xiaomi",
                 "Deixar iniciar sozinho",
-                "Na tela que abrir, ligue o Adega Flow.",
+                "Ligue o Adega Flow nesta tela. Depois, em Informações do app > Economia de bateria, escolha Sem restrições.",
                 "Abrir ajuste",
             )
 
@@ -91,13 +91,13 @@ class BateriaScreenTest : ShellHarness() {
             assertEquals(2, tried.size)
             assertEquals("com.miui.securitycenter", tried[0].component?.packageName)
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, tried[1].action)
-            activity.shows("Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.")
-            activity.doesNotShow("Na tela que abrir, ligue o Adega Flow.")
+            activity.shows("Ligue Início automático e, em Economia de bateria, escolha Sem restrições para o Adega Flow.")
+            activity.doesNotShow("Ligue o Adega Flow nesta tela. Depois, em Informações do app > Economia de bateria, escolha Sem restrições.")
 
             controller!!.pause(); settle()
             controller!!.resume(); settle()
             activity.shows(
-                "Toque em Bateria (ou Início automático) e permita o Adega Flow iniciar sozinho.",
+                "Ligue Início automático e, em Economia de bateria, escolha Sem restrições para o Adega Flow.",
                 "Já fiz",
                 "Abrir de novo",
             )

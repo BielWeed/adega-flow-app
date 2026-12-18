@@ -1,18 +1,11 @@
 package com.barberflow.app.data
 
-import androidx.room.*
 import android.content.Context
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.flow.Flow
-import java.security.MessageDigest
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
-import java.util.UUID
+import androidx.room.*
 import com.barberflow.app.adega.data.AdegaCustomerDao
 import com.barberflow.app.adega.data.CatalogDao
 import com.barberflow.app.adega.data.CategoryEntity
+import com.barberflow.app.adega.data.ErasedClientEntity
 import com.barberflow.app.adega.data.NeighborhoodEntity
 import com.barberflow.app.adega.data.OrderDao
 import com.barberflow.app.adega.data.OrderEntity
@@ -23,85 +16,41 @@ import com.barberflow.app.adega.data.ProductVariantEntity
 import com.barberflow.app.adega.data.StoreDao
 import com.barberflow.app.adega.data.StoreHoursEntity
 import com.barberflow.app.adega.data.StoreSettingsEntity
-import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.conversation.ConversationMenuDao
-
-@Entity(tableName = "appointments", indices = [Index("professionalId"), Index("clientId")])
-data class AppointmentEntity(
-    @PrimaryKey val id: String,
-    val clientId: String,
-    val professionalId: String,
-    val serviceId: String,
-    val startsAtEpochMs: Long,
-    val endsAtEpochMs: Long,
-    val status: String,
-    @ColumnInfo(defaultValue = "0") val priceCents: Long = 0,
-)
-
-/**
- * Preço efetivo em centavos de um agendamento: usa o valor congelado no momento da marcação
- * (`priceCents > 0`) e, quando não há preço gravado (`0`), cai no preço atual do serviço.
- */
-fun effectivePriceCents(appointment: AppointmentEntity, service: ServiceEntity?): Long =
-    if (appointment.priceCents > 0L) appointment.priceCents else (service?.priceCents ?: 0L).coerceAtLeast(0L)
-
-@Entity(tableName = "reminders", foreignKeys = [ForeignKey(entity = AppointmentEntity::class,
-    parentColumns = ["id"], childColumns = ["appointmentId"], onDelete = ForeignKey.CASCADE)],
-    indices = [Index("appointmentId"), Index(value = ["requestKey"], unique = true)])
-data class ReminderEntity(@PrimaryKey val id: String, val appointmentId: String, val dueAtEpochMs: Long,
-    val status: String, val requestKey: String,
-    @ColumnInfo(defaultValue = "0") val appointmentStartsAtEpochMs: Long = 0) {
-    init {
-        require(id.isNotBlank() && appointmentId.isNotBlank() && dueAtEpochMs > 0 && appointmentStartsAtEpochMs >= 0)
-        require(status in setOf("PENDING", "DONE", "CANCELLED") && requestKey.isNotBlank() && requestKey.length <= 128)
-    }
-}
-
-@Entity(tableName = "local_audit_events", indices = [Index("appointmentId"), Index("occurredAt")])
-data class AuditEventEntity(@PrimaryKey val id: String, val kind: String, val appointmentId: String?, val occurredAt: Long) {
-    init {
-        require(id.isNotBlank() && kind in setOf("BOOKED", "CANCELLED", "RESCHEDULED") && occurredAt >= 0)
-        require(appointmentId == null || appointmentId.isNotBlank())
-    }
-}
+import com.barberflow.app.conversation.ConversationMenuEntity
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "inbound_events")
 data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: Long)
 
-@Entity(tableName = "outbox", indices = [Index(value=["deduplicationKey"], unique=true)])
-data class OutboxEntity(@PrimaryKey val id: String, val conversationId: String, val body: String, val deduplicationKey: String, val state: String = "PENDING", val attempts: Int = 0, @ColumnInfo(defaultValue = "0") val nextAttemptAt: Long = 0)
+@Entity(tableName = "outbox", indices = [Index(value = ["deduplicationKey"], unique = true)])
+data class OutboxEntity(
+    @PrimaryKey val id: String,
+    val conversationId: String,
+    val body: String,
+    val deduplicationKey: String,
+    val state: String = "PENDING",
+    val attempts: Int = 0,
+    @ColumnInfo(defaultValue = "0") val nextAttemptAt: Long = 0,
+)
 
 @Entity(tableName = "bot_settings")
-data class BotSettingsEntity(@PrimaryKey val singleton: Int = 1, val paused: Boolean = true, val timezone: String = "America/Sao_Paulo")
+data class BotSettingsEntity(
+    @PrimaryKey val singleton: Int = 1,
+    val paused: Boolean = true,
+    val timezone: String = "America/Sao_Paulo",
+)
 
 @Entity(tableName = "conversation_preferences")
-data class ConversationPreferencesEntity(@PrimaryKey val singleton: Int = 1, val timeoutMinutes: Int = 30,
-    val greeting: String = "Olá!", val invalidInput: String = "Não entendi.", val metricsConsent: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val menusOnly: Boolean = false,
+data class ConversationPreferencesEntity(
+    @PrimaryKey val singleton: Int = 1,
+    val timeoutMinutes: Int = 30,
     @ColumnInfo(defaultValue = "'PADRAO'") val stylePresetId: String = "PADRAO",
-    @ColumnInfo(defaultValue = "1") val styleEmojis: Boolean = true,
-    @ColumnInfo(defaultValue = "0") val styleFormal: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val styleConcise: Boolean = false,
-    // Sem uso desde 15/12/2026: moldura removida; colunas mantidas para não exigir migração.
-    @ColumnInfo(defaultValue = "'NENHUMA'") val frameStyle: String = "NENHUMA",
-    @ColumnInfo(defaultValue = "''") val frameTitle: String = "",
-    @ColumnInfo(defaultValue = "'BARBEARIA'") val paymentMode: String = "BARBEARIA",
-    @ColumnInfo(defaultValue = "''") val pixKey: String = "") {
+) {
     init {
         require(singleton == 1 && timeoutMinutes in 1..120)
-        require(greeting.isNotBlank() && greeting.length <= 240 && invalidInput.isNotBlank() && invalidInput.length <= 240)
-        require(frameTitle.length <= 60)
         require(stylePresetId in setOf("PADRAO", "FORMAL", "DESCONTRAIDO", "ENXUTO", "PERSONALIZADO"))
-        require(frameStyle in setOf("NENHUMA", "CLASSICA", "ARREDONDADA", "DUPLA", "TRACEJADA", "PONTILHADA", "MINIMA", "ESTRELAS", "SETAS", "PESOS", "SOMBRITA"))
-        require(paymentMode in setOf("BARBEARIA", "PIX"))
-        require(pixKey.length <= 77 && pixKey.none { it == '\n' || it == '\r' })
     }
-}
-
-@Entity(tableName = "conversation_metrics")
-data class ConversationMetricsEntity(@PrimaryKey val source: String, val started: Long = 0,
-    val completed: Long = 0, val failed: Long = 0, val human: Long = 0) {
-    init { require(source in setOf("simulator", "operational") && listOf(started, completed, failed, human).all { it >= 0 }) }
 }
 
 @Entity(tableName = "messaging_bindings")
@@ -119,16 +68,6 @@ data class MessagingBindingEntity(
     val attentionReason: String? = null,
     val attentionAt: Long? = null,
 )
-
-@Entity(tableName = "services")
-data class ServiceEntity(@PrimaryKey val id: String, val name: String, val durationMinutes: Int, val priceCents: Long, val active: Boolean = true) {
-    init { com.barberflow.app.domain.Service(id, name, durationMinutes, priceCents) }
-}
-
-@Entity(tableName = "professionals")
-data class ProfessionalEntity(@PrimaryKey val id: String, val name: String, val active: Boolean = true) {
-    init { com.barberflow.app.domain.Professional(id, name, active) }
-}
 
 @Entity(tableName = "clients")
 data class ClientEntity(
@@ -149,47 +88,20 @@ data class ClientEntity(
     init { require(id.isNotBlank()); require(name.isNotBlank()) }
 }
 
-/** ISO weekday 1=Monday, 7=Sunday; intervals within a local business day. */
-@Entity(tableName = "working_hours", indices = [Index("professionalId")])
-data class WorkingHoursEntity(@PrimaryKey val id: String, val professionalId: String, val dayOfWeek: Int, val startMinute: Int, val endMinute: Int) {
-    init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(dayOfWeek in 1..7); require(startMinute in 0..1439); require(endMinute in 1..1440 && endMinute > startMinute) }
-}
-
-@Entity(tableName = "time_blocks", indices = [Index("professionalId")])
-data class TimeBlockEntity(@PrimaryKey val id: String, val professionalId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long, val reason: String) {
-    init { require(id.isNotBlank()); require(professionalId.isNotBlank()); require(endsAtEpochMs > startsAtEpochMs) }
-}
-
-@Entity(tableName = "booking_operations")
-data class BookingOperationEntity(@PrimaryKey val id: String, val appointmentId: String, val startsAtEpochMs: Long, val endsAtEpochMs: Long)
-
-@Entity(tableName = "conversation_sessions")
+@Entity(tableName = "conversation_sessions", indices = [Index("clientId")])
 data class ConversationSessionEntity(
-    @PrimaryKey val conversationId: String, val clientId: String, val step: String,
-    val service: String?, val professional: String?, val date: String?, val time: String?,
-    val paused: Boolean, val updatedAt: Long, val bookingKey: String,
-    @ColumnInfo(defaultValue = "'BOOK'") val mode: String = "BOOK", val targetAppointmentId: String? = null
+    @PrimaryKey val conversationId: String,
+    val clientId: String,
+    val step: String,
+    val updatedAt: Long,
+    val orderKey: String,
 )
 
-@Dao interface BarberDao {
-    @Query("SELECT * FROM reminders ORDER BY dueAtEpochMs,id") fun reminders(): Flow<List<ReminderEntity>>
-    @Query("SELECT * FROM reminders ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END,dueAtEpochMs,id LIMIT 101")
-    fun displayReminders(): Flow<List<ReminderEntity>>
-    @Query("SELECT * FROM reminders WHERE id=:id") suspend fun reminder(id: String): ReminderEntity?
-    @Query("SELECT * FROM reminders WHERE requestKey=:key") suspend fun reminderByKey(key: String): ReminderEntity?
-    @Insert suspend fun insertReminder(value: ReminderEntity)
-    @Query("UPDATE reminders SET status=:status WHERE id=:id AND status='PENDING'") suspend fun finishReminder(id: String, status: String): Int
-    @Query("UPDATE reminders SET status='CANCELLED' WHERE appointmentId=:id AND status='PENDING'") suspend fun cancelPendingReminders(id: String): Int
-    @Query("SELECT COUNT(*) FROM reminders WHERE appointmentId=:id AND status='PENDING'") suspend fun pendingReminderCount(id: String): Int
-    @Query("SELECT * FROM local_audit_events ORDER BY occurredAt DESC,id LIMIT 100") fun auditEvents(): Flow<List<AuditEventEntity>>
-    @Insert suspend fun insertAuditEvent(value: AuditEventEntity)
+@Dao
+interface AppDao {
     @Query("SELECT * FROM conversation_preferences WHERE singleton=1") suspend fun conversationPreferences(): ConversationPreferencesEntity?
     @Query("SELECT * FROM conversation_preferences WHERE singleton=1") fun conversationPreferencesFlow(): Flow<ConversationPreferencesEntity?>
     @Upsert suspend fun saveConversationPreferences(value: ConversationPreferencesEntity)
-    @Query("SELECT * FROM conversation_metrics WHERE source=:source") suspend fun conversationMetrics(source: String): ConversationMetricsEntity?
-    @Query("SELECT * FROM conversation_metrics ORDER BY source") fun conversationMetricsFlow(): Flow<List<ConversationMetricsEntity>>
-    @Upsert suspend fun saveConversationMetrics(value: ConversationMetricsEntity)
-    @Query("DELETE FROM conversation_metrics") suspend fun clearConversationMetrics()
     @Query("SELECT * FROM messaging_bindings WHERE conversationId=:id") suspend fun messagingBinding(id: String): MessagingBindingEntity?
     @Query("SELECT * FROM messaging_bindings WHERE clientId=:clientId AND blocked = 0") suspend fun bindingsForClient(clientId: String): List<MessagingBindingEntity>
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
@@ -197,50 +109,14 @@ data class ConversationSessionEntity(
     @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)
     @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND paused = 0 AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
     @Query("SELECT COUNT(*) FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND paused = 0") suspend fun unknownBindingCount(): Int
-    @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
-    suspend fun overlapCount(professionalId: String, start: Long, end: Long): Int
-    @Query("SELECT COUNT(*) FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs > :now AND startsAtEpochMs < :end AND endsAtEpochMs > :start")
-    suspend fun futureConfirmedOverlappingCount(professionalId: String, now: Long, start: Long, end: Long): Int
-    @Query("SELECT * FROM appointments WHERE professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs > :now ORDER BY startsAtEpochMs")
-    suspend fun futureConfirmedAppointmentsForProfessional(professionalId: String, now: Long): List<AppointmentEntity>
-    @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAppointment(value: AppointmentEntity)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(value: InboundEventEntity): Long
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun enqueue(value: OutboxEntity): Long
     @Query("SELECT * FROM bot_settings WHERE singleton=1") fun settings(): Flow<BotSettingsEntity?>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveSettings(value: BotSettingsEntity)
     @Query("SELECT * FROM bot_settings WHERE singleton=1") suspend fun settingsValue(): BotSettingsEntity?
-    @Query("SELECT * FROM appointments ORDER BY startsAtEpochMs") fun appointments(): Flow<List<AppointmentEntity>>
-    @Query("SELECT * FROM appointments WHERE status='CONFIRMED' AND startsAtEpochMs < :end AND endsAtEpochMs > :start ORDER BY startsAtEpochMs")
-    suspend fun confirmedAppointmentsOverlapping(start: Long, end: Long): List<AppointmentEntity>
-    @Query("SELECT * FROM appointments WHERE id=:id") suspend fun appointment(id: String): AppointmentEntity?
-    @Query("SELECT * FROM appointments WHERE clientId=:clientId AND status='CONFIRMED' AND startsAtEpochMs>=:now ORDER BY startsAtEpochMs") suspend fun upcoming(clientId: String, now: Long): List<AppointmentEntity>
-    @Query("SELECT COUNT(*) FROM appointments WHERE id != :exceptId AND professionalId=:professionalId AND status='CONFIRMED' AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun conflicting(professionalId: String, start: Long, end: Long, exceptId: String): Int
-    @Update suspend fun updateAppointment(value: AppointmentEntity)
-    @Query("SELECT * FROM services ORDER BY name") fun services(): Flow<List<ServiceEntity>>
-    @Query("SELECT * FROM services WHERE active=1 ORDER BY name,id") suspend fun activeServices(): List<ServiceEntity>
-    @Query("SELECT * FROM professionals WHERE active=1 ORDER BY name,id") suspend fun activeProfessionals(): List<ProfessionalEntity>
-    @Query("SELECT * FROM professionals ORDER BY name") fun professionals(): Flow<List<ProfessionalEntity>>
     @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
-    @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") fun workingHours(): Flow<List<WorkingHoursEntity>>
-    @Query("SELECT * FROM working_hours ORDER BY dayOfWeek,startMinute") suspend fun allWorkingHours(): List<WorkingHoursEntity>
-    @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") fun timeBlocks(): Flow<List<TimeBlockEntity>>
-    @Query("SELECT * FROM time_blocks ORDER BY startsAtEpochMs") suspend fun allTimeBlocks(): List<TimeBlockEntity>
-    @Query("SELECT * FROM time_blocks WHERE startsAtEpochMs < :end AND endsAtEpochMs > :start ORDER BY startsAtEpochMs")
-    suspend fun timeBlocksOverlapping(start: Long, end: Long): List<TimeBlockEntity>
-    @Query("SELECT * FROM services WHERE id=:id") suspend fun service(id: String): ServiceEntity?
-    @Query("SELECT * FROM professionals WHERE id=:id") suspend fun professional(id: String): ProfessionalEntity?
     @Query("SELECT * FROM clients WHERE id=:id") suspend fun client(id: String): ClientEntity?
-    @Query("SELECT * FROM working_hours WHERE professionalId=:id AND dayOfWeek=:day") suspend fun workingHoursFor(id: String, day: Int): List<WorkingHoursEntity>
-    @Query("SELECT COUNT(*) FROM time_blocks WHERE professionalId=:id AND startsAtEpochMs<:end AND endsAtEpochMs>:start") suspend fun blocked(id: String, start: Long, end: Long): Int
-    @Upsert suspend fun saveService(value: ServiceEntity)
-    @Upsert suspend fun saveProfessional(value: ProfessionalEntity)
     @Upsert suspend fun saveClient(value: ClientEntity)
-    @Upsert suspend fun saveWorkingHours(value: WorkingHoursEntity)
-    @Upsert suspend fun saveTimeBlock(value: TimeBlockEntity)
-    @Query("DELETE FROM working_hours WHERE id=:id") suspend fun deleteWorkingHours(id: String)
-    @Query("DELETE FROM time_blocks WHERE id=:id") suspend fun deleteTimeBlock(id: String)
-    @Query("SELECT * FROM booking_operations WHERE id=:id") suspend fun bookingOperation(id: String): BookingOperationEntity?
-    @Insert suspend fun recordOperation(value: BookingOperationEntity)
     @Query("SELECT * FROM conversation_sessions WHERE conversationId=:id") suspend fun conversation(id: String): ConversationSessionEntity?
     @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC") fun conversations(): Flow<List<ConversationSessionEntity>>
     @Upsert suspend fun saveConversation(value: ConversationSessionEntity)
@@ -250,7 +126,6 @@ data class ConversationSessionEntity(
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
-    @Query("UPDATE outbox SET state='CANCELLED' WHERE state IN ('PENDING', 'UNCERTAIN') AND deduplicationKey LIKE 'confirm:%' AND instr(deduplicationKey, '|o:') = 0 AND (instr(deduplicationKey, '|a:') = 0 OR substr(deduplicationKey, -length('|a:' || :appointmentId)) = ('|a:' || :appointmentId)) AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId=:clientId) OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId=:clientId))") suspend fun cancelConfirmationsForAppointment(clientId: String, appointmentId: String): Int
     @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
     @Query("UPDATE outbox SET state='CANCELLED' WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED' WHERE state='PENDING'") suspend fun cancelAllPendingOutbox()
@@ -262,23 +137,40 @@ data class ConversationSessionEntity(
     @Query("UPDATE outbox SET state='FAILED' WHERE state='UNCERTAIN'") suspend fun acknowledgeUncertainOutbox(): Int
 }
 
-@Database(entities=[AppointmentEntity::class, InboundEventEntity::class, OutboxEntity::class, BotSettingsEntity::class,
-    ServiceEntity::class, ProfessionalEntity::class, ClientEntity::class, WorkingHoursEntity::class,
-    TimeBlockEntity::class, BookingOperationEntity::class, ConversationSessionEntity::class, MessagingBindingEntity::class,
-    ConversationPreferencesEntity::class, ConversationMetricsEntity::class, ReminderEntity::class, AuditEventEntity::class,
-    ConversationMenuEntity::class, MessageTemplateEntity::class,
-    CategoryEntity::class, ProductEntity::class, ProductVariantEntity::class, NeighborhoodEntity::class,
-    StoreSettingsEntity::class, StoreHoursEntity::class, OrderEntity::class, OrderItemEntity::class,
-    OrderEventEntity::class], version=14, exportSchema=true)
+@Database(
+    entities = [
+        InboundEventEntity::class,
+        OutboxEntity::class,
+        BotSettingsEntity::class,
+        ClientEntity::class,
+        ConversationSessionEntity::class,
+        MessagingBindingEntity::class,
+        ConversationPreferencesEntity::class,
+        ConversationMenuEntity::class,
+        CategoryEntity::class,
+        ProductEntity::class,
+        ProductVariantEntity::class,
+        NeighborhoodEntity::class,
+        StoreSettingsEntity::class,
+        StoreHoursEntity::class,
+        OrderEntity::class,
+        OrderItemEntity::class,
+        OrderEventEntity::class,
+        ErasedClientEntity::class,
+    ],
+    version = 1,
+    exportSchema = true,
+)
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun dao(): BarberDao
+    abstract fun dao(): AppDao
     abstract fun menus(): ConversationMenuDao
-    abstract fun templates(): MessageTemplateDao
     abstract fun catalog(): CatalogDao
     abstract fun store(): StoreDao
     abstract fun orders(): OrderDao
     abstract fun adegaCustomers(): AdegaCustomerDao
+
     companion object {
+        internal const val DATABASE_NAME: String = "adega-flow.db"
         @Volatile private var instance: AppDatabase? = null
         @Volatile private var instanceAppContext: Context? = null
         internal fun appContextFor(db: AppDatabase): Context? =
@@ -286,360 +178,17 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             val appContext = context.applicationContext ?: context
-            instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, "barber-flow.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also {
+            instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
+                .build().also {
                     instanceAppContext = appContext
                     instance = it
                 }
         }
-        val MIGRATION_13_14 = object : Migration(13, 14) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_active_sortOrder` ON `categories` (`active`, `sortOrder`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `products` (`id` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `isCombo` INTEGER NOT NULL, `isAlcoholic` INTEGER NOT NULL, `temperatureApplies` INTEGER NOT NULL, `inStock` INTEGER NOT NULL, `active` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_products_categoryId` ON `products` (`categoryId`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `product_variants` (`id` TEXT NOT NULL, `productId` TEXT NOT NULL, `label` TEXT NOT NULL, `naturalPriceCents` INTEGER, `coldPriceCents` INTEGER, `naturalInStock` INTEGER NOT NULL, `coldInStock` INTEGER NOT NULL, `hasReturnableDeposit` INTEGER NOT NULL, `depositPriceCents` INTEGER NOT NULL, `active` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_product_variants_productId` ON `product_variants` (`productId`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `neighborhoods` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `deliveryFeeCents` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_neighborhoods_active_sortOrder` ON `neighborhoods` (`active`, `sortOrder`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `store_settings` (`singleton` INTEGER NOT NULL, `storeName` TEXT NOT NULL, `isOpen` INTEGER NOT NULL, `useSchedule` INTEGER NOT NULL, `alcoholCutoffEnabled` INTEGER NOT NULL, `alcoholStartMinute` INTEGER NOT NULL, `alcoholEndMinute` INTEGER NOT NULL, `minOrderCents` INTEGER NOT NULL, `estimatedDeliveryMinMinutes` INTEGER NOT NULL, `estimatedDeliveryMaxMinutes` INTEGER NOT NULL, `acceptPix` INTEGER NOT NULL, `acceptCardOnDelivery` INTEGER NOT NULL, `acceptCash` INTEGER NOT NULL, `pixKey` TEXT NOT NULL, `pixHolderName` TEXT NOT NULL, `newNumberPixFirst` INTEGER NOT NULL, `maxOpenOrdersPerClient` INTEGER NOT NULL, `maxUnitsPerItem` INTEGER NOT NULL, `inactiveClientRetentionDays` INTEGER NOT NULL, `nextOrderNumber` INTEGER NOT NULL, PRIMARY KEY(`singleton`))")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `store_hours` (`id` TEXT NOT NULL, `dayOfWeek` INTEGER NOT NULL, `openMinute` INTEGER NOT NULL, `closeMinute` INTEGER NOT NULL, PRIMARY KEY(`id`))")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_store_hours_dayOfWeek` ON `store_hours` (`dayOfWeek`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `orders` (`id` TEXT NOT NULL, `orderNumber` INTEGER NOT NULL, `clientId` TEXT, `conversationId` TEXT, `status` TEXT NOT NULL, `subtotalCents` INTEGER NOT NULL, `depositTotalCents` INTEGER NOT NULL, `deliveryFeeCents` INTEGER NOT NULL, `totalCents` INTEGER NOT NULL, `paymentMethod` TEXT NOT NULL, `cashChangeForCents` INTEGER, `pixPrepayRequired` INTEGER NOT NULL, `neighborhoodId` TEXT, `neighborhoodName` TEXT NOT NULL, `deliveryAddress` TEXT NOT NULL, `deliveryReference` TEXT NOT NULL, `hasLocationPin` INTEGER NOT NULL, `customerNameSnapshot` TEXT NOT NULL, `customerPhoneSnapshot` TEXT NOT NULL, `isNewCustomer` INTEGER NOT NULL, `containsAlcohol` INTEGER NOT NULL, `age18ConfirmedAt` INTEGER, `needsBottleExchange` INTEGER NOT NULL, `estimatedDeliveryLabel` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `acceptedAt` INTEGER, `dispatchedAt` INTEGER, `deliveredAt` INTEGER, `cancelledAt` INTEGER, `cancelReason` TEXT, PRIMARY KEY(`id`))")
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_orders_orderNumber` ON `orders` (`orderNumber`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_status_createdAt` ON `orders` (`status`, `createdAt`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_createdAt` ON `orders` (`createdAt`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_clientId_createdAt` ON `orders` (`clientId`, `createdAt`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `order_items` (`id` TEXT NOT NULL, `orderId` TEXT NOT NULL, `productId` TEXT, `variantId` TEXT, `productNameSnapshot` TEXT NOT NULL, `variantLabelSnapshot` TEXT NOT NULL, `temperature` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitPriceCents` INTEGER NOT NULL, `lineTotalCents` INTEGER NOT NULL, `isAlcoholicSnapshot` INTEGER NOT NULL, `hasReturnableDepositSnapshot` INTEGER NOT NULL, `customerBringsDeposit` INTEGER, `depositUnitCentsSnapshot` INTEGER NOT NULL, `depositLineTotalCents` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`orderId`) REFERENCES `orders`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_items_orderId` ON `order_items` (`orderId`)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS `order_events` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `orderId` TEXT, `occurredAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_events_orderId` ON `order_events` (`orderId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_order_events_occurredAt` ON `order_events` (`occurredAt`)")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedAddress` TEXT")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedReference` TEXT")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `savedNeighborhoodId` TEXT")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `age18ConfirmedAt` INTEGER")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `lgpdNoticeShownAt` INTEGER")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `createdAt` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `lastOrderAt` INTEGER")
-                db.execSQL("ALTER TABLE `clients` ADD COLUMN `anonymizedAt` INTEGER")
-                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `detectedPhone` TEXT")
-                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `attentionReason` TEXT")
-                db.execSQL("ALTER TABLE `messaging_bindings` ADD COLUMN `attentionAt` INTEGER")
-            }
-        }
-        val MIGRATION_12_13 = object : Migration(12, 13) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE appointments ADD COLUMN priceCents INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("UPDATE appointments SET priceCents = COALESCE((SELECT priceCents FROM services WHERE services.id = appointments.serviceId), 0)")
-                db.execSQL("ALTER TABLE reminders ADD COLUMN appointmentStartsAtEpochMs INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("UPDATE reminders SET appointmentStartsAtEpochMs = COALESCE((SELECT startsAtEpochMs FROM appointments WHERE appointments.id = reminders.appointmentId), 0)")
-            }
-        }
-        val MIGRATION_11_12 = object : Migration(11, 12) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN paymentMode TEXT NOT NULL DEFAULT 'BARBEARIA'")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN pixKey TEXT NOT NULL DEFAULT ''")
-            }
-        }
-        val MIGRATION_10_11 = object : Migration(10, 11) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE messaging_bindings ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE messaging_bindings ADD COLUMN invalidStreak INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE clients ADD COLUMN source TEXT")
-                db.execSQL("ALTER TABLE clients ADD COLUMN nameConfirmed INTEGER NOT NULL DEFAULT 1")
-                db.execSQL("UPDATE messaging_bindings SET paused = 0 WHERE clientId IS NULL AND blocked = 0")
-            }
-        }
-        val MIGRATION_9_10 = object : Migration(9, 10) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN menusOnly INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN stylePresetId TEXT NOT NULL DEFAULT 'PADRAO'")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleEmojis INTEGER NOT NULL DEFAULT 1")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleFormal INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN styleConcise INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN frameStyle TEXT NOT NULL DEFAULT 'NENHUMA'")
-                db.execSQL("ALTER TABLE conversation_preferences ADD COLUMN frameTitle TEXT NOT NULL DEFAULT ''")
-            }
-        }
-        val MIGRATION_8_9 = object : Migration(8, 9) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_menus (conversationId TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, itemsJson TEXT NOT NULL, createdAt INTEGER NOT NULL)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS message_templates (`key` TEXT NOT NULL PRIMARY KEY, body TEXT NOT NULL)")
-            }
-        }
-        val MIGRATION_7_8 = object : Migration(7, 8) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS reminders (id TEXT NOT NULL PRIMARY KEY, appointmentId TEXT NOT NULL, dueAtEpochMs INTEGER NOT NULL, status TEXT NOT NULL, requestKey TEXT NOT NULL, FOREIGN KEY(appointmentId) REFERENCES appointments(id) ON UPDATE NO ACTION ON DELETE CASCADE)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_reminders_appointmentId ON reminders(appointmentId)")
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_reminders_requestKey ON reminders(requestKey)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS local_audit_events (id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, appointmentId TEXT, occurredAt INTEGER NOT NULL)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audit_events_appointmentId ON local_audit_events(appointmentId)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_local_audit_events_occurredAt ON local_audit_events(occurredAt)")
-            }
-        }
-        val MIGRATION_6_7 = object : Migration(6, 7) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_preferences (singleton INTEGER NOT NULL PRIMARY KEY, timeoutMinutes INTEGER NOT NULL, greeting TEXT NOT NULL, invalidInput TEXT NOT NULL, metricsConsent INTEGER NOT NULL)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_metrics (source TEXT NOT NULL PRIMARY KEY, started INTEGER NOT NULL, completed INTEGER NOT NULL, failed INTEGER NOT NULL, human INTEGER NOT NULL)")
-            }
-        }
-        val MIGRATION_5_6 = object : Migration(5, 6) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE outbox ADD COLUMN nextAttemptAt INTEGER NOT NULL DEFAULT 0")
-            }
-        }
-        val MIGRATION_4_5 = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS messaging_bindings (conversationId TEXT NOT NULL PRIMARY KEY, displayLabel TEXT NOT NULL, clientId TEXT, paused INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, automationSince INTEGER NOT NULL, lastProcessedAt INTEGER NOT NULL)")
-            }
-        }
-        val MIGRATION_3_4 = object : Migration(3, 4) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE conversation_sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'BOOK'")
-                db.execSQL("ALTER TABLE conversation_sessions ADD COLUMN targetAppointmentId TEXT")
-            }
-        }
-        val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS conversation_sessions (conversationId TEXT NOT NULL PRIMARY KEY, clientId TEXT NOT NULL, step TEXT NOT NULL, service TEXT, professional TEXT, date TEXT, time TEXT, paused INTEGER NOT NULL, updatedAt INTEGER NOT NULL, bookingKey TEXT NOT NULL)")
-            }
-        }
-        val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("CREATE TABLE IF NOT EXISTS services (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, durationMinutes INTEGER NOT NULL, priceCents INTEGER NOT NULL, active INTEGER NOT NULL)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS professionals (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS clients (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS working_hours (id TEXT NOT NULL PRIMARY KEY, professionalId TEXT NOT NULL, dayOfWeek INTEGER NOT NULL, startMinute INTEGER NOT NULL, endMinute INTEGER NOT NULL)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_working_hours_professionalId ON working_hours(professionalId)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS time_blocks (id TEXT NOT NULL PRIMARY KEY, professionalId TEXT NOT NULL, startsAtEpochMs INTEGER NOT NULL, endsAtEpochMs INTEGER NOT NULL, reason TEXT NOT NULL)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS index_time_blocks_professionalId ON time_blocks(professionalId)")
-                db.execSQL("CREATE TABLE IF NOT EXISTS booking_operations (id TEXT NOT NULL PRIMARY KEY, appointmentId TEXT NOT NULL, startsAtEpochMs INTEGER NOT NULL, endsAtEpochMs INTEGER NOT NULL)")
-                // v1 stored references without a catalog. Recover their IDs, never invent contact details.
-                db.execSQL("INSERT OR IGNORE INTO clients (id, name, phone) SELECT DISTINCT clientId, 'Cliente importado ' || clientId, '' FROM appointments")
-                db.execSQL("INSERT OR IGNORE INTO professionals (id, name, active) SELECT DISTINCT professionalId, 'Profissional importado ' || professionalId, 1 FROM appointments")
-                // Zero is an UNKNOWN legacy price, not a claim that the service is free. The name asks for review.
-                // Infer a valid editable default; each appointment retains its original exact interval.
-                db.execSQL("INSERT OR IGNORE INTO services (id, name, durationMinutes, priceCents, active) SELECT serviceId, 'Serviço importado (preço a definir) ' || serviceId, MAX(MAX(1, MIN(1440, CAST((endsAtEpochMs - startsAtEpochMs + 59999) / 60000 AS INTEGER)))), 0, 1 FROM appointments GROUP BY serviceId")
-                // Working hours remain empty: the owner must explicitly configure availability.
-            }
-        }
-    }
-}
 
-class LocalConversationSettings(private val db: AppDatabase) {
-    suspend fun save(timeoutMinutes: Int, greeting: String, invalidInput: String) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(current.copy(timeoutMinutes = timeoutMinutes, greeting = greeting.trim(), invalidInput = invalidInput.trim()))
-    }
-    suspend fun setMetricsConsent(enabled: Boolean) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        if (!enabled || !current.metricsConsent) db.dao().clearConversationMetrics()
-        db.dao().saveConversationPreferences(current.copy(metricsConsent = enabled))
-    }
-    /** Service preset is a formatting choice: it never touches pause, messaging safety or license state. */
-    suspend fun saveServicePreset(menusOnly: Boolean, stylePresetId: String, styleEmojis: Boolean, styleFormal: Boolean,
-        styleConcise: Boolean) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(current.copy(menusOnly = menusOnly, stylePresetId = stylePresetId.trim().uppercase(),
-            styleEmojis = styleEmojis, styleFormal = styleFormal, styleConcise = styleConcise))
-    }
-    suspend fun savePayment(paymentMode: String, pixKey: String) = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        val normalizedMode = paymentMode.trim().uppercase(Locale.ROOT)
-        val nextKey = if (normalizedMode == "BARBEARIA") current.pixKey else pixKey.trim()
-        db.dao().saveConversationPreferences(current.copy(paymentMode = normalizedMode, pixKey = nextKey))
-    }
-    suspend fun resetDefaults() = db.withTransaction {
-        val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-        db.dao().saveConversationPreferences(
-            ConversationPreferencesEntity(
-                metricsConsent = current.metricsConsent,
-                paymentMode = current.paymentMode,
-                pixKey = current.pixKey,
-            ),
-        )
-    }
-}
-
-private const val REMINDER_KEY_CLIENT_PREFIX = "c:"
-private const val REMINDER_KEY_HASH_ONLY_PREFIX = "ch:"
-private const val REMINDER_KEY_MAX_LENGTH = 128
-
-private fun formatScopedReminderKey(clientId: String, digest: String): String {
-    if (clientId.isBlank()) return "$REMINDER_KEY_HASH_ONLY_PREFIX$digest"
-    val prefix = "$REMINDER_KEY_CLIENT_PREFIX${clientId.length}:$clientId:"
-    return when {
-        prefix.length + digest.length <= REMINDER_KEY_MAX_LENGTH -> "$prefix$digest"
-        prefix.length + 32 <= REMINDER_KEY_MAX_LENGTH -> "$prefix${digest.substring(0, 32)}"
-        else -> "$REMINDER_KEY_HASH_ONLY_PREFIX$digest"
-    }
-}
-
-/**
- * Escopa a chave de idempotência do lembrete pelo cliente atual do agendamento sem reescrever chaves
- * antigas e respeitando o limite de 128 caracteres do índice único `reminders.requestKey`.
- * Quando cabe no limite, inclui o `clientId` com prefixo de tamanho para o histórico continuar
- * mostrando para qual cliente o lembrete foi criado mesmo depois de trocar o cliente.
- */
-internal fun scopedReminderRequestKey(requestKey: String, clientId: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("${clientId.length}:$clientId:${requestKey.length}:$requestKey".toByteArray(Charsets.UTF_8))
-        .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
-    return formatScopedReminderKey(clientId, digest)
-}
-
-/**
- * Escopa a chave de idempotência pelo cliente e pelo início atual do agendamento (`startsAtEpochMs`),
- * permitindo recriar um lembrete no mesmo vencimento depois de remarcar o horário sem perder o
- * `clientId` reconhecido por [reminderClientIdFromRequestKey] nem ultrapassar 128 caracteres.
- */
-internal fun scopedReminderRequestKey(
-    requestKey: String,
-    clientId: String,
-    appointmentStartsAtEpochMs: Long,
-): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("s:$appointmentStartsAtEpochMs:${clientId.length}:$clientId:${requestKey.length}:$requestKey".toByteArray(Charsets.UTF_8))
-        .joinToString("") { String.format(Locale.ROOT, "%02x", it) }
-    return formatScopedReminderKey(clientId, digest)
-}
-
-/** Extrai o `clientId` gravado por [scopedReminderRequestKey], ou `null` para chaves legadas. */
-internal fun reminderClientIdFromRequestKey(requestKey: String): String? {
-    if (!requestKey.startsWith(REMINDER_KEY_CLIENT_PREFIX)) return null
-    val firstColon = REMINDER_KEY_CLIENT_PREFIX.length - 1
-    val secondColon = requestKey.indexOf(':', startIndex = firstColon + 1)
-    if (secondColon <= firstColon + 1) return null
-    val len = requestKey.substring(firstColon + 1, secondColon).toIntOrNull() ?: return null
-    if (len <= 0) return null
-    val clientStart = secondColon + 1
-    val clientEnd = clientStart + len
-    if (clientEnd >= requestKey.length || requestKey[clientEnd] != ':') return null
-    val digest = requestKey.substring(clientEnd + 1)
-    if ((digest.length != 64 && digest.length != 32) || !digest.all { it in '0'..'9' || it in 'a'..'f' }) return null
-    return requestKey.substring(clientStart, clientEnd).takeIf { it.isNotBlank() }
-}
-
-class ReminderStore(private val db: AppDatabase) {
-    /** A reminder is only a local operator task. No alarm or outbound message is scheduled. */
-    suspend fun create(appointmentId: String, dueAtEpochMs: Long, requestKey: String, now: Long): ReminderEntity? = db.withTransaction {
-        if (appointmentId.isBlank() || dueAtEpochMs <= 0 || now < 0 || requestKey.isBlank() || requestKey.length > 128) return@withTransaction null
-        val dao = db.dao()
-        val appointment = dao.appointment(appointmentId) ?: return@withTransaction null
-        val scopedKey = scopedReminderRequestKey(requestKey, appointment.clientId, appointment.startsAtEpochMs)
-        dao.reminderByKey(scopedKey)?.let { existing ->
-            return@withTransaction existing.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-        }
-        // Chaves legadas (sem startsAtEpochMs ou sem clientId): só reaproveitam enquanto pendentes;
-        // encerrados antigos não bloqueiam remarcação nem troca de cliente.
-        val legacyClientKey = scopedReminderRequestKey(requestKey, appointment.clientId)
-        dao.reminderByKey(legacyClientKey)?.let { legacy ->
-            if (legacy.status == "PENDING") {
-                return@withTransaction legacy.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-            }
-        }
-        dao.reminderByKey(requestKey)?.let { legacy ->
-            if (legacy.status == "PENDING") {
-                return@withTransaction legacy.takeIf { it.appointmentId == appointmentId && it.dueAtEpochMs == dueAtEpochMs }
-            }
-        }
-        if (appointment.status != "CONFIRMED" || appointment.startsAtEpochMs <= now || dueAtEpochMs <= now || dueAtEpochMs > appointment.startsAtEpochMs)
-            return@withTransaction null
-        ReminderEntity(UUID.randomUUID().toString(), appointmentId, dueAtEpochMs, "PENDING", scopedKey, appointment.startsAtEpochMs).also { dao.insertReminder(it) }
-    }
-    suspend fun markDone(id: String): Boolean = finish(id, "DONE")
-    suspend fun cancel(id: String): Boolean = finish(id, "CANCELLED")
-    private suspend fun finish(id: String, target: String): Boolean = db.withTransaction {
-        val current = db.dao().reminder(id) ?: return@withTransaction false
-        if (current.status == target) return@withTransaction true
-        if (current.status != "PENDING") return@withTransaction false
-        db.dao().finishReminder(id, target) == 1
-    }
-}
-
-data class ChangeClientResult(
-    val changed: Boolean,
-    val cancelledPendingReminders: Int = 0,
-) {
-    val cancelledPendingReminder: Boolean get() = cancelledPendingReminders > 0
-}
-
-class BookingStore(private val db: AppDatabase, private val now: () -> Long = System::currentTimeMillis) {
-    suspend fun reserve(value: AppointmentEntity): Boolean = db.withTransaction {
-        if (value.startsAtEpochMs >= value.endsAtEpochMs || value.status != "CONFIRMED" || value.priceCents < 0L) return@withTransaction false
-        val existing = db.dao().appointment(value.id)
-        if (existing != null) {
-            val expected = if (value.priceCents == 0L) value.copy(priceCents = existing.priceCents) else value
-            return@withTransaction existing == expected
-        }
-        if (!eligible(value)) return@withTransaction false
-        if (db.dao().overlapCount(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) false
-        else {
-            val servicePrice = db.dao().service(value.serviceId)?.priceCents ?: 0L
-            val toInsert = if (value.priceCents > 0L) value else value.copy(priceCents = servicePrice)
-            db.dao().insertAppointment(toInsert)
-            db.dao().insertAuditEvent(AuditEventEntity("book:${toInsert.id}", "BOOKED", toInsert.id, now()))
-            true
-        }
-    }
-    suspend fun cancel(id: String): Boolean = db.withTransaction {
-        val current = db.dao().appointment(id) ?: return@withTransaction false
-        if (current.status == "CANCELLED") return@withTransaction true
-        if (current.status != "CONFIRMED") return@withTransaction false
-        db.dao().updateAppointment(current.copy(status = "CANCELLED"))
-        db.dao().cancelPendingReminders(id)
-        // A confirmation still waiting to go out (or in flight) would now describe a cancelled slot.
-        db.dao().cancelConfirmationsForAppointment(current.clientId, id)
-        db.dao().insertAuditEvent(AuditEventEntity("cancel:$id", "CANCELLED", id, now()))
-        true
-    }
-
-    /** Persist the operation ID in the caller when retrying after process death. */
-    suspend fun reschedule(id: String, start: Long, end: Long, operationId: String = "$id:$start:$end"): Boolean = db.withTransaction {
-        if (operationId.isBlank()) return@withTransaction false
-        val operation = BookingOperationEntity(operationId, id, start, end)
-        db.dao().bookingOperation(operationId)?.let { return@withTransaction it == operation }
-        val current = db.dao().appointment(id) ?: return@withTransaction false
-        if (current.status != "CONFIRMED") return@withTransaction false
-        val next = current.copy(startsAtEpochMs = start, endsAtEpochMs = end)
-        if (!eligible(next, current.endsAtEpochMs - current.startsAtEpochMs) || db.dao().conflicting(current.professionalId, start, end, id) > 0) return@withTransaction false
-        db.dao().updateAppointment(next)
-        db.dao().recordOperation(operation)
-        db.dao().cancelPendingReminders(id)
-        db.dao().cancelConfirmationsForAppointment(current.clientId, id)
-        db.dao().insertAuditEvent(AuditEventEntity("reschedule:$operationId", "RESCHEDULED", id, now()))
-        true
-    }
-
-    suspend fun changeClient(appointmentId: String, newClientId: String): ChangeClientResult = db.withTransaction {
-        if (appointmentId.isBlank() || newClientId.isBlank()) return@withTransaction ChangeClientResult(changed = false)
-        val current = db.dao().appointment(appointmentId) ?: return@withTransaction ChangeClientResult(changed = false)
-        if (current.status != "CONFIRMED") return@withTransaction ChangeClientResult(changed = false)
-        if (db.dao().client(newClientId) == null) return@withTransaction ChangeClientResult(changed = false)
-        if (current.clientId == newClientId) return@withTransaction ChangeClientResult(changed = true)
-        db.dao().updateAppointment(current.copy(clientId = newClientId))
-        val cancelledReminders = db.dao().cancelPendingReminders(appointmentId)
-        db.dao().cancelConfirmationsForAppointment(current.clientId, appointmentId)
-        ChangeClientResult(changed = true, cancelledPendingReminders = cancelledReminders)
-    }
-
-    private suspend fun eligible(value: AppointmentEntity, bookedDurationMs: Long? = null): Boolean {
-        if (value.id.isBlank() || value.startsAtEpochMs >= value.endsAtEpochMs) return false
-        val dao = db.dao()
-        val service = dao.service(value.serviceId) ?: return false
-        if (!service.active || dao.professional(value.professionalId)?.active != true || dao.client(value.clientId) == null) return false
-        if (value.endsAtEpochMs - value.startsAtEpochMs != (bookedDurationMs ?: service.durationMinutes * 60_000L)) return false
-        if (dao.blocked(value.professionalId, value.startsAtEpochMs, value.endsAtEpochMs) > 0) return false
-        val zone = try { ZoneId.of(dao.settingsValue()?.timezone ?: "America/Sao_Paulo") } catch (_: java.time.DateTimeException) { return false }
-        val date = Instant.ofEpochMilli(value.startsAtEpochMs).atZone(zone).toLocalDate()
-        return com.barberflow.app.agenda.mergedWorkingHourEpochRanges(
-            dao.workingHoursFor(value.professionalId, date.dayOfWeek.value),
-            value.professionalId,
-            date,
-            zone,
-        ).any { (from, until) ->
-            value.startsAtEpochMs >= from && value.endsAtEpochMs <= until
+        internal fun closeForTest() = synchronized(this) {
+            instance?.close()
+            instance = null
+            instanceAppContext = null
         }
     }
 }

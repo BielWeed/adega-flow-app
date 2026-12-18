@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.HealthAndSafety
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -44,13 +42,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
-import com.barberflow.app.OnboardingPanel
 import com.barberflow.app.OperationalConversationsPanel
-import com.barberflow.app.OperationsHistoryPanel
-import com.barberflow.app.SettingsPanel
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.activation.ActivationPanel
 import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.adega.ui.AdegaOnboarding
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ChecklistItemRow
 import com.barberflow.app.instalacao.CopiaPanel
@@ -86,7 +82,6 @@ import com.barberflow.app.messaging.isWhatsAppBusinessInstalled
 import com.barberflow.app.messaging.readRobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.ui.FeedbackNotice
-import com.barberflow.app.ui.shell.BarbeariaSection
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.ScreenColumn
@@ -123,8 +118,6 @@ internal fun InstalacaoScreen(
     host: ScreenHost,
     onBack: () -> Unit,
     onOpen: (InstallItem) -> Unit,
-    /** Itens que este modo do app não mostra (na adega: estilos e lembretes da barbearia). */
-    hiddenItems: Set<InstallItem> = emptySet(),
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -262,7 +255,7 @@ internal fun InstalacaoScreen(
 
     Column(Modifier.fillMaxSize()) {
         SubHeader("Instalação", onBack) {
-            if (InstallItem.AJUDA !in hiddenItems) OutlinedButton(
+            OutlinedButton(
                 onClick = { onOpen(InstallItem.AJUDA) },
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = CircleShape,
@@ -353,24 +346,6 @@ internal fun InstalacaoScreen(
                     subtitle = conversationSubtitle,
                     onClick = { onOpen(InstallItem.CONVERSAS) },
                 )
-                if (InstallItem.MENSAGENS !in hiddenItems) {
-                    InstalacaoDivider()
-                    InstalacaoActionRow(
-                        icon = Icons.Outlined.Edit,
-                        title = InstallItem.MENSAGENS.label,
-                        subtitle = "Estilo, tempo de resposta e métricas",
-                        onClick = { onOpen(InstallItem.MENSAGENS) },
-                    )
-                }
-                if (InstallItem.HISTORICO !in hiddenItems) {
-                    InstalacaoDivider()
-                    InstalacaoActionRow(
-                        icon = Icons.Outlined.History,
-                        title = InstallItem.HISTORICO.label,
-                        subtitle = "Lembretes locais e registro da agenda",
-                        onClick = { onOpen(InstallItem.HISTORICO) },
-                    )
-                }
             }
 
             InstalacaoSectionHeader("Este aparelho")
@@ -413,9 +388,6 @@ internal fun InstalacaoItemScreen(
     host: ScreenHost,
     copia: CopiaActions,
     onBack: () -> Unit,
-    onboardingNavigate: (Destination) -> Unit,
-    onOpenBarbearia: (BarbeariaSection) -> Unit,
-    onboardingFinish: () -> Unit,
     etapasPendentes: List<EtapaInstalacao>? = emptyList(),
     onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
     backBlocked: Boolean = false,
@@ -447,16 +419,12 @@ internal fun InstalacaoItemScreen(
                         onOpenRobotGuide = { host.navigate(Destination.RoboGuia) },
                         onOpenActivation = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
                     )
-                    InstallItem.MENSAGENS -> SettingsPanel(db, onBack = safeOnBack)
                     InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(db, data.zone, host.busy, host.execute)
                     InstallItem.ATUALIZACOES -> UpdatePanel()
                     InstallItem.COPIA -> CopiaPanel(host.busy, copia)
-                    InstallItem.HISTORICO -> OperationsHistoryPanel(db)
-                    InstallItem.AJUDA -> OnboardingPanel(
-                        db,
-                        onNavigate = onboardingNavigate,
-                        onOpenBarbearia = onOpenBarbearia,
-                        onFinish = onboardingFinish,
+                    InstallItem.AJUDA -> AdegaOnboarding(
+                        db = db,
+                        onNavigate = host.navigate,
                     )
                 }
             }

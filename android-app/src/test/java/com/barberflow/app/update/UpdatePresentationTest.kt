@@ -369,7 +369,14 @@ class UpdatePresentationTest {
 
     @Test(timeout = 30_000)
     fun `no state exposes technical jargon or browser references to the user`() {
-        val forbidden = listOf("url", "chave", "assinatura", "sha", "manifesto", "apk", "bytes", "http", "navegador", "browser")
+        assertEquals(
+            "Ao procurar atualização, nenhum dado da adega ou dos clientes é enviado.",
+            UPDATE_PRIVACY_NOTE,
+        )
+        val forbidden = listOf(
+            "url", "chave", "assinatura", "sha", "manifesto", "apk", "bytes", "http", "navegador", "browser",
+            "barbearia", "barbeiro", "agendamento", "agenda",
+        )
         val states = buildList<UpdateCheckState> {
             add(UpdateCheckState.NotConfigured)
             add(UpdateCheckState.Idle)

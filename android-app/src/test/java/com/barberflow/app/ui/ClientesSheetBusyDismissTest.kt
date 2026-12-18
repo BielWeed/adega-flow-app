@@ -9,9 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
@@ -27,7 +25,6 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ClientesScreen
 import com.barberflow.app.screens.ScreenHost
-import com.barberflow.app.screens.clientesNowEpochMs
 import com.barberflow.app.ui.theme.BarberTheme
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -42,10 +39,9 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.time.Duration
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 class ClientesSheetBusyTestActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,8 +64,6 @@ class ClientesSheetBusyTestActivity : ComponentActivity() {
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
 class ClientesSheetBusyDismissTest {
     private val zone = ZoneId.of("America/Sao_Paulo")
-    private val day = LocalDate.of(2031, 2, 12)
-    private val fakeNow = LocalDateTime.of(day, LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
 
     private lateinit var db: AppDatabase
     private var controller: ActivityController<ClientesSheetBusyTestActivity>? = null
@@ -79,12 +73,10 @@ class ClientesSheetBusyDismissTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         db.openHelper.writableDatabase
-        clientesNowEpochMs = { fakeNow }
     }
 
     @After
     fun tearDown() {
-        clientesNowEpochMs = System::currentTimeMillis
         controller?.let { runCatching { it.pause().stop().destroy() } }
         shadowOf(Looper.getMainLooper()).idle()
         controller = null
@@ -93,12 +85,7 @@ class ClientesSheetBusyDismissTest {
     }
 
     private fun sampleData(): AppData = AppData(
-        services = emptyList(),
-        professionals = emptyList(),
         clients = listOf(ClientEntity("c1", "Maria", "34991234567")),
-        appointments = emptyList(),
-        workingHours = emptyList(),
-        timeBlocks = emptyList(),
         messagingBindings = emptyList(),
         botSettings = null,
         zone = zone,
@@ -215,7 +202,6 @@ class ClientesSheetBusyDismissTest {
                     busy = busy,
                     execute = {},
                     navigate = {},
-                    onOpenAppointment = {},
                 ),
             )
         }
@@ -275,7 +261,6 @@ class ClientesSheetBusyDismissTest {
                     busy = busy,
                     execute = {},
                     navigate = {},
-                    onOpenAppointment = {},
                 ),
             )
         }

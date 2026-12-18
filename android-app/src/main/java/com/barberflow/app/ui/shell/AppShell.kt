@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Liquor
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
@@ -26,59 +23,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** Abas disponíveis na barra inferior (barbearia e adega, compartilhando Clientes). */
+/** As quatro abas da barra inferior. [HOME] é a aba inicial: voltar de outra aba traz para ela e voltar dela fecha o app. */
 enum class MainTab(val label: String) {
-    HOJE("Hoje"),
-    AGENDA("Agenda"),
-    CLIENTES("Clientes"),
-    BARBEARIA("Barbearia"),
     PEDIDOS("Pedidos"),
     CARDAPIO("Cardápio"),
+    CLIENTES("Clientes"),
     ADEGA("Adega"),
-}
-
-/** Modo da casca: define as quatro abas da barra inferior e a aba inicial (onde o voltar fecha o app). */
-enum class AppMode(val tabs: List<MainTab>, val home: MainTab) {
-    BARBEARIA(listOf(MainTab.HOJE, MainTab.AGENDA, MainTab.CLIENTES, MainTab.BARBEARIA), MainTab.HOJE),
-    ADEGA(listOf(MainTab.PEDIDOS, MainTab.CARDAPIO, MainTab.CLIENTES, MainTab.ADEGA), MainTab.PEDIDOS),
     ;
 
-    val initialState: AppNavigationState = AppNavigationState(
-        destination = Destination.Tab(home),
-        origin = home,
-        home = home,
-    )
-
-    /** Itens da Instalação que este modo esconde: na adega, os estilos e os lembretes da barbearia (a aba Adega cuida do estilo). */
-    val hiddenInstallItems: Set<InstallItem>
-        get() = when (this) {
-            BARBEARIA -> emptySet()
-            // A Ajuda de hoje é a orientação inicial da barbearia: na adega ela some até existir a orientação da adega.
-            ADEGA -> setOf(InstallItem.MENSAGENS, InstallItem.HISTORICO, InstallItem.AJUDA)
-        }
-
-    /**
-     * Destino permitido neste modo: aba fora da barra (ex.: a Barbearia pedida pela Ajuda), item escondido da
-     * Instalação ou novo agendamento caem na aba inicial, para nunca deixar o usuário numa tela sem saída pela barra.
-     */
-    fun allows(target: Destination): Boolean = when (target) {
-        is Destination.Tab -> target.tab in tabs
-        is Destination.InstalacaoItem -> target.item !in hiddenInstallItems
-        is Destination.NovoAgendamento -> this == BARBEARIA
-        Destination.Instalacao, Destination.Bateria, Destination.RoboGuia -> true
-    }
-
-    /**
-     * Estado que este modo aceita mostrar. Um estado restaurado pelo Android (de antes da Fase 4, danificado ou de
-     * outro modo) com destino proibido, aba de origem fora da barra, outra aba inicial ou a orientação da barbearia
-     * na adega volta ao [initialState] — senão o voltar podia ficar preso entre a aba inicial errada e a certa.
-     */
-    fun normalize(state: AppNavigationState): AppNavigationState {
-        val valid = state.home == home &&
-            allows(state.destination) &&
-            state.origin in tabs &&
-            !(this == ADEGA && state.showOnboarding)
-        return if (valid) state else initialState
+    companion object {
+        val HOME: MainTab = PEDIDOS
     }
 }
 
@@ -86,16 +40,11 @@ enum class AppMode(val tabs: List<MainTab>, val home: MainTab) {
 enum class InstallItem(val label: String) {
     ATIVACAO("Ativação"),
     CONVERSAS("Conversas"),
-    MENSAGENS("Mensagens do robô"),
     FUNCIONAMENTO("Funcionamento"),
     ATUALIZACOES("Atualizações"),
     COPIA("Cópia de segurança"),
-    HISTORICO("Histórico e lembretes"),
     AJUDA("Ajuda"),
 }
-
-/** Seção da aba Barbearia que a orientação inicial quer mostrar. */
-enum class BarbeariaSection { SERVICOS, EQUIPE }
 
 /** Lugar nomeado do app. Substitui o antigo índice numérico de aba: nada navega por número. */
 sealed interface Destination {
@@ -106,8 +55,6 @@ sealed interface Destination {
     data object Bateria : Destination
     /** Passo a passo "Ligar o robô do WhatsApp"; abre pelas linhas de notificações, serviço e termo no checklist da Instalação. */
     data object RoboGuia : Destination
-    /** Tela de novo agendamento; os três campos pré-preenchem o que o toque de origem já sabe (ex.: "+ Agendar" num horário livre). */
-    data class NovoAgendamento(val date: String? = null, val time: String? = null, val professionalId: String? = null) : Destination
 }
 
 /**
@@ -120,7 +67,6 @@ fun AppShell(
     state: AppNavigationState,
     onStateChange: (AppNavigationState) -> Unit,
     backBlocked: Boolean = false,
-    tabs: List<MainTab> = AppMode.BARBEARIA.tabs,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val back = state.onBack()
@@ -131,7 +77,7 @@ fun AppShell(
         bottomBar = {
             if (destination is Destination.Tab) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    tabs.forEach { tab ->
+                    MainTab.entries.forEach { tab ->
                         val selected = destination.tab == tab
                         NavigationBarItem(
                             selected = selected,
@@ -151,10 +97,7 @@ fun AppShell(
 }
 
 private fun MainTab.icon(): ImageVector = when (this) {
-    MainTab.HOJE -> Icons.Outlined.Home
-    MainTab.AGENDA -> Icons.Outlined.CalendarMonth
     MainTab.CLIENTES -> Icons.Outlined.Person
-    MainTab.BARBEARIA -> Icons.Outlined.ContentCut
     MainTab.PEDIDOS -> Icons.AutoMirrored.Outlined.ReceiptLong
     MainTab.CARDAPIO -> Icons.AutoMirrored.Outlined.MenuBook
     MainTab.ADEGA -> Icons.Outlined.Liquor

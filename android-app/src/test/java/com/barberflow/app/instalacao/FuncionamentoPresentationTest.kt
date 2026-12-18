@@ -272,18 +272,10 @@ class FuncionamentoPresentationTest {
     }
 
     @Test
-    fun `formatTimezoneSaveMessage formats zero, singular and plural adjusted all day blocks`() {
+    fun `formatTimezoneSaveMessage preserves existing orders timestamp copy without agenda branches`() {
         assertEquals(
-            "Fuso horário salvo. Instantes dos agendamentos foram preservados.",
-            formatTimezoneSaveMessage(0),
-        )
-        assertEquals(
-            "Fuso horário salvo. 1 folga de dia inteiro foi ajustada para o novo fuso.",
-            formatTimezoneSaveMessage(1),
-        )
-        assertEquals(
-            "Fuso horário salvo. 3 folgas de dia inteiro foram ajustadas para o novo fuso.",
-            formatTimezoneSaveMessage(3),
+            "Fuso horário salvo. O horário dos pedidos já registrados foi preservado.",
+            formatTimezoneSaveMessage(),
         )
     }
 
@@ -298,7 +290,7 @@ class FuncionamentoPresentationTest {
             assertEquals(
                 FuncionamentoStatusLine(
                     "robot",
-                    "O robô precisa do Android 9 ou mais novo para responder. A agenda funciona normalmente.",
+                    "O robô precisa do Android 9 ou mais novo para responder. O resto do app funciona normalmente.",
                     FuncionamentoStatusTone.ERROR,
                 ),
                 lines[0],
@@ -325,7 +317,7 @@ class FuncionamentoPresentationTest {
         assertEquals(
             FuncionamentoStatusLine(
                 "dismissed_confirmations",
-                "1 confirmação gravada na agenda não foi enviada — confira no WhatsApp",
+                "1 confirmação de pedido não foi enviada — confira no WhatsApp",
                 FuncionamentoStatusTone.ERROR,
             ),
             one.last(),
@@ -340,7 +332,7 @@ class FuncionamentoPresentationTest {
         assertEquals(
             FuncionamentoStatusLine(
                 "dismissed_confirmations",
-                "2 confirmações gravadas na agenda não foram enviadas — confira no WhatsApp",
+                "2 confirmações de pedido não foram enviadas — confira no WhatsApp",
                 FuncionamentoStatusTone.ERROR,
             ),
             many.last(),

@@ -1,18 +1,35 @@
 package com.barberflow.app
 
 import android.content.Context
-import com.barberflow.app.adega.domain.AttentionReason
 import android.database.Cursor
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
 import android.util.MalformedJsonException
 import androidx.room.withTransaction
-import com.barberflow.app.agenda.limparPermitirEncaixe
-import com.barberflow.app.agenda.permitirEncaixe
-import com.barberflow.app.agenda.salvarPermitirEncaixe
-import com.barberflow.app.data.*
-import kotlinx.coroutines.CancellationException
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.barberflow.app.adega.data.CategoryEntity
+import com.barberflow.app.adega.data.ErasedClientEntity
+import com.barberflow.app.adega.data.NeighborhoodEntity
+import com.barberflow.app.adega.data.OrderEntity
+import com.barberflow.app.adega.data.OrderEventEntity
+import com.barberflow.app.adega.data.OrderItemEntity
+import com.barberflow.app.adega.data.ProductEntity
+import com.barberflow.app.adega.data.ProductVariantEntity
+import com.barberflow.app.adega.data.StoreHoursEntity
+import com.barberflow.app.adega.data.StoreSettingsEntity
+import com.barberflow.app.adega.data.reapplyErasure
+import com.barberflow.app.adega.data.toDomain
+import com.barberflow.app.adega.data.toEntity
+import com.barberflow.app.adega.domain.AttentionReason
+import com.barberflow.app.adega.domain.Cents
+import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.data.MessagingBindingEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -27,6 +44,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Reader
 import java.io.StringReader
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.coroutines.coroutineContext
@@ -52,36 +70,68 @@ class BackupValidationException(
 class LocalDataTransfer(
     private val db: AppDatabase,
     private val now: () -> Long = { Instant.now().toEpochMilli() },
+    @Suppress("UNUSED_PARAMETER")
     private val context: Context? = null,
 ) {
     companion object {
+        const val BACKUP_FORMAT_VERSION = 1
         const val MAX_RESTORE_BYTES = 25 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 60_000
-        private const val MIN_SUPPORTED_SCHEMA_VERSION = 2L
-        private const val MAX_SUPPORTED_SCHEMA_VERSION = 14L
+        private const val APPLICATION_NAME = "Adega Flow"
+        private const val MIN_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
+        private const val MAX_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         private val WA_CONVERSATION_ID = Regex("wa:[0-9a-f]{64}")
-        private val VALID_APPOINTMENT_STATUSES = setOf("CONFIRMED", "CANCELLED")
+
         private val EXPORT_TABLES = listOf(
-            "services", "professionals", "clients", "working_hours", "time_blocks", "appointments",
-            "bot_settings", "conversation_sessions", "outbox", "messaging_bindings",
-            "conversation_preferences", "conversation_metrics", "reminders", "local_audit_events",
-            "conversation_menus", "message_templates",
+            "clients",
+            "erased_clients",
+            "categories",
+            "products",
+            "product_variants",
+            "neighborhoods",
+            "store_settings",
+            "store_hours",
+            "orders",
+            "order_items",
+            "order_events",
+            "messaging_bindings",
+            "bot_settings",
+            "conversation_preferences",
         )
         private val REQUIRED_TABLES = setOf(
-            "services", "professionals", "clients", "working_hours", "time_blocks", "appointments",
-            "bot_settings",
-        )
-        private val RESTORED_TABLES = REQUIRED_TABLES + setOf(
-            "messaging_bindings", "conversation_preferences",
+            "clients",
+            "categories",
+            "products",
+            "product_variants",
+            "neighborhoods",
+            "store_hours",
+            "orders",
+            "order_items",
+            "order_events",
         )
         private val ALLOWED_TABLES = EXPORT_TABLES.toSet()
-        private val WIPE_TABLES = listOf(
-            "conversation_menus", "message_templates", "reminders", "local_audit_events",
-            "conversation_metrics", "conversation_preferences", "messaging_bindings",
-            "conversation_sessions", "outbox", "inbound_events", "booking_operations",
-            "appointments", "working_hours", "time_blocks", "clients", "professionals",
-            "services", "bot_settings",
+
+        // Ordem de exclusão na restauração respeitando FKs (filhas antes de mães).
+        private val RESTORE_REQUIRED_WIPE_TABLES = listOf(
+            "conversation_menus",
+            "conversation_sessions",
+            "outbox",
+            "inbound_events",
+            "order_events",
+            "order_items",
+            "orders",
+            "product_variants",
+            "products",
+            "categories",
+            "store_hours",
+            "store_settings",
+            "neighborhoods",
+            "messaging_bindings",
+            "conversation_preferences",
+            "clients",
+            "erased_clients",
+            "bot_settings",
         )
 
         /** Lê o arquivo de cópia respeitando o teto de 25 MB antes de qualquer alteração local. */
@@ -115,27 +165,20 @@ class LocalDataTransfer(
     data class ExportReport(val json: String, val supportsRestore: Boolean)
 
     class ValidatedBackup internal constructor(
-        internal val services: List<ServiceEntity>,
-        internal val professionals: List<ProfessionalEntity>,
         internal val clients: List<ClientEntity>,
-        internal val hours: List<WorkingHoursEntity>,
-        internal val blocks: List<TimeBlockEntity>,
-        internal val appointments: List<AppointmentEntity>,
+        internal val erasedClients: List<ErasedClientEntity>,
+        internal val categories: List<CategoryEntity>,
+        internal val products: List<ProductEntity>,
+        internal val variants: List<ProductVariantEntity>,
+        internal val neighborhoods: List<NeighborhoodEntity>,
+        internal val storeSettings: StoreSettingsEntity,
+        internal val storeHours: List<StoreHoursEntity>,
+        internal val orders: List<OrderEntity>,
+        internal val orderItems: List<OrderItemEntity>,
+        internal val orderEvents: List<OrderEventEntity>,
         internal val bindings: List<MessagingBindingEntity>,
         internal val restoredPreferences: ConversationPreferencesEntity?,
-        internal val settings: BotSettingsEntity,
-        internal val permitirEncaixe: Boolean?,
-    )
-
-    private data class RawAppointment(
-        val id: String,
-        val clientId: String,
-        val professionalId: String,
-        val serviceId: String,
-        val startsAtEpochMs: Long,
-        val endsAtEpochMs: Long,
-        val status: String,
-        val priceCents: Long?,
+        internal val botSettings: BotSettingsEntity,
     )
 
     private data class RawBinding(
@@ -151,18 +194,25 @@ class LocalDataTransfer(
     )
 
     private class ParsedTables(
-        val services: List<ServiceEntity>,
-        val serviceIds: Set<String>,
-        val professionals: List<ProfessionalEntity>,
-        val professionalIds: Set<String>,
         val clients: List<ClientEntity>,
         val clientIds: Set<String>,
-        val hours: List<WorkingHoursEntity>,
-        val blocks: List<TimeBlockEntity>,
-        val rawAppointments: List<RawAppointment>,
+        val erasedClients: List<ErasedClientEntity>,
+        val categories: List<CategoryEntity>,
+        val categoryIds: Set<String>,
+        val products: List<ProductEntity>,
+        val productIds: Set<String>,
+        val variants: List<ProductVariantEntity>,
+        val neighborhoods: List<NeighborhoodEntity>,
+        val neighborhoodIds: Set<String>,
+        val storeSettings: StoreSettingsEntity?,
+        val storeHours: List<StoreHoursEntity>,
+        val orders: List<OrderEntity>,
+        val orderIds: Set<String>,
+        val orderItems: List<OrderItemEntity>,
+        val orderEvents: List<OrderEventEntity>,
         val rawBindings: List<RawBinding>,
         val restoredPreferences: ConversationPreferencesEntity?,
-        val settings: BotSettingsEntity?,
+        val botSettings: BotSettingsEntity?,
     )
 
     private class CountingOutputStream(private val delegate: OutputStream) : OutputStream() {
@@ -268,9 +318,6 @@ class LocalDataTransfer(
         }
     }
 
-    private fun resolveContext(override: Context?): Context? =
-        override ?: context ?: AppDatabase.appContextFor(db)
-
     /** Explicit export contains customer data; caller must use a user-selected destination. */
     suspend fun exportJson(context: Context? = null): String = exportReport(context).json
 
@@ -285,14 +332,15 @@ class LocalDataTransfer(
     }
 
     /**
-     * Writes the full backup JSON directly to [output] using streaming [JsonWriter] inside a single
-     * consistent read transaction, without building the whole document in memory.
+     * Writes the full v1 backup JSON directly to [output] using streaming [JsonWriter] inside a
+     * single consistent read transaction, without building the whole document in memory.
      */
-    suspend fun exportToStream(output: OutputStream, context: Context? = null): ExportSummary {
+    suspend fun exportToStream(
+        output: OutputStream,
+        @Suppress("UNUSED_PARAMETER") context: Context? = null,
+    ): ExportSummary {
         coroutineContext.ensureActive()
-        val targetContext = resolveContext(context)
         return withContext(Dispatchers.IO + NonCancellable) {
-            val encaixeSetting = targetContext?.let { permitirEncaixe(it) }
             val counting = CountingOutputStream(output)
             val buffered = BufferedOutputStream(counting, STREAM_BUFFER_BYTES)
             val restorableRecordCount = db.withTransaction {
@@ -301,12 +349,11 @@ class LocalDataTransfer(
                 writer.setIndent("  ")
                 var restorableCount = 0L
                 writer.beginObject()
-                writer.name("application").value("Adega Flow")
-                writer.name("databaseVersion").value(readable.version.toLong())
+                writer.name("application").value(APPLICATION_NAME)
+                writer.name("databaseVersion").value(BACKUP_FORMAT_VERSION.toLong())
                 writer.name("exportedAt").value(Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString())
                 writer.name("tables").beginObject()
                 for (name in EXPORT_TABLES) {
-                    val countsForRestore = name in RESTORED_TABLES
                     writer.name(name).beginArray()
                     readable.query("SELECT * FROM $name").use { cursor ->
                         val columns = cursor.columnNames
@@ -326,19 +373,12 @@ class LocalDataTransfer(
                                 }
                             }
                             writer.endObject()
-                            if (countsForRestore) {
-                                restorableCount += 1L
-                            }
+                            restorableCount += 1L
                         }
                     }
                     writer.endArray()
                 }
                 writer.endObject()
-                if (encaixeSetting != null) {
-                    writer.name("settings").beginObject()
-                    writer.name("permitirEncaixe").value(encaixeSetting)
-                    writer.endObject()
-                }
                 writer.endObject()
                 writer.flush()
                 buffered.flush()
@@ -389,55 +429,58 @@ class LocalDataTransfer(
 
     internal suspend fun restoreValidated(
         validated: ValidatedBackup,
-        context: Context? = null,
+        @Suppress("UNUSED_PARAMETER") context: Context? = null,
         beforeTransactionCommit: () -> Unit = {},
     ): RestoreCompletion = withContext(Dispatchers.IO) {
-        val targetContext = resolveContext(context)
         DataMaintenanceLock.withMaintenance {
             try {
                 db.withTransaction {
-                    // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
                     val writable = db.openHelper.writableDatabase
-                    for (name in WIPE_TABLES) {
-                        writable.execSQL("DELETE FROM $name")
-                    }
+                    val customers = db.adegaCustomers()
+                    val catalog = db.catalog()
+                    val store = db.store()
+                    val ordersDao = db.orders()
                     val dao = db.dao()
-                    validated.services.forEach { dao.saveService(it) }
-                    validated.professionals.forEach { dao.saveProfessional(it) }
+
+                    // Lê as lápides atuais ANTES de limpar para nunca desfazer um APAGAR já concluído.
+                    val currentTombstones = customers.erasedClients()
+
+                    // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
+                    for (name in RESTORE_REQUIRED_WIPE_TABLES) {
+                        writable.execSQL("DELETE FROM ${quoteIdentifier(name)}")
+                    }
+
+                    validated.categories.forEach { catalog.upsertCategory(it) }
+                    validated.products.forEach { catalog.upsertProduct(it) }
+                    validated.variants.forEach { catalog.upsertVariant(it) }
+                    validated.neighborhoods.forEach { store.upsertNeighborhood(it) }
+                    store.upsertSettings(validated.storeSettings)
+                    validated.storeHours.forEach { store.upsertHours(it) }
                     validated.clients.forEach { dao.saveClient(it) }
-                    validated.hours.forEach { dao.saveWorkingHours(it) }
-                    validated.blocks.forEach { dao.saveTimeBlock(it) }
-                    // Historical intervals survive changes to service duration, active flags and working hours.
-                    validated.appointments.forEach { dao.insertAppointment(it) }
+                    validated.orders.forEach { ordersDao.insertOrder(it) }
+                    if (validated.orderItems.isNotEmpty()) {
+                        ordersDao.insertItems(validated.orderItems)
+                    }
+                    validated.orderEvents.forEach { ordersDao.insertEvent(it) }
                     validated.bindings.forEach { dao.saveMessagingBinding(it) }
                     validated.restoredPreferences?.let { dao.saveConversationPreferences(it) }
-                    dao.saveSettings(validated.settings)
+                    dao.saveSettings(validated.botSettings)
+
+                    // União de lápides (atuais ∪ cópia), grava todas e reaplica a anonimização.
+                    val mergedTombstones = mergeTombstones(currentTombstones, validated.erasedClients)
+                    for (tombstone in mergedTombstones) {
+                        customers.insertErasedClient(tombstone)
+                    }
+                    for (tombstone in mergedTombstones) {
+                        reapplyErasure(db, tombstone.clientId, tombstone.erasedAt)
+                    }
+
                     beforeTransactionCommit()
                 }
             } catch (oom: OutOfMemoryError) {
                 throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
             }
-            if (targetContext != null) {
-                try {
-                    val restoredPermitirEncaixe = validated.permitirEncaixe
-                    val saved = if (restoredPermitirEncaixe != null) {
-                        salvarPermitirEncaixe(targetContext, restoredPermitirEncaixe)
-                    } else {
-                        limparPermitirEncaixe(targetContext)
-                    }
-                    if (saved) RestoreCompletion.COMPLETE else RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: OutOfMemoryError) {
-                    // The database transaction has already committed. Never claim rollback here.
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                } catch (_: Exception) {
-                    // The database transaction has already committed. Never claim rollback here.
-                    RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-                }
-            } else {
-                RestoreCompletion.COMPLETE
-            }
+            RestoreCompletion.COMPLETE
         }
     }
 
@@ -479,14 +522,11 @@ class LocalDataTransfer(
             var seenTables = false
             var tablesData: ParsedTables? = null
             var deferredTablesError: BackupValidationException? = null
-            var seenSettings = false
-            var permitirEncaixe: Boolean? = null
-            var deferredSettingsError: BackupValidationException? = null
             val seenRootKeys = HashSet<String>(8)
 
             fun headerKnownInvalid(): Boolean {
                 val version = databaseVersion
-                return (seenApplication && application != "Adega Flow") ||
+                return (seenApplication && application != APPLICATION_NAME) ||
                     (seenVersion && (versionInvalid || version == null ||
                         version > MAX_SUPPORTED_SCHEMA_VERSION ||
                         version < MIN_SUPPORTED_SCHEMA_VERSION))
@@ -494,7 +534,7 @@ class LocalDataTransfer(
 
             fun headerKnownValid(): Boolean {
                 val version = databaseVersion
-                return seenApplication && application == "Adega Flow" &&
+                return seenApplication && application == APPLICATION_NAME &&
                     seenVersion && !versionInvalid && version != null &&
                     version in MIN_SUPPORTED_SCHEMA_VERSION..MAX_SUPPORTED_SCHEMA_VERSION
             }
@@ -517,7 +557,7 @@ class LocalDataTransfer(
                         seenApplication = true
                         if (stream.peek() == JsonToken.STRING) {
                             application = stream.nextString()
-                            if (application == "Adega Flow") {
+                            if (application == APPLICATION_NAME) {
                                 identifiedAdegaFlow = true
                             }
                         } else {
@@ -571,24 +611,12 @@ class LocalDataTransfer(
                                 }
                                 deferredTablesError = wrapped
                                 finishSkippedPropertyValue(stream)
-                            }
-                        }
-                    }
-                    "settings" -> {
-                        seenSettings = true
-                        if (headerKnownInvalid()) {
-                            stream.skipValue()
-                        } else {
-                            try {
-                                permitirEncaixe = readSettings(stream)
-                            } catch (e: BackupValidationException) {
-                                throw e
-                            } catch (e: IllegalArgumentException) {
+                            } catch (e: ArithmeticException) {
                                 val wrapped = BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
                                 if (headerKnownValid()) {
                                     throw wrapped
                                 }
-                                deferredSettingsError = wrapped
+                                deferredTablesError = wrapped
                                 finishSkippedPropertyValue(stream)
                             }
                         }
@@ -601,13 +629,18 @@ class LocalDataTransfer(
             val trailing = try {
                 stream.peek()
             } catch (e: MalformedJsonException) {
-                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
+                throw BackupValidationException(
+                    if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
+                    cause = e,
+                )
             }
             if (trailing != JsonToken.END_DOCUMENT) {
-                throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
+                throw BackupValidationException(
+                    if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
+                )
             }
 
-            if (application != "Adega Flow") {
+            if (application != APPLICATION_NAME) {
                 throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
             }
             val resolvedVersion = if (!seenVersion || versionInvalid) null else databaseVersion
@@ -626,7 +659,7 @@ class LocalDataTransfer(
             }
             try {
                 Instant.parse(resolvedExportedAt)
-            } catch (e: java.time.DateTimeException) {
+            } catch (e: DateTimeException) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             }
             deferredTablesError?.let { throw it }
@@ -634,9 +667,8 @@ class LocalDataTransfer(
             if (!seenTables || parsedTables == null) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
-            deferredSettingsError?.let { throw it }
 
-            return buildValidatedBackup(parsedTables, if (seenSettings) permitirEncaixe else null, nowMs)
+            return buildValidatedBackup(parsedTables, nowMs)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -652,6 +684,8 @@ class LocalDataTransfer(
                 cause = e,
             )
         } catch (e: IllegalArgumentException) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
+        } catch (e: ArithmeticException) {
             throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
         } catch (e: IllegalStateException) {
             throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
@@ -672,18 +706,31 @@ class LocalDataTransfer(
     private fun readTables(stream: JsonStream, nowMs: Long): ParsedTables {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup tables" }
         val seenTables = HashSet<String>(EXPORT_TABLES.size)
-        val services = ArrayList<ServiceEntity>()
-        val serviceIds = HashSet<String>()
-        val professionals = ArrayList<ProfessionalEntity>()
-        val professionalIds = HashSet<String>()
         val clients = ArrayList<ClientEntity>()
         val clientIds = HashSet<String>()
-        val hours = ArrayList<WorkingHoursEntity>()
-        val blocks = ArrayList<TimeBlockEntity>()
-        val rawAppointments = ArrayList<RawAppointment>()
+        val erasedClients = ArrayList<ErasedClientEntity>()
+        val erasedClientIds = HashSet<String>()
+        val categories = ArrayList<CategoryEntity>()
+        val categoryIds = HashSet<String>()
+        val products = ArrayList<ProductEntity>()
+        val productIds = HashSet<String>()
+        val variants = ArrayList<ProductVariantEntity>()
+        val variantIds = HashSet<String>()
+        val neighborhoods = ArrayList<NeighborhoodEntity>()
+        val neighborhoodIds = HashSet<String>()
+        var storeSettings: StoreSettingsEntity? = null
+        val storeHours = ArrayList<StoreHoursEntity>()
+        val storeHoursIds = HashSet<String>()
+        val orders = ArrayList<OrderEntity>()
+        val orderIds = HashSet<String>()
+        val orderNumbers = HashSet<Int>()
+        val orderItems = ArrayList<OrderItemEntity>()
+        val orderItemIds = HashSet<String>()
+        val orderEvents = ArrayList<OrderEventEntity>()
+        val orderEventIds = HashSet<String>()
         val rawBindings = ArrayList<RawBinding>()
         var restoredPreferences: ConversationPreferencesEntity? = null
-        var settings: BotSettingsEntity? = null
+        var botSettings: BotSettingsEntity? = null
         var restorableCount = 0
 
         fun countRestorableRow() {
@@ -700,26 +747,6 @@ class LocalDataTransfer(
             require(seenTables.add(tableName)) { "Duplicate backup table" }
             require(stream.peek() == JsonToken.BEGIN_ARRAY) { "Invalid backup table" }
             when (tableName) {
-                "services" -> {
-                    stream.beginArray()
-                    while (stream.hasNext()) {
-                        countRestorableRow()
-                        val item = readServiceRow(stream)
-                        require(serviceIds.add(item.id)) { "Duplicate backup identity" }
-                        services.add(item)
-                    }
-                    stream.endArray()
-                }
-                "professionals" -> {
-                    stream.beginArray()
-                    while (stream.hasNext()) {
-                        countRestorableRow()
-                        val item = readProfessionalRow(stream)
-                        require(professionalIds.add(item.id)) { "Duplicate backup identity" }
-                        professionals.add(item)
-                    }
-                    stream.endArray()
-                }
                 "clients" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
@@ -730,45 +757,103 @@ class LocalDataTransfer(
                     }
                     stream.endArray()
                 }
-                "working_hours" -> {
-                    val seenIds = HashSet<String>()
+                "erased_clients" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readWorkingHoursRow(stream)
-                        require(seenIds.add(item.id)) { "Duplicate backup identity" }
-                        hours.add(item)
+                        val item = readErasedClientRow(stream)
+                        require(erasedClientIds.add(item.clientId)) { "Duplicate backup identity" }
+                        erasedClients.add(item)
                     }
                     stream.endArray()
                 }
-                "time_blocks" -> {
-                    val seenIds = HashSet<String>()
+                "categories" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readTimeBlockRow(stream)
-                        require(seenIds.add(item.id)) { "Duplicate backup identity" }
-                        blocks.add(item)
+                        val item = readCategoryRow(stream)
+                        require(categoryIds.add(item.id)) { "Duplicate backup identity" }
+                        categories.add(item)
                     }
                     stream.endArray()
                 }
-                "appointments" -> {
-                    val seenIds = HashSet<String>()
+                "products" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        val item = readAppointmentRow(stream)
-                        require(seenIds.add(item.id)) { "Duplicate backup identity" }
-                        rawAppointments.add(item)
+                        val item = readProductRow(stream)
+                        require(productIds.add(item.id)) { "Duplicate backup identity" }
+                        products.add(item)
                     }
                     stream.endArray()
                 }
-                "bot_settings" -> {
+                "product_variants" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
                         countRestorableRow()
-                        require(settings == null) { "Duplicate bot settings" }
-                        settings = readBotSettingsRow(stream)
+                        val item = readProductVariantRow(stream)
+                        require(variantIds.add(item.id)) { "Duplicate backup identity" }
+                        variants.add(item)
+                    }
+                    stream.endArray()
+                }
+                "neighborhoods" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        val item = readNeighborhoodRow(stream)
+                        require(neighborhoodIds.add(item.id)) { "Duplicate backup identity" }
+                        neighborhoods.add(item)
+                    }
+                    stream.endArray()
+                }
+                "store_settings" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        require(storeSettings == null) { "Duplicate store settings" }
+                        storeSettings = readStoreSettingsRow(stream)
+                    }
+                    stream.endArray()
+                }
+                "store_hours" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        val item = readStoreHoursRow(stream)
+                        require(storeHoursIds.add(item.id)) { "Duplicate backup identity" }
+                        storeHours.add(item)
+                    }
+                    stream.endArray()
+                }
+                "orders" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        val item = readOrderRow(stream)
+                        require(orderIds.add(item.id)) { "Duplicate backup identity" }
+                        require(orderNumbers.add(item.orderNumber)) { "Duplicate order number" }
+                        orders.add(item)
+                    }
+                    stream.endArray()
+                }
+                "order_items" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        val item = readOrderItemRow(stream)
+                        require(orderItemIds.add(item.id)) { "Duplicate backup identity" }
+                        orderItems.add(item)
+                    }
+                    stream.endArray()
+                }
+                "order_events" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        val item = readOrderEventRow(stream)
+                        require(orderEventIds.add(item.id)) { "Duplicate backup identity" }
+                        orderEvents.add(item)
                     }
                     stream.endArray()
                 }
@@ -781,6 +866,15 @@ class LocalDataTransfer(
                     }
                     stream.endArray()
                 }
+                "bot_settings" -> {
+                    stream.beginArray()
+                    while (stream.hasNext()) {
+                        countRestorableRow()
+                        require(botSettings == null) { "Duplicate bot settings" }
+                        botSettings = readBotSettingsRow(stream)
+                    }
+                    stream.endArray()
+                }
                 "conversation_preferences" -> {
                     stream.beginArray()
                     while (stream.hasNext()) {
@@ -790,86 +884,78 @@ class LocalDataTransfer(
                     }
                     stream.endArray()
                 }
-                "conversation_metrics" -> {
-                    // Counter rows are validated so a malformed backup is rejected as a whole, but never imported
-                    // and never counted toward the restorable record limit: metrics consent is an act on this
-                    // device (LGPD) and is not restored from a file.
-                    val seenSources = HashSet<String>(4)
-                    stream.beginArray()
-                    while (stream.hasNext()) {
-                        validateConversationMetricsRow(stream, seenSources)
-                    }
-                    stream.endArray()
-                }
-                else -> {
-                    // Runtime/audit tables (outbox, conversation_sessions, reminders, local_audit_events,
-                    // conversation_menus, message_templates) are never restored and are skipped in streaming.
-                    stream.skipValue()
-                }
+                else -> throw IllegalArgumentException("Invalid backup table")
             }
         }
         stream.endObject()
         require(seenTables.containsAll(REQUIRED_TABLES)) { "Invalid backup tables" }
         return ParsedTables(
-            services = services,
-            serviceIds = serviceIds,
-            professionals = professionals,
-            professionalIds = professionalIds,
             clients = clients,
             clientIds = clientIds,
-            hours = hours,
-            blocks = blocks,
-            rawAppointments = rawAppointments,
+            erasedClients = erasedClients,
+            categories = categories,
+            categoryIds = categoryIds,
+            products = products,
+            productIds = productIds,
+            variants = variants,
+            neighborhoods = neighborhoods,
+            neighborhoodIds = neighborhoodIds,
+            storeSettings = storeSettings,
+            storeHours = storeHours,
+            orders = orders,
+            orderIds = orderIds,
+            orderItems = orderItems,
+            orderEvents = orderEvents,
             rawBindings = rawBindings,
             restoredPreferences = restoredPreferences,
-            settings = settings,
+            botSettings = botSettings,
         )
     }
 
-    private fun buildValidatedBackup(
-        parsed: ParsedTables,
-        permitirEncaixe: Boolean?,
-        nowMs: Long,
-    ): ValidatedBackup {
-        val serviceIds = parsed.serviceIds
-        val professionalIds = parsed.professionalIds
+    private fun buildValidatedBackup(parsed: ParsedTables, nowMs: Long): ValidatedBackup {
+        val categoryIds = parsed.categoryIds
+        val productIds = parsed.productIds
+        val neighborhoodIds = parsed.neighborhoodIds
         val clientIds = parsed.clientIds
-        require(parsed.hours.all { it.professionalId in professionalIds } && parsed.blocks.all { it.professionalId in professionalIds }) {
-            "Missing professional reference"
+        val orderIds = parsed.orderIds
+
+        require(parsed.products.all { it.categoryId in categoryIds }) { "Missing category reference" }
+        require(parsed.variants.all { it.productId in productIds }) { "Missing product reference" }
+        require(parsed.orderItems.all { it.orderId in orderIds }) { "Missing order reference" }
+        require(parsed.orderEvents.all { it.orderId == null || it.orderId in orderIds }) {
+            "Missing order event reference"
         }
-        val servicesById = parsed.services.associateBy { it.id }
-        val appointments = ArrayList<AppointmentEntity>(parsed.rawAppointments.size)
-        val confirmedByProfessional = HashMap<String, ArrayList<AppointmentEntity>>()
-        for (raw in parsed.rawAppointments) {
-            require(
-                raw.clientId in clientIds &&
-                    raw.professionalId in professionalIds &&
-                    raw.serviceId in serviceIds,
-            ) { "Missing appointment reference" }
-            val resolvedPrice = raw.priceCents ?: servicesById[raw.serviceId]?.priceCents ?: 0L
-            val appointment = AppointmentEntity(
-                id = raw.id,
-                clientId = raw.clientId,
-                professionalId = raw.professionalId,
-                serviceId = raw.serviceId,
-                startsAtEpochMs = raw.startsAtEpochMs,
-                endsAtEpochMs = raw.endsAtEpochMs,
-                status = raw.status,
-                priceCents = resolvedPrice,
-            )
-            appointments.add(appointment)
-            if (appointment.status == "CONFIRMED") {
-                confirmedByProfessional.getOrPut(appointment.professionalId) { ArrayList() }.add(appointment)
+
+        val resolvedClients = parsed.clients.map { client ->
+            val resolvedNeighborhood = client.savedNeighborhoodId?.takeIf { it in neighborhoodIds }
+            if (resolvedNeighborhood == client.savedNeighborhoodId) {
+                client
+            } else {
+                client.copy(savedNeighborhoodId = resolvedNeighborhood)
             }
         }
-        for (bookings in confirmedByProfessional.values) {
-            bookings.sortBy { it.startsAtEpochMs }
-            for (i in 1 until bookings.size) {
-                require(bookings[i - 1].endsAtEpochMs <= bookings[i].startsAtEpochMs) {
-                    "Overlapping confirmed appointments"
-                }
+
+        val resolvedOrders = parsed.orders.map { order ->
+            val resolvedClient = order.clientId?.takeIf { it in clientIds }
+            if (resolvedClient == order.clientId) {
+                order
+            } else {
+                order.copy(clientId = resolvedClient)
             }
         }
+
+        val maxOrderNumber = resolvedOrders.maxOfOrNull { it.orderNumber } ?: 0
+        require(maxOrderNumber < Int.MAX_VALUE) { "Order number overflow" }
+        val minNextOrderNumber = maxOrderNumber + 1
+        val resolvedStoreSettings = when (val existing = parsed.storeSettings) {
+            null -> StoreSettings().toEntity(nextOrderNumber = minNextOrderNumber)
+            else -> if (existing.nextOrderNumber <= maxOrderNumber) {
+                existing.copy(nextOrderNumber = minNextOrderNumber)
+            } else {
+                existing
+            }
+        }
+
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
             val manuallyPausedUnlinked = raw.clientId == null && raw.wasPaused
@@ -890,67 +976,22 @@ class LocalDataTransfer(
                 attentionAt = raw.attentionAt,
             )
         }
+
         return ValidatedBackup(
-            services = parsed.services,
-            professionals = parsed.professionals,
-            clients = parsed.clients,
-            hours = parsed.hours,
-            blocks = parsed.blocks,
-            appointments = appointments,
+            clients = resolvedClients,
+            erasedClients = parsed.erasedClients,
+            categories = parsed.categories,
+            products = parsed.products,
+            variants = parsed.variants,
+            neighborhoods = parsed.neighborhoods,
+            storeSettings = resolvedStoreSettings,
+            storeHours = parsed.storeHours,
+            orders = resolvedOrders,
+            orderItems = parsed.orderItems,
+            orderEvents = parsed.orderEvents,
             bindings = bindings,
             restoredPreferences = parsed.restoredPreferences,
-            settings = parsed.settings ?: BotSettingsEntity(paused = true),
-            permitirEncaixe = permitirEncaixe,
-        )
-    }
-
-    private fun readServiceRow(stream: JsonStream): ServiceEntity {
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
-        stream.beginObject()
-        var id: String? = null
-        var name: String? = null
-        var durationMinutes: Int? = null
-        var priceCents: Long? = null
-        var active: Boolean? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "id" -> id = readStrictString(stream, "id")
-                "name" -> name = readStrictString(stream, "name")
-                "durationMinutes" -> durationMinutes = readStrictInt(stream, "durationMinutes")
-                "priceCents" -> priceCents = readStrictLong(stream, "priceCents")
-                "active" -> active = readStrictFlag(stream, "active")
-                else -> stream.skipValue()
-            }
-        }
-        stream.endObject()
-        return ServiceEntity(
-            id = requireField(id, "id"),
-            name = requireField(name, "name"),
-            durationMinutes = requireField(durationMinutes, "durationMinutes"),
-            priceCents = requireField(priceCents, "priceCents"),
-            active = requireField(active, "active"),
-        )
-    }
-
-    private fun readProfessionalRow(stream: JsonStream): ProfessionalEntity {
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
-        stream.beginObject()
-        var id: String? = null
-        var name: String? = null
-        var active: Boolean? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "id" -> id = readStrictString(stream, "id")
-                "name" -> name = readStrictString(stream, "name")
-                "active" -> active = readStrictFlag(stream, "active")
-                else -> stream.skipValue()
-            }
-        }
-        stream.endObject()
-        return ProfessionalEntity(
-            id = requireField(id, "id"),
-            name = requireField(name, "name"),
-            active = requireField(active, "active"),
+            botSettings = parsed.botSettings ?: BotSettingsEntity(paused = true),
         )
     }
 
@@ -962,7 +1003,6 @@ class LocalDataTransfer(
         var phone: String? = null
         var source: String? = null
         var nameConfirmed = true
-        // Colunas da adega (banco 14): sem elas a restauração "desfaria" o APAGAR (anonymizedAt) e o 18+.
         var savedAddress: String? = null
         var savedReference: String? = null
         var savedNeighborhoodId: String? = null
@@ -976,13 +1016,7 @@ class LocalDataTransfer(
                 "id" -> id = readStrictString(stream, "id")
                 "name" -> name = readStrictString(stream, "name")
                 "phone" -> phone = readStrictString(stream, "phone", allowBlank = true)
-                "source" -> {
-                    source = if (skipIfNull(stream)) {
-                        null
-                    } else {
-                        readStrictString(stream, "source", allowBlank = true).takeIf { it.isNotBlank() }
-                    }
-                }
+                "source" -> source = readOptionalText(stream, "source")
                 "nameConfirmed" -> {
                     nameConfirmed = if (skipIfNull(stream)) true else readStrictFlag(stream, "nameConfirmed")
                 }
@@ -1015,107 +1049,494 @@ class LocalDataTransfer(
         )
     }
 
-    private fun readWorkingHoursRow(stream: JsonStream): WorkingHoursEntity {
+    private fun readErasedClientRow(stream: JsonStream): ErasedClientEntity {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
         stream.beginObject()
-        var id: String? = null
-        var professionalId: String? = null
-        var dayOfWeek: Int? = null
-        var startMinute: Int? = null
-        var endMinute: Int? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "id" -> id = readStrictString(stream, "id")
-                "professionalId" -> professionalId = readStrictString(stream, "professionalId")
-                "dayOfWeek" -> dayOfWeek = readStrictInt(stream, "dayOfWeek")
-                "startMinute" -> startMinute = readStrictInt(stream, "startMinute")
-                "endMinute" -> endMinute = readStrictInt(stream, "endMinute")
-                else -> stream.skipValue()
-            }
-        }
-        stream.endObject()
-        return WorkingHoursEntity(
-            id = requireField(id, "id"),
-            professionalId = requireField(professionalId, "professionalId"),
-            dayOfWeek = requireField(dayOfWeek, "dayOfWeek"),
-            startMinute = requireField(startMinute, "startMinute"),
-            endMinute = requireField(endMinute, "endMinute"),
-        )
-    }
-
-    private fun readTimeBlockRow(stream: JsonStream): TimeBlockEntity {
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
-        stream.beginObject()
-        var id: String? = null
-        var professionalId: String? = null
-        var startsAtEpochMs: Long? = null
-        var endsAtEpochMs: Long? = null
-        var reason: String? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "id" -> id = readStrictString(stream, "id")
-                "professionalId" -> professionalId = readStrictString(stream, "professionalId")
-                "startsAtEpochMs" -> startsAtEpochMs = readStrictLong(stream, "startsAtEpochMs")
-                "endsAtEpochMs" -> endsAtEpochMs = readStrictLong(stream, "endsAtEpochMs")
-                "reason" -> reason = readStrictString(stream, "reason", allowBlank = true)
-                else -> stream.skipValue()
-            }
-        }
-        stream.endObject()
-        return TimeBlockEntity(
-            id = requireField(id, "id"),
-            professionalId = requireField(professionalId, "professionalId"),
-            startsAtEpochMs = requireField(startsAtEpochMs, "startsAtEpochMs"),
-            endsAtEpochMs = requireField(endsAtEpochMs, "endsAtEpochMs"),
-            reason = requireField(reason, "reason"),
-        )
-    }
-
-    private fun readAppointmentRow(stream: JsonStream): RawAppointment {
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
-        stream.beginObject()
-        var id: String? = null
         var clientId: String? = null
-        var professionalId: String? = null
-        var serviceId: String? = null
-        var startsAtEpochMs: Long? = null
-        var endsAtEpochMs: Long? = null
-        var status: String? = null
-        var priceCents: Long? = null
+        var erasedAt: Long? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "clientId" -> clientId = readStrictString(stream, "clientId")
+                "erasedAt" -> erasedAt = readStrictLong(stream, "erasedAt")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return ErasedClientEntity(
+            clientId = requireField(clientId, "clientId"),
+            erasedAt = requireField(erasedAt, "erasedAt"),
+        )
+    }
+
+    private fun readCategoryRow(stream: JsonStream): CategoryEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var name: String? = null
+        var sortOrder: Int? = null
+        var active: Boolean? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "id" -> id = readStrictString(stream, "id")
-                "clientId" -> clientId = readStrictString(stream, "clientId")
-                "professionalId" -> professionalId = readStrictString(stream, "professionalId")
-                "serviceId" -> serviceId = readStrictString(stream, "serviceId")
-                "startsAtEpochMs" -> startsAtEpochMs = readStrictLong(stream, "startsAtEpochMs")
-                "endsAtEpochMs" -> endsAtEpochMs = readStrictLong(stream, "endsAtEpochMs")
+                "name" -> name = readStrictString(stream, "name")
+                "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
+                "active" -> active = readStrictFlag(stream, "active")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return CategoryEntity(
+            id = requireField(id, "id"),
+            name = requireField(name, "name"),
+            sortOrder = requireField(sortOrder, "sortOrder"),
+            active = requireField(active, "active"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readProductRow(stream: JsonStream): ProductEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var categoryId: String? = null
+        var name: String? = null
+        var description: String? = null
+        var isCombo: Boolean? = null
+        var isAlcoholic: Boolean? = null
+        var temperatureApplies: Boolean? = null
+        var inStock: Boolean? = null
+        var active: Boolean? = null
+        var sortOrder: Int? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "categoryId" -> categoryId = readStrictString(stream, "categoryId")
+                "name" -> name = readStrictString(stream, "name")
+                "description" -> description = readStrictString(stream, "description", allowBlank = true)
+                "isCombo" -> isCombo = readStrictFlag(stream, "isCombo")
+                "isAlcoholic" -> isAlcoholic = readStrictFlag(stream, "isAlcoholic")
+                "temperatureApplies" -> temperatureApplies = readStrictFlag(stream, "temperatureApplies")
+                "inStock" -> inStock = readStrictFlag(stream, "inStock")
+                "active" -> active = readStrictFlag(stream, "active")
+                "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return ProductEntity(
+            id = requireField(id, "id"),
+            categoryId = requireField(categoryId, "categoryId"),
+            name = requireField(name, "name"),
+            description = requireField(description, "description"),
+            isCombo = requireField(isCombo, "isCombo"),
+            isAlcoholic = requireField(isAlcoholic, "isAlcoholic"),
+            temperatureApplies = requireField(temperatureApplies, "temperatureApplies"),
+            inStock = requireField(inStock, "inStock"),
+            active = requireField(active, "active"),
+            sortOrder = requireField(sortOrder, "sortOrder"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readProductVariantRow(stream: JsonStream): ProductVariantEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var productId: String? = null
+        var label: String? = null
+        var naturalPriceCents: Long? = null
+        var coldPriceCents: Long? = null
+        var naturalInStock: Boolean? = null
+        var coldInStock: Boolean? = null
+        var hasReturnableDeposit: Boolean? = null
+        var depositPriceCents: Long? = null
+        var active: Boolean? = null
+        var sortOrder: Int? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "productId" -> productId = readStrictString(stream, "productId")
+                "label" -> label = readStrictString(stream, "label")
+                "naturalPriceCents" -> {
+                    naturalPriceCents = if (skipIfNull(stream)) null else readStrictLong(stream, "naturalPriceCents")
+                }
+                "coldPriceCents" -> {
+                    coldPriceCents = if (skipIfNull(stream)) null else readStrictLong(stream, "coldPriceCents")
+                }
+                "naturalInStock" -> naturalInStock = readStrictFlag(stream, "naturalInStock")
+                "coldInStock" -> coldInStock = readStrictFlag(stream, "coldInStock")
+                "hasReturnableDeposit" -> hasReturnableDeposit = readStrictFlag(stream, "hasReturnableDeposit")
+                "depositPriceCents" -> depositPriceCents = readStrictLong(stream, "depositPriceCents")
+                "active" -> active = readStrictFlag(stream, "active")
+                "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return ProductVariantEntity(
+            id = requireField(id, "id"),
+            productId = requireField(productId, "productId"),
+            label = requireField(label, "label"),
+            naturalPriceCents = naturalPriceCents,
+            coldPriceCents = coldPriceCents,
+            naturalInStock = requireField(naturalInStock, "naturalInStock"),
+            coldInStock = requireField(coldInStock, "coldInStock"),
+            hasReturnableDeposit = requireField(hasReturnableDeposit, "hasReturnableDeposit"),
+            depositPriceCents = requireField(depositPriceCents, "depositPriceCents"),
+            active = requireField(active, "active"),
+            sortOrder = requireField(sortOrder, "sortOrder"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readNeighborhoodRow(stream: JsonStream): NeighborhoodEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var name: String? = null
+        var deliveryFeeCents: Long? = null
+        var sortOrder: Int? = null
+        var active: Boolean? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "name" -> name = readStrictString(stream, "name")
+                "deliveryFeeCents" -> deliveryFeeCents = readStrictLong(stream, "deliveryFeeCents")
+                "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
+                "active" -> active = readStrictFlag(stream, "active")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return NeighborhoodEntity(
+            id = requireField(id, "id"),
+            name = requireField(name, "name"),
+            deliveryFeeCents = requireField(deliveryFeeCents, "deliveryFeeCents"),
+            sortOrder = requireField(sortOrder, "sortOrder"),
+            active = requireField(active, "active"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readStoreSettingsRow(stream: JsonStream): StoreSettingsEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var singleton: Int? = null
+        var storeName: String? = null
+        var isOpen: Boolean? = null
+        var useSchedule: Boolean? = null
+        var alcoholCutoffEnabled: Boolean? = null
+        var alcoholStartMinute: Int? = null
+        var alcoholEndMinute: Int? = null
+        var minOrderCents: Long? = null
+        var estimatedDeliveryMinMinutes: Int? = null
+        var estimatedDeliveryMaxMinutes: Int? = null
+        var acceptPix: Boolean? = null
+        var acceptCardOnDelivery: Boolean? = null
+        var acceptCash: Boolean? = null
+        var pixKey: String? = null
+        var pixHolderName: String? = null
+        var newNumberPixFirst: Boolean? = null
+        var maxOpenOrdersPerClient: Int? = null
+        var maxUnitsPerItem: Int? = null
+        var inactiveClientRetentionDays: Int? = null
+        var nextOrderNumber: Int? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "singleton" -> singleton = readStrictInt(stream, "singleton")
+                "storeName" -> storeName = readStrictString(stream, "storeName", allowBlank = true)
+                "isOpen" -> isOpen = readStrictFlag(stream, "isOpen")
+                "useSchedule" -> useSchedule = readStrictFlag(stream, "useSchedule")
+                "alcoholCutoffEnabled" -> alcoholCutoffEnabled = readStrictFlag(stream, "alcoholCutoffEnabled")
+                "alcoholStartMinute" -> alcoholStartMinute = readStrictInt(stream, "alcoholStartMinute")
+                "alcoholEndMinute" -> alcoholEndMinute = readStrictInt(stream, "alcoholEndMinute")
+                "minOrderCents" -> minOrderCents = readStrictLong(stream, "minOrderCents")
+                "estimatedDeliveryMinMinutes" -> {
+                    estimatedDeliveryMinMinutes = readStrictInt(stream, "estimatedDeliveryMinMinutes")
+                }
+                "estimatedDeliveryMaxMinutes" -> {
+                    estimatedDeliveryMaxMinutes = readStrictInt(stream, "estimatedDeliveryMaxMinutes")
+                }
+                "acceptPix" -> acceptPix = readStrictFlag(stream, "acceptPix")
+                "acceptCardOnDelivery" -> acceptCardOnDelivery = readStrictFlag(stream, "acceptCardOnDelivery")
+                "acceptCash" -> acceptCash = readStrictFlag(stream, "acceptCash")
+                "pixKey" -> pixKey = readStrictString(stream, "pixKey", allowBlank = true)
+                "pixHolderName" -> pixHolderName = readStrictString(stream, "pixHolderName", allowBlank = true)
+                "newNumberPixFirst" -> newNumberPixFirst = readStrictFlag(stream, "newNumberPixFirst")
+                "maxOpenOrdersPerClient" -> maxOpenOrdersPerClient = readStrictInt(stream, "maxOpenOrdersPerClient")
+                "maxUnitsPerItem" -> maxUnitsPerItem = readStrictInt(stream, "maxUnitsPerItem")
+                "inactiveClientRetentionDays" -> {
+                    inactiveClientRetentionDays = readStrictInt(stream, "inactiveClientRetentionDays")
+                }
+                "nextOrderNumber" -> nextOrderNumber = readStrictInt(stream, "nextOrderNumber")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        // Só a linha 1 é lida pelo app (AdegaDaos: WHERE singleton = 1); outra chave é arquivo adulterado.
+        require(requireField(singleton, "singleton") == 1) { "Invalid store settings identity" }
+        return StoreSettingsEntity(
+            singleton = 1,
+            storeName = requireField(storeName, "storeName"),
+            isOpen = requireField(isOpen, "isOpen"),
+            useSchedule = requireField(useSchedule, "useSchedule"),
+            alcoholCutoffEnabled = requireField(alcoholCutoffEnabled, "alcoholCutoffEnabled"),
+            alcoholStartMinute = requireField(alcoholStartMinute, "alcoholStartMinute"),
+            alcoholEndMinute = requireField(alcoholEndMinute, "alcoholEndMinute"),
+            minOrderCents = requireField(minOrderCents, "minOrderCents"),
+            estimatedDeliveryMinMinutes = requireField(estimatedDeliveryMinMinutes, "estimatedDeliveryMinMinutes"),
+            estimatedDeliveryMaxMinutes = requireField(estimatedDeliveryMaxMinutes, "estimatedDeliveryMaxMinutes"),
+            acceptPix = requireField(acceptPix, "acceptPix"),
+            acceptCardOnDelivery = requireField(acceptCardOnDelivery, "acceptCardOnDelivery"),
+            acceptCash = requireField(acceptCash, "acceptCash"),
+            pixKey = requireField(pixKey, "pixKey"),
+            pixHolderName = requireField(pixHolderName, "pixHolderName"),
+            newNumberPixFirst = requireField(newNumberPixFirst, "newNumberPixFirst"),
+            maxOpenOrdersPerClient = requireField(maxOpenOrdersPerClient, "maxOpenOrdersPerClient"),
+            maxUnitsPerItem = requireField(maxUnitsPerItem, "maxUnitsPerItem"),
+            inactiveClientRetentionDays = requireField(inactiveClientRetentionDays, "inactiveClientRetentionDays"),
+            nextOrderNumber = requireField(nextOrderNumber, "nextOrderNumber"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readStoreHoursRow(stream: JsonStream): StoreHoursEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var dayOfWeek: Int? = null
+        var openMinute: Int? = null
+        var closeMinute: Int? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "dayOfWeek" -> dayOfWeek = readStrictInt(stream, "dayOfWeek")
+                "openMinute" -> openMinute = readStrictInt(stream, "openMinute")
+                "closeMinute" -> closeMinute = readStrictInt(stream, "closeMinute")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return StoreHoursEntity(
+            id = requireField(id, "id"),
+            dayOfWeek = requireField(dayOfWeek, "dayOfWeek"),
+            openMinute = requireField(openMinute, "openMinute"),
+            closeMinute = requireField(closeMinute, "closeMinute"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readOrderRow(stream: JsonStream): OrderEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var orderNumber: Int? = null
+        var clientId: String? = null
+        var conversationId: String? = null
+        var status: String? = null
+        var subtotalCents: Long? = null
+        var depositTotalCents: Long? = null
+        var deliveryFeeCents: Long? = null
+        var totalCents: Long? = null
+        var paymentMethod: String? = null
+        var cashChangeForCents: Long? = null
+        var pixPrepayRequired: Boolean? = null
+        var neighborhoodId: String? = null
+        var neighborhoodName: String? = null
+        var deliveryAddress: String? = null
+        var deliveryReference: String? = null
+        var hasLocationPin: Boolean? = null
+        var customerNameSnapshot: String? = null
+        var customerPhoneSnapshot: String? = null
+        var isNewCustomer: Boolean? = null
+        var containsAlcohol: Boolean? = null
+        var age18ConfirmedAt: Long? = null
+        var needsBottleExchange: Boolean? = null
+        var estimatedDeliveryLabel: String? = null
+        var createdAt: Long? = null
+        var acceptedAt: Long? = null
+        var dispatchedAt: Long? = null
+        var deliveredAt: Long? = null
+        var cancelledAt: Long? = null
+        var cancelReason: String? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "orderNumber" -> orderNumber = readStrictInt(stream, "orderNumber")
+                "clientId" -> clientId = readOptionalText(stream, "clientId")
+                "conversationId" -> conversationId = readOptionalText(stream, "conversationId")
                 "status" -> status = readStrictString(stream, "status")
-                "priceCents" -> {
-                    if (!skipIfNull(stream)) {
-                        val parsedPrice = readStrictLong(stream, "priceCents")
-                        require(parsedPrice >= 0L) { "Invalid appointment price" }
-                        priceCents = parsedPrice
+                "subtotalCents" -> subtotalCents = readStrictLong(stream, "subtotalCents")
+                "depositTotalCents" -> depositTotalCents = readStrictLong(stream, "depositTotalCents")
+                "deliveryFeeCents" -> deliveryFeeCents = readStrictLong(stream, "deliveryFeeCents")
+                "totalCents" -> totalCents = readStrictLong(stream, "totalCents")
+                "paymentMethod" -> paymentMethod = readStrictString(stream, "paymentMethod")
+                "cashChangeForCents" -> {
+                    cashChangeForCents = if (skipIfNull(stream)) {
+                        null
+                    } else {
+                        val parsed = readStrictLong(stream, "cashChangeForCents")
+                        require(Cents.isValid(parsed)) { "Invalid cashChangeForCents" }
+                        parsed
+                    }
+                }
+                "pixPrepayRequired" -> pixPrepayRequired = readStrictFlag(stream, "pixPrepayRequired")
+                "neighborhoodId" -> neighborhoodId = readOptionalText(stream, "neighborhoodId")
+                "neighborhoodName" -> neighborhoodName = readStrictString(stream, "neighborhoodName", allowBlank = true)
+                "deliveryAddress" -> deliveryAddress = readStrictString(stream, "deliveryAddress", allowBlank = true)
+                "deliveryReference" -> {
+                    deliveryReference = readStrictString(stream, "deliveryReference", allowBlank = true)
+                }
+                "hasLocationPin" -> hasLocationPin = readStrictFlag(stream, "hasLocationPin")
+                "customerNameSnapshot" -> {
+                    customerNameSnapshot = readStrictString(stream, "customerNameSnapshot", allowBlank = true)
+                }
+                "customerPhoneSnapshot" -> {
+                    customerPhoneSnapshot = readStrictString(stream, "customerPhoneSnapshot", allowBlank = true)
+                }
+                "isNewCustomer" -> isNewCustomer = readStrictFlag(stream, "isNewCustomer")
+                "containsAlcohol" -> containsAlcohol = readStrictFlag(stream, "containsAlcohol")
+                "age18ConfirmedAt" -> age18ConfirmedAt = readOptionalEpoch(stream, "age18ConfirmedAt")
+                "needsBottleExchange" -> needsBottleExchange = readStrictFlag(stream, "needsBottleExchange")
+                "estimatedDeliveryLabel" -> {
+                    estimatedDeliveryLabel = readStrictString(stream, "estimatedDeliveryLabel", allowBlank = true)
+                }
+                "createdAt" -> createdAt = readStrictLong(stream, "createdAt")
+                "acceptedAt" -> acceptedAt = readOptionalEpoch(stream, "acceptedAt")
+                "dispatchedAt" -> dispatchedAt = readOptionalEpoch(stream, "dispatchedAt")
+                "deliveredAt" -> deliveredAt = readOptionalEpoch(stream, "deliveredAt")
+                "cancelledAt" -> cancelledAt = readOptionalEpoch(stream, "cancelledAt")
+                "cancelReason" -> {
+                    cancelReason = if (skipIfNull(stream)) {
+                        null
+                    } else {
+                        readStrictString(stream, "cancelReason", allowBlank = true)
                     }
                 }
                 else -> stream.skipValue()
             }
         }
         stream.endObject()
-        val start = requireField(startsAtEpochMs, "startsAtEpochMs")
-        val end = requireField(endsAtEpochMs, "endsAtEpochMs")
-        val resolvedStatus = requireField(status, "status")
-        require(end > start) { "Invalid appointment interval" }
-        require(resolvedStatus in VALID_APPOINTMENT_STATUSES) { "Invalid appointment status" }
-        return RawAppointment(
+        return OrderEntity(
             id = requireField(id, "id"),
-            clientId = requireField(clientId, "clientId"),
-            professionalId = requireField(professionalId, "professionalId"),
-            serviceId = requireField(serviceId, "serviceId"),
-            startsAtEpochMs = start,
-            endsAtEpochMs = end,
-            status = resolvedStatus,
-            priceCents = priceCents,
+            orderNumber = requireField(orderNumber, "orderNumber"),
+            clientId = clientId,
+            conversationId = conversationId,
+            status = requireField(status, "status"),
+            subtotalCents = requireField(subtotalCents, "subtotalCents"),
+            depositTotalCents = requireField(depositTotalCents, "depositTotalCents"),
+            deliveryFeeCents = requireField(deliveryFeeCents, "deliveryFeeCents"),
+            totalCents = requireField(totalCents, "totalCents"),
+            paymentMethod = requireField(paymentMethod, "paymentMethod"),
+            cashChangeForCents = cashChangeForCents,
+            pixPrepayRequired = requireField(pixPrepayRequired, "pixPrepayRequired"),
+            neighborhoodId = neighborhoodId,
+            neighborhoodName = requireField(neighborhoodName, "neighborhoodName"),
+            deliveryAddress = requireField(deliveryAddress, "deliveryAddress"),
+            deliveryReference = requireField(deliveryReference, "deliveryReference"),
+            hasLocationPin = requireField(hasLocationPin, "hasLocationPin"),
+            customerNameSnapshot = requireField(customerNameSnapshot, "customerNameSnapshot"),
+            customerPhoneSnapshot = requireField(customerPhoneSnapshot, "customerPhoneSnapshot"),
+            isNewCustomer = requireField(isNewCustomer, "isNewCustomer"),
+            containsAlcohol = requireField(containsAlcohol, "containsAlcohol"),
+            age18ConfirmedAt = age18ConfirmedAt,
+            needsBottleExchange = requireField(needsBottleExchange, "needsBottleExchange"),
+            estimatedDeliveryLabel = requireField(estimatedDeliveryLabel, "estimatedDeliveryLabel"),
+            createdAt = requireField(createdAt, "createdAt"),
+            acceptedAt = acceptedAt,
+            dispatchedAt = dispatchedAt,
+            deliveredAt = deliveredAt,
+            cancelledAt = cancelledAt,
+            cancelReason = cancelReason,
+        ).also { it.toDomain() }
+    }
+
+    private fun readOrderItemRow(stream: JsonStream): OrderItemEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var orderId: String? = null
+        var productId: String? = null
+        var variantId: String? = null
+        var productNameSnapshot: String? = null
+        var variantLabelSnapshot: String? = null
+        var temperature: String? = null
+        var quantity: Int? = null
+        var unitPriceCents: Long? = null
+        var lineTotalCents: Long? = null
+        var isAlcoholicSnapshot: Boolean? = null
+        var hasReturnableDepositSnapshot: Boolean? = null
+        var customerBringsDeposit: Boolean? = null
+        var depositUnitCentsSnapshot: Long? = null
+        var depositLineTotalCents: Long? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "orderId" -> orderId = readStrictString(stream, "orderId")
+                "productId" -> productId = readOptionalText(stream, "productId")
+                "variantId" -> variantId = readOptionalText(stream, "variantId")
+                "productNameSnapshot" -> {
+                    productNameSnapshot = readStrictString(stream, "productNameSnapshot", allowBlank = true)
+                }
+                "variantLabelSnapshot" -> {
+                    variantLabelSnapshot = readStrictString(stream, "variantLabelSnapshot", allowBlank = true)
+                }
+                "temperature" -> temperature = readStrictString(stream, "temperature")
+                "quantity" -> quantity = readStrictInt(stream, "quantity")
+                "unitPriceCents" -> unitPriceCents = readStrictLong(stream, "unitPriceCents")
+                "lineTotalCents" -> lineTotalCents = readStrictLong(stream, "lineTotalCents")
+                "isAlcoholicSnapshot" -> isAlcoholicSnapshot = readStrictFlag(stream, "isAlcoholicSnapshot")
+                "hasReturnableDepositSnapshot" -> {
+                    hasReturnableDepositSnapshot = readStrictFlag(stream, "hasReturnableDepositSnapshot")
+                }
+                "customerBringsDeposit" -> {
+                    customerBringsDeposit = if (skipIfNull(stream)) {
+                        null
+                    } else {
+                        readStrictFlag(stream, "customerBringsDeposit")
+                    }
+                }
+                "depositUnitCentsSnapshot" -> depositUnitCentsSnapshot = readStrictLong(stream, "depositUnitCentsSnapshot")
+                "depositLineTotalCents" -> depositLineTotalCents = readStrictLong(stream, "depositLineTotalCents")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return OrderItemEntity(
+            id = requireField(id, "id"),
+            orderId = requireField(orderId, "orderId"),
+            productId = productId,
+            variantId = variantId,
+            productNameSnapshot = requireField(productNameSnapshot, "productNameSnapshot"),
+            variantLabelSnapshot = requireField(variantLabelSnapshot, "variantLabelSnapshot"),
+            temperature = requireField(temperature, "temperature"),
+            quantity = requireField(quantity, "quantity"),
+            unitPriceCents = requireField(unitPriceCents, "unitPriceCents"),
+            lineTotalCents = requireField(lineTotalCents, "lineTotalCents"),
+            isAlcoholicSnapshot = requireField(isAlcoholicSnapshot, "isAlcoholicSnapshot"),
+            hasReturnableDepositSnapshot = requireField(hasReturnableDepositSnapshot, "hasReturnableDepositSnapshot"),
+            customerBringsDeposit = customerBringsDeposit,
+            depositUnitCentsSnapshot = requireField(depositUnitCentsSnapshot, "depositUnitCentsSnapshot"),
+            depositLineTotalCents = requireField(depositLineTotalCents, "depositLineTotalCents"),
+        ).also { it.toDomain() }
+    }
+
+    private fun readOrderEventRow(stream: JsonStream): OrderEventEntity {
+        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
+        stream.beginObject()
+        var id: String? = null
+        var kind: String? = null
+        var orderId: String? = null
+        var occurredAt: Long? = null
+        while (stream.hasNext()) {
+            when (stream.nextName()) {
+                "id" -> id = readStrictString(stream, "id")
+                "kind" -> kind = readStrictString(stream, "kind")
+                "orderId" -> orderId = if (skipIfNull(stream)) null else readStrictString(stream, "orderId")
+                "occurredAt" -> occurredAt = readStrictLong(stream, "occurredAt")
+                else -> stream.skipValue()
+            }
+        }
+        stream.endObject()
+        return OrderEventEntity(
+            id = requireField(id, "id"),
+            kind = requireField(kind, "kind"),
+            orderId = orderId,
+            occurredAt = requireField(occurredAt, "occurredAt"),
         )
     }
 
@@ -1129,7 +1550,7 @@ class LocalDataTransfer(
             when (stream.nextName()) {
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "paused" -> {
-                    readStrictFlag(stream, "paused") // Validate the stored value even though restored automation always stays paused.
+                    readStrictFlag(stream, "paused") // Validate stored value even though restored automation always stays paused.
                     pausedPresent = true
                 }
                 "timezone" -> timezone = readStrictString(stream, "timezone")
@@ -1142,7 +1563,7 @@ class LocalDataTransfer(
         val resolvedTimezone = requireField(timezone, "timezone")
         try {
             ZoneId.of(resolvedTimezone)
-        } catch (_: java.time.DateTimeException) {
+        } catch (_: DateTimeException) {
             throw IllegalArgumentException("Invalid business timezone")
         }
         return BotSettingsEntity(paused = true, timezone = resolvedTimezone)
@@ -1168,13 +1589,7 @@ class LocalDataTransfer(
             when (stream.nextName()) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
                 "displayLabel" -> displayLabel = readStrictString(stream, "displayLabel", allowBlank = true).take(120)
-                "clientId" -> {
-                    clientId = if (skipIfNull(stream)) {
-                        null
-                    } else {
-                        readStrictString(stream, "clientId", allowBlank = true).takeIf { it.isNotBlank() }
-                    }
-                }
+                "clientId" -> clientId = readOptionalText(stream, "clientId")
                 "paused" -> wasPaused = if (skipIfNull(stream)) false else readStrictFlag(stream, "paused")
                 "blocked" -> blocked = if (skipIfNull(stream)) false else readStrictFlag(stream, "blocked")
                 "lastSeenAt" -> lastSeenAt = if (skipIfNull(stream)) 0L else readStrictLong(stream, "lastSeenAt").coerceIn(0L, nowMs)
@@ -1212,117 +1627,96 @@ class LocalDataTransfer(
         val defaults = ConversationPreferencesEntity()
         var singleton: Long? = null
         var timeoutMinutes = defaults.timeoutMinutes
-        var greeting = defaults.greeting
-        var invalidInput = defaults.invalidInput
-        var metricsConsent = defaults.metricsConsent
-        var menusOnly = defaults.menusOnly
         var stylePresetId = defaults.stylePresetId
-        var styleEmojis = defaults.styleEmojis
-        var styleFormal = defaults.styleFormal
-        var styleConcise = defaults.styleConcise
-        var frameStyle = defaults.frameStyle
-        var frameTitle = defaults.frameTitle
-        var paymentMode = defaults.paymentMode
-        var pixKey = defaults.pixKey
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "singleton" -> singleton = readStrictLong(stream, "singleton")
                 "timeoutMinutes" -> if (!skipIfNull(stream)) timeoutMinutes = readStrictInt(stream, "timeoutMinutes")
-                "greeting" -> if (!skipIfNull(stream)) greeting = readStrictString(stream, "greeting")
-                "invalidInput" -> if (!skipIfNull(stream)) invalidInput = readStrictString(stream, "invalidInput")
-                "metricsConsent" -> if (!skipIfNull(stream)) metricsConsent = readStrictFlag(stream, "metricsConsent")
-                "menusOnly" -> if (!skipIfNull(stream)) menusOnly = readStrictFlag(stream, "menusOnly")
                 "stylePresetId" -> if (!skipIfNull(stream)) stylePresetId = readStrictString(stream, "stylePresetId")
-                "styleEmojis" -> if (!skipIfNull(stream)) styleEmojis = readStrictFlag(stream, "styleEmojis")
-                "styleFormal" -> if (!skipIfNull(stream)) styleFormal = readStrictFlag(stream, "styleFormal")
-                "styleConcise" -> if (!skipIfNull(stream)) styleConcise = readStrictFlag(stream, "styleConcise")
-                "frameStyle" -> if (!skipIfNull(stream)) frameStyle = readStrictString(stream, "frameStyle")
-                "frameTitle" -> if (!skipIfNull(stream)) frameTitle = readStrictString(stream, "frameTitle", allowBlank = true)
-                "paymentMode" -> if (!skipIfNull(stream)) paymentMode = readStrictString(stream, "paymentMode")
-                "pixKey" -> if (!skipIfNull(stream)) pixKey = readStrictString(stream, "pixKey", allowBlank = true)
                 else -> stream.skipValue()
             }
         }
         stream.endObject()
         require(requireField(singleton, "singleton") == 1L) { "Invalid conversation preferences identity" }
-        // Legacy greeting/invalidInput texts are unused by the robot and stay default; metrics consent is LGPD per-device.
         return ConversationPreferencesEntity(
             singleton = 1,
             timeoutMinutes = timeoutMinutes,
-            greeting = greeting,
-            invalidInput = invalidInput,
-            metricsConsent = metricsConsent,
-            menusOnly = menusOnly,
             stylePresetId = stylePresetId,
-            styleEmojis = styleEmojis,
-            styleFormal = styleFormal,
-            styleConcise = styleConcise,
-            frameStyle = frameStyle,
-            frameTitle = frameTitle,
-            paymentMode = paymentMode,
-            pixKey = pixKey,
-        ).copy(
-            metricsConsent = false,
-            greeting = defaults.greeting,
-            invalidInput = defaults.invalidInput,
         )
     }
 
-    private fun validateConversationMetricsRow(stream: JsonStream, seenSources: MutableSet<String>) {
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup row" }
-        stream.beginObject()
-        var source: String? = null
-        var started: Long? = null
-        var completed: Long? = null
-        var failed: Long? = null
-        var human: Long? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "source" -> source = readStrictString(stream, "source")
-                "started" -> started = readStrictLong(stream, "started")
-                "completed" -> completed = readStrictLong(stream, "completed")
-                "failed" -> failed = readStrictLong(stream, "failed")
-                "human" -> human = readStrictLong(stream, "human")
-                else -> stream.skipValue()
+    private fun mergeTombstones(
+        current: List<ErasedClientEntity>,
+        imported: List<ErasedClientEntity>,
+    ): List<ErasedClientEntity> {
+        if (current.isEmpty() && imported.isEmpty()) return emptyList()
+        val byClient = LinkedHashMap<String, ErasedClientEntity>(current.size + imported.size)
+        for (item in current) {
+            byClient[item.clientId] = item
+        }
+        for (item in imported) {
+            val existing = byClient[item.clientId]
+            if (existing == null || item.erasedAt < existing.erasedAt) {
+                byClient[item.clientId] = item
             }
         }
-        stream.endObject()
-        val resolvedSource = requireField(source, "source")
-        require(seenSources.add(resolvedSource)) { "Duplicate backup identity" }
-        when (resolvedSource) {
-            "simulator", "operational" -> ConversationMetricsEntity(
-                source = resolvedSource,
-                started = requireField(started, "started"),
-                completed = requireField(completed, "completed"),
-                failed = requireField(failed, "failed"),
-                human = requireField(human, "human"),
-            )
-            else -> throw IllegalArgumentException("Invalid conversation metrics source")
-        }
+        return byClient.values.toList()
     }
 
-    private fun readSettings(stream: JsonStream): Boolean? {
-        if (skipIfNull(stream)) return null
-        require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup settings" }
-        stream.beginObject()
-        var permitirEncaixe: Boolean? = null
-        while (stream.hasNext()) {
-            when (stream.nextName()) {
-                "permitirEncaixe" -> {
-                    permitirEncaixe = if (skipIfNull(stream)) {
-                        null
-                    } else {
-                        if (stream.peek() != JsonToken.BOOLEAN) {
-                            throw IllegalArgumentException("Invalid boolean field: permitirEncaixe")
-                        }
-                        stream.nextBoolean()
-                    }
-                }
-                else -> stream.skipValue()
+    private fun queryUserTables(sqlite: SupportSQLiteDatabase): List<String> {
+        val tables = ArrayList<String>()
+        sqlite.query(
+            "SELECT name FROM sqlite_master " +
+                "WHERE type = 'table' " +
+                "AND name NOT IN ('android_metadata', 'room_master_table', 'sqlite_sequence') " +
+                "AND name NOT LIKE 'sqlite_%' " +
+                "ORDER BY name",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                tables.add(cursor.getString(0))
             }
         }
-        stream.endObject()
-        return permitirEncaixe
+        return tables
+    }
+
+    private fun quoteIdentifier(name: String): String = "\"${name.replace("\"", "\"\"")}\""
+
+    /**
+     * Ordena tabelas para exclusão garantindo que toda tabela filha (com FK) seja limpa ANTES da
+     * tabela pai (evita violação de `ON DELETE RESTRICT` como `products -> categories`).
+     */
+    private fun sortTablesForDeletion(sqlite: SupportSQLiteDatabase, tables: List<String>): List<String> {
+        val tableSet = tables.toSet()
+        val childrenByParent = HashMap<String, ArrayList<String>>()
+        for (table in tables) {
+            sqlite.query("PRAGMA foreign_key_list(${quoteIdentifier(table)})").use { cursor ->
+                val parentCol = cursor.getColumnIndex("table")
+                if (parentCol >= 0) {
+                    while (cursor.moveToNext()) {
+                        val parent = cursor.getString(parentCol)
+                        if (parent != null && parent != table && parent in tableSet) {
+                            childrenByParent.getOrPut(parent) { ArrayList() }.add(table)
+                        }
+                    }
+                }
+            }
+        }
+        val visited = HashSet<String>(tables.size)
+        val ordered = ArrayList<String>(tables.size)
+        fun visit(table: String) {
+            if (!visited.add(table)) return
+            val children = childrenByParent[table]
+            if (children != null) {
+                for (child in children) {
+                    visit(child)
+                }
+            }
+            ordered.add(table)
+        }
+        for (table in tables) {
+            visit(table)
+        }
+        return ordered
     }
 
     private fun skipIfNull(stream: JsonStream): Boolean {
@@ -1399,12 +1793,15 @@ class LocalDataTransfer(
         return bytes
     }
 
-    suspend fun erase(context: Context? = null) = withContext(Dispatchers.IO) {
+    suspend fun erase(@Suppress("UNUSED_PARAMETER") context: Context? = null) = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
             db.withTransaction {
                 val writable = db.openHelper.writableDatabase
-                for (name in WIPE_TABLES) {
-                    writable.execSQL("DELETE FROM $name")
+                val tables = queryUserTables(writable)
+                // A lápide do APAGAR fica: guarda só um id e uma data, e sem ela uma cópia antiga
+                // restaurada depois do "Apagar dados" devolveria o cliente que pediu para ser apagado.
+                for (name in sortTablesForDeletion(writable, tables).filter { it != "erased_clients" }) {
+                    writable.execSQL("DELETE FROM ${quoteIdentifier(name)}")
                 }
             }
             // Rebuild the file and then fold the write-ahead log into it, so deleted client data does not
@@ -1414,10 +1811,6 @@ class LocalDataTransfer(
             val file = runCatching { db.openHelper.writableDatabase }.getOrNull()
             if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
-            val targetContext = resolveContext(context)
-            if (targetContext != null) {
-                limparPermitirEncaixe(targetContext)
-            }
         }
     }
 }

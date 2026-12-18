@@ -4,11 +4,14 @@ import android.content.Context
 import androidx.room.Room
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
-import com.barberflow.app.adega.conversation.sample.InMemoryAdega
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
+import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.AttentionReason
-import com.barberflow.app.adega.domain.CustomerProfile
-import com.barberflow.app.adega.domain.CustomerRepository
+import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -53,55 +56,28 @@ class OrderProcessorSafetyTest {
 
     private lateinit var db: AppDatabase
     private lateinit var bindings: ConversationBindings
-    private lateinit var adega: InMemoryAdega
     private lateinit var fake: FakeMessagingAdapter
     private var orderKeySeq: Int = 0
     private var eventSeq: Int = 0
-
-    private class RoomBackedAdegaCustomers(
-        private val db: AppDatabase,
-        private val adega: InMemoryAdega,
-    ) : CustomerRepository by adega {
-        override suspend fun profile(clientId: String): CustomerProfile? {
-            val roomClient = db.dao().client(clientId)
-            val mem = adega.profile(clientId)
-            if (roomClient == null) return mem
-            return (mem ?: CustomerProfile(
-                clientId = roomClient.id,
-                name = roomClient.name,
-                phone = roomClient.phone,
-                nameConfirmed = roomClient.nameConfirmed,
-                savedAddress = roomClient.savedAddress,
-                savedReference = roomClient.savedReference,
-                savedNeighborhoodId = roomClient.savedNeighborhoodId,
-                age18ConfirmedAt = roomClient.age18ConfirmedAt,
-                lgpdNoticeShownAt = roomClient.lgpdNoticeShownAt,
-                createdAt = roomClient.createdAt,
-                lastOrderAt = roomClient.lastOrderAt,
-                anonymizedAt = roomClient.anonymizedAt,
-            )).copy(
-                name = roomClient.name,
-                nameConfirmed = roomClient.nameConfirmed,
-                anonymizedAt = roomClient.anonymizedAt ?: mem?.anonymizedAt,
-            )
-        }
-    }
 
     private fun open(): AppDatabase =
         Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME).build()
 
     private fun orderEngine(): OrderInboundEngine = OrderInboundEngine { database ->
-        OrderTurnRunner(
-            catalog = adega,
-            store = adega,
-            orders = adega,
-            customers = RoomBackedAdegaCustomers(database, adega),
-            writes = RoomOrderCustomerWrites(database),
-            sessions = RoomOrderSessionStore(database, newOrderKey = { "ord-${++orderKeySeq}" }),
+        roomOrderTurnRunner(
+            db = database,
             storeStatus = DefaultStoreStatusProvider,
             newOrderKey = { "ord-${++orderKeySeq}" },
         )
     }
+
+    private suspend fun allOrders(): List<OrderWithItems> {
+        val store = OrderStore(db)
+        return store.ordersBetween(0L, Long.MAX_VALUE).map { requireNotNull(store.order(it.id)) }
+    }
+
+    private suspend fun attentionFor(conversationId: String): AttentionReason? =
+        bindings.get(conversationId)?.attentionReason?.let(AttentionReason::valueOf)
 
     private fun event(
         id: String,
@@ -171,15 +147,6 @@ class OrderProcessorSafetyTest {
                 lgpdNoticeShownAt = registeredAt,
                 createdAt = registeredAt,
             ),
-        )
-        adega.addCustomer(
-            clientId = clientId,
-            name = name,
-            phone = "",
-            nameConfirmed = true,
-            age18ConfirmedAt = registeredAt,
-            lgpdNoticeShownAt = registeredAt,
-            createdAt = registeredAt,
         )
         bindings.observe(conversationId, name, observeAt)
         assertTrue(bindings.link(conversationId, clientId))
@@ -254,11 +221,19 @@ class OrderProcessorSafetyTest {
         context.deleteDatabase(DB_NAME)
         db = open()
         bindings = ConversationBindings(db)
-        adega = SampleCatalog.adegaDoZe().toInMemory(nextOrderNumber = 14, zone = zone)
         fake = FakeMessagingAdapter()
         orderKeySeq = 0
         eventSeq = 0
         db.dao().saveSettings(BotSettingsEntity(paused = true))
+        val sample = SampleCatalog.adegaDoZe()
+        val catalog = RoomCatalogRepository(db)
+        val store = RoomStoreRepository(db)
+        db.store().upsertSettings(sample.settings.toEntity(nextOrderNumber = 14))
+        sample.hours.forEach { store.saveHours(it) }
+        sample.neighborhoods.forEach { store.saveNeighborhood(it) }
+        sample.categories.forEach { catalog.saveCategory(it) }
+        sample.products.forEach { assertTrue(catalog.saveProduct(it)) }
+        sample.variants.forEach { assertTrue(catalog.saveVariant(it)) }
         registerLinkedClient(chat, "client", "Lucas")
     }
 
@@ -628,7 +603,7 @@ class OrderProcessorSafetyTest {
         assertTrue(fake.sent.single().second.contains("Já avisei a *Adega do Zé*"))
         assertEquals("SENT", db.dao().outboxMessage("reply:h1")?.state)
         assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertEquals(AttentionReason.HUMAN, adega.attentionFor(chat))
+        assertEquals(AttentionReason.HUMAN, attentionFor(chat))
 
         for ((idx, followUp) in listOf("tem alguém aí?", "0", "Oi").withIndex()) {
             t += 1_000L
@@ -674,7 +649,7 @@ class OrderProcessorSafetyTest {
         )
         assertEquals("SENT", db.dao().outboxMessage("reply:st3")?.state)
         assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertEquals(AttentionReason.LOOP, adega.attentionFor(chat))
+        assertEquals(AttentionReason.LOOP, attentionFor(chat))
         assertFalse(bindings.get(chat)!!.paused)
 
         // Depois da despedida: silêncio tanto para nova figurinha quanto para texto.
@@ -701,7 +676,7 @@ class OrderProcessorSafetyTest {
             )
         }
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
 
         val sentBeforeConfirm = fake.sent.size
         t += 1_000L
@@ -709,8 +684,8 @@ class OrderProcessorSafetyTest {
 
         val first = processor(now = { t }).process(batch(confirmEvent))
         assertEquals(SendResult.Sent, first)
-        assertEquals(1, adega.allOrders().size)
-        val order = adega.allOrders().single().order
+        assertEquals(1, allOrders().size)
+        val order = allOrders().single().order
         assertEquals(1, fake.sent.size - sentBeforeConfirm)
         assertTrue(fake.sent.last().second.contains("Pedido #${order.orderNumber} recebido, Lucas!"))
         assertEquals(OrderStep.COMPLETE, RoomOrderSessionStore(db).load(chat)?.state?.step)
@@ -724,7 +699,7 @@ class OrderProcessorSafetyTest {
         // Mesma notificação de confirmação processada novamente não duplica pedido nem envio.
         val second = processor(now = { t }).process(batch(confirmEvent))
         assertNull(second)
-        assertEquals(1, adega.allOrders().size)
+        assertEquals(1, allOrders().size)
         assertEquals(1, fake.sent.size - sentBeforeConfirm)
         val confirmRows = db.dao().outboxMessages().filter { it.deduplicationKey.startsWith("confirm:") }
         assertEquals(1, confirmRows.size)
@@ -754,7 +729,7 @@ class OrderProcessorSafetyTest {
         )
 
         assertEquals(SendResult.Sent, result)
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
         assertEquals(1, fake.sent.size - sentBefore)
         assertTrue(fake.sent.last().second.contains("Confira seu pedido antes de confirmar"))
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
@@ -776,8 +751,9 @@ class OrderProcessorSafetyTest {
         }
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
         // Resumo a R$ 69,90 saiu. O dono sobe o preço (total vai a R$ 74,90).
-        val heinekenVariant = adega.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
-        assertTrue(adega.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
+        val catalog = RoomCatalogRepository(db)
+        val heinekenVariant = catalog.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
+        assertTrue(catalog.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
 
         // "1" gera o aviso de preço novo (pendente) e uma figurinha no mesmo lote o substitui.
         val t1 = t + 1_000L
@@ -788,21 +764,22 @@ class OrderProcessorSafetyTest {
                 event("stk-sticker", "💟 Figurinha", time = t2, mediaKind = MediaKind.STICKER),
             ),
         )
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
         assertFalse("o aviso de preço não saiu", fake.sent.any { it.second.contains("R$ 74,90") })
 
-        // O "1" seguinte NÃO grava: reenvia o resumo com o preço novo.
+        // O "1" seguinte NÃO grava: reenvia o resumo com o preço novo e mantém o destaque de preço atualizado.
         val t3 = t2 + 1_000L
         processor(now = { t3 }).process(batch(event("stk-1-again", "1", time = t3)))
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
         assertTrue(fake.sent.last().second.contains("R$ 74,90"))
+        assertTrue(fake.sent.last().second.contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
 
         // Agora que o resumo com R$ 74,90 saiu, o "1" grava exatamente esse total.
         val t4 = t3 + 1_000L
         processor(now = { t4 }).process(batch(event("stk-1-final", "1", time = t4)))
-        assertEquals(1, adega.allOrders().size)
-        assertEquals(7490L, adega.allOrders().single().order.totalCents)
+        assertEquals(1, allOrders().size)
+        assertEquals(7490L, allOrders().single().order.totalCents)
     }
 
     @Test
@@ -818,12 +795,12 @@ class OrderProcessorSafetyTest {
 
         val t1 = t + 1_000L
         processor(now = { t1 }).process(batch(event("fail-1", "1", time = t1)))
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
         assertTrue(fake.sent.last().second.contains("Confira seu pedido antes de confirmar"))
 
         val t2 = t1 + 1_000L
         processor(now = { t2 }).process(batch(event("fail-1-final", "1", time = t2)))
-        assertEquals(1, adega.allOrders().size)
+        assertEquals(1, allOrders().size)
     }
 
     @Test
@@ -837,11 +814,12 @@ class OrderProcessorSafetyTest {
             )
         }
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
 
         // Preço da Heineken gelada sobe de R$ 64,90 para R$ 69,90 (total vai de R$ 69,90 para R$ 74,90).
-        val heinekenVariant = adega.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
-        assertTrue(adega.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
+        val catalog = RoomCatalogRepository(db)
+        val heinekenVariant = catalog.snapshot().variant(SampleCatalog.VAR_HEINEKEN_FARDO_ID)!!
+        assertTrue(catalog.saveVariant(heinekenVariant.copy(coldPriceCents = 6990L)))
 
         val sentBefore = fake.sent.size
         val t1 = t + 1_000L
@@ -854,7 +832,7 @@ class OrderProcessorSafetyTest {
         )
 
         assertEquals(SendResult.Sent, burst)
-        assertTrue(adega.allOrders().isEmpty())
+        assertTrue(allOrders().isEmpty())
         assertEquals(1, fake.sent.size - sentBefore)
         assertTrue(fake.sent.last().second.contains("foi atualizado"))
         assertTrue(fake.sent.last().second.contains("R$ 74,90"))
@@ -868,8 +846,8 @@ class OrderProcessorSafetyTest {
         val confirmed = processor(now = { t3 }).process(batch(event("price-1-confirm", "1", time = t3)))
 
         assertEquals(SendResult.Sent, confirmed)
-        assertEquals(1, adega.allOrders().size)
-        val created = adega.allOrders().single()
+        assertEquals(1, allOrders().size)
+        val created = allOrders().single()
         assertEquals(7490L, created.order.totalCents)
         assertEquals(6990L, created.items.single().unitPriceCents)
         assertEquals(OrderStep.COMPLETE, RoomOrderSessionStore(db).load(chat)?.state?.step)
@@ -891,15 +869,6 @@ class OrderProcessorSafetyTest {
                 lgpdNoticeShownAt = null,
                 createdAt = clock,
             ),
-        )
-        adega.addCustomer(
-            clientId = newClientId,
-            name = "Contato",
-            phone = "",
-            nameConfirmed = false,
-            age18ConfirmedAt = null,
-            lgpdNoticeShownAt = null,
-            createdAt = clock,
         )
         bindings.observe(newChat, "Contato", clock)
         assertTrue(bindings.link(newChat, newClientId))
@@ -933,7 +902,7 @@ class OrderProcessorSafetyTest {
         assertEquals(OrderStep.ASK_AGE_18, RoomOrderSessionStore(db).load(newChat)?.state?.step)
         assertEquals("Lucas", db.dao().client(newClientId)?.name)
         assertTrue(db.dao().client(newClientId)!!.nameConfirmed)
-        assertNull(adega.profile(newClientId)?.age18ConfirmedAt)
+        assertNull(RoomCustomerRepository(db).profile(newClientId)?.age18ConfirmedAt)
         assertEquals("SENT", db.dao().outboxMessage("reply:age-name")?.state)
         assertNull(db.dao().outboxMessage("reply:age-1"))
         assertTrue(hasInboundEvent("age-1"))
@@ -945,7 +914,26 @@ class OrderProcessorSafetyTest {
         )
         assertEquals(SendResult.Sent, confirmedAge)
         assertEquals(OrderStep.CATEGORY, RoomOrderSessionStore(db).load(newChat)?.state?.step)
-        assertEquals(t3, adega.profile(newClientId)?.age18ConfirmedAt)
+        assertEquals(t3, RoomCustomerRepository(db).profile(newClientId)?.age18ConfirmedAt)
+    }
+
+    @Test
+    fun defaultProcessorUsesOrderEngine() = runBlocking<Unit> {
+        val defaultProc = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { clock },
+        )
+
+        val result = defaultProc.process(batch(event("default-hi", "oi", time = clock)))
+
+        assertEquals(SendResult.Sent, result)
+        assertEquals(1, fake.sent.size)
+        val reply = fake.sent.single().second
+        assertTrue("Esperava abertura da adega: $reply", reply.contains("*Olá, Lucas!*"))
+        assertTrue("Esperava menu de pedidos da adega: $reply", reply.contains("1️⃣ *Fazer pedido*"))
+        assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
 
     companion object {

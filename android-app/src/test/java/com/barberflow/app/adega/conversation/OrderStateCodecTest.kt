@@ -57,7 +57,7 @@ class OrderStateCodecTest {
         val original = OrderConversationState(
             step = OrderStep.REVIEW,
             orderKey = "order-key-123",
-            cart = listOf(litrao, gelo),
+            cart = listOf(litrao.copy(priceUpdated = true), gelo),
             menu = listOf("cat:cervejas", "offer:p-skol|v-litrao|COLD", "more"),
             page = 2,
             categoryId = "cat-cervejas",
@@ -76,6 +76,8 @@ class OrderStateCodecTest {
             firstContact = true,
             handoffOutboxId = "reply:ev-9",
             addressPromptOutboxId = "reply:ev-7",
+            reviewOutboxId = "reply:ev-8",
+            priceUpdatePending = true,
             version = 1,
         )
 
@@ -226,11 +228,14 @@ class OrderStateCodecTest {
             reviewedTotalCents = 6990L,
             softErrorCount = 1,
             addressPromptOutboxId = "reply:addr-legacy",
+            priceUpdatePending = true,
         )
         val legacyJson = JSONObject(OrderStateCodec.encode(withReviewed)).apply {
             remove("reviewedTotalCents")
             remove("softErrorCount")
             remove("addressPromptOutboxId")
+            remove("priceUpdatePending")
+            getJSONArray("cart").getJSONObject(0).remove("priceUpdated")
         }.toString()
 
         var generatorCalled = false
@@ -243,11 +248,13 @@ class OrderStateCodecTest {
         assertEquals(OrderStep.REVIEW, decoded.step)
         assertEquals("legacy-order-key", decoded.orderKey)
         assertEquals(listOf(heinekenCold), decoded.cart)
+        assertFalse(decoded.cart.single().priceUpdated)
         assertEquals("nb-centro", decoded.neighborhoodId)
         assertEquals("Rua das Flores, 120", decoded.address)
         assertEquals(PaymentMethod.PIX, decoded.paymentMethod)
         assertNull(decoded.reviewedTotalCents)
         assertEquals(0, decoded.softErrorCount)
         assertNull(decoded.addressPromptOutboxId)
+        assertFalse(decoded.priceUpdatePending)
     }
 }

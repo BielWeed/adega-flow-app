@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
+import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -59,7 +60,7 @@ class ConversationBindingsTest {
     @Test fun `unlink cancels unsent state preserves delivery evidence and permits explicit relink`() = runBlocking {
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", null, null, null, null, false, 10, "booking"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", 10, "booking"))
         for (state in listOf("PENDING", "UNCERTAIN", "SENT")) db.dao().enqueue(OutboxEntity(state, id, "Resposta", state, state))
         assertTrue(bindings.unlink(id))
         assertNull(bindings.get(id)!!.clientId)
@@ -90,7 +91,7 @@ class ConversationBindingsTest {
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
         db.dao().saveMessagingBinding(bindings.get(id)!!.copy(invalidStreak = 3))
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HUMAN", null, null, null, null, true, 10, "booking"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HUMAN", 10, "booking"))
         assertTrue(bindings.resume(id))
         assertFalse(bindings.get(id)!!.paused)
         assertEquals(0, bindings.get(id)!!.invalidStreak)
@@ -102,17 +103,13 @@ class ConversationBindingsTest {
         assertTrue(bindings.block(id))
         assertFalse(bindings.resume(id))
     }
-    @Test fun `block cancels pending and session keeps client and bookings and survives 7 day prune`() = runBlocking {
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
-        val start = java.time.Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
-        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk1", "c1", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")))
+    @Test fun `block cancels pending and session keeps client and orders and survives 7 day prune`() = runBlocking {
+        db.orders().insertOrder(testOrderEntity("bk1", 1, "c1", "DELIVERED"))
         bindings.observe(id, "Maria", 10)
         bindings.link(id, "c1")
         bindings.resume(id, 20)
         val expected = bindings.get(id)!!
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", null, null, null, null, false, 20, "bk"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", 20, "bk"))
         db.dao().enqueue(OutboxEntity("pending", id, "Resposta", "pending"))
         assertTrue(bindings.block(id))
         assertTrue(bindings.get(id)!!.blocked)
@@ -120,7 +117,7 @@ class ConversationBindingsTest {
         assertNull(db.dao().conversation(id))
         assertEquals("CANCELLED", db.dao().outboxMessage("pending")!!.state)
         assertNotNull(db.dao().client("c1"))
-        assertNotNull(db.dao().appointment("bk1"))
+        assertNotNull(db.orders().order("bk1"))
         assertTrue(bindings.deliverIfCurrent(expected, { true }) { SendResult.Sent } is SendResult.Unavailable)
 
         // Vínculo bloqueado sem cliente sobrevive à limpeza de 7 dias e não ocupa o teto de 100 desconhecidos.
@@ -142,7 +139,7 @@ class ConversationBindingsTest {
         bindings.link(id, "c1")
         bindings.resume(id, 20)
         val before = bindings.get(id)!!
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", null, null, null, null, false, 20, "bk"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", 20, "bk"))
         db.dao().enqueue(OutboxEntity("p", id, "oi", "p"))
         assertTrue(bindings.relink(id, "c2", 30))
         val after = bindings.get(id)!!
@@ -204,7 +201,7 @@ class ConversationBindingsTest {
         assertTrue(bindings.link(other, "c2"))
         assertTrue(bindings.resume(other, 40))
         val secondLinkedBefore = bindings.get(other)!!
-        val sessionOther = ConversationSessionEntity(other, "c2", "SERVICE", null, null, null, null, false, 40, "bk-other")
+        val sessionOther = ConversationSessionEntity(other, "c2", "SERVICE", 40, "bk-other")
         db.dao().saveConversation(sessionOther)
         db.dao().enqueue(OutboxEntity("pending-other", other, "oi", "pending-other"))
 
@@ -252,18 +249,14 @@ class ConversationBindingsTest {
         bindings.observe(fresh, "Novo", 20)
         assertNotNull("Contato novo ainda é registrado depois de 100 conversas pausadas", bindings.get(fresh))
     }
-    @Test fun `separate unlinks leaves active clears session menu and pending outbox keeps client and bookings and refuses blocked`() = runBlocking {
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 540, 1080))
-        val start = java.time.Instant.parse("2026-09-16T13:00:00Z").toEpochMilli()
-        assertTrue(BookingStore(db).reserve(AppointmentEntity("bk1", "c1", "barber", "cut", start, start + 1_800_000L, "CONFIRMED")))
+    @Test fun `separate unlinks leaves active clears session menu and pending outbox keeps client and orders and refuses blocked`() = runBlocking {
+        db.orders().insertOrder(testOrderEntity("bk1", 1, "c1", "DELIVERED"))
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
         assertTrue(bindings.resume(id, 20))
         val before = bindings.get(id)!!
         db.dao().saveMessagingBinding(before.copy(paused = true, invalidStreak = 3))
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", null, null, null, null, false, 20, "bk"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "SERVICE", 20, "bk"))
         db.menus().save(ConversationMenuEntity(id, "SERVICE", "{\"items\":[]}", 20))
         for (state in listOf("PENDING", "UNCERTAIN", "SENT")) db.dao().enqueue(OutboxEntity(state, id, "Resposta", state, state))
 
@@ -280,7 +273,7 @@ class ConversationBindingsTest {
         assertEquals("UNCERTAIN", db.dao().outboxMessage("UNCERTAIN")!!.state)
         assertEquals("SENT", db.dao().outboxMessage("SENT")!!.state)
         assertNotNull(db.dao().client("c1"))
-        assertNotNull(db.dao().appointment("bk1"))
+        assertNotNull(db.orders().order("bk1"))
         assertTrue(bindings.deliverIfCurrent(before, { true }) { SendResult.Sent } is SendResult.Unavailable)
 
         // Bloqueada recusa sem alterar estado nem outbox; inexistente recusa.
@@ -339,11 +332,11 @@ class ConversationBindingsTest {
         assertEquals(0, resumed.invalidStreak)
         assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(resumed, null))
     }
-    @Test fun `relink preserves pause when conversation is in HUMAN handoff or paused session`() = runBlocking {
+    @Test fun `relink preserves pause when conversation is in HUMAN handoff`() = runBlocking {
         bindings.observe(id, "Maria", 10)
         assertTrue(bindings.link(id, "c1"))
         assertTrue(bindings.resume(id, 20))
-        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HUMAN", null, null, null, null, false, 20, "bk-human"))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HUMAN", 20, "bk-human"))
         assertFalse(bindings.get(id)!!.paused)
 
         assertTrue(bindings.relink(id, "c2", 30))
@@ -352,17 +345,57 @@ class ConversationBindingsTest {
         assertTrue("Trocar cliente em conversa HUMAN não pode religar o robô", afterHuman.paused)
         assertNull(db.dao().conversation(id))
         assertNotEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterHuman, null))
+    }
+    @Test fun `relink preserves pause when conversation is in HANDOFF while REVIEW stays active`() = runBlocking {
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 20, "ord-handoff"))
+        assertFalse(bindings.get(id)!!.paused)
 
-        db.dao().saveClient(ClientEntity("c3", "Carlos", ""))
-        bindings.observe(other, "Carlos", 10)
-        assertTrue(bindings.link(other, "c1"))
+        assertTrue(bindings.relink(id, "c2", 30))
+        val afterHandoff = requireNotNull(bindings.get(id))
+        assertEquals("c2", afterHandoff.clientId)
+        assertTrue("Trocar cliente em conversa HANDOFF não pode religar o robô", afterHandoff.paused)
+        assertNull(db.dao().conversation(id))
+        assertNotEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterHandoff, null))
+
+        // Controle: sessão REVIEW relinkada continua com paused = false.
+        db.dao().saveClient(ClientEntity("c3", "Pedro", ""))
+        db.dao().saveClient(ClientEntity("c4", "João", ""))
+        bindings.observe(other, "Pedro", 10)
+        assertTrue(bindings.link(other, "c3"))
         assertTrue(bindings.resume(other, 20))
-        db.dao().saveConversation(ConversationSessionEntity(other, "c1", "SERVICE", null, null, null, null, true, 20, "bk-paused"))
+        db.dao().saveConversation(ConversationSessionEntity(other, "c3", "REVIEW", 20, "ord-review"))
+        assertFalse(bindings.get(other)!!.paused)
 
-        assertTrue(bindings.relink(other, "c3", 30))
-        val afterPausedSession = requireNotNull(bindings.get(other))
-        assertEquals("c3", afterPausedSession.clientId)
-        assertTrue("Trocar cliente em sessão pausada não pode religar o robô", afterPausedSession.paused)
+        assertTrue(bindings.relink(other, "c4", 30))
+        val afterReview = requireNotNull(bindings.get(other))
+        assertEquals("c4", afterReview.clientId)
+        assertFalse("Trocar cliente em conversa REVIEW não deve pausar o robô", afterReview.paused)
+        assertNull(db.dao().conversation(other))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(afterReview, null))
+    }
+    @Test fun `resume clears attentionReason attentionAt and HANDOFF session`() = runBlocking {
+        bindings.observe(id, "Maria", 10)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, 20))
+        db.dao().saveMessagingBinding(
+            bindings.get(id)!!.copy(attentionReason = "LOOP", attentionAt = 25L),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 25L, "ord-loop"))
+        assertEquals(
+            ConversationDisplayState.NEEDS_YOU,
+            conversationDisplayState(bindings.get(id)!!, db.dao().conversation(id)),
+        )
+
+        assertTrue(bindings.resume(id, 40))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertNull(resumed.attentionReason)
+        assertNull(resumed.attentionAt)
+        assertNull(db.dao().conversation(id))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(resumed, null))
     }
     @Test fun `observe preserves known contact name when generic fallback label arrives`() = runBlocking {
         bindings.observe(id, "João Zap", 10)

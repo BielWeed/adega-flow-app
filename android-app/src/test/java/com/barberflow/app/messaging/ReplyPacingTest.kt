@@ -1,35 +1,22 @@
 package com.barberflow.app.messaging
 
-import android.app.Notification
-import android.app.PendingIntent
-import android.app.Person
-import android.app.RemoteInput
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import android.content.Context
-import android.content.Intent
-import android.os.Process
-import android.service.notification.StatusBarNotification
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ProfessionalEntity
-import com.barberflow.app.data.ServiceEntity
-import com.barberflow.app.data.WorkingHoursEntity
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Instant
 import kotlin.random.Random
@@ -64,10 +51,9 @@ class ReplyPacingTest {
         bindings = ConversationBindings(db)
         fake = FakeMessagingAdapter()
         db.dao().saveSettings(BotSettingsEntity(paused = true))
+        // Loja cadastrada: sem ela o robô fica calado (regra da Fase 5).
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
         db.dao().saveClient(ClientEntity("client", "Cliente", ""))
-        db.dao().saveService(ServiceEntity("cut", "Corte", 30, 1990))
-        db.dao().saveProfessional(ProfessionalEntity("barber", "João"))
-        db.dao().saveWorkingHours(WorkingHoursEntity("wed", "barber", 3, 9 * 60, 18 * 60))
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))
         assertTrue(bindings.resume(chat, 0))
@@ -143,147 +129,6 @@ class ReplyPacingTest {
     }
 
     @Test
-    fun `pacing runs once per batch when confirmation and follow up go in the same batch`() = runBlocking {
-        var t = clock - 30_000L
-        fun stepBatch(id: String, body: String): OperationalBatch {
-            t += 1_000L
-            return batch(event(id, body, time = t))
-        }
-        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
-            assertEquals(
-                SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-$idx", body)),
-            )
-        }
-        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
-
-        var pacingCalls = 0
-        val tConfirm = clock - 1_000L
-        val tThanks = clock
-        val combined = batch(
-            event("confirm-multi", "1", time = tConfirm),
-            event("thanks-multi", "obrigado", time = tThanks),
-        )
-        val repliesBefore = fake.sent.size
-        val result = OperationalMessageProcessor(
-            db = db,
-            adapter = fake,
-            enabled = { true },
-            now = { tThanks },
-            settings = settings,
-            replyPacing = ReplyPacing { pacingCalls++ },
-        ).process(combined)
-
-        assertEquals(SendResult.Sent, result)
-        assertEquals(2, fake.sent.size - repliesBefore)
-        assertEquals("Espera deve ser chamada apenas uma vez no lote (antes do primeiro envio)", 1, pacingCalls)
-    }
-
-    @Test
-    fun `secondary item after first send is cancelled instead of left pending when notification changes`() = runBlocking {
-        var t = clock - 30_000L
-        fun stepBatch(id: String, body: String): OperationalBatch {
-            t += 1_000L
-            return batch(event(id, body, time = t))
-        }
-        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
-            assertEquals(
-                SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-stale-$idx", body)),
-            )
-        }
-        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
-
-        var currentMatches = true
-        var pacingCalls = 0
-        val dispatched = mutableListOf<Pair<String, String>>()
-        val mutatingAdapter = object : MessagingAdapter {
-            override suspend fun send(conversationId: String, body: String): SendResult {
-                dispatched += conversationId to body
-                // Simula a notificação mudando logo após o envio do 1º item do lote.
-                currentMatches = false
-                return SendResult.Sent
-            }
-        }
-
-        val tConfirm = clock - 1_000L
-        val tThanks = clock
-        val combined = batch(
-            event("confirm-after-change", "1", time = tConfirm),
-            event("thanks-after-change", "obrigado", time = tThanks),
-        )
-        val result = OperationalMessageProcessor(
-            db = db,
-            adapter = mutatingAdapter,
-            enabled = { settings.operationalEnabled && !settings.paused },
-            now = { tThanks },
-            settings = settings,
-            replyPacing = ReplyPacing { pacingCalls++ },
-            snapshotCurrent = { currentMatches },
-        ).process(combined)
-
-        assertEquals(SendResult.Sent, result)
-        assertEquals("Não deve repetir a espera de cadência no 2º item", 1, pacingCalls)
-        assertEquals(1, dispatched.size)
-        assertTrue(dispatched.single().second.contains("Horário confirmado"))
-        assertEquals("SENT", db.dao().outboxMessage("reply:confirm-after-change")?.state)
-        assertEquals(
-            "2º item que cai em DEFER após o 1º envio deve ser cancelado, nunca ficar PENDING",
-            "CANCELLED",
-            db.dao().outboxMessage("reply:thanks-after-change")?.state,
-        )
-        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
-    }
-
-    @Test
-    fun `first dispatch gate still cancels secondary item on pause after first send without extra pacing`() = runBlocking {
-        var t = clock - 30_000L
-        fun stepBatch(id: String, body: String): OperationalBatch {
-            t += 1_000L
-            return batch(event(id, body, time = t))
-        }
-        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
-            assertEquals(
-                SendResult.Sent,
-                OperationalMessageProcessor(db, fake, { true }, now = { t }).process(stepBatch("prep-pause-$idx", body)),
-            )
-        }
-        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
-
-        var pacingCalls = 0
-        val dispatched = mutableListOf<Pair<String, String>>()
-        val pauseAfterFirstAdapter = object : MessagingAdapter {
-            override suspend fun send(conversationId: String, body: String): SendResult {
-                dispatched += conversationId to body
-                settings.paused = true
-                return SendResult.Sent
-            }
-        }
-
-        val tConfirm = clock - 1_000L
-        val tThanks = clock
-        val combined = batch(
-            event("confirm-pause-mid", "1", time = tConfirm),
-            event("thanks-pause-mid", "obrigado", time = tThanks),
-        )
-        val result = OperationalMessageProcessor(
-            db = db,
-            adapter = pauseAfterFirstAdapter,
-            enabled = { settings.operationalEnabled && !settings.paused },
-            now = { tThanks },
-            settings = settings,
-            replyPacing = ReplyPacing { pacingCalls++ },
-        ).process(combined)
-
-        assertEquals(SendResult.Sent, result)
-        assertEquals(1, pacingCalls)
-        assertEquals(1, dispatched.size)
-        assertEquals("SENT", db.dao().outboxMessage("reply:confirm-pause-mid")?.state)
-        assertEquals("CANCELLED", db.dao().outboxMessage("reply:thanks-pause-mid")?.state)
-        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
-    }
-
-    @Test
     fun `pausing robot during pacing prevents sending and never leaves uncertain outbox`() = runBlocking {
         var pacingCalls = 0
         val processor = OperationalMessageProcessor(
@@ -347,7 +192,7 @@ class ReplyPacingTest {
             replyPacing = ReplyPacing {
                 humanPacingCalls++
                 val current = requireNotNull(db.dao().conversation(humanChat))
-                db.dao().saveConversation(current.copy(step = "HUMAN", paused = true))
+                db.dao().saveConversation(current.copy(step = "HUMAN"))
             },
         )
 
@@ -359,112 +204,4 @@ class ReplyPacingTest {
         assertEquals(0, humanRow.attempts)
     }
 
-    @Test
-    fun `valid booking confirmation near five minute limit is not dropped by pacing delay`() = runBlocking {
-        val appContext = RuntimeEnvironment.getApplication()
-        val confirmTime = clock
-        val pending = PendingIntent.getBroadcast(
-            appContext,
-            77,
-            Intent("local.test.pacing.confirm"),
-            PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        shadowOf(pending).setCreatorPackage("com.whatsapp.w4b")
-        val action = Notification.Action.Builder(null, "Responder", pending)
-            .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
-            .addRemoteInput(RemoteInput.Builder("reply").build())
-            .build()
-        val style = Notification.MessagingStyle(Person.Builder().setName("Loja").setKey("self").build())
-            .setGroupConversation(false)
-            .addMessage("1", confirmTime, Person.Builder().setName("Cliente").setKey("peer-pacing").build())
-        val notification = Notification.Builder(appContext, "test")
-            .setShortcutId("chat-pacing")
-            .setStyle(style)
-            .addAction(action)
-            .build()
-        val sbn = StatusBarNotification(
-            "com.whatsapp.w4b",
-            "com.whatsapp.w4b",
-            1,
-            null,
-            0,
-            0,
-            0,
-            notification,
-            Process.myUserHandle(),
-            confirmTime,
-        )
-        val confirmBatch = requireNotNull(OperationalNotificationParser.parse(sbn.packageName, 7L, sbn.notification))
-        val realChat = confirmBatch.identityHash
-
-        // Prepara a conversa vinculada até a etapa REVIEW antes da confirmação.
-        bindings.observe(realChat, "Cliente", confirmTime - 60_000L)
-        db.dao().saveClient(ClientEntity("client-confirm", "Cliente", ""))
-        assertTrue(bindings.link(realChat, "client-confirm"))
-        assertTrue(bindings.resume(realChat, 0))
-        var prepTime = confirmTime - 30_000L
-        listOf("oi", "1", "1", "1", "1", "2").forEachIndexed { idx, body ->
-            prepTime += 1_000L
-            val prep = OperationalBatch(
-                realChat,
-                OperationalIdentitySource.SHORTCUT,
-                "Cliente",
-                listOf(OperationalEvent("prep-confirm-$idx", body, prepTime, own = false)),
-            )
-            assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, now = { prepTime }).process(prep))
-        }
-        assertEquals("REVIEW", db.dao().conversation(realChat)?.step)
-
-        // Evento chegou aos 4 min 57 s (dentro da janela de 5 min) e o pacing espera 5 s (cruzando para 5 min 02 s).
-        var currentTime = confirmTime + 297_000L
-        var pacingElapsedMs = 0L
-        var expectedBinding = bindings.get(realChat)
-        val adapter = OperationalAndroidAdapter(
-            context = appContext,
-            expected = confirmBatch,
-            notificationKey = sbn.key,
-            currentNotification = { sbn },
-            profileSerial = { 7L },
-            authorized = { settings.operationalEnabled && !settings.paused },
-            deliver = { effect ->
-                deliverOperationalReply(
-                    bindings = bindings,
-                    settings = settings,
-                    expected = expectedBinding,
-                    conversationId = realChat,
-                    now = { currentTime },
-                    extraPermitted = { true },
-                    effect = effect,
-                )
-            },
-            now = { currentTime },
-            maxEventAgeMs = { OperationalAndroidAdapter.MAX_EVENT_AGE_MS + pacingElapsedMs },
-        )
-
-        var pacingCalls = 0
-        val processor = OperationalMessageProcessor(
-            db = db,
-            adapter = adapter,
-            enabled = { settings.operationalEnabled && !settings.paused },
-            now = { currentTime },
-            onDispatch = { expectedBinding = it },
-            settings = settings,
-            replyPacing = ReplyPacing {
-                pacingCalls++
-                val waited = 5_000L
-                currentTime += waited
-                pacingElapsedMs += waited
-            },
-        )
-
-        val result = processor.process(confirmBatch)
-        assertEquals(SendResult.Sent, result)
-        assertEquals(1, pacingCalls)
-        assertEquals(1, db.dao().appointments().first().size)
-        val dispatchedText = RemoteInput.getResultsFromIntent(shadowOf(appContext).broadcastIntents.last())
-            ?.getCharSequence("reply")
-            ?.toString()
-        assertNotNull(dispatchedText)
-        assertTrue("Confirmação válida não pode ser descartada pela espera: $dispatchedText", dispatchedText!!.contains("Horário confirmado"))
-    }
 }

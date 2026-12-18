@@ -65,18 +65,4 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("Em envio", outbox("uncertain").body)
         assertEquals("Pedido de Joao Teste", outbox("other").body)
     }
-
-    @Test
-    fun `agenda cancellation never cancels an order confirmation`() = runBlocking {
-        seed()
-        put("order-confirm", chatMaria, "PENDING", key = "confirm:e1|o:ord-1")
-        put("this-appointment", chatMaria, "PENDING", key = "confirm:e2|a:apt-1")
-        put("other-appointment", chatMaria, "PENDING", key = "confirm:e3|a:apt-2")
-
-        db.dao().cancelConfirmationsForAppointment("cli-maria", "apt-1")
-
-        assertEquals("PENDING", outbox("order-confirm").state)
-        assertEquals("CANCELLED", outbox("this-appointment").state)
-        assertEquals("PENDING", outbox("other-appointment").state)
-    }
 }

@@ -12,7 +12,7 @@ import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
-import com.barberflow.app.ui.shell.AppMode
+import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
@@ -28,8 +28,7 @@ import org.robolectric.annotation.Config
 class AdegaScreenTest : ShellHarness() {
 
     private fun launchAdega(): ShellTestActivity {
-        ShellTestActivity.mode = AppMode.ADEGA
-        return launch(AppMode.ADEGA.initialState.navigate(Destination.Tab(MainTab.ADEGA)))
+        return launch(AppNavigationState().navigate(Destination.Tab(MainTab.ADEGA)))
     }
 
     private fun <T> awaitDb(read: suspend () -> T, ok: (T) -> Boolean): T {
@@ -159,6 +158,7 @@ class AdegaScreenTest : ShellHarness() {
             "Nome da adega",
             "Mensagens com emojis",
         )
+        activity.doesNotShow("Cadastre a loja para o robô começar a responder")
     }
 
     @Test
@@ -239,19 +239,17 @@ class AdegaScreenTest : ShellHarness() {
         activity.click("Mensagens com emojis")
         val disabled = awaitDb(
             { db.dao().conversationPreferences() },
-            { it != null && it.stylePresetId == "ENXUTO" && !it.styleEmojis },
+            { it != null && it.stylePresetId == "ENXUTO" },
         )
         assertEquals("ENXUTO", disabled?.stylePresetId)
-        assertEquals(false, disabled?.styleEmojis)
 
         activity.awaitEnabled("Mensagens com emojis")
         activity.click("Mensagens com emojis")
         val enabled = awaitDb(
             { db.dao().conversationPreferences() },
-            { it != null && it.stylePresetId == "PADRAO" && it.styleEmojis },
+            { it != null && it.stylePresetId == "PADRAO" },
         )
         assertEquals("PADRAO", enabled?.stylePresetId)
-        assertEquals(true, enabled?.styleEmojis)
     }
 
     @Test
@@ -395,5 +393,35 @@ class AdegaScreenTest : ShellHarness() {
         val after = runBlocking { repo.settings() }
         assertEquals(before.estimatedDeliveryMinMinutes, after.estimatedDeliveryMinMinutes)
         assertEquals(before.estimatedDeliveryMaxMinutes, after.estimatedDeliveryMaxMinutes)
+    }
+
+    @Test
+    fun `unregistered store warning shows without store or name and disappears after saving`() {
+        val warning = "Cadastre a loja para o robô começar a responder"
+        val repo = RoomStoreRepository(db)
+
+        // 1) Banco vazio (sem linha em store_settings): aviso aparece.
+        val activity = launchAdega()
+        activity.shows(warning, "Nome da adega")
+
+        // 2) Linha gravada sem nome (ex.: chave "aberta") ou só com espaços: aviso continua visível.
+        runBlocking { repo.setOpen(true) }
+        settle()
+        activity.shows(warning)
+
+        runBlocking { repo.saveSettings(StoreSettings(storeName = "   ", isOpen = true)) }
+        settle()
+        activity.shows(warning)
+
+        // 3) Salva o nome da adega na folha: aviso some.
+        activity.click("Nome da adega")
+        activity.shows("Salvar")
+        activity.setText("Nome da adega", "Adega da Praça")
+        activity.click("Salvar")
+
+        val saved = awaitDb({ repo.settings() }, { it.storeName == "Adega da Praça" })
+        assertEquals("Adega da Praça", saved.storeName)
+        activity.shows("ADEGA DA PRAÇA")
+        activity.doesNotShow(warning)
     }
 }

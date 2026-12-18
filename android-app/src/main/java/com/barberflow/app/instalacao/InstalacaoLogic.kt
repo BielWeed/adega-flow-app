@@ -155,9 +155,9 @@ fun summarizeInstallation(
 
     if (dismissedConfirmations > 0) {
         val message = if (dismissedConfirmations == 1) {
-            "Há 1 confirmação gravada na agenda que não foi enviada. Confira a conversa e marque Já conferi em Funcionamento."
+            "Há 1 confirmação de pedido que não foi enviada. Confira a conversa e marque Já conferi em Funcionamento."
         } else {
-            "Há $dismissedConfirmations confirmações gravadas na agenda que não foram enviadas. Confira as conversas e marque Já conferi em Funcionamento."
+            "Há $dismissedConfirmations confirmações de pedido que não foram enviadas. Confira as conversas e marque Já conferi em Funcionamento."
         }
         return InstallSummary(
             status = InstallStatus.ATTENTION,

@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.conversation
 
 import androidx.room.withTransaction
+import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
@@ -33,6 +34,9 @@ class OrderInboundEngine(
      */
     override suspend fun clientRetired(db: AppDatabase, clientId: String): Boolean =
         db.adegaCustomers().client(clientId)?.anonymizedAt != null
+
+    /** Loja sem cadastro (sem linha ou nome em branco): o robô fica calado. */
+    override suspend fun acceptsTurns(db: AppDatabase): Boolean = storeRegistered(db)
 
     override fun open(
         db: AppDatabase,
@@ -72,6 +76,17 @@ class OrderConversationCoordinator(
 
         // b. Conversa bloqueada/pausada/snapshot obsoleto: cancela fila pendente e silencia.
         if (isBlocked(turn.conversationId)) {
+            dao.cancelPendingOutbox(turn.conversationId)
+            return@withTransaction InboundTurnResult(
+                duplicate = false,
+                reply = null,
+                outboxId = null,
+                unrecognizedInput = false,
+            )
+        }
+
+        // b2. Loja não cadastrada (sem store_settings ou storeName em branco): cancela fila pendente e silencia.
+        if (!storeRegistered(db)) {
             dao.cancelPendingOutbox(turn.conversationId)
             return@withTransaction InboundTurnResult(
                 duplicate = false,
@@ -203,7 +218,8 @@ class OrderConversationCoordinator(
             }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
-        val outcome = runner.run(
+        val outcome = runner.executeWithSession(
+            stored = stored,
             conversationId = turn.conversationId,
             clientId = turn.clientId,
             input = OrderInput(text = turn.body, mediaKind = turn.mediaKind),
@@ -258,16 +274,13 @@ class OrderConversationCoordinator(
         val summaryShown = outcome.step == OrderStep.REVIEW &&
             outcome.state.reviewedTotalCents != null &&
             outcome.state.orderKey != previousOrderKey
-        val withReview = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
-        val updatedState = withReview.takeIf { it != outcome.state }
-        if (updatedState != null) {
-            runner.saveSession(
-                conversationId = turn.conversationId,
-                clientId = turn.clientId,
-                state = updatedState,
-                now = turn.now,
-            )
-        }
+        val finalState = if (summaryShown) trackedState.copy(reviewOutboxId = outboxId) else trackedState
+        runner.saveSession(
+            conversationId = turn.conversationId,
+            clientId = turn.clientId,
+            state = finalState,
+            now = turn.now,
+        )
 
         InboundTurnResult(
             duplicate = false,

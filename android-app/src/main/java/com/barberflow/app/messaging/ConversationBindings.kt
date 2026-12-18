@@ -58,7 +58,7 @@ class ConversationBindings(private val db: AppDatabase) {
         if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
         if (current.clientId == clientId) return@withTransaction true
         val session = db.dao().conversation(id)
-        val keepPaused = current.paused || session?.paused == true || session?.step == "HUMAN"
+        val keepPaused = current.paused || stepNeedsOwner(session?.step)
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
         db.menus().delete(id)
@@ -93,7 +93,7 @@ class ConversationBindings(private val db: AppDatabase) {
         val current = get(id) ?: return@withTransaction false
         if (current.blocked) return@withTransaction false
         if (current.clientId != null && db.dao().client(current.clientId) == null) return@withTransaction false
-        // Never hand a shared customer record back to the robot: the other conversation would see this one's bookings.
+        // Never hand a shared customer record back to the robot: the other conversation would see this one's orders.
         if (current.clientId != null && clientLinkedElsewhere(id, current.clientId)) return@withTransaction false
         db.dao().cancelPendingOutbox(id)
         // A deliberate operator restart cannot resurrect a previous customer's selections.
@@ -105,11 +105,13 @@ class ConversationBindings(private val db: AppDatabase) {
                 invalidStreak = 0,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
+                attentionReason = null,
+                attentionAt = null,
             ),
         )
         true
     }
-    /** Blocks this conversation without deleting the customer record or existing appointments. */
+    /** Blocks this conversation without deleting the customer record or existing orders. */
     suspend fun block(id: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(blocked = true, paused = true, invalidStreak = 0))
@@ -141,7 +143,7 @@ class ConversationBindings(private val db: AppDatabase) {
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
-            current.automationSince != expected.automationSince || session?.paused == true || session?.step == "HUMAN" ||
+            current.automationSince != expected.automationSince || session?.step == "HUMAN" ||
             clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()
