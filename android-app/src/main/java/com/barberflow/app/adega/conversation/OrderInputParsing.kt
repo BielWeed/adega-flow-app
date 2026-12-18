@@ -41,6 +41,9 @@ private val HUMAN_COMMANDS = setOf(
     "atendente",
     "falar com a loja",
     "falar com atendente",
+    "falar com o atendente",
+    "falar com a atendente",
+    "falar com um atendente",
 )
 
 private val MENU_COMMANDS = setOf(
@@ -76,6 +79,18 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
     "atendente",
     "entrega",
     "pix",
+    // Comandos e palavras do próprio robô: nunca viram o nome do cliente (porte da caça G do Barber Flow).
+    "falar",
+    "reiniciar",
+    "meu pedido",
+    "acompanhar",
+    "cade",
+    "ver mais",
+    "anteriores",
+    "inicio",
+    "fazer",
+    "repetir",
+    "confirmar",
 )
 
 /**
@@ -96,8 +111,12 @@ internal fun isApagarCommand(normalized: String): Boolean =
 internal fun isStatusCommand(normalized: String): Boolean =
     stripCommandPunctuation(normalized) in STATUS_COMMANDS
 
+/**
+ * "Atendente!", "*loja*", "atendente 🙏" e "¡Atendente!" são o mesmo pedido de uma pessoa: tira tudo o que não é letra nem
+ * dígito das duas pontas (só aqui; os outros comandos seguem com a pontuação final de [stripCommandPunctuation]).
+ */
 internal fun isHumanCommand(normalized: String): Boolean =
-    stripCommandPunctuation(normalized) in HUMAN_COMMANDS
+    normalized.trim { !it.isLetterOrDigit() } in HUMAN_COMMANDS
 
 internal fun isMenuCommand(normalized: String): Boolean =
     stripCommandPunctuation(normalized) in MENU_COMMANDS
