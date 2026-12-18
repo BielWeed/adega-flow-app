@@ -1,6 +1,6 @@
 # Assinatura controlada pelo proprietário
 
-A chave que assina o app de venda fica **só com o dono**, na pasta `%USERPROFILE%\Documents\AdegaFlow-Licencas` (a mesma da chave que assina os códigos de ativação). Nada disso entra no repositório, no chat, no Gradle ou no `.env`. O APK debug usa outra chave (`~/.android/debug.keystore`) e não é a versão de venda.
+A chave que assina o app de venda fica **só com o dono**, na pasta `%USERPROFILE%\Documents\AdegaFlow-Release` (criada em 18/12/2026 com `-Pasta`; ela guarda `release.keystore`, `keystore.properties` e a chave de atualização). A chave que assina os códigos de ativação continua em `Documents\AdegaFlow-Licencas`, que não se mistura com esta. Passo a passo de publicação: `PUBLICAR-VERSAO.md`. Nada disso entra no repositório, no chat, no Gradle ou no `.env`. O APK debug usa outra chave (`~/.android/debug.keystore`) e não é a versão de venda.
 
 **1. Criar a chave de assinatura (uma única vez).** Na raiz do projeto, PowerShell:
 
@@ -15,7 +15,7 @@ O script usa o `keytool` do Android Studio (ou do `JAVA_HOME`), cria `release.ke
 **3. Gerar o APK de venda.** Antes, revise `versionCode`/`versionName` em `android-app/build.gradle.kts`; o código deve ser maior que o da versão já instalada. Configure só campos públicos de atualização (`UPDATE_CHANNEL.md`). O Gradle assina o release sozinho quando a variável `ADEGA_FLOW_RELEASE_DIR` aponta para a pasta das chaves:
 
 ```powershell
-$env:ADEGA_FLOW_RELEASE_DIR = "$env:USERPROFILE\Documents\AdegaFlow-Licencas"
+$env:ADEGA_FLOW_RELEASE_DIR = "$env:USERPROFILE\Documents\AdegaFlow-Release"
 .\gradlew.bat --no-daemon --max-workers=1 :android-app:testDebugUnitTest :android-app:lintDebug :android-app:assembleRelease
 ```
 

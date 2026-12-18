@@ -8,13 +8,13 @@ $env:ADEGA_FLOW_UPDATE_PUBLIC_KEY = '<chave pública X.509 SPKI em base64 gerada
 .\scripts\barber-flow.ps1 build
 ```
 
-> **Nota:** o repositório `BielWeed/adega-flow` **ainda não existe** — criá-lo e publicar nele é decisão do dono.
+> **Nota:** o repositório `BielWeed/adega-flow` existe e é público (branch `canal-atualizacao`). Os passos exatos para publicar uma versão estão em `PUBLICAR-VERSAO.md`.
 
 A chave do manifesto de atualização é independente da chave de ativação (`chave-venda.pk8`) e da chave de assinatura Android (`release.keystore`). **Nunca** coloque a chave privada no repositório, em variáveis de build ou no APK.
 
 ## Hospedagem
 
-O canal aponta para o repositório GitHub `BielWeed/adega-flow` (**ainda não existe** — criar o repositório e publicar nele é decisão do dono; quando criado, precisa ser público):
+O canal aponta para o repositório GitHub `BielWeed/adega-flow` (público; publicar nele é com o dono, pelo passo a passo de `PUBLICAR-VERSAO.md`):
 
 - **Manifesto assinado:** `https://raw.githubusercontent.com/BielWeed/adega-flow/canal-atualizacao/manifest.json`
   - Responde HTTP 200 diretamente. `UpdateClient` **não** segue redirecionamentos, limita a resposta a 16 KiB, usa `User-Agent: AdegaFlow`, aplica timeouts e não envia identificadores da barbearia nem dos clientes.
@@ -55,7 +55,7 @@ Payload UTF-8 (datas em Unix milissegundos):
 
 ## Ferramenta de publicação (`license-tool`)
 
-As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, usando a mesma pasta de cofre da chave de venda (`%USERPROFILE%\Documents\AdegaFlow-Licencas`, ou `--pasta <diretorio>`):
+As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, usando uma pasta de chaves passada em `--pasta <diretorio>` (a de publicação é `%USERPROFILE%\Documents\AdegaFlow-Release`; sem `--pasta` a ferramenta cai no cofre de venda `AdegaFlow-Licencas`, que não é o lugar da chave de atualização):
 
 1. **Criar o par de chaves de atualização (uma única vez):**
 
