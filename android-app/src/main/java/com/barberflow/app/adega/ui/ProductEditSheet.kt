@@ -481,10 +481,8 @@ private fun validateProductEditForm(
  * (congelada em [ProductVariantDraft.stockCountSeen]; null = desligada ou embalagem nova).
  * Na desativação de embalagem removida, passa-se `original.stockCount`.
  */
-@Suppress("UNUSED_PARAMETER")
 private suspend fun RoomCatalogRepository.saveVariantSeeing(variant: ProductVariant, stockCountSeen: Int?): Boolean =
-    // JUNCAO-DADOS: trocar por repo.saveVariant(variant, stockCountSeen = stockCountSeen)
-    saveVariant(variant)
+    saveVariant(variant, stockCountSeen = stockCountSeen)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
