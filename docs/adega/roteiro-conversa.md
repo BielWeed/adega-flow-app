@@ -47,9 +47,11 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `ASK_AGE_18` | Não | Saudação pelo nome + pergunta de maioridade (18+) + aviso de conferência de documento na entrega | `1` (Sim, 18+) · `2` (Não tenho 18) | `1`: salva `age18ConfirmedAt = now`, `isMinor = false` → `CATEGORY` (no 1º contato) ou `MAIN_MENU`. `2`: salva `isMinor = true` (sem `age18ConfirmedAt`) → se há itens sem álcool, avisa e vai para `CATEGORY` (filtrado sem álcool); se não há, envia `minor_no_items` → `START` |
 | `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Fazer pedido`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`) | `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
 | `CATEGORY` | Não | Lista numerada de categorias ativas (com pelo menos 1 item disponível; oculta alcoólicas se `isMinor` ou após horário limite de álcool, mostrando aviso `alcohol_cutoff_notice`). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (categoria) · `Ver mais` / `Anteriores` · `0` | Categoria escolhida → `PRODUCT` (pág. 0). Paginação → `CATEGORY` (pág. ±1). Se nenhuma categoria disponível (ex.: tudo em falta ou só álcool fora do horário) → `no_items_available` → `START` |
-| `PRODUCT` | Não | Nome da categoria + itens disponíveis (`nome · embalagem · gelada/natural — preço` + `(casco)` se aplicável). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (item; adiciona 1 un) · `Ver mais` / `Anteriores` · `voltar` · `0` *(opcional: `N x Q` adiciona Q un)* | Item ativo → adiciona ao carrinho → `CART`. Item recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY` |
+| `PRODUCT` | Não | Nome da categoria + UMA linha por produto: `nome — a partir de R$ X` quando as ofertas vendáveis do produto têm mais de um preço, ou `nome — R$ X` quando só há um (+ `(casco)` se todas as embalagens tiverem). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (produto) · `Ver mais` / `Anteriores` · `voltar` · `0` | Produto com 2+ embalagens vendáveis → `VARIANT`. Uma embalagem só e 2 temperaturas → `TEMPERATURE`. Uma embalagem e uma temperatura (ou `Temperature.NONE`) → `QUANTITY`. Produto recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY`. *(Menu salvo no formato antigo, produto × embalagem × temperatura: o número vale aquela oferta exata e segue para `QUANTITY`.)* |
+| `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
+| `TEMPERATURE` | Não | `*Produto · Embalagem*` + `Gelada ou natural?` + `1️⃣ Gelada — R$ X` / `2️⃣ Natural — R$ Y` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | → `QUANTITY`. `voltar` → `VARIANT` (ou `PRODUCT` se a embalagem era a única) |
 | `CART` | Não | Confirmação do último item + lista do carrinho + subtotal (+ aviso de quanto falta para o pedido mínimo, se aplicável). `1️⃣ Fechar pedido`, `2️⃣ Mudar quantidade`, `3️⃣ Tirar último item` + categorias (`4️⃣`..`🔟`) + `0️⃣ Menu principal` | `1` (fechar) · `2` (mudar qtd) · `3` (tirar último) · `4`..`N` (categoria) · `Ver mais`/`Anteriores` (categorias) · `0` | `1`: se `< pedido mínimo` → avisa `min_order_not_met` e fica em `CART`; se OK e tem item c/ casco → `RETURNABLE_BOTTLE`; se OK sem casco e tem endereço salvo (bairro ativo) → `ADDRESS_CHOICE`; senão → `NEIGHBORHOOD`. `2` → `QUANTITY`. `3`: remove último item → se vazio, avisa e vai para `CATEGORY`; senão fica em `CART`. Categoria → `PRODUCT` |
-| `QUANTITY` | **Sim** (numérico) | Pergunta quantas unidades do último item adicionado (ex.: *2*, *3*, *6*) + `0️⃣ Menu principal` | Inteiro positivo `1`..`99` (teto anti-abuso configurável, padrão `50`) · `voltar` · `0` | Válido: atualiza quantidade do último item → `CART`. Acima do teto → avisa teto e fica em `QUANTITY`. Inválido → `quantity_invalid` (`unrecognizedInput = true`). `voltar` → `CART` |
+| `QUANTITY` | **Sim** (numérico) | **Item novo (pedido em etapas):** `*Produto · Embalagem · Temperatura*` + `R$ X cada` (+ ` (restam N)` quando a embalagem tem contagem ligada) + `Quantos você quer? Responda com o número.` **Mudar quantidade (vindo do carrinho):** `Quantas unidades de *item* você quer?` (+ ` (restam N)`) | Inteiro positivo `1`..`99` (teto anti-abuso configurável, padrão `50`) · `voltar` · `0` | Item novo válido: entra no carrinho com essa quantidade → `CART`. Mudar quantidade válido: atualiza a última linha → `CART`. Acima do restante da embalagem (descontando o que já está no carrinho, gelada + natural somadas) → `quantity_above_stock` e fica em `QUANTITY`. Acima do teto → avisa teto e fica em `QUANTITY`. Inválido → `quantity_invalid` (`unrecognizedInput = true`). `voltar` → etapa anterior (item novo) ou `CART` (mudar quantidade) |
 | `RETURNABLE_BOTTLE` | Não | Quantidade de garrafas retornáveis no carrinho + pergunta única: `1️⃣ Sim, tenho X casco(s) para trocar` / `2️⃣ Não tenho casco (+ R$ YY,YY)` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | `1`: marca `exchangeBottles = true`, `bottleFee = 0` → `ADDRESS_CHOICE` (se tem endereço salvo) ou `NEIGHBORHOOD`. `2`: marca `exchangeBottles = false`, `bottleFee = qty * price` → `ADDRESS_CHOICE` ou `NEIGHBORHOOD`. `voltar` → `CART` |
 | `REPEAT_ADDRESS` | Não | Resumo dos itens do último pedido (preços atualizados) + endereço salvo + taxa: `1️⃣ Entregar no mesmo endereço`, `2️⃣ Informar outro endereço`, `3️⃣ Alterar itens` + `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1`: se há item c/ casco → `RETURNABLE_BOTTLE` (com endereço já travado, pulando endereço depois); senão → `PAYMENT` (ou direto para `REVIEW` se loja exige Pix no 1º pedido — não se aplica a repetição). `2` → `NEIGHBORHOOD`. `3` → `CART` |
 | `ADDRESS_CHOICE` | Não | Endereço salvo da última vez + bairro + taxa: `1️⃣ Usar este endereço`, `2️⃣ Informar outro endereço` + `0️⃣ Menu principal` | `1` · `2` · `📍` (salva pin e vai a `NEIGHBORHOOD`) · `voltar` · `0` | `1` → `PAYMENT`. `2` → `NEIGHBORHOOD`. `voltar` → `RETURNABLE_BOTTLE` (se aplicável) ou `CART` |
@@ -267,7 +269,7 @@ Responda com o *número* da categoria.
 Responda com o *número* do item.
 0️⃣ Menu principal
 ```
-*(Formato de cada linha em `{{product_lines}}`: `1️⃣ Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90` ou `3️⃣ Skol Litrão 1 L · gelada — R$ 10,90 (casco)`. Paginação usa `MenuSnapshot.lines()` com `Ver mais` / `Anteriores` em [ConversationMenu.kt:104-111](android-app/src/main/java/com/barberflow/app/conversation/ConversationMenu.kt#L104-L111).)*
+*(Formato de cada linha em `{{product_lines}}`, uma por PRODUTO: `1️⃣ Heineken lata — a partir de R$ 5,90` quando o produto tem mais de um preço vendável, ou `2️⃣ Brahma lata — R$ 4,90` quando só há um (`(casco)` ao final se aplicável). Paginação usa `MenuSnapshot.lines()` com `Ver mais` / `Anteriores` em [ConversationMenu.kt:104-111](android-app/src/main/java/com/barberflow/app/conversation/ConversationMenu.kt#L104-L111).)*
 - **Sem emojis:** *(idêntico)*
 
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
@@ -325,15 +327,56 @@ Responda com o *número* da categoria.
 ```
 - **Sem emojis:** *(idêntico)*
 
-#### `ask_quantity` (tela `QUANTITY`)
-- **Com emojis:**
+#### `choose_variant` (tela `VARIANT`, só quando o produto tem 2+ embalagens vendáveis)
 ```text
-Quantas unidades de *{{item_name}}* você quer?
+*{{product_name}}* — qual embalagem?
+
+{{variant_lines}}
+
+Responda com o *número* da opção.
+0️⃣ Menu principal
+```
+*(Cada linha: `1️⃣ Unidade — a partir de R$ 5,90` quando a embalagem tem 2 preços (gelada e natural), ou `2️⃣ Fardo com 12 — R$ 64,90` quando só há um. Igual com e sem emojis.)*
+
+#### `choose_temperature` (tela `TEMPERATURE`, só quando a embalagem tem gelada e natural vendáveis)
+```text
+*{{product_name}} · {{variant_label}}*
+Gelada ou natural?
+
+1️⃣ Gelada — {{cold_price}}
+2️⃣ Natural — {{natural_price}}
+
+Responda com o *número* da opção.
+0️⃣ Menu principal
+```
+*(Se só uma temperatura estiver vendável, a pergunta é pulada. Se a gelada estava cadastrada mas está em falta, a pergunta de quantidade avisa: `Agora só temos *natural* — R$ X cada.`)*
+
+#### `ask_quantity` (tela `QUANTITY`)
+- **Item novo, vindo da escolha de produto/embalagem/temperatura:**
+```text
+*{{product_name}} · {{variant_label}} · {{temperature}}*
+{{unit_price}} cada{{remaining_suffix}}
+
+Quantos você quer? Responda com o número.
+0️⃣ Menu principal
+```
+*(`{{remaining_suffix}}` = ` (restam N)` só quando a embalagem tem contagem de estoque ligada; N já desconta o que o cliente colocou no carrinho (gelada + natural somadas). Com a gelada em falta, a 2ª linha vira `Agora só temos *natural* — {{unit_price}} cada.{{remaining_suffix}}`. Produto sem temperatura omite o último pedaço do título.)*
+- **Mudar quantidade, vindo do carrinho:**
+```text
+Quantas unidades de *{{item_name}}* você quer?{{remaining_suffix}}
 
 Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).
 0️⃣ Menu principal
 ```
 - **Sem emojis:** *(idêntico)*
+
+#### `quantity_above_stock` (pediu mais do que resta da embalagem)
+```text
+Só temos *{{available}}*. Quantas você quer?
+
+Responda com o número ou *0* para o menu.
+```
+*(O cliente continua em `QUANTITY`; o robô não corta a quantidade sozinho.)*
 
 #### `quantity_invalid` / `quantity_too_high`
 - **Inválido:**
@@ -868,6 +911,14 @@ O preço de *{{changed_items_inline}}* foi atualizado. Confira o novo resumo ant
 {{review_body}}
 ```
 
+#### `stock_shortage_confirm` (enquanto o cliente confirmava, outro cliente levou unidades)
+```text
+Enquanto você confirmava, outro cliente levou algumas. Agora só tem *{{available}}*.
+
+{{review_body}}
+```
+*(O carrinho já vem ajustado para o que sobrou e o resumo traz o total novo, com `1️⃣ Confirmar pedido` / `2️⃣ Alterar itens`: o pedido gravado nunca difere do que o cliente viu. Se não sobrou nenhuma unidade, o item sai pelo caminho de item indisponível (`item_out_of_stock_confirm`).)*
+
 #### `open_orders_limit` (anti-abuso: substitui o limite de 2 agendamentos de [PersistentConversationCoordinator.kt:970-976](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L970-L976))
 ```text
 Você já tem *{{max_open_orders}} pedidos em andamento* com a gente. Para acompanhar, responda *STATUS*, ou responda *loja* para falar com o atendimento.
@@ -1039,11 +1090,10 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #4 (`PRODUCT`, 21:11):**
 > *Cervejas*
 >
-> 1️⃣ Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> 2️⃣ Heineken 350 ml (fardo c/ 12) · natural — R$ 59,90
-> 3️⃣ Brahma 350 ml (fardo c/ 12) · gelada — R$ 44,90
-> 4️⃣ Skol Litrão 1 L · gelada — R$ 10,90 (casco)
-> 5️⃣ Heineken Long Neck 330 ml (un) · gelada — R$ 7,50
+> 1️⃣ Heineken — a partir de R$ 59,90
+> 2️⃣ Brahma — R$ 44,90
+> 3️⃣ Skol Litrão — R$ 10,90 (casco)
+> 4️⃣ Heineken Long Neck — R$ 7,50
 >
 > Responda com o *número* do item.
 > 0️⃣ Menu principal
@@ -1051,7 +1101,32 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:11):**
 > 1
 
-> **Robô — Envio #5 (`CART`, 21:11):**
+*(Heineken tem uma só embalagem → pula `VARIANT`. Gelada e natural custam diferente → pergunta a temperatura, com os dois preços lado a lado.)*
+
+> **Robô — Envio #5 (`TEMPERATURE`, 21:11):**
+> *Heineken · 350 ml (fardo c/ 12)*
+> Gelada ou natural?
+>
+> 1️⃣ Gelada — R$ 64,90
+> 2️⃣ Natural — R$ 59,90
+>
+> Responda com o *número* da opção.
+> 0️⃣ Menu principal
+
+> **Cliente (21:11):**
+> 1
+
+> **Robô — Envio #6 (`QUANTITY`, 21:11):**
+> *Heineken · 350 ml (fardo c/ 12) · Gelada*
+> R$ 64,90 cada
+>
+> Quantos você quer? Responda com o número.
+> 0️⃣ Menu principal
+
+> **Cliente (21:11):**
+> 1
+
+> **Robô — Envio #7 (`CART`, 21:11):**
 > 🛒 *Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*
 >
 > *Seu carrinho:*
@@ -1075,12 +1150,12 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:12):**
 > 7
 
-> **Robô — Envio #6 (`PRODUCT`, 21:12):**
+> **Robô — Envio #8 (`PRODUCT`, 21:12):**
 > *Gelo e Carvão*
 >
-> 1️⃣ Gelo filtrado 5 kg — R$ 22,00
-> 2️⃣ Gelo de coco 1 kg — R$ 12,00
-> 3️⃣ Carvão 3 kg — R$ 18,00
+> 1️⃣ Gelo filtrado — R$ 22,00
+> 2️⃣ Gelo de coco — R$ 12,00
+> 3️⃣ Carvão — R$ 18,00
 >
 > Responda com o *número* do item.
 > 0️⃣ Menu principal
@@ -1088,7 +1163,19 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:12):**
 > 1
 
-> **Robô — Envio #7 (`CART`, 21:12):**
+*(Gelo não tem temperatura → pula `TEMPERATURE`. A quantidade é sempre perguntada.)*
+
+> **Robô — Envio #9 (`QUANTITY`, 21:12):**
+> *Gelo filtrado · 5 kg*
+> R$ 22,00 cada
+>
+> Quantos você quer? Responda com o número.
+> 0️⃣ Menu principal
+
+> **Cliente (21:12):**
+> 1
+
+> **Robô — Envio #10 (`CART`, 21:12):**
 > 🛒 *Adicionado: 1x Gelo filtrado 5 kg*
 >
 > *Seu carrinho:*
@@ -1115,7 +1202,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 
 *(Nenhum item exige casco → pula `RETURNABLE_BOTTLE`. Cliente novo sem endereço salvo → vai direto a `NEIGHBORHOOD`.)*
 
-> **Robô — Envio #8 (`NEIGHBORHOOD`, 21:12):**
+> **Robô — Envio #11 (`NEIGHBORHOOD`, 21:12):**
 > *Qual é o seu bairro?* 📍
 >
 > 1️⃣ Centro — taxa R$ 5,00
@@ -1129,7 +1216,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:13):**
 > 1
 
-> **Robô — Envio #9 (`ADDRESS_TEXT`, 21:13):**
+> **Robô — Envio #12 (`ADDRESS_TEXT`, 21:13):**
 > *Endereço em Centro* 📍
 >
 > Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
@@ -1140,7 +1227,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:13):**
 > Rua das Flores, 120, portão azul
 
-> **Robô — Envio #10 (`PAYMENT`, 21:13):**
+> **Robô — Envio #13 (`PAYMENT`, 21:13):**
 > 💳 *Como você vai pagar?*
 >
 > *Total com entrega:* R$ 91,90
@@ -1156,7 +1243,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:13):**
 > 4
 
-> **Robô — Envio #11 (`CHANGE`, 21:13):**
+> **Robô — Envio #14 (`CHANGE`, 21:13):**
 > 💵 *Troco para quanto?*
 >
 > O total do pedido é *R$ 91,90*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
@@ -1165,7 +1252,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:14):**
 > 100
 
-> **Robô — Envio #12 (`REVIEW`, 21:14):**
+> **Robô — Envio #15 (`REVIEW`, 21:14):**
 > 📋 *Confira seu pedido antes de confirmar:*
 >
 > • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
@@ -1188,7 +1275,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (21:14):**
 > 1
 
-> **Robô — Envio #13 (`COMPLETE`, 21:14):**
+> **Robô — Envio #16 (`COMPLETE`, 21:14):**
 > ✅ *Pedido #14 recebido, Lucas!*
 >
 > • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
@@ -1344,54 +1431,31 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #3 (`PRODUCT`, 22:31):**
 > *Cervejas*
 >
-> 1️⃣ Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> 2️⃣ Heineken 350 ml (fardo c/ 12) · natural — R$ 59,90
-> 3️⃣ Brahma 350 ml (fardo c/ 12) · gelada — R$ 44,90
-> 4️⃣ Skol Litrão 1 L · gelada — R$ 10,90 (casco)
-> 5️⃣ Heineken Long Neck 330 ml (un) · gelada — R$ 7,50
+> 1️⃣ Heineken — a partir de R$ 59,90
+> 2️⃣ Brahma — R$ 44,90
+> 3️⃣ Skol Litrão — R$ 10,90 (casco)
+> 4️⃣ Heineken Long Neck — R$ 7,50
 >
 > Responda com o *número* do item.
 > 0️⃣ Menu principal
 
 > **Cliente (22:31):**
-> 4
+> 3
 
-> **Robô — Envio #4 (`CART`, 22:31):**
-> 🛒 *Adicionado: 1x Skol Litrão 1 L · gelada*
->
-> *Seu carrinho:*
-> • 1x Skol Litrão 1 L · gelada — R$ 10,90
-> *Subtotal:* R$ 10,90
-> Pedido mínimo: R$ 30,00 (faltam R$ 19,10).
->
-> 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Skol Litrão)
-> 3️⃣ *Tirar último item*
->
-> *Mais alguma coisa?* Escolha uma categoria:
-> 4️⃣ Cervejas
-> 5️⃣ Destilados e Combos
-> 6️⃣ Refrigerantes e Águas
-> 7️⃣ Gelo e Carvão
-> 8️⃣ Petiscos
->
-> Responda com o *número* da opção.
-> 0️⃣ Menu principal
+*(Skol Litrão só tem a gelada → pula `VARIANT` e `TEMPERATURE`. A quantidade é sempre perguntada, e o item entra no carrinho já com ela.)*
 
-> **Cliente (22:31):**
-> 2
-
-> **Robô — Envio #5 (`QUANTITY`, 22:31):**
-> Quantas unidades de *Skol Litrão 1 L · gelada* você quer?
+> **Robô — Envio #4 (`QUANTITY`, 22:31):**
+> *Skol Litrão · 1 L · Gelada*
+> R$ 10,90 cada
 >
-> Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).
+> Quantos você quer? Responda com o número.
 > 0️⃣ Menu principal
 
 > **Cliente (22:32):**
 > 3
 
-> **Robô — Envio #6 (`CART`, 22:32):**
-> 🛒 *Quantidade atualizada: 3x Skol Litrão 1 L · gelada*
+> **Robô — Envio #5 (`CART`, 22:32):**
+> 🛒 *Adicionado: 3x Skol Litrão 1 L · gelada*
 >
 > *Seu carrinho:*
 > • 3x Skol Litrão 1 L · gelada — R$ 32,70
@@ -1414,7 +1478,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:32):**
 > 1
 
-> **Robô — Envio #7 (`RETURNABLE_BOTTLE`, 22:32):**
+> **Robô — Envio #6 (`RETURNABLE_BOTTLE`, 22:32):**
 > 🔄 *Troca de casco*
 >
 > Seu pedido tem *3 garrafas retornáveis* (Skol Litrão 1 L). Você tem casco para trocar na entrega?
@@ -1428,7 +1492,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:32):**
 > 1
 
-> **Robô — Envio #8 (`NEIGHBORHOOD`, 22:32):**
+> **Robô — Envio #7 (`NEIGHBORHOOD`, 22:32):**
 > *Qual é o seu bairro?* 📍
 >
 > 1️⃣ Centro — taxa R$ 5,00
@@ -1442,7 +1506,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:33):**
 > 3
 
-> **Robô — Envio #9 (`ADDRESS_TEXT`, 22:33):**
+> **Robô — Envio #8 (`ADDRESS_TEXT`, 22:33):**
 > *Endereço em Jardim América* 📍
 >
 > Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
@@ -1453,7 +1517,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:33):**
 > 📍 Localização
 
-> **Robô — Envio #10 (`ADDRESS_LOCATION_COMPLEMENT`, 22:33):**
+> **Robô — Envio #9 (`ADDRESS_LOCATION_COMPLEMENT`, 22:33):**
 > *Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 >
 > Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
@@ -1462,7 +1526,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:34):**
 > Casa 48, em frente à padaria Pão Quente
 
-> **Robô — Envio #11 (`PAYMENT`, 22:34):**
+> **Robô — Envio #10 (`PAYMENT`, 22:34):**
 > 💳 *Como você vai pagar?*
 >
 > *Total com entrega:* R$ 38,70
@@ -1478,7 +1542,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:34):**
 > 2
 
-> **Robô — Envio #12 (`REVIEW`, 22:34):**
+> **Robô — Envio #11 (`REVIEW`, 22:34):**
 > 📋 *Confira seu pedido antes de confirmar:*
 >
 > • 3x Skol Litrão 1 L · gelada — R$ 32,70
@@ -1500,7 +1564,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Cliente (22:34):**
 > 1
 
-> **Robô — Envio #13 (`COMPLETE`, 22:34):**
+> **Robô — Envio #12 (`COMPLETE`, 22:34):**
 > ✅ *Pedido #16 recebido, Rafael!*
 >
 > • 3x Skol Litrão 1 L · gelada — R$ 32,70

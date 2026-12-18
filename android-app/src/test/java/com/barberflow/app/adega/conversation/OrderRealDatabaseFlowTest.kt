@@ -100,7 +100,7 @@ class OrderRealDatabaseFlowTest {
     @Test fun `example a closes a real order in the phase 2 database`() = runBlocking<Unit> {
         val proc = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
         val messages = listOf(
-            "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+            "Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1", "1", "1",
             "Rua das Flores, 120, portão azul", "4", "100", "1",
         )
         messages.forEachIndexed { index, body ->
@@ -141,7 +141,7 @@ class OrderRealDatabaseFlowTest {
     @Test fun `price changed in the database after the summary never becomes an order`() = runBlocking<Unit> {
         val proc = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
         val untilSummary = listOf(
-            "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+            "Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1", "1", "1",
             "Rua das Flores, 120, portão azul", "4", "100",
         )
         untilSummary.forEachIndexed { index, body ->

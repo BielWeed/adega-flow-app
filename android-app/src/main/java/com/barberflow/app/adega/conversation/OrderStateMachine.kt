@@ -9,6 +9,8 @@ import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.paginateMenuItems
@@ -107,6 +109,9 @@ class OrderStateMachine(
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
@@ -176,6 +181,8 @@ class OrderStateMachine(
             OrderStep.MAIN_MENU -> handleMainMenu(state, input, ctx)
             OrderStep.CATEGORY -> handleCategory(state, input, ctx)
             OrderStep.PRODUCT -> handleProduct(state, input, normalized, ctx)
+            OrderStep.VARIANT -> handleVariant(state, input, normalized, ctx)
+            OrderStep.TEMPERATURE -> handleTemperature(state, input, normalized, ctx)
             OrderStep.CART -> handleCart(state, input, normalized, ctx)
             OrderStep.QUANTITY -> handleQuantity(state, input, normalized, ctx)
             OrderStep.RETURNABLE_BOTTLE -> OrderCheckout.handleReturnableBottle(state, input, normalized, ctx)
@@ -208,9 +215,6 @@ class OrderStateMachine(
             state
         }
 
-    private fun isRegistrationComplete(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
-        ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
-
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val openOrders = openOrdersNewestFirst(ctx.openOrders)
         val latest = openOrders.firstOrNull()
@@ -221,6 +225,9 @@ class OrderStateMachine(
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
@@ -243,9 +250,7 @@ class OrderStateMachine(
 
         val hasOpenCart = state.cart.isNotEmpty() &&
             state.step !in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)
-        val canReturnToMenu = !hasOpenCart &&
-            isRegistrationComplete(nextState, ctx) &&
-            ctx.storeStatus.open
+        val canReturnToMenu = menuResetOpensMainMenu(nextState, ctx)
         val others = openOrders.drop(1).map { order ->
             OrderStatusLine(
                 orderNumber = order.orderNumber,
@@ -496,6 +501,16 @@ class OrderStateMachine(
     }
 
     private fun handleMenuReset(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        if (menuResetOpensMainMenu(state, ctx)) {
+            return OrderDecision.Reply(
+                next = OrderConversationState(
+                    step = OrderStep.MAIN_MENU,
+                    orderKey = newOrderKey(),
+                    minorThisSession = state.minorThisSession,
+                ),
+                reply = OrderReply.MainMenu(ctx.customer.name, expired = false),
+            )
+        }
         if (!ctx.customer.nameConfirmed) {
             val effects = if (state.step == OrderStep.START) listOf(OrderEffect.MarkLgpdNoticeShown) else emptyList()
             return OrderDecision.Reply(
@@ -505,6 +520,9 @@ class OrderStateMachine(
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
@@ -520,6 +538,9 @@ class OrderStateMachine(
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
@@ -527,17 +548,7 @@ class OrderStateMachine(
                 reply = OrderReply.AskAge18(ctx.customer.name),
             )
         }
-        if (!ctx.storeStatus.open) {
-            return storeClosedDecision(state, ctx)
-        }
-        return OrderDecision.Reply(
-            next = OrderConversationState(
-                step = OrderStep.MAIN_MENU,
-                orderKey = newOrderKey(),
-                minorThisSession = state.minorThisSession,
-            ),
-            reply = OrderReply.MainMenu(ctx.customer.name, expired = false),
-        )
+        return storeClosedDecision(state, ctx)
     }
 
     private fun handleTimeout(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
@@ -626,6 +637,9 @@ class OrderStateMachine(
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
+                selectedProductId = null,
+                selectedVariantId = null,
+                selectedTemperature = null,
                 invalidCount = 0,
                 mediaCount = 0,
                 softErrorCount = 0,
@@ -891,6 +905,24 @@ class OrderStateMachine(
                 page = (state.page - 1).coerceAtLeast(0),
             ).asPageChangeFrom(state)
 
+            token.startsWith("prod:") -> {
+                val productId = token.removePrefix("prod:")
+                val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+                val productOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+                if (productOffers.isEmpty()) {
+                    val outOfStockLabel = ctx.catalog.product(productId)?.name ?: "Esse item"
+                    return openProducts(
+                        state = state,
+                        ctx = ctx,
+                        categoryId = state.categoryId.orEmpty(),
+                        page = state.page,
+                        outOfStockItem = outOfStockLabel,
+                    ).asRebuiltMenu()
+                }
+                advanceAfterProductChosen(state, ctx, productId, productOffers)
+            }
+
+            // Menu salvo no formato antigo (produto × embalagem × temperatura): respeita aquela oferta exata e segue para QUANTITY.
             token.startsWith("offer:") -> {
                 val (productId, variantId, temperature) = decodeOfferToken(token)
                     ?: return invalidForCurrentStep(state, ctx)
@@ -908,61 +940,143 @@ class OrderStateMachine(
                         outOfStockItem = outOfStockLabel,
                     ).asRebuiltMenu()
                 }
-                addOfferToCart(state, offer, ctx)
+                openQuantityForOffer(state, ctx, offer)
             }
 
             else -> invalidForCurrentStep(state, ctx)
         }
     }
 
-    private fun addOfferToCart(
+    private fun handleVariant(
         state: OrderConversationState,
-        offer: MenuOffer,
+        input: OrderInput,
+        normalized: String,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        val existingIdx = state.cart.indexOfFirst {
-            it.productId == offer.product.id &&
-                it.variantId == offer.variant.id &&
-                it.temperature == offer.temperature
+        val productId = state.selectedProductId
+            ?: return openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = 0)
+        if (isBackCommand(normalized)) {
+            val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
+            return openProducts(state, ctx, categoryId = catId, page = 0)
         }
-        val addedLine = toCartLine(offer, quantity = 1)
-        val updatedCart = if (existingIdx >= 0) {
-            val existing = state.cart[existingIdx]
-            val newQty = existing.quantity + 1
-            if (newQty > ctx.settings.maxUnitsPerItem || newQty > CartLine.MAX_QUANTITY) {
-                val movedToEnd = state.cart.filterIndexed { i, _ -> i != existingIdx } + existing
-                return OrderDecision.Reply(
-                    next = state.copy(
-                        step = OrderStep.QUANTITY,
-                        cart = movedToEnd,
-                        reviewedTotalCents = null,
-                        menu = emptyList(),
-                        page = 0,
-                        invalidCount = 0,
-                        mediaCount = 0,
-                        softErrorCount = 1,
-                    ),
-                    reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
-                    unrecognizedInput = false,
-                )
-            }
-            val updatedLine = addedLine.copy(
-                quantity = newQty,
-                priceUpdated = existing.priceUpdated || existing.unitPriceCents != addedLine.unitPriceCents,
-            )
-            state.cart.filterIndexed { i, _ -> i != existingIdx } + updatedLine
-        } else {
-            if (state.cart.size >= OrderConversationState.MAX_CART_LINES) {
-                return openCart(state, state.cart, ctx, feedback = "")
-            }
-            state.cart + addedLine
-        }
+        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        return when {
+            token == "more" -> openVariants(state, ctx, productId = productId, page = state.page + 1)
+                .asPageChangeFrom(state)
+            token == "prev" -> openVariants(
+                state,
+                ctx,
+                productId = productId,
+                page = (state.page - 1).coerceAtLeast(0),
+            ).asPageChangeFrom(state)
 
-        return openCart(
-            state = state.copy(customerBringsDeposit = null, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
-            cart = updatedCart,
-            ctx = ctx,
-            feedback = "Adicionado: 1x ${addedLine.label}",
+            token.startsWith("var:") -> {
+                val variantId = token.removePrefix("var:")
+                val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+                val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+                    .filter { it.variant.id == variantId }
+                if (variantOffers.isEmpty()) {
+                    val prodName = ctx.catalog.product(productId)?.name
+                    val varLabel = ctx.catalog.variant(variantId)?.label
+                    val outOfStockLabel = when {
+                        prodName != null && !varLabel.isNullOrBlank() -> "$prodName · $varLabel"
+                        !varLabel.isNullOrBlank() -> varLabel
+                        prodName != null -> prodName
+                        else -> "Essa embalagem"
+                    }
+                    return openVariants(
+                        state = state,
+                        ctx = ctx,
+                        productId = productId,
+                        page = state.page,
+                        outOfStockItem = outOfStockLabel,
+                    ).asRebuiltMenu()
+                }
+                advanceAfterVariantChosen(state, ctx, productId, variantOffers)
+            }
+
+            else -> invalidForCurrentStep(state, ctx)
+        }
+    }
+
+    private fun handleTemperature(
+        state: OrderConversationState,
+        input: OrderInput,
+        normalized: String,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val productId = state.selectedProductId
+            ?: return openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = 0)
+        val variantId = state.selectedVariantId
+            ?: return openVariants(state, ctx, productId = productId, page = 0)
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        if (isBackCommand(normalized)) {
+            val variantCount = sellableOffersForProduct(ctx, productId, includeAlcohol)
+                .map { it.variant.id }
+                .distinct()
+                .size
+            return if (variantCount > 1) {
+                openVariants(state, ctx, productId = productId, page = 0)
+            } else {
+                val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
+                openProducts(state, ctx, categoryId = catId, page = 0)
+            }
+        }
+        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        if (!token.startsWith("temp:")) return invalidForCurrentStep(state, ctx)
+        val temperature = runCatching { Temperature.valueOf(token.removePrefix("temp:")) }.getOrNull()
+            ?: return invalidForCurrentStep(state, ctx)
+        val offer = ctx.catalog.offer(productId, variantId, temperature)
+        if (offer == null || (!includeAlcohol && offer.product.isAlcoholic)) {
+            val remainingOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+                .filter { it.variant.id == variantId }
+            val onlyOffer = remainingOffers.singleOrNull()
+            return when {
+                onlyOffer != null && isColdOutOfStockFor(onlyOffer.product, onlyOffer.variant, onlyOffer.temperature) ->
+                    openQuantityForOffer(state, ctx, onlyOffer)
+                remainingOffers.size <= 1 -> {
+                    val outLabel = ctx.catalog.product(productId)?.let { p ->
+                        formatItemLabel(p.name, ctx.catalog.variant(variantId)?.label.orEmpty(), temperature)
+                    } ?: "Esse item"
+                    openVariants(state, ctx, productId = productId, page = 0, outOfStockItem = outLabel).asRebuiltMenu()
+                }
+                else -> openTemperatures(state, ctx, productId = productId, variantId = variantId).asRebuiltMenu()
+            }
+        }
+        return openQuantityForOffer(state, ctx, offer)
+    }
+
+    private fun softQuantityError(
+        state: OrderConversationState,
+        reply: OrderReply,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        if (state.softErrorCount >= 1) {
+            val nextInvalid = state.invalidCount + 1
+            if (nextInvalid >= 3) {
+                return loopBreaker(state, ctx)
+            }
+            return OrderDecision.Reply(
+                next = state.copy(
+                    reviewedTotalCents = null,
+                    invalidCount = nextInvalid,
+                    mediaCount = 0,
+                    softErrorCount = state.softErrorCount + 1,
+                ),
+                reply = reply,
+                unrecognizedInput = true,
+            )
+        }
+        return OrderDecision.Reply(
+            next = state.copy(
+                reviewedTotalCents = null,
+                mediaCount = 0,
+                softErrorCount = 1,
+            ),
+            reply = reply,
+            unrecognizedInput = false,
         )
     }
 
@@ -1019,9 +1133,18 @@ class OrderStateMachine(
 
             choice == 2 -> {
                 val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
+                val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
+                    ?: ctx.catalog.variant(last.variantId)?.stockCount
+                val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
+                if (remaining != null && remaining == 0) {
+                    return OrderCheckout.removeUnavailableLine(state, last, ctx)
+                }
                 OrderDecision.Reply(
                     next = state.copy(
                         step = OrderStep.QUANTITY,
+                        selectedProductId = null,
+                        selectedVariantId = null,
+                        selectedTemperature = null,
                         reviewedTotalCents = null,
                         menu = emptyList(),
                         page = 0,
@@ -1029,7 +1152,7 @@ class OrderStateMachine(
                         mediaCount = 0,
                         softErrorCount = 0,
                     ),
-                    reply = OrderReply.AskQuantity(last.label),
+                    reply = OrderReply.AskQuantity(last.label, remainingStock = remaining),
                 )
             }
 
@@ -1080,9 +1203,116 @@ class OrderStateMachine(
         normalized: String,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
+        val selectedProductId = state.selectedProductId
+        val selectedVariantId = state.selectedVariantId
+        val selectedTemperature = state.selectedTemperature
+        val addingNew = selectedProductId != null && selectedVariantId != null && selectedTemperature != null
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+
         if (isBackCommand(normalized)) {
-            return openCart(state, state.cart, ctx, feedback = "")
+            if (!addingNew) {
+                return openCart(state, state.cart, ctx, feedback = "")
+            }
+            val productOffers = sellableOffersForProduct(ctx, selectedProductId, includeAlcohol)
+            val variantOffers = productOffers.filter { it.variant.id == selectedVariantId }
+            val distinctVariants = productOffers.map { it.variant.id }.distinct()
+            return when {
+                variantOffers.size > 1 -> openTemperatures(state, ctx, selectedProductId, selectedVariantId)
+                distinctVariants.size > 1 -> openVariants(state, ctx, selectedProductId, page = 0)
+                else -> {
+                    val catId = state.categoryId ?: ctx.catalog.product(selectedProductId)?.categoryId.orEmpty()
+                    openProducts(state, ctx, categoryId = catId, page = 0)
+                }
+            }
         }
+
+        if (addingNew) {
+            val offer = ctx.catalog.offer(selectedProductId, selectedVariantId, selectedTemperature)
+            if (offer == null || (!includeAlcohol && offer.product.isAlcoholic)) {
+                val remainingVariantOffers = sellableOffersForProduct(ctx, selectedProductId, includeAlcohol)
+                    .filter { it.variant.id == selectedVariantId }
+                val onlyOffer = remainingVariantOffers.singleOrNull()
+                if (onlyOffer != null && isColdOutOfStockFor(onlyOffer.product, onlyOffer.variant, onlyOffer.temperature)) {
+                    return openQuantityForOffer(state, ctx, onlyOffer)
+                }
+                val outLabel = ctx.catalog.product(selectedProductId)?.let { p ->
+                    formatItemLabel(p.name, ctx.catalog.variant(selectedVariantId)?.label.orEmpty(), selectedTemperature)
+                } ?: "Esse item"
+                return openVariants(state, ctx, productId = selectedProductId, page = 0, outOfStockItem = outLabel)
+                    .asRebuiltMenu()
+            }
+
+            val qty = parseQuantity(input.text)
+            if (qty == null) {
+                val nextInvalid = state.invalidCount + 1
+                if (nextInvalid >= 3) {
+                    return loopBreaker(state, ctx)
+                }
+                return OrderDecision.Reply(
+                    next = state.copy(invalidCount = nextInvalid, mediaCount = 0, softErrorCount = 0),
+                    reply = OrderReply.QuantityInvalid,
+                    unrecognizedInput = true,
+                )
+            }
+
+            val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
+            if (remaining != null && qty > remaining) {
+                if (remaining == 0) return noStockLeft(state, ctx, offer)
+                return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
+            }
+
+            val existingIdx = state.cart.indexOfFirst {
+                it.productId == offer.product.id &&
+                    it.variantId == offer.variant.id &&
+                    it.temperature == offer.temperature
+            }
+            val finalQty = if (existingIdx >= 0) state.cart[existingIdx].quantity + qty else qty
+            if (finalQty > ctx.settings.maxUnitsPerItem || finalQty > CartLine.MAX_QUANTITY) {
+                return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
+            }
+
+            val addedLine = toCartLine(offer, quantity = qty)
+            val updatedCart = if (existingIdx >= 0) {
+                val existing = state.cart[existingIdx]
+                val updatedLine = addedLine.copy(
+                    quantity = finalQty,
+                    priceUpdated = existing.priceUpdated || existing.unitPriceCents != addedLine.unitPriceCents,
+                )
+                state.cart.filterIndexed { i, _ -> i != existingIdx } + updatedLine
+            } else {
+                if (state.cart.size >= OrderConversationState.MAX_CART_LINES) {
+                    return openCart(state, state.cart, ctx, feedback = "")
+                }
+                state.cart + addedLine
+            }
+
+            val totalOk = try {
+                Cents.sum(updatedCart.map { it.lineTotalCents })
+                true
+            } catch (_: ArithmeticException) {
+                false
+            }
+            if (!totalOk) {
+                return handoffHuman(state, ctx)
+            }
+
+            return openCart(
+                state = state.copy(
+                    customerBringsDeposit = null,
+                    reviewedTotalCents = null,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                ),
+                cart = updatedCart,
+                ctx = ctx,
+                feedback = "Adicionado: ${qty}x ${addedLine.label}",
+            )
+        }
+
         val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
         val qty = parseQuantity(input.text)
         if (qty == null) {
@@ -1096,32 +1326,17 @@ class OrderStateMachine(
                 unrecognizedInput = true,
             )
         }
-        if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
-            if (state.softErrorCount >= 1) {
-                val nextInvalid = state.invalidCount + 1
-                if (nextInvalid >= 3) {
-                    return loopBreaker(state, ctx)
-                }
-                return OrderDecision.Reply(
-                    next = state.copy(
-                        reviewedTotalCents = null,
-                        invalidCount = nextInvalid,
-                        mediaCount = 0,
-                        softErrorCount = state.softErrorCount + 1,
-                    ),
-                    reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
-                    unrecognizedInput = true,
-                )
+        val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
+            ?: ctx.catalog.variant(last.variantId)?.stockCount
+        val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
+        if (remaining != null && qty > remaining) {
+            if (remaining == 0) {
+                return OrderCheckout.removeUnavailableLine(state, last, ctx)
             }
-            return OrderDecision.Reply(
-                next = state.copy(
-                    reviewedTotalCents = null,
-                    mediaCount = 0,
-                    softErrorCount = 1,
-                ),
-                reply = OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem),
-                unrecognizedInput = false,
-            )
+            return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
+        }
+        if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
+            return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
         val updatedLast = last.copy(quantity = qty)
         val updatedCart = state.cart.dropLast(1) + updatedLast
@@ -1135,7 +1350,16 @@ class OrderStateMachine(
             return handoffHuman(state, ctx)
         }
         return openCart(
-            state = state.copy(customerBringsDeposit = null, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
+            state = state.copy(
+                customerBringsDeposit = null,
+                reviewedTotalCents = null,
+                selectedProductId = null,
+                selectedVariantId = null,
+                selectedTemperature = null,
+                invalidCount = 0,
+                mediaCount = 0,
+                softErrorCount = 0,
+            ),
             cart = updatedCart,
             ctx = ctx,
             feedback = "Quantidade atualizada: ${qty}x ${updatedLast.label}",
@@ -1221,6 +1445,17 @@ class OrderStateMachine(
 internal fun storeDisplayName(settings: StoreSettings): String =
     settings.storeName.trim().ifEmpty { "loja" }
 
+/**
+ * Predicado único que decide se o comando `0`/`menu`/`reiniciar` abre o menu principal agora.
+ * Usado por `handleMenuReset` e por `handleStatus` (dica de retorno ao menu) para nunca divergirem.
+ */
+internal fun menuResetOpensMainMenu(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
+    isRegistrationComplete(state, ctx) && ctx.storeStatus.open
+
+/** Nome confirmado e maioridade resolvida (confirmada, ou a sessão já foi marcada como menor). */
+internal fun isRegistrationComplete(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
+    ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
+
 internal fun formatItemLabel(productName: String, variantLabel: String, temperature: Temperature): String {
     val base = if (variantLabel.isBlank()) productName else "$productName $variantLabel"
     return when (temperature) {
@@ -1229,6 +1464,71 @@ internal fun formatItemLabel(productName: String, variantLabel: String, temperat
         Temperature.NONE -> base
     }
 }
+
+internal fun formatQuantityItemHeader(
+    productName: String,
+    variantLabel: String,
+    temperature: Temperature,
+): String {
+    val parts = buildList {
+        add(productName)
+        if (variantLabel.isNotBlank()) add(variantLabel)
+        when (temperature) {
+            Temperature.COLD -> add("Gelada")
+            Temperature.NATURAL -> add("Natural")
+            Temperature.NONE -> Unit
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
+internal fun isColdOutOfStockFor(product: Product, variant: ProductVariant, temperature: Temperature): Boolean =
+    product.temperatureApplies &&
+        temperature == Temperature.NATURAL &&
+        variant.coldPriceCents != null &&
+        !variant.coldInStock
+
+internal fun remainingStockForVariant(
+    cart: List<CartLine>,
+    variantId: String,
+    stockCount: Int?,
+    excludeLastLine: Boolean = false,
+): Int? {
+    if (stockCount == null) return null
+    val linesToCount = if (excludeLastLine && cart.isNotEmpty()) cart.dropLast(1) else cart
+    val inCart = linesToCount.filter { it.variantId == variantId }.sumOf { it.quantity }
+    return (stockCount - inCart).coerceAtLeast(0)
+}
+
+internal fun toProductOfferLine(productOffers: List<MenuOffer>): OfferLine {
+    val first = productOffers.first()
+    val minPrice = productOffers.minOf { it.unitPriceCents }
+    val distinctPrices = productOffers.map { it.unitPriceCents }.distinct().size
+    return OfferLine(
+        label = first.product.name,
+        unitPriceCents = minPrice,
+        hasReturnableDeposit = productOffers.all { it.variant.hasReturnableDeposit },
+        fromPrice = distinctPrices > 1,
+    )
+}
+
+internal fun toVariantOfferLine(variantOffers: List<MenuOffer>): OfferLine {
+    val first = variantOffers.first()
+    val minPrice = variantOffers.minOf { it.unitPriceCents }
+    val distinctPrices = variantOffers.map { it.unitPriceCents }.distinct().size
+    return OfferLine(
+        label = first.variant.label,
+        unitPriceCents = minPrice,
+        hasReturnableDeposit = first.variant.hasReturnableDeposit,
+        fromPrice = distinctPrices > 1,
+    )
+}
+
+internal fun sellableOffersForProduct(
+    ctx: OrderTurnContext,
+    productId: String,
+    includeAlcohol: Boolean,
+): List<MenuOffer> = ctx.catalog.offers(includeAlcohol = includeAlcohol).filter { it.product.id == productId }
 
 internal fun toOfferLine(offer: MenuOffer): OfferLine = OfferLine(
     label = formatItemLabel(offer.product.name, offer.variant.label, offer.temperature),
@@ -1285,6 +1585,9 @@ internal fun openCategories(
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
+                selectedProductId = null,
+                selectedVariantId = null,
+                selectedTemperature = null,
                 reviewedTotalCents = null,
                 invalidCount = 0,
                 mediaCount = 0,
@@ -1321,6 +1624,9 @@ internal fun openCategories(
             menu = tokens,
             page = effectivePage,
             categoryId = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
@@ -1353,13 +1659,14 @@ internal fun openProducts(
         return openCategories(state, ctx, page = 0)
     }
 
-    val pages = paginateMenuItems(allOffers)
+    val productGroups = allOffers.groupBy { it.product.id }.values.toList()
+    val pages = paginateMenuItems(productGroups)
     val effectivePage = page.coerceIn(0, pages.lastIndex)
-    val pageOffers = pages[effectivePage]
+    val pageGroups = pages[effectivePage]
     val hasMore = effectivePage < pages.lastIndex
     val hasPrevious = effectivePage > 0
     val tokens = buildList {
-        pageOffers.forEach { add(encodeOfferToken(it)) }
+        pageGroups.forEach { add("prod:${it.first().product.id}") }
         if (hasMore) add("more")
         if (hasPrevious) add("prev")
     }
@@ -1370,6 +1677,9 @@ internal fun openProducts(
             menu = tokens,
             page = effectivePage,
             categoryId = category.id,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
@@ -1378,10 +1688,191 @@ internal fun openProducts(
         ),
         reply = OrderReply.ChooseProduct(
             categoryName = category.name,
-            offers = pageOffers.map(::toOfferLine),
+            offers = pageGroups.map(::toProductOfferLine),
             outOfStockItem = outOfStockItem,
             hasMore = hasMore,
             hasPrevious = hasPrevious,
+        ),
+    )
+}
+
+internal fun advanceAfterProductChosen(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    productId: String,
+    productOffers: List<MenuOffer>,
+): OrderDecision.Reply {
+    val variantGroups = productOffers.groupBy { it.variant.id }.values.toList()
+    return if (variantGroups.size == 1) {
+        advanceAfterVariantChosen(state, ctx, productId, variantGroups.single())
+    } else {
+        openVariants(state, ctx, productId = productId, page = 0)
+    }
+}
+
+internal fun openVariants(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    productId: String,
+    page: Int,
+    outOfStockItem: String? = null,
+): OrderDecision.Reply {
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    val product = ctx.catalog.product(productId)
+    val productOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+    if (product == null || productOffers.isEmpty()) {
+        val catId = state.categoryId ?: product?.categoryId.orEmpty()
+        return openProducts(state, ctx, categoryId = catId, page = 0, outOfStockItem = outOfStockItem)
+    }
+
+    val variantGroups = productOffers.groupBy { it.variant.id }.values.toList()
+    if (variantGroups.size == 1 && outOfStockItem == null) {
+        return advanceAfterVariantChosen(state, ctx, productId, variantGroups.single())
+    }
+
+    val pages = paginateMenuItems(variantGroups)
+    val effectivePage = page.coerceIn(0, pages.lastIndex)
+    val pageGroups = pages[effectivePage]
+    val hasMore = effectivePage < pages.lastIndex
+    val hasPrevious = effectivePage > 0
+    val tokens = buildList {
+        pageGroups.forEach { add("var:${it.first().variant.id}") }
+        if (hasMore) add("more")
+        if (hasPrevious) add("prev")
+    }
+
+    return OrderDecision.Reply(
+        next = state.copy(
+            step = OrderStep.VARIANT,
+            categoryId = state.categoryId ?: product.categoryId,
+            selectedProductId = product.id,
+            selectedVariantId = null,
+            selectedTemperature = null,
+            menu = tokens,
+            page = effectivePage,
+            reviewedTotalCents = null,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+            firstContact = false,
+        ),
+        reply = OrderReply.ChooseVariant(
+            productName = product.name,
+            variants = pageGroups.map(::toVariantOfferLine),
+            outOfStockItem = outOfStockItem,
+            hasMore = hasMore,
+            hasPrevious = hasPrevious,
+        ),
+    )
+}
+
+internal fun advanceAfterVariantChosen(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    productId: String,
+    variantOffers: List<MenuOffer>,
+): OrderDecision.Reply = if (variantOffers.size == 1) {
+    openQuantityForOffer(state, ctx, variantOffers.single())
+} else {
+    openTemperatures(state, ctx, productId = productId, variantId = variantOffers.first().variant.id)
+}
+
+internal fun openTemperatures(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    productId: String,
+    variantId: String,
+): OrderDecision.Reply {
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+        .filter { it.variant.id == variantId }
+    if (variantOffers.isEmpty()) {
+        return openVariants(state, ctx, productId = productId, page = 0)
+    }
+    if (variantOffers.size == 1) {
+        return openQuantityForOffer(state, ctx, variantOffers.single())
+    }
+    val first = variantOffers.first()
+    val tokens = variantOffers.map { "temp:${it.temperature.name}" }
+    return OrderDecision.Reply(
+        next = state.copy(
+            step = OrderStep.TEMPERATURE,
+            categoryId = state.categoryId ?: first.product.categoryId,
+            selectedProductId = first.product.id,
+            selectedVariantId = first.variant.id,
+            selectedTemperature = null,
+            menu = tokens,
+            page = 0,
+            reviewedTotalCents = null,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+            firstContact = false,
+        ),
+        reply = OrderReply.ChooseTemperature(
+            productName = first.product.name,
+            variantLabel = first.variant.label,
+            options = variantOffers.map { TemperatureOption(it.temperature, it.unitPriceCents) },
+        ),
+    )
+}
+
+/**
+ * Nenhuma unidade sobrou para somar a esta embalagem: ou o carrinho já tem todas (o cliente vê o carrinho) ou a
+ * contagem zerou (o cliente vê a lista de produtos com o aviso de falta).
+ */
+private fun noStockLeft(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    offer: MenuOffer,
+): OrderDecision.Reply {
+    val header = formatQuantityItemHeader(offer.product.name, offer.variant.label, offer.temperature)
+    if (state.cart.any { it.variantId == offer.variant.id }) {
+        return openCart(
+            state = state,
+            cart = state.cart,
+            ctx = ctx,
+            feedback = "Você já tem no carrinho todas as unidades disponíveis de $header",
+        )
+    }
+    return openProducts(
+        state = state,
+        ctx = ctx,
+        categoryId = state.categoryId ?: offer.product.categoryId,
+        page = 0,
+        outOfStockItem = header,
+    ).asRebuiltMenu()
+}
+
+internal fun openQuantityForOffer(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    offer: MenuOffer,
+): OrderDecision.Reply {
+    val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
+    val header = formatQuantityItemHeader(offer.product.name, offer.variant.label, offer.temperature)
+    if (remaining != null && remaining == 0) return noStockLeft(state, ctx, offer)
+    val onlyNaturalNotice = isColdOutOfStockFor(offer.product, offer.variant, offer.temperature)
+    return OrderDecision.Reply(
+        next = state.copy(
+            step = OrderStep.QUANTITY,
+            categoryId = state.categoryId ?: offer.product.categoryId,
+            selectedProductId = offer.product.id,
+            selectedVariantId = offer.variant.id,
+            selectedTemperature = offer.temperature,
+            reviewedTotalCents = null,
+            menu = emptyList(),
+            page = 0,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+            firstContact = false,
+        ),
+        reply = OrderReply.AskQuantity(
+            itemLabel = header,
+            unitPriceCents = offer.unitPriceCents,
+            remainingStock = remaining,
+            onlyNaturalNotice = onlyNaturalNotice,
         ),
     )
 }
@@ -1469,6 +1960,9 @@ internal fun openCart(
             menu = catPage.tokens,
             page = catPage.page,
             categoryId = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
@@ -1504,6 +1998,9 @@ internal fun openCartEmptied(
                 menu = emptyList(),
                 page = 0,
                 categoryId = null,
+                selectedProductId = null,
+                selectedVariantId = null,
+                selectedTemperature = null,
                 reviewedTotalCents = null,
                 priceUpdatePending = false,
                 invalidCount = 0,
@@ -1530,6 +2027,9 @@ internal fun openCartEmptied(
             menu = tokens,
             page = 0,
             categoryId = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
@@ -1551,6 +2051,9 @@ internal fun handoffHuman(state: OrderConversationState, ctx: OrderTurnContext):
             reviewedTotalCents = null,
             menu = emptyList(),
             page = 0,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
@@ -1567,6 +2070,9 @@ internal fun loopBreaker(state: OrderConversationState, ctx: OrderTurnContext): 
             reviewedTotalCents = null,
             menu = emptyList(),
             page = 0,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,
@@ -1621,7 +2127,14 @@ private fun reprintCurrentList(
 
 /** Passos cujo número digitado escolhe um item de uma lista guardada em [OrderConversationState.menu]. */
 internal fun OrderStep.isListStep(): Boolean = when (this) {
-    OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.CART, OrderStep.NEIGHBORHOOD, OrderStep.PAYMENT -> true
+    OrderStep.CATEGORY,
+    OrderStep.PRODUCT,
+    OrderStep.VARIANT,
+    OrderStep.TEMPERATURE,
+    OrderStep.CART,
+    OrderStep.NEIGHBORHOOD,
+    OrderStep.PAYMENT,
+    -> true
     else -> false
 }
 
@@ -1671,6 +2184,13 @@ internal fun staleMenuRebuild(state: OrderConversationState, ctx: OrderTurnConte
     return when (state.step) {
         OrderStep.CATEGORY -> openCategories(state, ctx, page = state.page)
         OrderStep.PRODUCT -> openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = state.page)
+        OrderStep.VARIANT -> openVariants(state, ctx, productId = state.selectedProductId.orEmpty(), page = state.page)
+        OrderStep.TEMPERATURE -> openTemperatures(
+            state,
+            ctx,
+            productId = state.selectedProductId.orEmpty(),
+            variantId = state.selectedVariantId.orEmpty(),
+        )
         OrderStep.CART -> openCart(state, state.cart, ctx, feedback = "", page = state.page)
         OrderStep.NEIGHBORHOOD -> OrderCheckout.openNeighborhoods(state, ctx, page = state.page, afterLocation = state.hasLocationPin)
         OrderStep.PAYMENT -> OrderCheckout.openPayment(state, ctx)
@@ -1689,9 +2209,47 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
 
         OrderStep.PRODUCT -> {
             val offers = ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol)
-            val pages = paginateMenuItems(offers)
-            ctx.catalog.category(state.categoryId.orEmpty()) == null ||
+            if (ctx.catalog.category(state.categoryId.orEmpty()) == null) return true
+            if (state.menu.any { it.startsWith("offer:") }) {
+                val pages = paginateMenuItems(offers)
                 listIsStale(state, valid = offers.map(::encodeOfferToken).toSet(), pageCount = pages.size, requireItems = true)
+            } else {
+                val productGroups = offers.groupBy { it.product.id }.values.toList()
+                val pages = paginateMenuItems(productGroups)
+                listIsStale(
+                    state,
+                    valid = productGroups.map { "prod:${it.first().product.id}" }.toSet(),
+                    pageCount = pages.size,
+                    requireItems = true,
+                )
+            }
+        }
+
+        OrderStep.VARIANT -> {
+            val productId = state.selectedProductId ?: return true
+            if (ctx.catalog.product(productId) == null) return true
+            val offers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+            val variantGroups = offers.groupBy { it.variant.id }.values.toList()
+            val pages = paginateMenuItems(variantGroups)
+            listIsStale(
+                state,
+                valid = variantGroups.map { "var:${it.first().variant.id}" }.toSet(),
+                pageCount = pages.size,
+                requireItems = true,
+            )
+        }
+
+        OrderStep.TEMPERATURE -> {
+            val productId = state.selectedProductId ?: return true
+            val variantId = state.selectedVariantId ?: return true
+            val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+                .filter { it.variant.id == variantId }
+            listIsStale(
+                state,
+                valid = variantOffers.map { "temp:${it.temperature.name}" }.toSet(),
+                pageCount = 1,
+                requireItems = true,
+            )
         }
 
         OrderStep.CART -> {
@@ -1783,14 +2341,58 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.PRODUCT -> {
-        val offers = state.menu.filter { it.startsWith("offer:") }.mapNotNull { token ->
-            decodeOfferToken(token)?.let { (p, v, t) -> ctx.catalog.offer(p, v, t)?.let(::toOfferLine) }
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        val offers = if (state.menu.any { it.startsWith("offer:") }) {
+            state.menu.filter { it.startsWith("offer:") }.mapNotNull { token ->
+                decodeOfferToken(token)?.let { (p, v, t) -> ctx.catalog.offer(p, v, t)?.let(::toOfferLine) }
+            }
+        } else {
+            val byProduct = ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol)
+                .groupBy { it.product.id }
+            state.menu.filter { it.startsWith("prod:") }.mapNotNull { token ->
+                byProduct[token.removePrefix("prod:")]?.let(::toProductOfferLine)
+            }
         }
         OrderReply.ChooseProduct(
             categoryName = ctx.catalog.category(state.categoryId.orEmpty())?.name.orEmpty(),
             offers = offers,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
+        )
+    }
+
+    OrderStep.VARIANT -> {
+        val productId = state.selectedProductId.orEmpty()
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        val byVariant = sellableOffersForProduct(ctx, productId, includeAlcohol).groupBy { it.variant.id }
+        val variants = state.menu.filter { it.startsWith("var:") }.mapNotNull { token ->
+            byVariant[token.removePrefix("var:")]?.let(::toVariantOfferLine)
+        }
+        OrderReply.ChooseVariant(
+            productName = ctx.catalog.product(productId)?.name.orEmpty(),
+            variants = variants,
+            hasMore = "more" in state.menu,
+            hasPrevious = "prev" in state.menu,
+        )
+    }
+
+    OrderStep.TEMPERATURE -> {
+        val productId = state.selectedProductId.orEmpty()
+        val variantId = state.selectedVariantId.orEmpty()
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+            .filter { it.variant.id == variantId }
+        val opts = state.menu.filter { it.startsWith("temp:") }.mapNotNull { token ->
+            runCatching { Temperature.valueOf(token.removePrefix("temp:")) }.getOrNull()?.let { temp ->
+                variantOffers.firstOrNull { it.temperature == temp }?.let {
+                    TemperatureOption(it.temperature, it.unitPriceCents)
+                }
+            }
+        }
+        OrderReply.ChooseTemperature(
+            productName = ctx.catalog.product(productId)?.name.orEmpty(),
+            variantLabel = ctx.catalog.variant(variantId)?.label.orEmpty(),
+            options = opts,
         )
     }
 
@@ -1806,7 +2408,37 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
         )
     }
 
-    OrderStep.QUANTITY -> OrderReply.AskQuantity(state.cart.lastOrNull()?.label.orEmpty())
+    OrderStep.QUANTITY -> {
+        val productId = state.selectedProductId
+        val variantId = state.selectedVariantId
+        val temperature = state.selectedTemperature
+        if (productId != null && variantId != null && temperature != null) {
+            val offer = ctx.catalog.offer(productId, variantId, temperature)
+            if (offer != null) {
+                OrderReply.AskQuantity(
+                    itemLabel = formatQuantityItemHeader(offer.product.name, offer.variant.label, offer.temperature),
+                    unitPriceCents = offer.unitPriceCents,
+                    remainingStock = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false),
+                    onlyNaturalNotice = isColdOutOfStockFor(offer.product, offer.variant, offer.temperature),
+                )
+            } else {
+                OrderReply.AskQuantity(
+                    itemLabel = ctx.catalog.product(productId)?.name.orEmpty(),
+                    unitPriceCents = 0L,
+                )
+            }
+        } else {
+            val last = state.cart.lastOrNull()
+            val stockCount = last?.let {
+                ctx.catalog.offer(it.productId, it.variantId, it.temperature)?.variant?.stockCount
+                    ?: ctx.catalog.variant(it.variantId)?.stockCount
+            }
+            val remaining = last?.let {
+                remainingStockForVariant(state.cart, it.variantId, stockCount, excludeLastLine = true)
+            }
+            OrderReply.AskQuantity(last?.label.orEmpty(), remainingStock = remaining)
+        }
+    }
 
     OrderStep.RETURNABLE_BOTTLE -> {
         val depositLines = state.cart.filter { it.hasReturnableDeposit }

@@ -78,7 +78,25 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.ChooseCategory("Adega Teste", categories))
         add(OrderReply.ChooseCategory("Adega Teste", categories, firstContactName = "Lucas", alcoholCutoff = "23:00", hasMore = true))
         add(OrderReply.ChooseProduct("Cervejas", offers))
+        add(OrderReply.ChooseProduct("Cervejas", listOf(OfferLine("Heineken lata", 590L, fromPrice = true))))
         add(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "Skol Litrão", hasMore = true, hasPrevious = true))
+        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L, fromPrice = true), OfferLine("Fardo com 12", 6490L))))
+        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L)), outOfStockItem = "Fardo com 12", hasMore = true, hasPrevious = true))
+        add(
+            OrderReply.ChooseTemperature(
+                productName = "Heineken",
+                variantLabel = "Fardo com 12",
+                options = listOf(TemperatureOption(Temperature.COLD, 6990L), TemperatureOption(Temperature.NATURAL, 6490L)),
+            ),
+        )
+        add(
+            OrderReply.ChooseTemperature(
+                productName = "Heineken",
+                variantLabel = "Fardo com 12",
+                options = listOf(TemperatureOption(Temperature.NATURAL, 6490L)),
+                outOfStockItem = "Heineken Fardo · gelada",
+            ),
+        )
         CartVariant.entries.forEach { variant ->
             add(
                 OrderReply.CartSummary(
@@ -97,8 +115,12 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.CartSummary("Adicionei *2x Heineken*.", cart))
         add(OrderReply.CartEmptied("Heineken", categories))
         add(OrderReply.AskQuantity("Heineken 350 ml"))
+        add(OrderReply.AskQuantity("Heineken · Fardo com 12 · Gelada", unitPriceCents = 6990L))
+        add(OrderReply.AskQuantity("Heineken · Fardo com 12 · Gelada", unitPriceCents = 6990L, remainingStock = 4))
+        add(OrderReply.AskQuantity("Heineken · Fardo com 12 · Natural", unitPriceCents = 6490L, remainingStock = 3, onlyNaturalNotice = true))
         add(OrderReply.QuantityInvalid)
         add(OrderReply.QuantityTooHigh(20))
+        add(OrderReply.QuantityAboveStock(4))
         add(OrderReply.MinOrderNotMet(3000L, 1500L, cart, categories.drop(3)))
         add(OrderReply.RepeatLastOrder(cart, "Rua das Flores, 120", "Centro", 500L))
         add(OrderReply.RepeatNoHistory(categories))
@@ -130,6 +152,7 @@ class RobotTextNeverLooksLikeMediaTest {
         add(review)
         add(review.copy(paymentMethod = PaymentMethod.PIX, cashChangeForCents = null, bottle = BottleLine.Charge(2, 1600L)))
         add(OrderReply.PriceChangedConfirm(listOf("Heineken"), review))
+        add(OrderReply.StockShortageConfirm(available = 2, review = review))
         add(
             OrderReply.OrderConfirmed(
                 orderNumber = 14,
@@ -171,9 +194,21 @@ class RobotTextNeverLooksLikeMediaTest {
                     eta = "30 a 45 min",
                     deliveredAt = if (status == OrderStatus.DELIVERED) "21:40" else null,
                     resumeHint = status == OrderStatus.NEW,
+                    menuHint = status != OrderStatus.CANCELLED,
                 ),
             )
         }
+        add(
+            OrderReply.OrderStatusReply(
+                orderNumber = 14,
+                status = OrderStatus.ACCEPTED,
+                paymentMethod = PaymentMethod.CASH,
+                totalCents = 13_480L,
+                eta = "30 a 45 min",
+                resumeHint = true,
+                menuHint = false,
+            ),
+        )
         add(
             OrderReply.OrderStatusReply(
                 orderNumber = 15,

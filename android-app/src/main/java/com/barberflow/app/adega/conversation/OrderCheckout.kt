@@ -1410,16 +1410,7 @@ internal object OrderCheckout {
         is OrderRejection.PriceChanged -> handlePriceChanged(state, reason, ctx, newOrderKey)
         is OrderRejection.TotalChanged -> handleTotalChanged(state, reason, ctx, newOrderKey)
         is OrderRejection.ItemUnavailable -> handleItemUnavailable(state, reason, ctx)
-        // Provisório até o lote da conversa: trata como item indisponível (temperatura da linha do carrinho).
-        is OrderRejection.StockShortage -> handleItemUnavailable(
-            state,
-            OrderRejection.ItemUnavailable(
-                reason.productId,
-                reason.variantId,
-                state.cart.firstOrNull { it.variantId == reason.variantId }?.temperature ?: Temperature.NATURAL,
-            ),
-            ctx,
-        )
+        is OrderRejection.StockShortage -> handleStockShortage(state, reason, ctx, newOrderKey)
 
         OrderRejection.AlcoholCutoff -> {
             val removed = state.cart.filter { it.isAlcoholic }.map { it.label }
@@ -1436,6 +1427,9 @@ internal object OrderCheckout {
                     menu = emptyList(),
                     page = 0,
                     categoryId = null,
+                    selectedProductId = null,
+                    selectedVariantId = null,
+                    selectedTemperature = null,
                     minorThisSession = false,
                     customerBringsDeposit = null,
                     paymentMethod = null,
@@ -1686,6 +1680,84 @@ internal object OrderCheckout {
         )
     }
 
+    private fun handleStockShortage(
+        state: OrderConversationState,
+        reason: OrderRejection.StockShortage,
+        ctx: OrderTurnContext,
+        newOrderKey: () -> String,
+    ): OrderDecision.Reply {
+        if (reason.available <= 0) {
+            return removeUnavailableVariant(state, reason.productId, reason.variantId, ctx)
+        }
+        val nb = activeNeighborhood(ctx, state.neighborhoodId)
+            ?: knownNeighborhood(ctx, state.neighborhoodId)
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+        val address = state.address?.takeIf { it.isNotBlank() }
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+        val payment = state.paymentMethod ?: return openPayment(state, ctx)
+
+        var remainingBudget = reason.available
+        val adjustedCart = mutableListOf<CartLine>()
+        for (line in state.cart) {
+            if (line.productId == reason.productId && line.variantId == reason.variantId) {
+                if (remainingBudget > 0) {
+                    val keptQty = minOf(
+                        line.quantity,
+                        remainingBudget,
+                        ctx.settings.maxUnitsPerItem,
+                        CartLine.MAX_QUANTITY,
+                    )
+                    if (keptQty > 0) {
+                        adjustedCart += line.copy(quantity = keptQty)
+                        remainingBudget -= keptQty
+                    }
+                }
+            } else {
+                adjustedCart += line
+            }
+        }
+        if (adjustedCart.isEmpty()) {
+            return removeUnavailableVariant(state, reason.productId, reason.variantId, ctx)
+        }
+
+        val adjustedState = state.copy(cart = adjustedCart)
+        val quoted = when (val result = quoteCart(adjustedState, ctx, nb.deliveryFeeCents)) {
+            is CartQuote.Missing -> return removeUnavailableLine(adjustedState, result.line, ctx)
+            CartQuote.Overflow -> return handoffHuman(state, ctx)
+            is CartQuote.Ok -> result
+        }
+        val refreshedCart = quoted.refreshedCart
+        val quote = quoted.quote
+
+        val changeFor = state.cashChangeForCents
+        if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
+            return changeTooLowDecision(
+                state = state.copy(cart = refreshedCart),
+                typedCents = changeFor,
+                totalCents = quote.totalCents,
+            )
+        }
+
+        val updatedState = state.copy(
+            step = OrderStep.REVIEW,
+            orderKey = newOrderKey(),
+            cart = refreshedCart,
+            reviewedTotalCents = quote.totalCents,
+            menu = emptyList(),
+            page = 0,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+        )
+        val review = buildReviewReply(quote, refreshedCart, updatedState.customerBringsDeposit, nb, address, payment, changeFor, ctx)
+        return OrderDecision.Reply(
+            next = updatedState,
+            reply = OrderReply.StockShortageConfirm(available = reason.available, review = review),
+            isConfirmation = false,
+            orderId = null,
+        )
+    }
+
     private fun handleItemUnavailable(
         state: OrderConversationState,
         reason: OrderRejection.ItemUnavailable,
@@ -1699,7 +1771,7 @@ internal object OrderCheckout {
         ctx = ctx,
     )
 
-    private fun removeUnavailableLine(
+    internal fun removeUnavailableLine(
         state: OrderConversationState,
         line: CartLine,
         ctx: OrderTurnContext,
@@ -1711,6 +1783,48 @@ internal object OrderCheckout {
         fallbackLabel = line.label,
         ctx = ctx,
     )
+
+    private fun removeUnavailableVariant(
+        state: OrderConversationState,
+        productId: String,
+        variantId: String,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val matched = state.cart.filter { it.productId == productId && it.variantId == variantId }
+        val removedLabels = if (matched.isNotEmpty()) {
+            matched.map { it.label }
+        } else {
+            val fallback = ctx.catalog.product(productId)?.let { p ->
+                val vLabel = ctx.catalog.variant(variantId)?.label.orEmpty()
+                if (vLabel.isBlank()) p.name else "${p.name} $vLabel"
+            } ?: "Item indisponível"
+            listOf(fallback)
+        }
+        val remaining = state.cart.filterNot { it.productId == productId && it.variantId == variantId }
+        val cleanBase = state.copy(
+            customerBringsDeposit = null,
+            paymentMethod = null,
+            cashChangeForCents = null,
+            reviewedTotalCents = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+        )
+        if (remaining.isEmpty()) {
+            return openCartEmptied(cleanBase, removedLabels.joinToString(", "), ctx)
+        }
+        return openCart(
+            state = cleanBase,
+            cart = remaining,
+            ctx = ctx,
+            feedback = "",
+            removedItems = removedLabels,
+            variant = CartVariant.OUT_OF_STOCK_CONFIRM,
+        )
+    }
 
     private fun removeUnavailableItem(
         state: OrderConversationState,
@@ -1738,6 +1852,9 @@ internal object OrderCheckout {
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
             invalidCount = 0,
             mediaCount = 0,
             softErrorCount = 0,

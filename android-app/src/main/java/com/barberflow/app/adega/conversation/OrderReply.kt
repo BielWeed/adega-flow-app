@@ -3,12 +3,20 @@ package com.barberflow.app.adega.conversation
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.Temperature
 
-/** Linha já rotulada de um item vendável exibida na lista de produtos. */
+/** Linha já rotulada de um produto, embalagem ou oferta exibida em lista numerada. */
 data class OfferLine(
     val label: String,
     val unitPriceCents: Long,
     val hasReturnableDeposit: Boolean = false,
+    val fromPrice: Boolean = false,
+)
+
+/** Opção de temperatura e preço em centavos para a etapa `TEMPERATURE`. */
+data class TemperatureOption(
+    val temperature: Temperature,
+    val unitPriceCents: Long,
 )
 
 /** Bairro atendido e taxa de entrega em centavos para a lista de bairros. */
@@ -105,6 +113,23 @@ sealed interface OrderReply {
         val hasPrevious: Boolean = false,
     ) : OrderReply
 
+    /** Lista de embalagens de um produto (`choose_variant`). */
+    data class ChooseVariant(
+        val productName: String,
+        val variants: List<OfferLine>,
+        val outOfStockItem: String? = null,
+        val hasMore: Boolean = false,
+        val hasPrevious: Boolean = false,
+    ) : OrderReply
+
+    /** Escolha de temperatura da embalagem (`choose_temperature`). */
+    data class ChooseTemperature(
+        val productName: String,
+        val variantLabel: String,
+        val options: List<TemperatureOption>,
+        val outOfStockItem: String? = null,
+    ) : OrderReply
+
     /**
      * Resumo do carrinho fundido com as categorias (`cart_summary`, `repeat_partial_out_of_stock`,
      * `item_out_of_stock_confirm` e restante após corte de álcool).
@@ -129,14 +154,26 @@ sealed interface OrderReply {
         val hasPrevious: Boolean = false,
     ) : OrderReply
 
-    /** Pergunta da quantidade de unidades do último item (`ask_quantity`). */
-    data class AskQuantity(val itemLabel: String) : OrderReply
+    /**
+     * Pergunta da quantidade (`ask_quantity`). Com [unitPriceCents] != null é a etapa do pedido em
+     * etapas (mostra preço unitário, estoque restante opcional e aviso opcional quando a gelada está
+     * em falta); com [unitPriceCents] == null é a edição de quantidade vinda do carrinho.
+     */
+    data class AskQuantity(
+        val itemLabel: String,
+        val unitPriceCents: Long? = null,
+        val remainingStock: Int? = null,
+        val onlyNaturalNotice: Boolean = false,
+    ) : OrderReply
 
     /** Entrada não numérica no passo de quantidade (`quantity_invalid`). */
     data object QuantityInvalid : OrderReply
 
     /** Quantidade acima do limite configurado por item (`quantity_too_high`). */
     data class QuantityTooHigh(val max: Int) : OrderReply
+
+    /** Quantidade pedida acima do estoque restante da embalagem (`quantity_above_stock`). */
+    data class QuantityAboveStock(val available: Int) : OrderReply
 
     /** Tentativa de fechar pedido abaixo do pedido mínimo (`min_order_not_met`). */
     data class MinOrderNotMet(
@@ -258,6 +295,12 @@ sealed interface OrderReply {
         val review: Review,
     ) : OrderReply
 
+    /** Aviso de falta parcial de estoque antes de confirmar com o novo resumo (`stock_shortage_confirm`). */
+    data class StockShortageConfirm(
+        val available: Int,
+        val review: Review,
+    ) : OrderReply
+
     /** Confirmação final de pedido gravado (`order_confirmed`). */
     data class OrderConfirmed(
         val orderNumber: Int,
@@ -297,7 +340,7 @@ sealed interface OrderReply {
         val deliveredAt: String? = null,
         val resumeHint: Boolean = false,
         val others: List<OrderStatusLine> = emptyList(),
-        val menuHint: Boolean = !resumeHint,
+        val menuHint: Boolean = false,
     ) : OrderReply
 
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */

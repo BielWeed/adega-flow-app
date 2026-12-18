@@ -1344,13 +1344,23 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `order_status matches all statuses in both styles and includes resume hint`() {
-        val newPix = OrderReply.OrderStatusReply(
+        val newPixDefault = OrderReply.OrderStatusReply(
             orderNumber = 15,
             status = OrderStatus.NEW,
             paymentMethod = PaymentMethod.PIX,
             totalCents = 10590L,
             eta = "30 a 45 min",
         )
+        assertFalse(newPixDefault.menuHint)
+        assertEquals(
+            "📦 *Pedido #15* — *Recebido*\n\n" +
+                "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
+                "*Total:* R$ 105,90 (Pix)",
+            withEmojis.format(newPixDefault),
+        )
+        assertEquals("", withEmojis.options(newPixDefault))
+
+        val newPix = newPixDefault.copy(menuHint = true)
         assertEquals(
             "📦 *Pedido #15* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
@@ -1366,15 +1376,6 @@ class OrderReplyFormatterTest {
             plain.format(newPix),
         )
         assertEquals("Para voltar ao menu, responda *0*.", withEmojis.options(newPix))
-
-        val newPixNoMenuHint = newPix.copy(menuHint = false)
-        assertEquals(
-            "📦 *Pedido #15* — *Recebido*\n\n" +
-                "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
-                "*Total:* R$ 105,90 (Pix)",
-            withEmojis.format(newPixNoMenuHint),
-        )
-        assertEquals("", withEmojis.options(newPixNoMenuHint))
 
         val newCash = newPix.copy(orderNumber = 14, paymentMethod = PaymentMethod.CASH, totalCents = 9190L)
         assertEquals(
@@ -1392,6 +1393,7 @@ class OrderReplyFormatterTest {
             totalCents = 9190L,
             eta = "30 a 45 min",
             resumeHint = true,
+            menuHint = true,
         )
         assertEquals(
             "📦 *Pedido #14* — *Em preparo*\n\n" +
@@ -1405,12 +1407,24 @@ class OrderReplyFormatterTest {
             withEmojis.options(acceptedWithHint),
         )
 
+        val acceptedResumeClosedStore = acceptedWithHint.copy(menuHint = false)
+        assertEquals(
+            "📦 *Pedido #14* — *Em preparo*\n\n" +
+                "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 45 min.\n\n" +
+                "*Total:* R$ 91,90 (Dinheiro)\n" +
+                "Seu carrinho continua salvo.",
+            withEmojis.format(acceptedResumeClosedStore),
+        )
+        assertEquals("Seu carrinho continua salvo.", withEmojis.options(acceptedResumeClosedStore))
+        assertFalse(withEmojis.format(acceptedResumeClosedStore).contains("*0*"))
+
         val outForDelivery = OrderReply.OrderStatusReply(
             orderNumber = 16,
             status = OrderStatus.OUT_FOR_DELIVERY,
             paymentMethod = PaymentMethod.CARD,
             totalCents = 3870L,
             eta = "30 a 45 min",
+            menuHint = true,
         )
         assertEquals(
             "📦 *Pedido #16* — *Saiu para entrega*\n\n" +
@@ -1427,6 +1441,7 @@ class OrderReplyFormatterTest {
             totalCents = 9190L,
             eta = "30 a 45 min",
             deliveredAt = "21:52",
+            menuHint = true,
         )
         assertEquals(
             "📦 *Pedido #14* — *Entregue*\n\n" +
@@ -1442,6 +1457,7 @@ class OrderReplyFormatterTest {
             paymentMethod = PaymentMethod.CASH,
             totalCents = 9190L,
             eta = "30 a 45 min",
+            menuHint = true,
         )
         assertEquals(
             "📦 *Pedido #14* — *Cancelado*\n\n" +
@@ -1469,6 +1485,7 @@ class OrderReplyFormatterTest {
                     eta = "30 a 50 min",
                 ),
             ),
+            menuHint = true,
         )
         assertEquals(
             "Você tem *2 pedidos* em andamento:\n\n" +
@@ -1493,7 +1510,7 @@ class OrderReplyFormatterTest {
             plain.format(twoOrders),
         )
 
-        val withResumeHint = twoOrders.copy(resumeHint = true)
+        val withResumeHint = twoOrders.copy(resumeHint = true, menuHint = true)
         assertEquals(
             "Você tem *2 pedidos* em andamento:\n\n" +
                 "📦 *Pedido #2* — *Em preparo*\n" +
@@ -1537,6 +1554,7 @@ class OrderReplyFormatterTest {
             totalCents = 9_999_999L,
             eta = "30 a 45 min",
             others = others,
+            menuHint = true,
         )
         val text = withEmojis.format(reply)
         assertTrue(text.startsWith("Você tem *20 pedidos* em andamento:\n\n"))
@@ -2117,6 +2135,8 @@ class OrderReplyFormatterTest {
             assertTrue("Linha longa de produto mantém preço: $line", line.endsWith("— R$ 35,00"))
         }
 
+        val qtyStep = send("1")
+        assertEquals(OrderStep.QUANTITY, qtyStep.step)
         val cartStep = send("1")
         assertEquals(OrderStep.CART, cartStep.step)
         assertEquals("número 1 continua escolhendo prod-01", "prod-01", cartStep.state.cart.single().productId)
@@ -2195,9 +2215,117 @@ class OrderReplyFormatterTest {
         assertEquals(3, lines.size)
         assertEquals("depois do corte o texto das três linhas é igual", 1, lines.map { it.substringAfter(' ') }.toSet().size)
         // O número escolhido (2) aponta para o segundo produto, mesmo com os nomes cortados indistinguíveis.
-        val cart = send("2")
+        assertEquals(OrderStep.QUANTITY, send("2").step)
+        val cart = send("1")
         assertEquals(OrderStep.CART, cart.step)
         assertEquals("prod-2", cart.state.cart.single().productId)
+    }
+
+    @Test
+    fun `staged product variant temperature quantity and stock replies match expected copy in both styles`() {
+        val fromPriceList = OrderReply.ChooseProduct(
+            categoryName = "Cervejas",
+            offers = listOf(
+                OfferLine("Heineken lata", 590L, fromPrice = true),
+                OfferLine("Brahma 350 ml", 490L, fromPrice = false),
+            ),
+        )
+        val expectedProducts = "*Cervejas*\n\n" +
+            "1️⃣ Heineken lata — a partir de R$ 5,90\n" +
+            "2️⃣ Brahma 350 ml — R$ 4,90\n\n" +
+            "Responda com o *número* do item.\n" +
+            "0️⃣ Menu principal"
+        assertEquals(expectedProducts, withEmojis.format(fromPriceList))
+        assertEquals(expectedProducts, plain.format(fromPriceList))
+
+        val chooseVariant = OrderReply.ChooseVariant(
+            productName = "Heineken lata",
+            variants = listOf(
+                OfferLine("Unidade", 590L, fromPrice = true),
+                OfferLine("Fardo com 12", 6490L, fromPrice = false),
+            ),
+        )
+        val expectedVariant = "*Heineken lata* — qual embalagem?\n\n" +
+            "1️⃣ Unidade — a partir de R$ 5,90\n" +
+            "2️⃣ Fardo com 12 — R$ 64,90\n\n" +
+            "Responda com o *número* da opção.\n" +
+            "0️⃣ Menu principal"
+        assertEquals(expectedVariant, withEmojis.format(chooseVariant))
+        assertEquals(expectedVariant, plain.format(chooseVariant))
+
+        val chooseTemp = OrderReply.ChooseTemperature(
+            productName = "Heineken",
+            variantLabel = "Fardo com 12",
+            options = listOf(
+                TemperatureOption(Temperature.COLD, 6990L),
+                TemperatureOption(Temperature.NATURAL, 6490L),
+            ),
+        )
+        val expectedTemp = "*Heineken · Fardo com 12*\n" +
+            "Gelada ou natural?\n\n" +
+            "1️⃣ Gelada — R$ 69,90\n" +
+            "2️⃣ Natural — R$ 64,90\n\n" +
+            "Responda com o *número* da opção.\n" +
+            "0️⃣ Menu principal"
+        assertEquals(expectedTemp, withEmojis.format(chooseTemp))
+        assertEquals(expectedTemp, plain.format(chooseTemp))
+
+        val askQtyWithStock = OrderReply.AskQuantity(
+            itemLabel = "Heineken · Fardo com 12 · Gelada",
+            unitPriceCents = 6990L,
+            remainingStock = 5,
+        )
+        val expectedQtyWithStock = "*Heineken · Fardo com 12 · Gelada*\n" +
+            "R$ 69,90 cada (restam 5)\n\n" +
+            "Quantos você quer? Responda com o número.\n" +
+            "0️⃣ Menu principal"
+        assertEquals(expectedQtyWithStock, withEmojis.format(askQtyWithStock))
+        assertEquals(expectedQtyWithStock, plain.format(askQtyWithStock))
+
+        val askQtyOnlyNatural = OrderReply.AskQuantity(
+            itemLabel = "Heineken · Fardo com 12 · Natural",
+            unitPriceCents = 6490L,
+            remainingStock = 3,
+            onlyNaturalNotice = true,
+        )
+        val expectedQtyOnlyNatural = "*Heineken · Fardo com 12 · Natural*\n" +
+            "Agora só temos *natural* — R$ 64,90 cada. (restam 3)\n\n" +
+            "Quantos você quer? Responda com o número.\n" +
+            "0️⃣ Menu principal"
+        assertEquals(expectedQtyOnlyNatural, withEmojis.format(askQtyOnlyNatural))
+        assertEquals(expectedQtyOnlyNatural, plain.format(askQtyOnlyNatural))
+
+        val aboveStock = OrderReply.QuantityAboveStock(4)
+        val expectedAboveStock = "Só temos *4*. Quantas você quer?\n\n" +
+            "Responda com o número ou *0* para o menu."
+        assertEquals(expectedAboveStock, withEmojis.format(aboveStock))
+        assertEquals(expectedAboveStock, plain.format(aboveStock))
+
+        val review = OrderReply.Review(
+            cart = listOf(
+                CartLine(
+                    productId = "p-hnk",
+                    variantId = "v-fardo",
+                    temperature = Temperature.COLD,
+                    quantity = 2,
+                    unitPriceCents = 6990L,
+                    productName = "Heineken",
+                    variantLabel = "Fardo com 12",
+                    isAlcoholic = true,
+                ),
+            ),
+            neighborhood = "Centro",
+            deliveryFeeCents = 500L,
+            addressDisplay = "Rua das Flores, 120 — Centro",
+            paymentMethod = PaymentMethod.PIX,
+            eta = "30 a 45 min",
+        )
+        val shortage = OrderReply.StockShortageConfirm(available = 2, review = review)
+        assertTrue(withEmojis.format(shortage).startsWith("Enquanto você confirmava, outro cliente levou algumas. Agora só tem *2*.\n\n"))
+        assertTrue(plain.format(shortage).startsWith("Enquanto você confirmava, outro cliente levou algumas. Agora só tem *2*.\n\n"))
+        assertFalse(plain.format(shortage).contains("⚠️"))
+        assertTrue(plain.format(shortage).contains("1️⃣ *Confirmar pedido*"))
+        assertTrue(plain.format(shortage).contains("2️⃣ *Alterar itens*"))
     }
     @Test
     fun `bullet lists of removed items are cut at 80 chars too, and short items stay exactly as they were`() {

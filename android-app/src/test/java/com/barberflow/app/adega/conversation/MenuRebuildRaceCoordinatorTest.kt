@@ -9,7 +9,8 @@ import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.CustomerProfile
 import com.barberflow.app.adega.domain.CustomerRepository
 import com.barberflow.app.adega.domain.PaymentMethod
-import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.messaging.InboundTurn
@@ -137,13 +138,15 @@ class MenuRebuildRaceCoordinatorTest {
         say("1")
         say("1")
         assertEquals(OrderStep.PRODUCT, state().step)
-        assertEquals("offer:p-heineken|v-heineken-fardo|COLD", state().menu[0])
+        assertEquals("prod:p-heineken", state().menu[0])
     }
 
     private suspend fun toNeighborhoodList() {
         toProductList()
-        say("1")
-        say("1")
+        say("1") // Heineken → TEMPERATURE
+        say("1") // Gelada → QUANTITY
+        say("1") // 1x → CART
+        say("1") // Fechar → NEIGHBORHOOD
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertEquals(listOf("nb:nb-centro", "nb:nb-vila-nova", "nb:nb-jardim-america", "nb:nb-sao-jose"), state().menu)
     }
@@ -156,7 +159,7 @@ class MenuRebuildRaceCoordinatorTest {
         assertEquals(listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"), state().menu)
     }
 
-    private suspend fun heinekenColdOff() = adega.setVariantInStock("v-heineken-fardo", Temperature.COLD, false)
+    private suspend fun heinekenOff() = adega.setProductInStock("p-heineken", false)
 
     private suspend fun centroOff() {
         val centro = adega.neighborhoods().first { it.id == "nb-centro" }
@@ -168,30 +171,35 @@ class MenuRebuildRaceCoordinatorTest {
     @Test
     fun `product list - the number typed right after the repeated list is the item that list showed`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
 
         val repeated = say("abc")
-        assertTrue(repeated.reply!!.contains("1️⃣ Heineken 350 ml (fardo c/ 12) · natural"))
-        assertTrue(repeated.reply!!.contains("2️⃣ Brahma"))
+        assertTrue(repeated.reply!!.contains("1️⃣ Brahma"))
+        assertTrue(repeated.reply!!.contains("2️⃣ Skol Litrão"))
 
         say("2")
-        assertEquals("o 2 da lista repetida é a Brahma", listOf("p-brahma"), state().cart.map { it.productId })
+        assertEquals(OrderStep.QUANTITY, state().step)
+        assertEquals("p-skol-litrao", state().selectedProductId)
+        say("1")
+        assertEquals("o 2 da lista repetida é a Skol Litrão", listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product list - a number typed from the old list while the rebuilt one is still queued picks nothing`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
 
         val rebuilt = burst("abc")
         val rebuiltId = requireNotNull(rebuilt.outboxId)
-        assertFalse(rebuilt.reply!!.contains("Heineken 350 ml (fardo c/ 12) · gelada"))
+        assertFalse(rebuilt.reply!!.contains("1️⃣ Heineken"))
+        assertTrue(rebuilt.reply!!.contains("1️⃣ Brahma"))
 
         val old = burst("2")
         assertNull("o 2 da tela velha não vira resposta", old.reply)
         assertEquals("a fila segue com a lista refeita", rebuiltId, old.outboxId)
         assertEquals(listOf(rebuiltId), pendingIds())
         assertTrue("nada foi escolhido", state().cart.isEmpty())
+        assertNull(state().selectedProductId)
         assertEquals(OrderStep.PRODUCT, state().step)
 
         val stored = requireNotNull(db.menus().get(chat)).itemsJson
@@ -199,80 +207,91 @@ class MenuRebuildRaceCoordinatorTest {
 
         markSent(rebuiltId)
         say("2")
-        assertEquals("depois de ver a lista nova, o 2 é a Brahma", listOf("p-brahma"), state().cart.map { it.productId })
+        assertEquals("p-skol-litrao", state().selectedProductId)
+        say("1")
+        assertEquals("depois de ver a lista nova, o 2 é a Skol Litrão", listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product list - the rebuilt list was cancelled before it left, so the number does not choose and the list is sent again`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
 
         val rebuiltId = requireNotNull(burst("abc").outboxId)
         assertEquals(1, db.dao().cancelOutboxById(rebuiltId))
 
         val again = burst("2")
         assertNotNull("repete a lista em vez de escolher", again.reply)
-        assertTrue(again.reply!!.contains("2️⃣ Brahma"))
+        assertTrue(again.reply!!.contains("2️⃣ Skol Litrão"))
         assertTrue("nada foi escolhido", state().cart.isEmpty())
         val resentId = requireNotNull(again.outboxId)
         assertTrue(resentId != rebuiltId)
 
         // E a lista reenviada vale o mesmo que a primeira: enquanto não sair, o número da tela velha não escolhe.
-        val whilePending = burst("3")
+        val whilePending = burst("2")
         assertNull(whilePending.reply)
         assertTrue(state().cart.isEmpty())
+        assertEquals(OrderStep.PRODUCT, state().step)
 
         markSent(resentId)
-        say("3")
-        assertEquals("depois da lista nova, o 3 é a Skol", listOf("p-skol-litrao"), state().cart.map { it.productId })
+        say("2")
+        say("1")
+        assertEquals("depois da lista nova, o 2 é a Skol", listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product list - a rebuilt list that may have reached the client (claimed, uncertain) already counts as seen`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
 
         val rebuiltId = requireNotNull(burst("abc").outboxId)
         assertEquals(1, db.dao().claimOutbox(rebuiltId, clockMs + 1_000_000L))
         assertEquals("UNCERTAIN", db.dao().outboxMessage(rebuiltId)?.state)
 
-        say("2")
+        say("1")
+        say("1")
         assertEquals(listOf("p-brahma"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product list - the item the client picked is gone - the refreshed list is not chosen from until it leaves`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
 
-        // O cliente digita 1 (a Heineken gelada que acabou): o robô avisa e mostra a lista de agora.
+        // O cliente digita 1 (a Heineken que acabou): o robô avisa e mostra a lista de agora.
         val refreshed = burst("1")
-        assertTrue(refreshed.reply!!.contains("Heineken 350 ml (fardo c/ 12) · gelada"))
+        assertTrue(refreshed.reply!!.contains("Heineken"))
+        assertTrue(refreshed.reply!!.contains("acabou de ficar em falta"))
         val refreshedId = requireNotNull(refreshed.outboxId)
 
-        // O 3 da tela velha era a Brahma; na lista nova o 3 é a Skol: não pode escolher nenhuma das duas.
-        val old = burst("3")
+        // O 2 da tela velha era a Brahma; na lista nova o 2 é a Skol: não pode escolher nenhuma das duas.
+        val old = burst("2")
         assertNull(old.reply)
         assertTrue(state().cart.isEmpty())
+        assertEquals(OrderStep.PRODUCT, state().step)
 
         markSent(refreshedId)
-        say("3")
-        assertEquals("o 3 da lista nova é a Skol", listOf("p-skol-litrao"), state().cart.map { it.productId })
+        say("2")
+        say("1")
+        assertEquals("o 2 da lista nova é a Skol", listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     @Test
     fun `product list - an item added later does not rebuild the list, the number from the screen keeps its item`() = runBlocking<Unit> {
         toProductList()
-        val brahma = adega.snapshot().variant("v-brahma-fardo")!!
-        assertTrue(adega.saveVariant(brahma.copy(naturalPriceCents = 4000L)))
+        assertTrue(adega.saveProduct(Product("p-amstel", "cat-cervejas", "Amstel", isAlcoholic = true, sortOrder = 0)))
+        assertTrue(adega.saveVariant(ProductVariant("v-amstel", "p-amstel", "350 ml", naturalPriceCents = null, coldPriceCents = 4000L)))
 
         val repeated = burst("abc")
-        assertTrue(repeated.reply!!.contains("3️⃣ Brahma"))
-        assertFalse("o item novo não aparece na lista que o cliente tem", repeated.reply!!.contains("Brahma 350 ml (fardo c/ 12) · natural"))
+        assertTrue(repeated.reply!!.contains("2️⃣ Brahma"))
+        assertFalse("o item novo não aparece na lista que o cliente tem", repeated.reply!!.contains("Amstel"))
 
-        val picked = burst("4")
+        val picked = burst("3")
         assertNotNull(picked.reply)
-        assertEquals("o 4 da tela é a Skol, mesmo com Brahma natural criada depois", listOf("p-skol-litrao"), state().cart.map { it.productId })
+        assertEquals(OrderStep.QUANTITY, state().step)
+        assertEquals("o 3 da tela é a Skol, mesmo com Amstel criada depois", "p-skol-litrao", state().selectedProductId)
+        say("1")
+        assertEquals(listOf("p-skol-litrao"), state().cart.map { it.productId })
     }
 
     // ---------- Bairros ----------
@@ -352,14 +371,16 @@ class MenuRebuildRaceCoordinatorTest {
     @Test
     fun `an audio sent on a stale product list repeats the list the state really has`() = runBlocking<Unit> {
         toProductList()
-        heinekenColdOff()
+        heinekenOff()
         val media = coord.process(
             InboundTurn("ev-media", chat, "c-1", "", MediaKind.AUDIO, clockMs + 5_000L, null),
             preservePendingPrompt = true,
         )
         media.outboxId?.let { markSent(it) }
-        assertFalse(media.reply!!.contains("Heineken 350 ml (fardo c/ 12) · gelada"))
-        say("2")
+        assertFalse(media.reply!!.contains("1️⃣ Heineken"))
+        assertTrue(media.reply!!.contains("1️⃣ Brahma"))
+        say("1")
+        say("1")
         assertEquals(listOf("p-brahma"), state().cart.map { it.productId })
     }
 }

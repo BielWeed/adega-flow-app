@@ -219,9 +219,9 @@ class OrderConversationCoordinatorTest {
     }
 
     private suspend fun advanceToAddressText(coord: OrderConversationCoordinator, clientId: String = "c-1") {
-        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT (Cervejas); 1 -> CART (Heineken);
-        // 1 -> NEIGHBORHOOD (sem endereço salvo); 1 -> ADDRESS_TEXT (Centro).
-        for (input in listOf("Oi", "1", "1", "1", "1", "1")) {
+        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT (Cervejas); 1 -> TEMPERATURE (Heineken);
+        // 1 -> QUANTITY (Gelada); 1 -> CART (1x); 1 -> NEIGHBORHOOD (sem endereço salvo); 1 -> ADDRESS_TEXT (Centro).
+        for (input in listOf("Oi", "1", "1", "1", "1", "1", "1", "1")) {
             val res = coord.process(turn(input, clientId = clientId), preservePendingPrompt = false)
             assertNotNull(res.reply)
         }
@@ -664,7 +664,7 @@ class OrderConversationCoordinatorTest {
         seedClient()
         val coord1 = coordinator(runner = newRunner("ord-1"))
 
-        for (input in listOf("Oi", "1", "1", "1")) {
+        for (input in listOf("Oi", "1", "1", "1", "1", "1")) {
             assertNotNull(coord1.process(turn(input), preservePendingPrompt = false).reply)
         }
         assertEquals(OrderStep.CART, RoomOrderSessionStore(db).load(chat)?.state?.step)
@@ -765,11 +765,11 @@ class OrderConversationCoordinatorTest {
         val askAge = send("Maria")
         assertTrue(askAge.reply!!.contains("18 anos ou mais"))
 
-        // 1 (18+) -> CATEGORY; 1 (Cervejas) -> PRODUCT; 1 (Heineken) -> CART;
+        // 1 (18+) -> CATEGORY; 1 (Cervejas) -> PRODUCT; 1 (Heineken) -> TEMPERATURE; 1 (Gelada) -> QUANTITY; 1 (1x) -> CART;
         // 1 (Fechar) -> NEIGHBORHOOD (sem oferecer endereço antigo); 1 (Centro) -> ADDRESS_TEXT;
         // "Rua Nova, 10" -> PAYMENT; 1 (Pix) -> REVIEW.
         var lastOutbox: String? = null
-        for (stepInput in listOf("1", "1", "1", "1", "1", "Rua Nova, 10", "1")) {
+        for (stepInput in listOf("1", "1", "1", "1", "1", "1", "1", "Rua Nova, 10", "1")) {
             val res = send(stepInput)
             assertNotNull(res.reply)
             lastOutbox = res.outboxId
@@ -840,8 +840,8 @@ class OrderConversationCoordinatorTest {
             return result to (countingStore.saveCount - before)
         }
 
-        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT; 1 -> CART; 1 -> NEIGHBORHOOD; 1 -> ADDRESS_TEXT.
-        for (input in listOf("Oi", "1", "1", "1", "1", "1")) {
+        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT; 1 -> TEMPERATURE; 1 -> QUANTITY; 1 -> CART; 1 -> NEIGHBORHOOD; 1 -> ADDRESS_TEXT.
+        for (input in listOf("Oi", "1", "1", "1", "1", "1", "1", "1")) {
             val (res, saves) = processAndCountSaves(input)
             assertNotNull(res.reply)
             assertEquals("Turno '$input' deve salvar a sessão exatamente 1 vez", 1, saves)

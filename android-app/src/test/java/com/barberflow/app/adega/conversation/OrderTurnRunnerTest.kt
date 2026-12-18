@@ -266,10 +266,12 @@ class OrderTurnRunnerTest {
         val runner = runnerFor(adega)
         val convId = "wa:to"
 
-        // Inicia, abre categorias, escolhe Cervejas e adiciona Heineken ao carrinho
+        // Inicia, abre categorias, escolhe Cervejas -> Heineken -> Gelada -> 1x e abre o carrinho
         runner.run(convId, "c-to", OrderInput("Oi"), baseNow, withEmojis = true, timeoutMinutes = 30)
         runner.run(convId, "c-to", OrderInput("1"), baseNow + 10_000L, withEmojis = true, timeoutMinutes = 30)
         runner.run(convId, "c-to", OrderInput("1"), baseNow + 20_000L, withEmojis = true, timeoutMinutes = 30)
+        runner.run(convId, "c-to", OrderInput("1"), baseNow + 22_000L, withEmojis = true, timeoutMinutes = 30)
+        runner.run(convId, "c-to", OrderInput("1"), baseNow + 25_000L, withEmojis = true, timeoutMinutes = 30)
         val inCart = runner.run(convId, "c-to", OrderInput("1"), baseNow + 30_000L, withEmojis = true, timeoutMinutes = 30)
         assertEquals(OrderStep.CART, inCart.step)
         assertEquals(1, inCart.state.cart.size)

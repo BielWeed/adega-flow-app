@@ -52,7 +52,10 @@ class RobotSimulatorTest {
             "1",
             "1",
             "1",
+            "1",
+            "1",
             "7",
+            "1",
             "1",
             "1",
             "1",
@@ -79,8 +82,8 @@ class RobotSimulatorTest {
     @Test
     fun `location button feeds location kind`() = runBlocking {
         val simulator = RobotSimulator(clock = advancingClock())
-        // Leva a conversa até ADDRESS_TEXT (cadastro -> 18+ -> Cervejas -> Heineken -> fechar -> Centro)
-        val stepsToAddressText = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "1", "1")
+        // Leva a conversa até ADDRESS_TEXT (cadastro -> 18+ -> Cervejas -> Heineken -> Gelada -> 1x -> fechar -> Centro)
+        val stepsToAddressText = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "1", "1")
         for (message in stepsToAddressText) {
             simulator.send(message)
         }

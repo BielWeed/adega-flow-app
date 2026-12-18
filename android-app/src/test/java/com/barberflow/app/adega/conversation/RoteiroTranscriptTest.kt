@@ -155,14 +155,15 @@ class RoteiroTranscriptTest {
         val b = parseExample('b')
         val c = parseExample('c')
 
-        assertEquals(13, a.count { it.expectedReply != null })
-        assertEquals((1..13).toList(), a.mapNotNull { it.expectedRobotNumber })
+        // Pedido em etapas: (a) ganhou temperatura + quantidade da cerveja e quantidade do gelo; (c) perdeu o "Mudar quantidade".
+        assertEquals(16, a.count { it.expectedReply != null })
+        assertEquals((1..16).toList(), a.mapNotNull { it.expectedRobotNumber })
 
         assertEquals(5, b.count { it.expectedReply != null })
         assertEquals((1..5).toList(), b.mapNotNull { it.expectedRobotNumber })
 
-        assertEquals(13, c.count { it.expectedReply != null })
-        assertEquals((1..13).toList(), c.mapNotNull { it.expectedRobotNumber })
+        assertEquals(12, c.count { it.expectedReply != null })
+        assertEquals((1..12).toList(), c.mapNotNull { it.expectedRobotNumber })
     }
 
     @Test

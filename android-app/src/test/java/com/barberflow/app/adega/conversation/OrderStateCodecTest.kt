@@ -80,6 +80,9 @@ class OrderStateCodecTest {
             priceUpdatePending = true,
             closedNoticeUntil = 1_797_556_200_000L,
             closedNoticeOutboxId = "reply:ev-10",
+            selectedProductId = "p-skol",
+            selectedVariantId = "v-litrao",
+            selectedTemperature = Temperature.COLD,
             version = 1,
         )
 
@@ -136,6 +139,80 @@ class OrderStateCodecTest {
         assertFalse(plain.has("rebuiltOutboxId"))
         assertNull(OrderStateCodec.decode(plain.toString()) { "unused" }.rebuiltOutboxId)
         assertEquals(OrderConversationState.CURRENT_VERSION, OrderStateCodec.decode(json.toString()) { "unused" }.version)
+    }
+
+    @Test
+    fun `staged selection fields round trip and legacy state without them decodes cleanly keeping version 1`() {
+        assertEquals(1, OrderConversationState.CURRENT_VERSION)
+
+        val variantState = OrderConversationState(
+            step = OrderStep.VARIANT,
+            orderKey = "k-var",
+            categoryId = "cat-cervejas",
+            selectedProductId = "p-hnk",
+            menu = listOf("var:v-un", "var:v-fardo"),
+        )
+        assertEquals(variantState, OrderStateCodec.decode(OrderStateCodec.encode(variantState)) { "unused" })
+
+        val tempState = OrderConversationState(
+            step = OrderStep.TEMPERATURE,
+            orderKey = "k-temp",
+            categoryId = "cat-cervejas",
+            selectedProductId = "p-hnk",
+            selectedVariantId = "v-fardo",
+            menu = listOf("temp:COLD", "temp:NATURAL"),
+        )
+        assertEquals(tempState, OrderStateCodec.decode(OrderStateCodec.encode(tempState)) { "unused" })
+
+        val qtyState = OrderConversationState(
+            step = OrderStep.QUANTITY,
+            orderKey = "k-qty",
+            categoryId = "cat-cervejas",
+            selectedProductId = "p-hnk",
+            selectedVariantId = "v-fardo",
+            selectedTemperature = Temperature.COLD,
+        )
+        assertEquals(qtyState, OrderStateCodec.decode(OrderStateCodec.encode(qtyState)) { "unused" })
+
+        // Estado gravado antes das etapas novas: versão 1, sem selected*, com menu antigo `offer:...` e carrinho vivo.
+        val legacyJson = """
+            {
+              "version": 1,
+              "step": "PRODUCT",
+              "orderKey": "k-old-cart",
+              "categoryId": "cat-cervejas",
+              "menu": ["offer:p-hnk|v-fardo|COLD", "offer:p-hnk|v-fardo|NATURAL"],
+              "page": 0,
+              "cart": [
+                {
+                  "productId": "p-gelo",
+                  "variantId": "v-gelo-5",
+                  "temperature": "NONE",
+                  "quantity": 2,
+                  "unitPriceCents": 2200,
+                  "productName": "Gelo filtrado",
+                  "variantLabel": "5 kg",
+                  "isAlcoholic": false,
+                  "hasReturnableDeposit": false,
+                  "depositUnitCents": 0
+                }
+              ]
+            }
+        """.trimIndent()
+        var fallbackUsed = false
+        val decoded = OrderStateCodec.decode(legacyJson) {
+            fallbackUsed = true
+            "fresh"
+        }
+        assertFalse(fallbackUsed)
+        assertEquals(OrderStep.PRODUCT, decoded.step)
+        assertEquals("k-old-cart", decoded.orderKey)
+        assertEquals(listOf("offer:p-hnk|v-fardo|COLD", "offer:p-hnk|v-fardo|NATURAL"), decoded.menu)
+        assertEquals(1, decoded.cart.size)
+        assertEquals(2, decoded.cart.single().quantity)
+        assertNull(decoded.selectedProductId)
+        assertNull(decoded.selectedVariantId)
+        assertNull(decoded.selectedTemperature)
     }
 
     @Test

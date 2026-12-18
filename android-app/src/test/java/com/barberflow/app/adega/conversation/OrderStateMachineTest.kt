@@ -835,12 +835,12 @@ class OrderStateMachineTest {
         val cats = machine.handle(startState().copy(step = OrderStep.MAIN_MENU), OrderInput("1"), ctxOpen) as OrderDecision.Reply
         val products = machine.handle(cats.next, OrderInput("1"), ctxOpen) as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, products.next.step)
-        assertEquals("offer:p-heineken|v-heineken-fardo|COLD", products.next.menu[0])
+        assertEquals("prod:p-heineken", products.next.menu[0])
 
-        // Dono marca Heineken gelada como em falta entre os dois turnos
+        // Dono marca Heineken como em falta entre os dois turnos
         val updatedCatalog = AdegaTestFixture.catalog.copy(
-            variants = AdegaTestFixture.catalog.variants.map {
-                if (it.id == "v-heineken-fardo") it.copy(coldInStock = false) else it
+            products = AdegaTestFixture.catalog.products.map {
+                if (it.id == "p-heineken") it.copy(inStock = false) else it
             },
         )
         val refreshed = machine.handle(
@@ -850,10 +850,10 @@ class OrderStateMachineTest {
         ) as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, refreshed.next.step)
         val reply = refreshed.reply as OrderReply.ChooseProduct
-        assertEquals("Heineken 350 ml (fardo c/ 12) · gelada", reply.outOfStockItem)
-        assertEquals(4, reply.offers.size)
-        assertEquals("Heineken 350 ml (fardo c/ 12) · natural", reply.offers[0].label)
-        assertEquals("offer:p-heineken|v-heineken-fardo|NATURAL", refreshed.next.menu[0])
+        assertEquals("Heineken", reply.outOfStockItem)
+        assertEquals(3, reply.offers.size)
+        assertEquals("Brahma", reply.offers[0].label)
+        assertEquals("prod:p-brahma", refreshed.next.menu[0])
     }
 
     @Test
@@ -875,6 +875,9 @@ class OrderStateMachineTest {
         assertEquals(11, reply.orderNumber)
         assertEquals(OrderStatus.OUT_FOR_DELIVERY, reply.status)
         assertTrue(reply.resumeHint)
+        assertFalse("com loja fechada não promete *0* para o menu", reply.menuHint)
+        assertFalse(formatter.format(reply).contains("*0*"))
+        assertTrue(formatter.format(reply).endsWith("Seu carrinho continua salvo."))
         assertEquals(
             listOf(
                 OrderStatusLine(
@@ -888,6 +891,17 @@ class OrderStateMachineTest {
             ),
             reply.others,
         )
+
+        // Com a loja aberta, o carrinho salvo oferece continuar ou *0* para o menu.
+        val openDecision = machine.handle(
+            inCart,
+            OrderInput("STATUS"),
+            AdegaTestFixture.context(storeStatus = AdegaTestFixture.openStatus, openOrders = listOf(newer)),
+        ) as OrderDecision.Reply
+        val openReply = openDecision.reply as OrderReply.OrderStatusReply
+        assertTrue(openReply.resumeHint)
+        assertTrue(openReply.menuHint)
+        assertTrue(formatter.format(openReply).contains("*0* para o menu"))
     }
 
     @Test
@@ -1038,6 +1052,20 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.MAIN_MENU, zeroMinor.next.step)
         assertTrue(zeroMinor.next.minorThisSession)
         assertEquals(OrderReply.MainMenu("Pedro", expired = false), zeroMinor.reply)
+
+        // 5) Loja fechada + carrinho salvo: não promete *0* no RESUME_HINT porque "0" devolve loja fechada.
+        val line = toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!)
+        val closedCartState = startState().copy(step = OrderStep.CART, cart = listOf(line))
+        assertFalse(menuResetOpensMainMenu(closedCartState, closedCtx))
+        val closedCartStatus = machine.handle(closedCartState, OrderInput("Status"), closedCtx) as OrderDecision.Reply
+        val closedCartReply = closedCartStatus.reply as OrderReply.OrderStatusReply
+        assertTrue(closedCartReply.resumeHint)
+        assertFalse(closedCartReply.menuHint)
+        val closedCartText = formatter.format(closedCartReply)
+        assertTrue(closedCartText.contains("Seu carrinho continua salvo."))
+        assertFalse(closedCartText.contains("*0*"))
+        val zeroClosedCart = machine.handle(closedCartStatus.next, OrderInput("0"), closedCtx) as OrderDecision.Reply
+        assertTrue(zeroClosedCart.reply is OrderReply.StoreClosed)
     }
 
     @Test
@@ -1099,22 +1127,38 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.CATEGORY, state.step)
         assertTrue(formatter.format(r3.reply!!).startsWith("Tudo certo, *Lucas*! 🍻"))
 
-        // #4 1 (Cervejas) → PRODUCT
+        // #4 1 (Cervejas) → PRODUCT (1 linha por produto)
         val r4 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, state.step)
         assertTrue(formatter.format(r4.reply!!).startsWith("*Cervejas*"))
+        assertTrue(formatter.format(r4.reply!!).contains("1️⃣ Heineken — a partir de R$ 59,90"))
 
-        // #5 1 (Heineken gelada) → CART
+        // #5 1 (Heineken) → TEMPERATURE (1 embalagem, 2 temperaturas)
+        val r5Temp = step("1") as OrderDecision.Reply
+        assertEquals(OrderStep.TEMPERATURE, state.step)
+        assertTrue(formatter.format(r5Temp.reply!!).contains("Gelada ou natural?"))
+
+        // #6 1 (Gelada) → QUANTITY
+        val r5Qty = step("1") as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, state.step)
+        assertTrue(formatter.format(r5Qty.reply!!).contains("R$ 64,90 cada"))
+
+        // #7 1 (1 unidade) → CART
         val r5 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.CART, state.step)
         assertTrue(formatter.format(r5.reply!!).contains("🛒 *Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*"))
 
-        // #6 7 (Gelo e Carvão) → PRODUCT
+        // #8 7 (Gelo e Carvão) → PRODUCT
         val r6 = step("7") as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, state.step)
         assertTrue(formatter.format(r6.reply!!).startsWith("*Gelo e Carvão*"))
 
-        // #7 1 (Gelo filtrado 5 kg) → CART
+        // #9 1 (Gelo filtrado — 1 embalagem, sem temperatura) → QUANTITY
+        val r7Qty = step("1") as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, state.step)
+        assertTrue(formatter.format(r7Qty.reply!!).contains("R$ 22,00 cada"))
+
+        // #10 1 (1 unidade) → CART
         val r7 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.CART, state.step)
         assertEquals(8690L, state.subtotalCents)
@@ -1277,8 +1321,17 @@ class OrderStateMachineTest {
         state = r3.next
         assertEquals(OrderStep.PRODUCT, state.step)
 
-        // #4 4 (Skol Litrão) → CART (abaixo do mínimo)
-        val r4 = machine.handle(state, OrderInput("4"), ctx) as OrderDecision.Reply
+        // #4 3 (Skol Litrão — 1 embalagem, 1 temperatura) → QUANTITY
+        val r4Qty = machine.handle(state, OrderInput("3"), ctx) as OrderDecision.Reply
+        state = r4Qty.next
+        assertEquals(OrderStep.QUANTITY, state.step)
+        assertEquals(
+            OrderReply.AskQuantity("Skol Litrão · 1 L · Gelada", unitPriceCents = 1090L),
+            r4Qty.reply,
+        )
+
+        // #5 1 (1 unidade) → CART (abaixo do mínimo)
+        val r4 = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.Reply
         state = r4.next
         assertEquals(OrderStep.CART, state.step)
         assertTrue(formatter.format(r4.reply!!).contains("Pedido mínimo: R$ 30,00 (faltam R$ 19,10)."))
@@ -1433,7 +1486,7 @@ class OrderStateMachineTest {
         assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), q4.effects)
         assertFalse(q4.unrecognizedInput)
 
-        // 2) Vindo de PRODUCT já no teto (50 un): addOfferToCart emite a 1ª QuantityTooHigh; 3x em QUANTITY já faz handoff
+        // 2) Vindo de PRODUCT (menu legado) com item já no teto (50 un): segue para QUANTITY e tentar somar +1 emite 1ª QuantityTooHigh; 3x depois faz handoff
         val maxedLine = line.copy(quantity = 50)
         val inProduct = startState().copy(
             step = OrderStep.PRODUCT,
@@ -1443,19 +1496,26 @@ class OrderStateMachineTest {
         )
         val fromProd = machine.handle(inProduct, OrderInput("1"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.QUANTITY, fromProd.next.step)
-        assertEquals(0, fromProd.next.invalidCount)
-        assertFalse(fromProd.unrecognizedInput)
-        assertEquals(OrderReply.QuantityTooHigh(50), fromProd.reply)
+        assertEquals(
+            OrderReply.AskQuantity("Skol Litrão · 1 L · Gelada", unitPriceCents = 1090L),
+            fromProd.reply,
+        )
 
-        val p1 = machine.handle(fromProd.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        val p0 = machine.handle(fromProd.next, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.QUANTITY, p0.next.step)
+        assertEquals(0, p0.next.invalidCount)
+        assertFalse(p0.unrecognizedInput)
+        assertEquals(OrderReply.QuantityTooHigh(50), p0.reply)
+
+        val p1 = machine.handle(p0.next, OrderInput("1"), ctx) as OrderDecision.Reply
         assertEquals(1, p1.next.invalidCount)
         assertTrue(p1.unrecognizedInput)
 
-        val p2 = machine.handle(p1.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        val p2 = machine.handle(p1.next, OrderInput("1"), ctx) as OrderDecision.Reply
         assertEquals(2, p2.next.invalidCount)
         assertTrue(p2.unrecognizedInput)
 
-        val p3 = machine.handle(p2.next, OrderInput("60"), ctx) as OrderDecision.Reply
+        val p3 = machine.handle(p2.next, OrderInput("1"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.HANDOFF, p3.next.step)
         assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), p3.reply)
         assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), p3.effects)

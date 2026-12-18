@@ -3,6 +3,8 @@ package com.barberflow.app.adega.conversation
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +28,10 @@ class MenuRebuildOnInvalidInputTest {
 
     private fun options(d: OrderDecision.Reply): String = OrderReplyFormatter(true).options(requireNotNull(d.reply))
 
+    private fun withoutHeineken(catalog: CatalogSnapshot = AdegaTestFixture.catalog) = catalog.copy(
+        products = catalog.products.map { if (it.id == "p-heineken") it.copy(inStock = false) else it },
+    )
+
     private fun withoutColdHeineken(catalog: CatalogSnapshot = AdegaTestFixture.catalog) = catalog.copy(
         variants = catalog.variants.map { if (it.id == "v-heineken-fardo") it.copy(coldInStock = false) else it },
     )
@@ -35,8 +41,12 @@ class MenuRebuildOnInvalidInputTest {
         return step(cats.next, "1", ctx)
     }
 
-    private val coldHeinekenLine = "Heineken 350 ml (fardo c/ 12) · gelada"
-    private val naturalHeinekenLine = "Heineken 350 ml (fardo c/ 12) · natural"
+    private fun addFirstBeerToCart(ctx: OrderTurnContext = AdegaTestFixture.context()): OrderDecision.Reply {
+        val products = inProducts(ctx)
+        val temp = step(products.next, "1", ctx)
+        val qty = step(temp.next, "1", ctx)
+        return step(qty.next, "1", ctx)
+    }
 
     // ---------- Produtos ----------
 
@@ -44,23 +54,26 @@ class MenuRebuildOnInvalidInputTest {
     fun `product list - a deactivated item disappears from the repeated list and the next number matches what was just shown`() {
         val products = inProducts()
         assertEquals(OrderStep.PRODUCT, products.next.step)
-        assertEquals("offer:p-heineken|v-heineken-fardo|COLD", products.next.menu[0])
+        assertEquals("prod:p-heineken", products.next.menu[0])
 
-        val now = AdegaTestFixture.context(catalog = withoutColdHeineken())
+        val now = AdegaTestFixture.context(catalog = withoutHeineken())
         val retry = step(products.next, "abc", now)
         val shown = options(retry)
-        assertFalse(shown, shown.contains(coldHeinekenLine))
-        assertTrue(shown, shown.contains("1️⃣ $naturalHeinekenLine"))
-        assertTrue(shown, shown.contains("2️⃣ Brahma"))
-        assertEquals("offer:p-heineken|v-heineken-fardo|NATURAL", retry.next.menu[0])
-        assertEquals("offer:p-brahma|v-brahma-fardo|COLD", retry.next.menu[1])
+        assertFalse(shown, shown.contains("1️⃣ Heineken"))
+        assertTrue(shown, shown.contains("1️⃣ Brahma"))
+        assertTrue(shown, shown.contains("2️⃣ Skol Litrão"))
+        assertEquals("prod:p-brahma", retry.next.menu[0])
+        assertEquals("prod:p-skol-litrao", retry.next.menu[1])
         assertTrue(retry.unrecognizedInput)
         assertEquals(1, retry.next.invalidCount)
 
-        // O cliente leu "2️⃣ Brahma" na lista nova: o 2 tem de ser Brahma, não o item que estava na posição 2 da lista velha.
-        val picked = step(retry.next, "2", now)
+        // O cliente leu "2️⃣ Skol Litrão" na lista nova: o 2 tem de ser Skol Litrão, não a Brahma que estava na posição 2 da lista velha.
+        val qty = step(retry.next, "2", now)
+        assertEquals(OrderStep.QUANTITY, qty.next.step)
+        assertEquals("p-skol-litrao", qty.next.selectedProductId)
+        val picked = step(qty.next, "1", now)
         assertEquals(OrderStep.CART, picked.next.step)
-        assertEquals(listOf("p-brahma"), picked.next.cart.map { it.productId })
+        assertEquals(listOf("p-skol-litrao"), picked.next.cart.map { it.productId })
     }
 
     @Test
@@ -77,14 +90,34 @@ class MenuRebuildOnInvalidInputTest {
     @Test
     fun `product list - a new item added later does not renumber the list the client has`() {
         val products = inProducts()
+        val extraProd = Product("p-amstel", AdegaTestFixture.catCervejas.id, "Amstel", isAlcoholic = true, sortOrder = 0)
+        val extraVar = ProductVariant("v-amstel", extraProd.id, "350 ml", naturalPriceCents = null, coldPriceCents = 4200L)
         val withNew = AdegaTestFixture.catalog.copy(
-            variants = AdegaTestFixture.catalog.variants.map { if (it.id == "v-skol-1l") it.copy(naturalPriceCents = 990L) else it },
+            products = AdegaTestFixture.catalog.products + extraProd,
+            variants = AdegaTestFixture.catalog.variants + extraVar,
         )
         val now = AdegaTestFixture.context(catalog = withNew)
         val retry = step(products.next, "abc", now)
         assertEquals("a numeração que o cliente tem na tela não muda", products.next.menu, retry.next.menu)
-        val picked = step(retry.next, "3", now)
+        assertFalse(options(retry).contains("Amstel"))
+        val qty = step(retry.next, "2", now)
+        assertEquals(OrderStep.QUANTITY, qty.next.step)
+        val picked = step(qty.next, "1", now)
         assertEquals(listOf("p-brahma"), picked.next.cart.map { it.productId })
+    }
+
+    @Test
+    fun `temperature list - when cold goes out of stock, invalid input advances to quantity with only natural notice`() {
+        val products = inProducts()
+        val temp = step(products.next, "1", AdegaTestFixture.context())
+        assertEquals(OrderStep.TEMPERATURE, temp.next.step)
+        assertEquals(listOf("temp:COLD", "temp:NATURAL"), temp.next.menu)
+
+        val retry = step(temp.next, "abc", AdegaTestFixture.context(catalog = withoutColdHeineken()))
+        assertEquals(OrderStep.QUANTITY, retry.next.step)
+        val reply = retry.reply as OrderReply.AskQuantity
+        assertTrue(reply.onlyNaturalNotice)
+        assertEquals(5990L, reply.unitPriceCents)
     }
 
     @Test
@@ -106,7 +139,7 @@ class MenuRebuildOnInvalidInputTest {
         )
         val retry = step(products.next, "abc", AdegaTestFixture.context(catalog = noBeer))
         assertEquals(OrderStep.CATEGORY, retry.next.step)
-        assertTrue(retry.next.menu.none { it.startsWith("offer:") })
+        assertTrue(retry.next.menu.none { it.startsWith("prod:") || it.startsWith("offer:") })
         assertFalse(retry.next.menu.contains("cat:cat-cervejas"))
         val shown = options(retry)
         assertFalse(shown, shown.contains("Cervejas"))
@@ -147,8 +180,7 @@ class MenuRebuildOnInvalidInputTest {
 
     @Test
     fun `cart categories - a category that is gone leaves the cart list and the numbers from 4 follow the new list`() {
-        val products = inProducts()
-        val cart = step(products.next, "1", AdegaTestFixture.context())
+        val cart = addFirstBeerToCart()
         assertEquals(OrderStep.CART, cart.next.step)
         assertEquals(listOf("p-heineken"), cart.next.cart.map { it.productId })
         assertEquals("cat:cat-cervejas", cart.next.menu[0])
@@ -168,8 +200,7 @@ class MenuRebuildOnInvalidInputTest {
     // ---------- Bairros ----------
 
     private fun inNeighborhoods(ctx: OrderTurnContext = AdegaTestFixture.context()): OrderDecision.Reply {
-        val products = inProducts(ctx)
-        val cart = step(products.next, "1", ctx)
+        val cart = addFirstBeerToCart(ctx)
         return step(cart.next, "1", ctx)
     }
 
@@ -299,8 +330,7 @@ class MenuRebuildOnInvalidInputTest {
 
     @Test
     fun `cart list - the categories under the cart are the ones the state keeps, even when the catalog has more now`() {
-        val products = inProducts()
-        val cart = step(products.next, "1", AdegaTestFixture.context())
+        val cart = addFirstBeerToCart()
         assertEquals(OrderStep.CART, cart.next.step)
         val empty = cart.next.copy(menu = emptyList())
         val retry = step(empty, "abc", AdegaTestFixture.context())
@@ -313,11 +343,12 @@ class MenuRebuildOnInvalidInputTest {
     @Test
     fun `audio on a stale product list repeats the list with the same numbers it keeps in the state`() {
         val products = inProducts()
-        val now = AdegaTestFixture.context(catalog = withoutColdHeineken())
+        val now = AdegaTestFixture.context(catalog = withoutHeineken())
         val media = machine.handle(products.next, OrderInput("", MediaKind.AUDIO), now) as OrderDecision.Reply
         val shown = (media.reply as OrderReply.MediaNotSupported).currentOptions
-        assertFalse(shown, shown.contains(coldHeinekenLine))
-        assertEquals("offer:p-heineken|v-heineken-fardo|NATURAL", media.next.menu[0])
+        assertFalse(shown, shown.contains("1️⃣ Heineken"))
+        assertTrue(shown, shown.contains("1️⃣ Brahma"))
+        assertEquals("prod:p-brahma", media.next.menu[0])
         assertNotEquals(products.next.menu, media.next.menu)
     }
 }

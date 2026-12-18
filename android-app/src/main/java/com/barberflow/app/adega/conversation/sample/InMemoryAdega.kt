@@ -47,6 +47,8 @@ import java.time.ZoneId
 class InMemoryAdega(
     nextOrderNumber: Int = 1,
     private val zone: ZoneId = ZoneId.of("America/Sao_Paulo"),
+    /** Relógio usado para carimbar `stockSetAt` quando a dona digita a contagem (testes injetam um fixo). */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : CatalogRepository,
     StoreRepository,
     OrderRepository,
@@ -183,7 +185,7 @@ class InMemoryAdega(
 
     override suspend fun saveVariant(variant: ProductVariant): Boolean {
         if (variant.productId !in productsById) return false
-        variantsById[variant.id] = variant
+        variantsById[variant.id] = variant.withStockStamp(variantsById[variant.id])
         refreshCatalog()
         return true
     }
@@ -293,6 +295,9 @@ class InMemoryAdega(
             is PricingOutcome.Priced -> outcome
         }
 
+        // Mesma regra do banco de verdade: gelada e natural da MESMA embalagem somam contra a contagem, e a recusa não grava nada.
+        stockShortageOf(priced)?.let { return CreateOrderResult.Rejected(it) }
+
         val customerProfile = customer!!
         val orderNumber = nextNumber++
         val phone = customerProfile.phone.ifBlank {
@@ -346,6 +351,15 @@ class InMemoryAdega(
         )
         val created = OrderWithItems(order = order, items = items)
         ordersById[order.id] = created
+        var stockChanged = false
+        for ((variantId, qty) in quantityByVariant(priced)) {
+            val current = variantsById[variantId] ?: continue
+            val stock = current.stockCount ?: continue
+            // O desconto não mexe em stockSetAt: ele só muda quando a dona digita a contagem.
+            variantsById[variantId] = current.copy(stockCount = (stock - qty).coerceAtLeast(0))
+            stockChanged = true
+        }
+        if (stockChanged) refreshCatalog()
         customersById[draft.clientId] = customerProfile.copy(
             savedAddress = draft.deliveryAddress,
             savedReference = draft.deliveryReference.ifBlank { null },
@@ -380,6 +394,7 @@ class InMemoryAdega(
             updated = anonymizeClosedOrder(updated)
         }
         ordersById[orderId] = current.copy(order = updated)
+        if (to == OrderStatus.CANCELLED) restoreStockOf(current)
         refreshOrders()
         return StatusChangeResult.Moved(updated)
     }
@@ -409,6 +424,59 @@ class InMemoryAdega(
             .filter { it.order.clientId == clientId && it.order.status != OrderStatus.CANCELLED }
             .maxWithOrNull(compareBy<OrderWithItems> { it.order.createdAt }.thenBy { it.order.orderNumber })
     // endregion
+
+    /** Total pedido por embalagem (gelada + natural somadas), na ordem em que aparecem no pedido. */
+    private fun quantityByVariant(priced: PricingOutcome.Priced): Map<String, Int> {
+        val totals = LinkedHashMap<String, Int>()
+        for (line in priced.lines) {
+            totals[line.offer.variant.id] = (totals[line.offer.variant.id] ?: 0) + line.quantity
+        }
+        return totals
+    }
+
+    /** Primeira embalagem com contagem ligada em que o pedido pede mais do que resta (`available` pode ser 0). */
+    private fun stockShortageOf(priced: PricingOutcome.Priced): OrderRejection.StockShortage? {
+        for ((variantId, requested) in quantityByVariant(priced)) {
+            val variant = variantsById[variantId] ?: continue
+            val available = variant.stockCount ?: continue
+            if (requested > available) {
+                return OrderRejection.StockShortage(variant.productId, variantId, requested, available)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Cancelamento devolve as unidades SÓ quando o pedido foi criado depois da última vez que a dona digitou a
+     * contagem (`createdAt > stockSetAt`); sem carimbo ou com contagem desligada, não devolve. Respeita o teto.
+     */
+    private fun restoreStockOf(cancelled: OrderWithItems) {
+        val totals = LinkedHashMap<String, Int>()
+        for (item in cancelled.items) {
+            val variantId = item.variantId ?: continue
+            totals[variantId] = (totals[variantId] ?: 0) + item.quantity
+        }
+        var changed = false
+        for ((variantId, qty) in totals) {
+            val current = variantsById[variantId] ?: continue
+            val stock = current.stockCount ?: continue
+            val setAt = current.stockSetAt ?: continue
+            if (cancelled.order.createdAt <= setAt) continue
+            variantsById[variantId] = current.copy(stockCount = minOf(stock + qty, ProductVariant.MAX_STOCK_COUNT))
+            changed = true
+        }
+        if (changed) refreshCatalog()
+    }
+
+    /**
+     * `stockSetAt` só muda quando a contagem muda (ou liga); desligar a contagem apaga o carimbo. Editar preço
+     * ou rótulo preserva o carimbo que já estava gravado.
+     */
+    private fun ProductVariant.withStockStamp(previous: ProductVariant?): ProductVariant = when {
+        stockCount == null -> copy(stockSetAt = null)
+        previous?.stockCount == stockCount -> copy(stockSetAt = previous.stockSetAt)
+        else -> copy(stockSetAt = clock())
+    }
 
     // region CustomerRepository & OrderCustomerWrites
     override suspend fun profile(clientId: String): CustomerProfile? = customersById[clientId]

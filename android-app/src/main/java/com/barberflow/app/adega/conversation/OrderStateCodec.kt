@@ -39,6 +39,9 @@ object OrderStateCodec {
         state.closedNoticeUntil?.let { root.put("closedNoticeUntil", it) }
         state.closedNoticeOutboxId?.let { root.put("closedNoticeOutboxId", it) }
         state.rebuiltOutboxId?.let { root.put("rebuiltOutboxId", it) }
+        state.selectedProductId?.let { root.put("selectedProductId", it) }
+        state.selectedVariantId?.let { root.put("selectedVariantId", it) }
+        state.selectedTemperature?.let { root.put("selectedTemperature", it.name) }
         return root.toString()
     }
 
@@ -60,6 +63,7 @@ object OrderStateCodec {
         val cart = decodeCart(root.optionalArray("cart"))
         val menu = decodeMenu(root.optionalArray("menu"))
         val paymentMethod = root.optionalString("paymentMethod")?.let { PaymentMethod.valueOf(it) }
+        val selectedTemperature = root.optionalString("selectedTemperature")?.let { Temperature.valueOf(it) }
         return OrderConversationState(
             step = step,
             orderKey = orderKey,
@@ -87,6 +91,9 @@ object OrderStateCodec {
             closedNoticeUntil = root.optionalLong("closedNoticeUntil"),
             closedNoticeOutboxId = root.optionalString("closedNoticeOutboxId"),
             rebuiltOutboxId = root.optionalString("rebuiltOutboxId"),
+            selectedProductId = root.optionalString("selectedProductId"),
+            selectedVariantId = root.optionalString("selectedVariantId"),
+            selectedTemperature = selectedTemperature,
             version = version,
         )
     }

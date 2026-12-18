@@ -4,6 +4,7 @@ import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.conversation.joinBands
 import com.barberflow.app.conversation.joinBlocks
@@ -86,6 +87,25 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             joinBlocks(header, options(reply))
         }
 
+        is OrderReply.ChooseVariant -> {
+            val header = if (reply.outOfStockItem != null) {
+                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta. Confira as embalagens disponíveis de *${safe(reply.productName)}*:"
+            } else {
+                "*${safe(reply.productName)}* — qual embalagem?"
+            }
+            joinBlocks(header, options(reply))
+        }
+
+        is OrderReply.ChooseTemperature -> {
+            val title = productVariantHeader(reply.productName, reply.variantLabel)
+            val header = if (reply.outOfStockItem != null) {
+                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta.\n$title\nGelada ou natural?"
+            } else {
+                "$title\nGelada ou natural?"
+            }
+            joinBlocks(header, options(reply))
+        }
+
         is OrderReply.CartSummary -> formatCartSummary(reply)
 
         is OrderReply.CartEmptied -> joinBlocks(
@@ -94,10 +114,20 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             options(reply),
         )
 
-        is OrderReply.AskQuantity -> joinBlocks(
-            "Quantas unidades de *${safe(reply.itemLabel)}* você quer?",
-            options(reply),
-        )
+        is OrderReply.AskQuantity -> {
+            val stockSuffix = reply.remainingStock?.let { " (restam $it)" }.orEmpty()
+            val header = if (reply.unitPriceCents != null) {
+                val priceLine = if (reply.onlyNaturalNotice) {
+                    "Agora só temos *natural* — ${Brl.format(reply.unitPriceCents)} cada.$stockSuffix"
+                } else {
+                    "${Brl.format(reply.unitPriceCents)} cada$stockSuffix"
+                }
+                "*${safe(reply.itemLabel)}*\n$priceLine"
+            } else {
+                "Quantas unidades de *${safe(reply.itemLabel)}* você quer?$stockSuffix"
+            }
+            joinBlocks(header, options(reply))
+        }
 
         OrderReply.QuantityInvalid -> joinBlocks(
             "*Não entendi a quantidade.*",
@@ -111,6 +141,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 options(reply),
             )
         }
+
+        is OrderReply.QuantityAboveStock -> joinBlocks(
+            "Só temos *${reply.available}*. Quantas você quer?",
+            options(reply),
+        )
 
         is OrderReply.MinOrderNotMet -> formatMinOrderNotMet(reply)
 
@@ -231,6 +266,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             joinBlocks(header, reviewBody(reply.review))
         }
 
+        is OrderReply.StockShortageConfirm -> joinBlocks(
+            "Enquanto você confirmava, outro cliente levou algumas. Agora só tem *${reply.available}*.",
+            reviewBody(reply.review),
+        )
+
         is OrderReply.OrderConfirmed -> formatOrderConfirmed(reply)
 
         is OrderReply.StoreClosed -> {
@@ -334,6 +374,29 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             FOOTER_ITEM_WITH_MENU,
         )
 
+        is OrderReply.ChooseVariant -> joinBlocks(
+            numberedEntries(
+                reply.variants.map(::offerMenuLine),
+                hasMore = reply.hasMore,
+                hasPrevious = reply.hasPrevious,
+            ),
+            FOOTER_OPTION_WITH_MENU,
+        )
+
+        is OrderReply.ChooseTemperature -> {
+            val lines = reply.options.map { opt ->
+                val label = when (opt.temperature) {
+                    Temperature.COLD -> "Gelada"
+                    Temperature.NATURAL, Temperature.NONE -> "Natural"
+                }
+                MenuLine(label, "— ${Brl.format(opt.unitPriceCents)}")
+            }
+            joinBlocks(
+                numberedEntries(lines),
+                FOOTER_OPTION_WITH_MENU,
+            )
+        }
+
         is OrderReply.CartSummary -> {
             val actions = joinBands(
                 "1️⃣ *Fechar pedido*",
@@ -361,14 +424,20 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             FOOTER_CATEGORY_WITH_MENU,
         )
 
-        is OrderReply.AskQuantity ->
+        is OrderReply.AskQuantity -> if (reply.unitPriceCents != null) {
+            "Quantos você quer? Responda com o número.\n0️⃣ Menu principal"
+        } else {
             "Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+        }
 
         OrderReply.QuantityInvalid ->
             "Digite apenas um *número* (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
 
         is OrderReply.QuantityTooHigh ->
             "Digite outra quantidade ou responda *0* para o menu."
+
+        is OrderReply.QuantityAboveStock ->
+            "Responda com o número ou *0* para o menu."
 
         is OrderReply.MinOrderNotMet -> {
             val actions = joinBands(
@@ -479,6 +548,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar endereço ou pagamento*\n0️⃣ Menu principal"
 
         is OrderReply.PriceChangedConfirm -> options(reply.review)
+        is OrderReply.StockShortageConfirm -> options(reply.review)
         is OrderReply.OrderConfirmed -> "Para acompanhar, responda *STATUS*."
         is OrderReply.StoreClosed ->
             "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido."
@@ -640,7 +710,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     }
 
     private fun statusHint(reply: OrderReply.OrderStatusReply): String = when {
-        reply.resumeHint -> RESUME_HINT
+        reply.resumeHint && reply.menuHint -> RESUME_HINT
+        reply.resumeHint -> RESUME_HINT_NO_MENU
         reply.menuHint -> STATUS_BACK_HINT
         else -> ""
     }
@@ -680,6 +751,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
     private fun safe(s: String): String = s.replace("*", "").replace("_", "").replace("~", "")
 
+    private fun productVariantHeader(productName: String, variantLabel: String): String {
+        val cleanProduct = safe(productName)
+        val cleanVariant = safe(variantLabel)
+        return if (cleanVariant.isBlank()) "*$cleanProduct*" else "*$cleanProduct · $cleanVariant*"
+    }
+
     private data class MenuLine(val label: String, val detail: String = "")
 
     private fun cleanMenuPart(value: String): String = MENU_LINE_BREAKS.replace(value, " ")
@@ -699,7 +776,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
     private fun offerMenuLine(offer: OfferLine): MenuLine {
         val deposit = if (offer.hasReturnableDeposit) " (casco)" else ""
-        return MenuLine(offer.label, "— ${Brl.format(offer.unitPriceCents)}$deposit")
+        val price = if (offer.fromPrice) {
+            "a partir de ${Brl.format(offer.unitPriceCents)}"
+        } else {
+            Brl.format(offer.unitPriceCents)
+        }
+        return MenuLine(offer.label, "— $price$deposit")
     }
 
     private fun cartLines(cart: List<CartLine>): String = cart.joinToString("\n") { line ->
@@ -832,6 +914,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*\n\nResponda com o *número* da opção."
         private const val RESUME_HINT =
             "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu."
+        private const val RESUME_HINT_NO_MENU =
+            "Seu carrinho continua salvo."
         private const val STATUS_BACK_HINT =
             "Para voltar ao menu, responda *0*."
 

@@ -122,7 +122,7 @@ class CitySavedAddressFlowTest {
 
     private fun client(order: Order) = runBlocking { db.adegaCustomers().client(order.clientId!!) }!!
 
-    private val untilCart = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "7", "1")
+    private val untilCart = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1")
 
     /** Primeiro pedido como "Outro bairro". [cityPick] = número do "Outro bairro" na lista (null = modo só-cidade). */
     private fun firstOrderAsCity(proc: OperationalMessageProcessor, cityPick: String?, prefix: String = "o1"): Order {
@@ -146,7 +146,7 @@ class CitySavedAddressFlowTest {
 
     /** Cliente que já pediu volta, monta o mesmo carrinho e fecha o pedido: devolve a resposta do robô. */
     private fun nextOrderUntilClose(proc: OperationalMessageProcessor, prefix: String): String {
-        sendAll(proc, prefix, listOf("Oi, boa noite", "1", "1", "7", "1", "1"))
+        sendAll(proc, prefix, listOf("Oi, boa noite", "1", "1", "1", "1", "1", "1"))
         return last()
     }
 
@@ -333,7 +333,7 @@ class CitySavedAddressFlowTest {
         assertEquals(stored, after.savedAddress)
         assertEquals("ao lado da padaria", after.savedReference)
         assertEquals(1_234L, after.lastOrderAt)
-        sendAll(proc, "n1", listOf("Oi, boa noite", "1", "1", "7", "1", "1"))
+        sendAll(proc, "n1", listOf("Oi, boa noite", "1", "1", "1", "1", "1", "1"))
         val list = last()
         assertFalse(list, list.contains("Último endereço"))
         assertTrue(list, list.contains("Jardim — taxa R$ 10,00"))

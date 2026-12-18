@@ -198,10 +198,10 @@ class OrderProcessorSafetyTest {
     }
 
     private suspend fun advanceToAddressText(startTime: Long): Long {
-        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT (Cervejas); 1 -> CART (Heineken);
-        // 1 -> NEIGHBORHOOD (sem casco, sem endereço salvo); 1 -> ADDRESS_TEXT (Centro).
+        // Oi -> MAIN_MENU; 1 -> CATEGORY; 1 -> PRODUCT (Cervejas); 1 -> TEMPERATURE (Heineken);
+        // 1 -> QUANTITY (Gelada); 1 -> CART (1x); 1 -> NEIGHBORHOOD (sem casco, sem endereço salvo); 1 -> ADDRESS_TEXT (Centro).
         var t = startTime
-        for (input in listOf("Oi", "1", "1", "1", "1", "1")) {
+        for (input in listOf("Oi", "1", "1", "1", "1", "1", "1", "1")) {
             t += 1_000L
             assertEquals(
                 SendResult.Sent,

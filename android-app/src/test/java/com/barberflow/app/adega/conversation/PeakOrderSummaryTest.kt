@@ -97,13 +97,14 @@ class PeakOrderSummaryTest {
     private fun isSummaryBody(body: String): Boolean =
         body.contains("Confira seu pedido") && body.contains("R$ 91,90")
 
-    private suspend fun processFirstEleven(
+    private suspend fun processBeforeSummary(
         proc: OperationalMessageProcessor,
         adapter: HoldingSummaryAdapter,
         prefix: String,
     ): MutableList<OperationalEvent> {
         val history = mutableListOf<OperationalEvent>()
-        for (index in 0 until 11) {
+        val preSummaryCount = EXAMPLE_A_MESSAGES.size - 2
+        for (index in 0 until preSummaryCount) {
             val at = baseClock + (index + 1) * 20_000L
             clockMs.set(at)
             history += OperationalEvent(
@@ -115,7 +116,7 @@ class PeakOrderSummaryTest {
             val result = proc.process(cumulativeBatch(history.toList()))
             assertEquals("mensagem ${index + 1} precisa sair antes do resumo", SendResult.Sent, result)
         }
-        assertEquals(11, adapter.sentBodies().size)
+        assertEquals(preSummaryCount, adapter.sentBodies().size)
         return history
     }
 
@@ -186,7 +187,7 @@ class PeakOrderSummaryTest {
     fun `summary sent while 1 arrives creates one order`() = runBlocking<Unit> {
         val adapter = HoldingSummaryAdapter()
         val proc = OperationalMessageProcessor(db, adapter, { true }, now = { clockMs.get() }, conversationEngine = engine())
-        val history = processFirstEleven(proc, adapter, prefix = "s1")
+        val history = processBeforeSummary(proc, adapter, prefix = "s1")
 
         val fatal = AtomicReference<Throwable?>(null)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -200,19 +201,21 @@ class PeakOrderSummaryTest {
             },
         )
         try {
-            // 1. Enfileira a 12ª ("100") e segura o envio do resumo em andamento.
+            // 1. Enfileira a penúltima ("100") e segura o envio do resumo em andamento.
             adapter.armHoldOnSummary()
-            val at12 = baseClock + 12 * 20_000L
-            clockMs.set(at12)
-            history += OperationalEvent("s1-11", EXAMPLE_A_MESSAGES[11], at12, false)
-            assertTrue(dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s1-11"))
+            val summaryIdx = EXAMPLE_A_MESSAGES.size - 2
+            val atSummary = baseClock + (summaryIdx + 1) * 20_000L
+            clockMs.set(atSummary)
+            history += OperationalEvent("s1-$summaryIdx", EXAMPLE_A_MESSAGES[summaryIdx], atSummary, false)
+            assertTrue(dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s1-$summaryIdx"))
             withTimeout(10_000) { adapter.summaryEntered.await() }
 
             // 2. Enquanto o resumo está preso no envio, chega a notificação acumulada com o "1".
-            val at13 = baseClock + 13 * 20_000L
-            clockMs.set(at13)
-            history += OperationalEvent("s1-12", EXAMPLE_A_MESSAGES[12], at13, false)
-            assertTrue("notificação com o '1' deve ser aceita na fila", dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s1-12"))
+            val confirmIdx = EXAMPLE_A_MESSAGES.size - 1
+            val atConfirm = baseClock + (confirmIdx + 1) * 20_000L
+            clockMs.set(atConfirm)
+            history += OperationalEvent("s1-$confirmIdx", EXAMPLE_A_MESSAGES[confirmIdx], atConfirm, false)
+            assertTrue("notificação com o '1' deve ser aceita na fila", dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s1-$confirmIdx"))
 
             // 3. Solta o envio do resumo como entregue.
             adapter.releaseSummary(SendResult.Sent)
@@ -255,7 +258,7 @@ class PeakOrderSummaryTest {
     fun `failed summary superseded by 1 creates no order and resends summary`() = runBlocking<Unit> {
         val adapter = HoldingSummaryAdapter()
         val proc = OperationalMessageProcessor(db, adapter, { true }, now = { clockMs.get() }, conversationEngine = engine())
-        val history = processFirstEleven(proc, adapter, prefix = "s2")
+        val history = processBeforeSummary(proc, adapter, prefix = "s2")
 
         val fatal = AtomicReference<Throwable?>(null)
         val attemptsCompleted = AtomicInteger(0)
@@ -280,18 +283,20 @@ class PeakOrderSummaryTest {
             },
         )
         try {
-            // 1. Enfileira a 12ª ("100"), segura o envio e enfileira 12ª + 13ª ("1") antes de soltar.
+            // 1. Enfileira a penúltima ("100"), segura o envio e enfileira + última ("1") antes de soltar.
             adapter.armHoldOnSummary()
-            val at12 = baseClock + 12 * 20_000L
-            clockMs.set(at12)
-            history += OperationalEvent("s2-11", EXAMPLE_A_MESSAGES[11], at12, false)
-            assertTrue(dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s2-11"))
+            val summaryIdx = EXAMPLE_A_MESSAGES.size - 2
+            val atSummary = baseClock + (summaryIdx + 1) * 20_000L
+            clockMs.set(atSummary)
+            history += OperationalEvent("s2-$summaryIdx", EXAMPLE_A_MESSAGES[summaryIdx], atSummary, false)
+            assertTrue(dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s2-$summaryIdx"))
             withTimeout(10_000) { adapter.summaryEntered.await() }
 
-            val at13 = baseClock + 13 * 20_000L
-            clockMs.set(at13)
-            history += OperationalEvent("s2-12", EXAMPLE_A_MESSAGES[12], at13, false)
-            assertTrue("notificação com o '1' deve ser aceita na fila", dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s2-12"))
+            val confirmIdx = EXAMPLE_A_MESSAGES.size - 1
+            val atConfirm = baseClock + (confirmIdx + 1) * 20_000L
+            clockMs.set(atConfirm)
+            history += OperationalEvent("s2-$confirmIdx", EXAMPLE_A_MESSAGES[confirmIdx], atConfirm, false)
+            assertTrue("notificação com o '1' deve ser aceita na fila", dispatcher.enqueue(cumulativeBatch(history.toList()), "k-s2-$confirmIdx"))
 
             // 2 e 3. Solta o resumo com Unavailable (retry descartado) e libera Sent para o resto.
             adapter.releaseSummary(result = SendResult.Unavailable("x"), nextDefault = SendResult.Sent)
@@ -310,19 +315,19 @@ class PeakOrderSummaryTest {
             assertTrue("nenhum pedido pode ser gravado", OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).isEmpty())
 
             val rowBeforeConfirm = requireNotNull(summaryBeforeConfirm.get())
-            assertEquals("reply:s2-11", rowBeforeConfirm.id)
+            assertEquals("reply:s2-$summaryIdx", rowBeforeConfirm.id)
             assertNotEquals("o resumo falho não pode estar SENT ao chegar o '1'", "SENT", rowBeforeConfirm.state)
             assertEquals(1, rowBeforeConfirm.attempts)
 
             val outbox = db.dao().outboxForConversation(chat, 100)
             val summaryRow = outbox.single { isSummaryBody(it.body) }
-            assertEquals("reply:s2-11", summaryRow.id)
+            assertEquals("reply:s2-$summaryIdx", summaryRow.id)
             assertEquals("mesma linha do resumo preservada e reenviada na 2ª tentativa", 2, summaryRow.attempts)
             assertEquals("SENT", summaryRow.state)
             assertTrue("nenhuma outbox de confirmação pode existir", outbox.none { it.deduplicationKey.startsWith("confirm:") })
 
             val sentBodies = adapter.sentBodies()
-            assertEquals(12, sentBodies.size)
+            assertEquals(EXAMPLE_A_MESSAGES.size - 1, sentBodies.size)
             val replyToConfirm = sentBodies.last()
             assertTrue(replyToConfirm, replyToConfirm.contains("R$ 91,90"))
             assertTrue(replyToConfirm, replyToConfirm.contains("Confira seu pedido"))
@@ -340,7 +345,7 @@ class PeakOrderSummaryTest {
         const val SUMMARY_LABEL = "Lu"
         const val SUMMARY_PHONE = "+55 11 90000-0000"
         val EXAMPLE_A_MESSAGES = listOf(
-            "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+            "Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1", "1", "1",
             "Rua das Flores, 120, portão azul", "4", "100", "1",
         )
     }

@@ -113,7 +113,7 @@ class OrderEchoEndToEndTest {
 
     /** Novo cliente: nome, 18+, menu, categoria, produto, quantidade, carrinho, endereço, bairro, rua, pagamento, resumo, "1". */
     private val customerInputs = listOf(
-        "Oi, boa noite", "Lucas", "1", "1", "1", "7", "1", "1", "1",
+        "Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1", "1", "1",
         "Rua das Flores, 120, portão azul", "4", "100", "1",
     )
 

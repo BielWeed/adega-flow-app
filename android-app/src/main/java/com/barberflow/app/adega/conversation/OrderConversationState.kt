@@ -29,6 +29,8 @@ enum class OrderStep(val acceptsFreeText: Boolean = false) {
     COMPLETE,
     LGPD_CONFIRM,
     HANDOFF,
+    VARIANT,
+    TEMPERATURE,
 }
 
 /**
@@ -127,6 +129,12 @@ data class OrderConversationState(
      * cliente não viu. `null` = nenhuma lista refeita aguardando saída; estado antigo sem o campo lê como `null`.
      */
     val rebuiltOutboxId: String? = null,
+    /** Produto escolhido enquanto o cliente escolhe embalagem, temperatura e quantidade. */
+    val selectedProductId: String? = null,
+    /** Embalagem escolhida enquanto o cliente escolhe temperatura e quantidade. */
+    val selectedVariantId: String? = null,
+    /** Temperatura escolhida enquanto o cliente informa a quantidade para adicionar ao carrinho. */
+    val selectedTemperature: Temperature? = null,
     val version: Int = CURRENT_VERSION,
 ) {
     init {

@@ -107,7 +107,7 @@ class CityFeeRealDatabaseFlowTest {
 
     private fun processor() = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
 
-    private val untilCart = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "7", "1")
+    private val untilCart = listOf("Oi, boa noite", "Lucas", "1", "1", "1", "1", "1", "7", "1", "1")
 
     @Test fun `city fee only - no neighborhood question and the order is saved with the city fee`() {
         seed(cityFeeCents = 900L, withNeighborhoods = false)

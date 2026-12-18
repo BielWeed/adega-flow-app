@@ -373,7 +373,10 @@ class OrderConversationCoordinator(
 
             OrderStep.MAIN_MENU -> choice != null && choice in 1..4
             OrderStep.CATEGORY -> choice != null && state.menu.getOrNull(choice - 1) != null
-            OrderStep.PRODUCT -> isBackCommand(normalized) ||
+            OrderStep.PRODUCT,
+            OrderStep.VARIANT,
+            OrderStep.TEMPERATURE,
+            -> isBackCommand(normalized) ||
                 (choice != null && state.menu.getOrNull(choice - 1) != null)
 
             OrderStep.CART -> {
