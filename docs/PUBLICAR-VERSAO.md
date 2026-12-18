@@ -26,12 +26,12 @@ no commit **exato** que vai ser publicado (`git rev-parse HEAD` anota qual é).
 
 - O `versionCode` em `android-app/build.gradle.kts` precisa ser **maior** que o do último manifesto
   publicado (o Android recusa downgrade e a ferramenta recusa `versionCode` menor ou igual ao `--anterior`).
-  Versão atual desta linha: `0.2.1` / `versionCode 3` (no canal desde 18/12/2026: 0.2.0 / 2).
+  Versão atual desta linha: `0.2.2` / `versionCode 4` (no canal desde 18/12/2026: 0.2.0 / 2).
 - CI verde no commit, revisão aprovada, `scripts/check.sh` com `EXIT 0`.
 - Variável de versão usada nos comandos (troque a cada versão):
 
 ```powershell
-$v   = '0.2.1'
+$v   = '0.2.2'
 $rel = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
 $out = 'C:\wt\af12-publicar'        # pasta de ensaio; qualquer pasta vazia serve
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -68,7 +68,7 @@ Anote o hash do arquivo: o manifesto vai amarrar exatamente este APK.
   mostra como pegá-lo): a ferramenta recusa publicar `versionCode` menor ou igual ao já publicado.
 - A ferramenta lê `chave-atualizacao.pk8` sozinha, nunca imprime a chave e **reabre o arquivo gravado**
   conferindo assinatura e validade com a mesma regra do app. Saída esperada: `Manifesto gerado e
-  auto-conferido com sucesso`, com a versão `0.2.1 (3)` e o SHA-256 do APK.
+  auto-conferido com sucesso`, com a versão `0.2.2 (4)` e o SHA-256 do APK.
 - Validade: 120 dias. Passando disso o app deixa de enxergar a versão: republicar antes (novo manifesto, mesma
   versão ou nova).
 
