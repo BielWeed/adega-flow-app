@@ -234,6 +234,9 @@ tasks.withType<Test>().configureEach {
     // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
     maxHeapSize = "2g"
     forkEvery = 25
+    // 18/12/2026 (vindo do Barber Flow 8044184): no CI (Linux, 4 núcleos, 16 GB) roda 2 processos de teste ao mesmo
+    // tempo, cada um um JVM separado, sem estado estático compartilhado. Na máquina local continua 1, para não pesar o PC.
+    if (System.getenv("CI") == "true") maxParallelForks = 2
     systemProperty("robolectric.logging.enabled", "true")
     testLogging {
         events("started", "passed", "skipped", "failed")
