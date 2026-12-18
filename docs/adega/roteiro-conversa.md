@@ -952,11 +952,11 @@ Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no f
 #### `handoff_human` (escolheu `4️⃣ Falar com a loja` ou digitou `loja`/`atendente`)
 - **Com emojis:**
 ```text
-Certo! Já avisei a *{{store_name}}*. Alguém te responde por aqui em instantes. 👋
+Certo! Já avisei a *{{store_name}}*. Alguém vai te responder por aqui em breve. Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋
 ```
 - **Sem emojis:**
 ```text
-Certo! Já avisei a *{{store_name}}*. Alguém te responde por aqui em instantes.
+Certo! Já avisei a *{{store_name}}*. Alguém vai te responder por aqui em breve. Se quiser voltar ao atendimento automático, é só mandar o número 0.
 ```
 
 #### `invalid_input` (erros 1 e 2)

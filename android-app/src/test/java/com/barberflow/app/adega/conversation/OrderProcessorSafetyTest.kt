@@ -813,7 +813,8 @@ class OrderProcessorSafetyTest {
         assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
         assertEquals(AttentionReason.HUMAN, attentionFor(chat))
 
-        for ((idx, followUp) in listOf("tem alguém aí?", "0", "Oi").withIndex()) {
+        // Dentro dos 10 min do aviso o robô segue mudo, seja qual for a conversa do cliente (só o "0" volta, ver abaixo).
+        for ((idx, followUp) in listOf("tem alguém aí?", "00", "Oi").withIndex()) {
             t += 1_000L
             val evId = "h-follow-$idx"
             assertNull(processor(now = { t }).process(batch(event(evId, followUp, time = t))))
@@ -821,6 +822,12 @@ class OrderProcessorSafetyTest {
             assertNull(db.dao().outboxMessage("reply:$evId"))
         }
         assertEquals(1, fake.sent.size)
+
+        // O "0" sozinho é o único que o cliente usa para voltar ao atendimento automático (decisão do dono, 18/12/2026).
+        t += 1_000L
+        assertEquals(SendResult.Sent, processor(now = { t }).process(batch(event("h-zero", "0", time = t))))
+        assertEquals(2, fake.sent.size)
+        assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
 
     @Test

@@ -2,6 +2,9 @@ package com.barberflow.app.messaging
 
 import com.barberflow.app.data.AppDatabase
 import androidx.room.withTransaction
+import com.barberflow.app.conversation.HumanWaiting
+import com.barberflow.app.conversation.OutboxSend
+import kotlinx.coroutines.currentCoroutineContext
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.DataMaintenanceLock
 
@@ -32,6 +35,18 @@ enum class ReturnToRobotResult {
  * loja responde no WhatsApp ela fica pausada E esperando, e é exatamente aí que o dono devolve. Quem parou por loop de
  * mensagens ou por mídia (`LOOP`, `MEDIA`...) não pediu ninguém: fica de fora.
  */
+/** Lê o vínculo e a sessão AGORA (dentro da transação de quem chama) e responde [isWaitingForStore]. */
+internal suspend fun isWaitingForStoreNow(db: AppDatabase, conversationId: String): Boolean {
+    val binding = db.dao().messagingBinding(conversationId) ?: return false
+    return isWaitingForStore(binding, db.dao().conversation(conversationId))
+}
+
+/**
+ * Uma sessão que o robô nunca grava hoje (`HUMAN`, de uma versão antiga ou de um banco copiado) continua calando o robô
+ * como sempre calou: a espera da loja (`HANDOFF`) é o estado novo, e este é o antigo, que não pode ser aberto por engano.
+ */
+internal fun isLegacyHumanStep(session: com.barberflow.app.data.ConversationSessionEntity?): Boolean = session?.step == "HUMAN"
+
 internal fun isWaitingForStore(binding: ConversationBinding, session: com.barberflow.app.data.ConversationSessionEntity?): Boolean =
     !binding.blocked && session?.step == "HANDOFF" && binding.attentionReason == AttentionReason.HUMAN.name
 
@@ -217,10 +232,20 @@ class ConversationBindings(
     }
     /** Serializes the final effect with operator rebind/pause/block transactions. Claim is committed separately. */
     suspend fun deliverIfCurrent(expected: ConversationBinding, permitted: () -> Boolean, effect: () -> SendResult): SendResult = db.withTransaction {
+        val outboxId = currentCoroutineContext()[OutboxSend]?.outboxId
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
+        // Esperando a loja só deixa passar o aviso/lembrete que está sendo enviado AGORA: a linha que o despachante reivindicou
+        // ([OutboxSend], levada pelo contexto da corrotina até aqui) tem de ser `handoff:`/`wait:` da própria conversa e estar
+        // reivindicada (UNCERTAIN). Uma linha velha esquecida em UNCERTAIN por uma queda, ou qualquer outra resposta, não abre.
+        val waiting = current != null && isWaitingForStore(current, session)
+        val legacyHuman = isLegacyHumanStep(session)
+        val noticeInFlight = waiting && outboxId != null &&
+            db.dao().outboxMessage(outboxId)?.let {
+                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.isNotice(it.deduplicationKey)
+            } == true
         if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
-            current.automationSince != expected.automationSince || session?.step == "HUMAN" ||
+            current.automationSince != expected.automationSince || (waiting && !noticeInFlight) || legacyHuman ||
             clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()

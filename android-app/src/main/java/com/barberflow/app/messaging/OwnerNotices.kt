@@ -24,7 +24,10 @@ import kotlinx.coroutines.CancellationException
  */
 sealed interface OwnerNotice {
     /** O cliente desta conversa pediu uma pessoa (a conversa foi para o atendimento da loja). */
-    data class StoreRequested(val conversationId: String) : OwnerNotice
+    data class StoreRequested(val conversationId: String, val at: Long = System.currentTimeMillis()) : OwnerNotice
+
+    /** O próprio cliente mandou "0" e a conversa voltou ao robô: o aviso do pedido sai da bandeja (só depois da gravação). */
+    data class LeftWaiting(val conversationId: String) : OwnerNotice
 
     /** O robô gravou um pedido novo (só quando o pedido foi criado de verdade nesta rodada). */
     data class OrderCreated(val orderId: String) : OwnerNotice
@@ -52,7 +55,8 @@ internal object OwnerNoticeDelivery {
     suspend fun deliver(context: Context, db: AppDatabase, notice: OwnerNotice) {
         try {
             when (notice) {
-                is OwnerNotice.StoreRequested -> deliverStoreRequest(context, db, notice.conversationId)
+                is OwnerNotice.StoreRequested -> deliverStoreRequest(context, db, notice.conversationId, notice.at)
+                is OwnerNotice.LeftWaiting -> StoreRequestAlerts(context).cancel(notice.conversationId)
                 is OwnerNotice.OrderCreated -> deliverOrder(context, db, notice.orderId, OrderNoticeKind.CREATED)
                 is OwnerNotice.OrderCancelled -> deliverOrder(context, db, notice.orderId, OrderNoticeKind.CANCELLED)
             }
@@ -63,14 +67,19 @@ internal object OwnerNoticeDelivery {
         }
     }
 
-    private suspend fun deliverStoreRequest(context: Context, db: AppDatabase, conversationId: String) {
+    private suspend fun deliverStoreRequest(context: Context, db: AppDatabase, conversationId: String, at: Long) {
         val dao = db.dao()
         val binding = dao.messagingBinding(conversationId) ?: return
         // Devolvida ou bloqueada entre a gravação e agora: o aviso nasceria velho.
         if (!isWaitingForStore(binding, dao.conversation(conversationId))) return
         val client = binding.clientId?.let { dao.client(it) }
         // A mesma regra de nome da tela Conversas: nome confirmado do cadastro, senão o rótulo do contato (nunca o nome provisório).
-        StoreRequestAlerts(context).raise(conversationId, safeConversationName(binding, client))
+        // Cliente que alterna "atendente" e "0" não faz o celular do dono tocar sem parar: o aviso TOCA no máximo 1 vez por
+        // conversa a cada 30 min. Dentro da janela ele continua aparecendo na bandeja, só que sem som nem vibração.
+        val throttle = StoreRequestThrottle(context)
+        val rings = throttle.allows(conversationId, at)
+        val posted = StoreRequestAlerts(context).raise(conversationId, safeConversationName(binding, client), silent = !rings)
+        if (posted && rings) throttle.record(conversationId, at)
     }
 
     private suspend fun deliverOrder(context: Context, db: AppDatabase, orderId: String, kind: OrderNoticeKind) {
@@ -94,6 +103,7 @@ internal object OwnerNoticeDelivery {
     fun cancelAll(context: Context) {
         try {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            StoreRequestThrottle(context).clear()
             for (active in manager.activeNotifications) {
                 if (active.id == StoreRequestAlerts.NOTIFICATION_ID || active.id == OrderAlerts.NOTIFICATION_ID) {
                     manager.cancel(active.tag, active.id)
@@ -213,5 +223,46 @@ internal class OrderAlerts(
                 "Pedido #${notice.orderNumber}" + notice.neighborhoodName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
             OrderNoticeKind.CANCELLED -> "Pedido #${notice.orderNumber} foi cancelado."
         }
+    }
+}
+
+/**
+ * Limite de 1 TOQUE do aviso "cliente quer falar com a loja" por conversa a cada 30 minutos (dentro da janela o aviso sai
+ * silencioso, mas aparece).
+ *
+ * Fica em SharedPreferences (não em memória): sobrevive a reinício do serviço, e o app limpo/restaurado zera junto com os
+ * dados (ver [OwnerNoticeDelivery.cancelAll]). A chave é o identificador da conversa, que já é um hash e não tem telefone.
+ * Só guarda a hora; entradas com mais de 30 min são varridas a cada gravação, então o arquivo nunca cresce.
+ */
+internal class StoreRequestThrottle(context: Context) {
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun allows(conversationId: String, at: Long): Boolean {
+        val last = preferences.getLong(KEY_PREFIX + conversationId, Long.MIN_VALUE)
+        // Relógio recuado: o aviso ao dono vale mais que o limite, deixa tocar.
+        return last == Long.MIN_VALUE || at < last || at - last >= WINDOW_MS
+    }
+
+    fun record(conversationId: String, at: Long) {
+        val editor = preferences.edit()
+        for ((key, value) in preferences.all) {
+            if (key.startsWith(KEY_PREFIX) && value is Long && at - value >= WINDOW_MS) editor.remove(key)
+        }
+        editor.putLong(KEY_PREFIX + conversationId, at).apply()
+    }
+
+    /** O dono devolveu a conversa: o próximo pedido dela volta a tocar. */
+    fun forget(conversationId: String) {
+        preferences.edit().remove(KEY_PREFIX + conversationId).apply()
+    }
+
+    fun clear() {
+        preferences.edit().clear().apply()
+    }
+
+    companion object {
+        const val WINDOW_MS = 30 * 60_000L
+        private const val FILE = "store_request_throttle"
+        private const val KEY_PREFIX = "last_"
     }
 }

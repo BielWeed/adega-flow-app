@@ -1490,11 +1490,13 @@ class OrderReplyFormatterTest {
     fun `handoff_human matches both styles`() {
         val reply = OrderReply.HandoffHuman("Adega do Zé")
         assertEquals(
-            "Certo! Já avisei a *Adega do Zé*. Alguém te responde por aqui em instantes. 👋",
+            "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+                "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋",
             withEmojis.format(reply),
         )
         assertEquals(
-            "Certo! Já avisei a *Adega do Zé*. Alguém te responde por aqui em instantes.",
+            "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+                "Se quiser voltar ao atendimento automático, é só mandar o número 0.",
             plain.format(reply),
         )
     }

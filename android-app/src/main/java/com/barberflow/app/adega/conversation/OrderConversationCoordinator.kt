@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.conversation.ConversationStyles
+import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
@@ -240,6 +241,9 @@ class OrderConversationCoordinator(
         val outboxId = reply?.let { text ->
             val id = "$REPLY_ID_PREFIX${turn.eventId}"
             val deduplicationKey = when {
+                // Aviso do pedido de uma pessoa da loja: a hora vai na chave (a fila não tem coluna de hora) e é uma das
+                // duas únicas linhas que saem enquanto a conversa espera a loja (ver HumanWaiting).
+                outcome.humanRequested -> HumanWaiting.handoffKey(turn.conversationId, turn.now, turn.eventId)
                 !outcome.isConfirmation -> id
                 !outcome.orderId.isNullOrBlank() ->
                     "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}$CONFIRMATION_ORDER_MARKER${outcome.orderId}"

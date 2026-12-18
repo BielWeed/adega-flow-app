@@ -661,7 +661,9 @@ class OrderConversationCoordinatorTest {
         assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
         assertEquals("HANDOFF", db.dao().conversation(chat)?.step)
         assertTrue(adega.allOrders().isEmpty())
-        assertEquals("reply:anon-confirm", db.dao().outboxMessage("reply:anon-confirm")?.deduplicationKey)
+        // O aviso do pedido de uma pessoa da loja leva a hora na chave (a fila não tem coluna de hora; ver HumanWaiting).
+        val handoffKey = requireNotNull(db.dao().outboxMessage("reply:anon-confirm")).deduplicationKey
+        assertTrue(handoffKey, handoffKey.startsWith("handoff:$chat:") && handoffKey.endsWith(":anon-confirm"))
 
         val allSentTexts = replies + db.dao().outboxMessages().map { it.body }
         assertTrue(allSentTexts.isNotEmpty())

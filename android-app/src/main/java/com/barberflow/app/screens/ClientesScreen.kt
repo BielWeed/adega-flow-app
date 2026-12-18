@@ -230,7 +230,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     // O MESMO caminho seguro do botão da notificação; devolver também tira o aviso desta conversa do celular.
     val returnBindings = remember(db, appContext) {
         val alerts = StoreRequestAlerts(appContext)
-        ConversationBindings(db, onLeftWaiting = { alerts.cancel(it) })
+        ConversationBindings(db, onLeftWaiting = { alerts.ownerReturned(it) })
     }
 
     // Usa `data.clients` (e não só os visíveis) para não fechar a folha em silêncio caso o cliente

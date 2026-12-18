@@ -142,7 +142,7 @@ abstract class OwnerNoticeHarness {
         }
         context.deleteDatabase(DB_NAME)
         db = open()
-        bindings = ConversationBindings(db, onLeftWaiting = { StoreRequestAlerts(context).cancel(it) })
+        bindings = ConversationBindings(db, onLeftWaiting = { StoreRequestAlerts(context).ownerReturned(it) })
         fake = FakeMessagingAdapter()
         delivered = 0
         eventSeq = 0
