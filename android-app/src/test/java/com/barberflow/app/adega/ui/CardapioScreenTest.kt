@@ -670,6 +670,60 @@ class CardapioScreenTest : ShellHarness() {
         assertEquals(790L, snap.variant("v1")!!.coldPriceCents)
     }
 
+    private fun seedCountedProduct(repo: RoomCatalogRepository) = runBlocking {
+        repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+        repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+        repo.saveVariant(
+            ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L, stockCount = 5, sortOrder = 0),
+        )
+    }
+
+    @Test
+    fun `saving without touching the count keeps what the robot sold while the sheet was open`() {
+        val repo = RoomCatalogRepository(db)
+        seedCountedProduct(repo)
+
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Restam 5")
+
+        // Com a folha aberta, o robô vende 2 (desconto real do banco, como o OrderStore faz).
+        assertEquals(1, runBlocking { db.catalog().decrementStock("v1", 2) })
+        assertEquals(3, runBlocking { repo.snapshot() }.variant("v1")!!.stockCount)
+
+        // A dona só muda o preço e salva, sem tocar na contagem.
+        activity.openRow("Lata")
+        activity.setTextByContentDescription("Preço natural da embalagem 1", "7,00")
+        activity.done()
+        activity.click("Salvar produto")
+
+        val snap = awaitDb({ repo.snapshot() }, { it.variant("v1")?.naturalPriceCents == 700L })
+        assertEquals(700L, snap.variant("v1")!!.naturalPriceCents)
+        assertEquals("a venda do robô não pode ser desfeita", 3, snap.variant("v1")!!.stockCount)
+    }
+
+    @Test
+    fun `saving a count the owner typed wins over what the robot sold`() {
+        val repo = RoomCatalogRepository(db)
+        seedCountedProduct(repo)
+
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Restam 5")
+
+        assertEquals(1, runBlocking { db.catalog().decrementStock("v1", 2) })
+
+        activity.openRow("Lata")
+        activity.setTextByContentDescription("Quantas ainda tem da embalagem 1", "10")
+        activity.done()
+        activity.click("Salvar produto")
+
+        val snap = awaitDb({ repo.snapshot() }, { it.variant("v1")?.stockCount == 10 })
+        assertEquals(10, snap.variant("v1")!!.stockCount)
+    }
+
     @Test
     fun `Outra shows the free text field and an old label opens already on Outra`() {
         val repo = RoomCatalogRepository(db)
