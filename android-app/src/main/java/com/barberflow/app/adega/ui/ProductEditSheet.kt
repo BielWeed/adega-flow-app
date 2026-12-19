@@ -63,6 +63,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -99,6 +100,7 @@ private const val INVALID_PRICE_MESSAGE = "Preço inválido. Ex.: 6,50"
 // Revisão Opus T4: preço 0 faria o robô dar a bebida (ou o casco) de graça.
 private const val ZERO_PRICE_MESSAGE = "O preço precisa ser maior que zero."
 private const val MISSING_DEPOSIT_MESSAGE = "Informe o preço do casco."
+private const val VARIANT_ERRORS_NOTICE = "Confira as embalagens marcadas em vermelho."
 private const val MISSING_STOCK_COUNT_MESSAGE = "Diga quantas ainda tem."
 private const val STOCK_HELP_TEXT =
     "Cada pedido do robô desconta na hora. No zero ele para de vender esta embalagem."
@@ -829,6 +831,7 @@ internal fun ProductEditSheet(
                     variants = variants,
                     temperatureApplies = temperatureApplies,
                     variantErrors = variantErrors,
+                    productInStock = existing?.inStock ?: true,
                     enabled = !host.busy,
                     onOpen = { draft -> openVariantSheet(draft, isNew = false) },
                 )
@@ -896,6 +899,10 @@ internal fun ProductEditSheet(
                     categoryError = validation.categoryError
                     variantsError = validation.variantsError
                     variantErrors = validation.variantErrors
+                    if (validation.variantErrors.isNotEmpty()) {
+                        // A tela do produto só mostra a linha; este aviso (liveRegion) diz ao leitor de tela que há erro.
+                        sheetError = VARIANT_ERRORS_NOTICE
+                    }
                     if (validation.isValid) {
                         val productToSave = validation.parsedProduct
                         val variantsToSave = validation.parsedVariants
@@ -1294,18 +1301,26 @@ private fun ProductOptionSwitchRow(
 private fun variantDraftWarnings(
     draft: ProductVariantDraft,
     temperatureApplies: Boolean,
+    productInStock: Boolean,
 ): List<Pair<String, Boolean>> {
-    // (texto, vermelho?) — "Restam N" é vinho; falta e esgotado são vermelhos.
+    // (texto, vermelho?) — "Restam N" é vinho; falta e esgotado são vermelhos. Mesmas regras do cardápio.
+    // "Em falta" do produto vence tudo: o robô nem oferece, então a contagem não importa.
+    if (!productInStock) return listOf("Em falta" to true)
     val out = ArrayList<Pair<String, Boolean>>(2)
-    val naturalOut = !draft.naturalInStock
-    val coldOut = temperatureApplies && !draft.coldInStock
-    when {
-        !temperatureApplies && naturalOut -> out += "Em falta" to true
-        temperatureApplies && naturalOut && coldOut -> out += "Em falta" to true
-        temperatureApplies && coldOut -> out += "Gelada em falta" to true
-        temperatureApplies && naturalOut -> out += "Natural em falta" to true
+    val naturalSold = AdegaMoney.parseBrlCents(draft.naturalPrice.trim()) != null
+    val coldSold = temperatureApplies && AdegaMoney.parseBrlCents(draft.coldPrice.trim()) != null
+    if (naturalSold || coldSold) {
+        val naturalAvailable = naturalSold && draft.naturalInStock
+        val coldAvailable = coldSold && draft.coldInStock
+        when {
+            !naturalAvailable && !coldAvailable -> out += "Em falta" to true
+            coldSold && !coldAvailable -> out += "Gelada em falta" to true
+            naturalSold && !naturalAvailable && temperatureApplies -> out += "Natural em falta" to true
+        }
     }
-    if (draft.trackStock) {
+    // Embalagem em falta (nenhuma temperatura disponível) vence a contagem, como no cardápio.
+    val fullyOut = out.firstOrNull()?.first == "Em falta"
+    if (draft.trackStock && !fullyOut) {
         val count = parseStockCountInput(draft.stockCountText)
         when {
             count == null -> Unit
@@ -1314,6 +1329,44 @@ private fun variantDraftWarnings(
         }
     }
     return out
+}
+
+/** O que falta, em palavras, para a linha da tabela (a mensagem exata fica dentro da folha). */
+private fun variantErrorSummary(errors: VariantFieldErrors): String = when {
+    errors.labelError != null -> "Falta escolher a embalagem"
+    errors.naturalPriceError == INVALID_PRICE_MESSAGE ||
+        errors.naturalPriceError == ZERO_PRICE_MESSAGE ||
+        errors.coldPriceError == INVALID_PRICE_MESSAGE ||
+        errors.coldPriceError == ZERO_PRICE_MESSAGE -> "Confira o preço"
+    errors.naturalPriceError != null || errors.coldPriceError != null || errors.rowError != null -> "Falta o preço"
+    errors.depositPriceError == MISSING_DEPOSIT_MESSAGE -> "Falta o preço do casco"
+    errors.depositPriceError != null -> "Confira o preço do casco"
+    errors.stockCountError == MISSING_STOCK_COUNT_MESSAGE -> "Diga quantas ainda tem"
+    else -> "Confira a quantidade"
+}
+
+/** Descrição única da linha para o leitor de tela: diz qual preço é qual. */
+internal fun variantRowDescription(
+    draft: ProductVariantDraft,
+    temperatureApplies: Boolean,
+    warnings: List<String>,
+    errorSummary: String?,
+): String = buildString {
+    append(draft.label.trim().ifEmpty { "Nova embalagem" }).append(". ")
+    fun price(kind: String, raw: String) {
+        val cents = AdegaMoney.parseBrlCents(raw.trim())
+        append(if (cents != null) "$kind ${AdegaMoney.format(cents)}. " else "não vende ${kind.lowercase()}. ")
+    }
+    if (temperatureApplies) {
+        price("Natural", draft.naturalPrice)
+        price("Gelada", draft.coldPrice)
+    } else {
+        val cents = AdegaMoney.parseBrlCents(draft.naturalPrice.trim())
+        append(if (cents != null) "Preço ${AdegaMoney.format(cents)}. " else "sem preço. ")
+    }
+    if (errorSummary != null) append(errorSummary).append(". ")
+    warnings.forEach { append(it).append(". ") }
+    append("Toque para editar")
 }
 
 private fun draftPriceText(cents: String): String {
@@ -1327,6 +1380,7 @@ private fun VariantSummaryTable(
     variants: List<ProductVariantDraft>,
     temperatureApplies: Boolean,
     variantErrors: Map<String, VariantFieldErrors>,
+    productInStock: Boolean,
     enabled: Boolean,
     onOpen: (ProductVariantDraft) -> Unit,
 ) {
@@ -1362,13 +1416,16 @@ private fun VariantSummaryTable(
             }
             variants.forEachIndexed { index, draft ->
                 val errors = variantErrors[draft.id]
-                val warnings = variantDraftWarnings(draft, temperatureApplies)
+                val warnings = variantDraftWarnings(draft, temperatureApplies, productInStock)
+                val errorSummary = errors?.takeIf { it.hasAny }?.let(::variantErrorSummary)
+                val rowDescription = variantRowDescription(draft, temperatureApplies, warnings.map { it.first }, errorSummary)
                 val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clickable(enabled = enabled, role = Role.Button) { onOpen(draft) }
+                        .semantics { contentDescription = rowDescription }
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1378,9 +1435,9 @@ private fun VariantSummaryTable(
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        if (errors != null && errors.hasAny) {
+                        if (errorSummary != null) {
                             Text(
-                                text = "Falta preencher",
+                                text = errorSummary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -1417,7 +1474,8 @@ private fun VariantSummaryTable(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.width(CHEVRON_WIDTH),
+                        // Enfeite: o leitor de tela já ouve "Toque para editar" na descrição da linha.
+                        modifier = Modifier.width(CHEVRON_WIDTH).clearAndSetSemantics { },
                     )
                 }
                 if (index < variants.lastIndex) {
@@ -1827,12 +1885,18 @@ internal fun VariantStockSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "Estoque acabando",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Estoque acabando",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "Avise quantas ainda tem",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Switch(
                 checked = trackStock,
                 enabled = enabled,

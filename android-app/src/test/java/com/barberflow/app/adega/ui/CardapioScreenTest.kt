@@ -145,6 +145,15 @@ class CardapioScreenTest : ShellHarness() {
         if (single != null) setTextByContentDescription("Preço da embalagem $n", single)
     }
 
+    private fun ShellTestActivity.topTexts(): List<String> =
+        roots(this).last().walk().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { t -> t.text } }.toList()
+
+    private fun ShellTestActivity.rowDescriptions(): List<String> =
+        roots(this).last().walk()
+            .filter { it.config.contains(SemanticsActions.OnClick) }
+            .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().asSequence() }
+            .toList()
+
     private fun ShellTestActivity.dismissTopSheet() {
         val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { it.config.contains(SemanticsActions.Dismiss) }
             ?: error("nenhuma folha com ação de fechar; textos: ${texts(this)}")
@@ -314,7 +323,7 @@ class CardapioScreenTest : ShellHarness() {
         activity.fillOpenSheet(natural = "abc")
         activity.done()
         activity.click("Salvar produto")
-        activity.shows("Falta preencher")
+        activity.shows("Confira o preço")
 
         // A mensagem exata está dentro da folha da embalagem.
         activity.openRow("Lata")
@@ -544,7 +553,7 @@ class CardapioScreenTest : ShellHarness() {
 
         // Salvar com estoque ligado sem número mostra erro e não grava.
         activity.click("Salvar produto")
-        activity.shows("Falta preencher")
+        activity.shows("Diga quantas ainda tem")
         activity.openRow("Lata")
         val expectedError = "Diga quantas ainda tem."
         activity.shows(expectedError)
@@ -821,6 +830,161 @@ class CardapioScreenTest : ShellHarness() {
         assertEquals(pick.name, activity.editableText("Nome do produto"))
         assertTrue("categoria escolhida pela dona fica", activity.isSelectedInTopWindow("Água"))
         assertEquals(ToggleableState.Off, activity.toggleState("Tem álcool (+18)"))
+    }
+
+    private fun seedTwoPackages(repo: RoomCatalogRepository, inStock: Boolean = true) = runBlocking {
+        repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+        repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = inStock, sortOrder = 1))
+        repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L, sortOrder = 0))
+        repo.saveVariant(
+            ProductVariant("v2", "p1", "Fardo com 12", naturalPriceCents = 4290L, coldPriceCents = 4790L, stockCount = 3, sortOrder = 1),
+        )
+    }
+
+    @Test
+    fun `row description says which price is natural and which is gelada, and hides the chevron`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+            repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = null, sortOrder = 0))
+            repo.saveVariant(
+                ProductVariant("v2", "p1", "Fardo com 12", naturalPriceCents = 4290L, coldPriceCents = 4790L, stockCount = 3, sortOrder = 1),
+            )
+        }
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Fardo com 12")
+
+        val descriptions = activity.rowDescriptions()
+        assertTrue(
+            "descrições: $descriptions",
+            "Fardo com 12. Natural R$ 42,90. Gelada R$ 47,90. Restam 3. Toque para editar" in descriptions,
+        )
+        assertTrue(
+            "preço vazio vira 'não vende': $descriptions",
+            "Lata. Natural R$ 6,50. não vende gelada. Toque para editar" in descriptions,
+        )
+        activity.doesNotShow("›")
+    }
+
+    @Test
+    fun `table rows show Natural em falta and Esgotado`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+            repo.saveVariant(
+                ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L, naturalInStock = false, sortOrder = 0),
+            )
+            repo.saveVariant(
+                ProductVariant("v2", "p1", "Fardo com 12", naturalPriceCents = 4290L, coldPriceCents = 4790L, stockCount = 0, sortOrder = 1),
+            )
+        }
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Fardo com 12")
+        val top = activity.topTexts()
+        assertTrue("Natural em falta na linha da Lata: $top", "Natural em falta" in top)
+        assertTrue("Esgotado na linha do Fardo: $top", "Esgotado" in top)
+    }
+
+    @Test
+    fun `table follows the cardapio - product em falta beats Esgotado and a temperature without price is not em falta`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = false, sortOrder = 1))
+            repo.saveVariant(
+                ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = null, coldInStock = false, sortOrder = 0),
+            )
+            repo.saveVariant(
+                ProductVariant("v2", "p1", "Fardo com 12", naturalPriceCents = 4290L, coldPriceCents = 4790L, stockCount = 0, sortOrder = 1),
+            )
+        }
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Fardo com 12")
+        val top = activity.topTexts()
+        assertTrue("Em falta do produto aparece: $top", top.count { it == "Em falta" } == 2)
+        assertFalse("Esgotado não aparece com produto em falta: $top", "Esgotado" in top)
+    }
+
+    @Test
+    fun `a temperature without price is never marked em falta in the table`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+            repo.saveVariant(
+                ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = null, coldInStock = false, sortOrder = 0),
+            )
+        }
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Lata")
+        val top = activity.topTexts()
+        assertFalse("Gelada em falta não aparece sem preço gelada: $top", "Gelada em falta" in top)
+        assertFalse("Em falta não aparece: $top", "Em falta" in top)
+    }
+
+    @Test
+    fun `Remover embalagem drops the row only after Salvar produto`() {
+        val repo = RoomCatalogRepository(db)
+        seedTwoPackages(repo)
+
+        // Fechar sem salvar mantém a embalagem.
+        var activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.openRow("Fardo com 12")
+        activity.click("Remover embalagem")
+        activity.awaitNotShowing("QUAL EMBALAGEM?")
+        assertFalse("linha some na tela", activity.topTexts().contains("Fardo com 12"))
+        activity.dismissTopSheet()
+        Thread.sleep(100)
+        settle()
+        assertTrue("sem salvar, a embalagem continua ativa", runBlocking { repo.snapshot() }.variant("v2")!!.active)
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Fardo com 12")
+
+        // Remover e salvar desativa.
+        activity.openRow("Fardo com 12")
+        activity.click("Remover embalagem")
+        activity.awaitNotShowing("QUAL EMBALAGEM?")
+        activity.click("Salvar produto")
+        val snap = awaitDb({ repo.snapshot() }, { it.variant("v2")?.active == false })
+        assertFalse(snap.variant("v2")!!.active)
+        assertTrue(snap.variant("v1")!!.active)
+    }
+
+    @Test
+    fun `saving with an incomplete packaging announces it on the product screen and names what is missing`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking { repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1)) }
+
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        activity.setText("Nome do produto", "Brahma 350 ml")
+        activity.openRow("Nova embalagem")
+        activity.click("Lata")
+        activity.done()
+        activity.click("Salvar produto")
+
+        val notice = "Confira as embalagens marcadas em vermelho."
+        activity.shows(notice, "Falta o preço")
+        val announced = roots(activity).last().walk().firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Assertive &&
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == notice }
+        }
+        assertNotNull("aviso com liveRegion Assertive na tela do produto", announced)
+        assertTrue(runBlocking { repo.snapshot().products }.isEmpty())
     }
 
     @Test
