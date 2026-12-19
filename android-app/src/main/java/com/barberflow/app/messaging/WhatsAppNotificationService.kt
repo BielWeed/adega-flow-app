@@ -865,7 +865,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     companion object {
-        private const val WAKE_LOCK_TAG = "BarberFlow:resposta"
+        private const val WAKE_LOCK_TAG = "AdegaFlow:resposta"
         private const val WAKE_LOCK_TIMEOUT_MS = 30_000L
         private val activeInstanceLock = Any()
         @Volatile internal var activeInstance: WhatsAppNotificationService? = null
