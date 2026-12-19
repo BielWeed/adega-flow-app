@@ -13,6 +13,9 @@ typealias ConversationBinding = com.barberflow.app.data.MessagingBindingEntity
 /** Pausa por conversa (fala do dono ou limite/anti-laço) acaba sozinha 1 hora depois. */
 internal const val PAUSE_AUTO_RESUME_MS = OperationalEventAge.OWN_OBSERVABLE_MS
 
+/** Geração da retomada automática de uma pausa gravada em [pausedAt]; ver [ConversationBindings.autoResumeIfExpired]. */
+internal fun resumeGeneration(pausedAt: Long): Long = (pausedAt + PAUSE_AUTO_RESUME_MS) / 1000 * 1000 - 1
+
 /** Verdadeiro quando a pausa desta conversa já passou de 1 hora e pode voltar sozinha ao robô (`pausedAt = 0` nunca expira). */
 internal fun pauseExpired(binding: ConversationBinding, now: Long): Boolean =
     binding.paused && !binding.blocked && binding.pausedAt > 0 && now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS
@@ -219,15 +222,18 @@ class ConversationBindings(
 
     /**
      * Retoma a conversa DENTRO da transação do chamador se a pausa já passou de 1 hora (ver [pauseExpired]).
-     * A geração nova é `pausedAt + PAUSE_AUTO_RESUME_MS` (e não "agora"): mensagem do cliente que chegou antes do fim da hora
-     * continua ignorada e a que chegou depois é respondida no mesmo lote. Mesmas recusas do "Devolver ao robô"
+     * A geração nova é o fim da hora (`pausedAt + PAUSE_AUTO_RESUME_MS`) arredondado para BAIXO ao segundo, menos 1 ms (e não
+     * "agora"): mensagem do cliente que chegou antes do fim da hora continua ignorada e a que chegou depois é respondida no
+     * mesmo lote. O arredondamento existe porque o WhatsApp entrega a hora da mensagem cortada no segundo, e `pausedAt` tem
+     * milissegundos: sem ele, a mensagem das 11:00:00.800 chega como 11:00:00.000, fica abaixo da geração 11:00:00.500
+     * (o filtro é `timestamp > automationSince`, estrito) e o cliente nunca é respondido, nem na reentrega. Mesmas recusas do "Devolver ao robô"
      * (bloqueada, cliente apagado, cliente ligado a outra conversa): nesses casos não mexe em nada e devolve `false`.
      */
     internal suspend fun autoResumeIfExpired(id: String, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
         if (!pauseExpired(current, now)) return@withTransaction false
-        resumeRowInTransaction(current, current.pausedAt + PAUSE_AUTO_RESUME_MS)
+        resumeRowInTransaction(current, resumeGeneration(current.pausedAt))
     }
 
     private suspend fun resumeInTransaction(id: String, now: Long): Boolean = db.withTransaction {

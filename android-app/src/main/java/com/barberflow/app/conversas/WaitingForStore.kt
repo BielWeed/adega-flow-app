@@ -5,6 +5,7 @@ import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.isWaitingForStore
 import com.barberflow.app.messaging.pauseExpired
+import com.barberflow.app.messaging.sharedClientIds
 
 private const val MIN_PLAUSIBLE_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
 private const val MINUTE_MS = 60_000L
@@ -37,10 +38,13 @@ internal fun waitingForStore(
     val handoffByConversation = sessions.asSequence().filter { it.step == "HANDOFF" }.associateBy { it.conversationId }
     if (handoffByConversation.isEmpty()) return emptyList()
     val clientsById = clients.associateBy { it.id }
+    val sharedClients = sharedClientIds(bindings)
     return bindings.asSequence()
         .mapNotNull { binding ->
             val session = handoffByConversation[binding.conversationId] ?: return@mapNotNull null
-            if (!isWaitingForStore(binding, session) || pauseExpired(binding, now)) return@mapNotNull null
+            // Cliente ligado a mais de uma conversa: o robô se recusa a voltar, então a pausa vencida não tira o pedido da lista.
+            val robotComesBack = pauseExpired(binding, now) && (binding.clientId == null || binding.clientId !in sharedClients)
+            if (!isWaitingForStore(binding, session) || robotComesBack) return@mapNotNull null
             WaitingForStore(
                 conversationId = binding.conversationId,
                 clientId = binding.clientId,

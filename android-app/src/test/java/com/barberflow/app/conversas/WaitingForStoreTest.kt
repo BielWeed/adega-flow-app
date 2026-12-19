@@ -109,11 +109,25 @@ class WaitingForStoreTest {
         val bindings = listOf(
             binding("answered-expired", "c1", paused = true).copy(pausedAt = t0),
             binding("answered-active", "c2", paused = true).copy(pausedAt = now - 30 * 60_000L),
-            binding("unanswered", "c1", paused = false),
-            binding("permanent", "c2", paused = true),
+            binding("unanswered", "c3", paused = false),
+            binding("permanent", "c4", paused = true),
         )
         val sessions = bindings.mapIndexed { idx, b -> session(b.conversationId, at = t0 + idx * 1_000L) }
         val list = waitingForStore(bindings, sessions, clients, now = now)
         assertEquals(setOf("answered-active", "unanswered", "permanent"), list.map { it.conversationId }.toSet())
+    }
+
+    @Test fun `a shared client keeps its conversation in the list after the hour because the robot refuses to come back for it`() {
+        val t0 = now - PAUSE_AUTO_RESUME_MS
+        // Os dois vínculos usam o mesmo cliente: o robô não retoma (ninguém veria o pedido do outro), então a conversa
+        // continua precisando da loja mesmo com a pausa de 1 hora vencida.
+        val bindings = listOf(
+            binding("shared-expired", "c1", paused = true).copy(pausedAt = t0),
+            binding("shared-other", "c1", paused = false, reason = null),
+            binding("alone-expired", "c2", paused = true).copy(pausedAt = t0),
+        )
+        val sessions = listOf(session("shared-expired"), session("alone-expired"))
+        val list = waitingForStore(bindings, sessions, clients, now = now)
+        assertEquals(listOf("shared-expired"), list.map { it.conversationId })
     }
 }

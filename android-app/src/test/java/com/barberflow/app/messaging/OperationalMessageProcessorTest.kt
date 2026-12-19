@@ -1144,7 +1144,7 @@ class OperationalMessageProcessorTest {
             val resumed = requireNotNull(bindings.get(chat))
             assertFalse(resumed.paused)
             assertEquals(0L, resumed.pausedAt)
-            assertEquals(pausedAt + PAUSE_AUTO_RESUME_MS, resumed.automationSince)
+            assertEquals(resumeGeneration(pausedAt), resumed.automationSince)
             assertEquals(repliesBefore + 1, fake.sent.size)
             val sessionAfter = requireNotNull(db.dao().conversation(chat))
             assertNotEquals("a sessão foi apagada e recomeçou", sessionBefore.orderKey, sessionAfter.orderKey)
@@ -1385,5 +1385,119 @@ class OperationalMessageProcessorTest {
         t += minute
         assertEquals(SendResult.Sent, OperationalMessageProcessor(db, fake, { true }, now = { t }).process(batch(event("on-again", "oi", time = t))))
         assertFalse(bindings.get(chat)!!.paused)
+    }
+
+    @Test fun `owner message 35 min old that only shows up with the customer's next message still renews the hour`() = runBlocking {
+        var t = clock
+        val minute = 60_000L
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+
+        assertNull(proc().process(batch(event("own-a", "Já te respondo", own = true, time = t))))
+        assertEquals(clock, bindings.get(chat)!!.pausedAt)
+
+        // O dono respondeu de novo aos 40 min, mas o robô só vê essa fala aos 75 min, junto da mensagem nova do cliente.
+        t = clock + 75 * minute
+        assertNull(
+            proc().process(
+                batch(
+                    event("own-b", "Pode vir às 14h", own = true, time = clock + 40 * minute),
+                    event("c-75", "Beleza, obrigado", time = t),
+                ),
+            ),
+        )
+        assertTrue("a fala de 35 min atrás renova a pausa", bindings.get(chat)!!.paused)
+        assertTrue(bindings.get(chat)!!.pausedAt >= clock + 40 * minute)
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `owner message from before a client switch does not renew a pause that has expired, the customer is answered`() = runBlocking {
+        var t = clock
+        val minute = 60_000L
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        db.dao().saveClient(ClientEntity("other", "Outro", ""))
+
+        // 0:00 o dono assume a conversa.
+        assertNull(proc().process(batch(event("own-0", "Já te respondo", own = true, time = t))))
+        assertEquals(clock, bindings.get(chat)!!.pausedAt)
+
+        // 0:30 o dono troca o cliente da conversa no painel: a pausa ativa segue e a geração sobe.
+        assertTrue(bindings.relink(chat, "other", clock + 30 * minute))
+        val relinked = requireNotNull(bindings.get(chat))
+        assertTrue(relinked.paused)
+        assertEquals(clock, relinked.pausedAt)
+        assertEquals(clock + 30 * minute, relinked.automationSince)
+
+        // 1:05 o cliente escreve e chega junto uma fala do dono de 0:20 que o robô nunca viu: ela é ANTERIOR à troca
+        // (geração), então não conta como fala nova; a pausa de 0:00 já venceu e o cliente tem que ser atendido.
+        t = clock + 65 * minute
+        assertEquals(
+            SendResult.Sent,
+            proc().process(
+                batch(
+                    event("own-20", "Fica tranquilo, já resolvo", own = true, time = clock + 20 * minute),
+                    event("c-65", "oi", time = t),
+                ),
+            ),
+        )
+        val resumed = requireNotNull(bindings.get(chat))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertEquals("other", resumed.clientId)
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `customer message whose timestamp WhatsApp cut to the second right at the end of the hour is answered after the auto-resume`() = runBlocking {
+        val minute = 60_000L
+        // pausedAt com milissegundos (10:00:00.500); o cliente escreve às 11:00:00.800 e o WhatsApp entrega 11:00:00.000.
+        val pausedAt = (clock / 1000) * 1000 + 500
+        var t = pausedAt
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        assertNull(proc().process(batch(event("own-ms", "Já te respondo", own = true, time = t))))
+        assertEquals(pausedAt, bindings.get(chat)!!.pausedAt)
+
+        // Dentro da hora: mensagem silenciada e registrada como vista; a reentrega dela depois da hora não é respondida.
+        t = pausedAt + 59 * minute
+        val inside = event("inside-ms", "oi", time = pausedAt + 59 * minute - 700)
+        assertNull(proc().process(batch(inside)))
+        assertTrue(fake.sent.isEmpty())
+
+        t = (pausedAt / 1000) * 1000 + 60 * minute + 800 // 11:00:00.800, 300 ms depois do fim da hora
+        val truncated = event("edge-ms", "oi", time = (t / 1000) * 1000)
+        assertTrue("o corte do WhatsApp cai ANTES do fim exato da hora", truncated.timestamp < pausedAt + 60 * minute)
+        assertEquals(SendResult.Sent, proc().process(batch(inside, truncated)))
+        assertEquals(1, fake.sent.size)
+        assertEquals("SENT", db.dao().outboxMessage("reply:edge-ms")?.state)
+        assertNull("a mensagem de dentro da pausa não reabre", db.dao().outboxMessage("reply:inside-ms"))
+        assertFalse(bindings.get(chat)!!.paused)
+    }
+
+    @Test fun `customer message stamped exactly at pausedAt plus 1 hour is answered after the auto-resume`() = runBlocking {
+        val minute = 60_000L
+        val pausedAt = (clock / 1000) * 1000 // como a migração grava: milissegundo zero
+        var t = pausedAt
+        fun proc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        assertNull(proc().process(batch(event("own-0ms", "Já te respondo", own = true, time = t))))
+        t = pausedAt + 60 * minute + 300
+        assertEquals(SendResult.Sent, proc().process(batch(event("edge-exact", "oi", time = pausedAt + 60 * minute))))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `a shared client in the paused branch never gets an hour even when the owner spoke in that conversation`() = runBlocking {
+        db.dao().saveClient(ClientEntity("shared", "Compartilhado", ""))
+        val twin = "wa:" + "7".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(twin, "Gêmea", "shared", paused = false, lastSeenAt = clock))
+        // A conversa em pedido da loja, ainda sem resposta, com o mesmo cliente da outra.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(chat, "Cliente", "shared", paused = false, lastSeenAt = clock, attentionReason = "HUMAN", attentionAt = clock),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chat, "shared", "HANDOFF", clock, "k-shared"))
+
+        assertNull(
+            OperationalMessageProcessor(db, fake, { true }, now = { clock + 1_000L })
+                .process(batch(event("own-dup", "Pode vir", own = true, time = clock + 500L))),
+        )
+        val after = requireNotNull(bindings.get(chat))
+        assertTrue(after.paused)
+        assertEquals("cliente duplicado nunca expira: a fala do dono não grava hora", 0L, after.pausedAt)
     }
 }

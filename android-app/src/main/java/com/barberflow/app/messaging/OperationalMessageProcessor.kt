@@ -192,9 +192,11 @@ class OperationalMessageProcessor(
                 wasEnabled &&
                 enabled()
             ) {
+                // Mesmo corte do `ownSeen` abaixo: fala anterior à geração (troca de cliente no meio da pausa) não conta.
+                val ownSpeechAfter = maxOf(loadedBinding.pausedAt, loadedBinding.automationSince)
                 val hasNewOwnerSpeech = eventsAndCarried.any { event ->
                     event.own &&
-                        event.timestamp > loadedBinding.pausedAt &&
+                        event.timestamp > ownSpeechAfter &&
                         !isEventSeen(event.eventKey) &&
                         isHumanOwnSpeech(batch.identityHash, event)
                 }
@@ -231,9 +233,10 @@ class OperationalMessageProcessor(
                 }
                 if (initialBinding != null) {
                     when {
-                        ownSeen -> bindings.pause(batch.identityHash, now = currentTime)
-                        // Cliente ligado a outra conversa: nunca volta sozinho (o outro veria os pedidos deste).
+                        // Cliente ligado a outra conversa: nunca volta sozinho (o outro veria os pedidos deste), nem com fala
+                        // do dono: vem ANTES de ownSeen para a fala não gravar hora.
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
+                        ownSeen -> bindings.pause(batch.identityHash, now = currentTime)
                     }
                 }
                 // Sem vínculo ainda (robô desligado/pausado não registra contato novo) mas o dono falou: o evento acabou de ir

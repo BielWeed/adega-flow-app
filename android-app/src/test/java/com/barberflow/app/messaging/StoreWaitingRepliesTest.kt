@@ -950,6 +950,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertTrue("o limite pausou a conversa", limited.paused)
         assertEquals("HANDOFF", step())
         assertEquals("pedido sem resposta da loja: a pausa do limite não tem hora", 0L, limited.pausedAt)
+        assertTrue("é a pausa por limite (precisa de você)", limited.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT)
 
         // Horas depois o cliente escreve de novo e o robô NÃO volta por cima do pedido.
         val repliesBefore = sent().size
@@ -961,11 +962,17 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         // A loja responde: a fala dela grava a hora, e uma hora depois o robô volta.
         t = clock + 301 * 60_000L
         proc().process(batch(chat, event("store", "Oi, já te atendo", t, own = true)))
-        assertEquals(t, bindings.get(chat)!!.pausedAt)
+        val storeAnswered = requireNotNull(bindings.get(chat))
+        assertEquals("a fala da loja, DEPOIS do limite, grava a hora (não fica sem resposta para sempre)", t, storeAnswered.pausedAt)
+        assertTrue(storeAnswered.paused)
         clientSays("m360", "oi", 360)
         assertEquals("a loja falou há 59 min: ainda é a hora dela", "HANDOFF", step())
         clientSays("m362", "oi", 362)
-        assertFalse(bindings.get(chat)!!.paused)
+        val resumed = requireNotNull(bindings.get(chat))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertEquals("a volta zera o contador do limite", 0, resumed.invalidStreak)
+        assertNull(resumed.attentionReason)
         assertEquals("MAIN_MENU", step())
     }
 

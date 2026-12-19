@@ -36,13 +36,20 @@ object AppMigrations {
      * `0` = nunca volta sozinha). Nenhuma linha some e nenhuma coluna antiga muda. As pausas que já existem (pausada e não
      * bloqueada) ganham 1 hora A PARTIR DA ATUALIZAÇÃO (não temos a hora da fala antiga); conversa não pausada e conversa
      * bloqueada ficam em `0`. A carimbada só acontece junto com a criação da coluna: rodar de novo não mexe em nada.
+     *
+     * Exceção: pedido que está com a loja e ainda sem resposta que a 0.2.x pausou por limite por conversa
+     * (`pause(needsAttention = true)` deixa `invalidStreak >= 3` com a sessão em HANDOFF ou HUMAN) continua em `0`, pausa
+     * permanente como antes; com hora, uma hora depois da atualização o robô voltaria e responderia por cima do pedido.
+     * Quando a loja falar, a fala dela grava a hora. O limite de `3` é `OperationalMessageProcessor.LOOP_BREAKER_LIMIT`
+     * (copiado aqui porque uma migração não pode depender do código vivo).
      */
     val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         override fun migrate(db: SupportSQLiteDatabase) {
             if (addColumnIfMissing(db, "messaging_bindings", "pausedAt", "INTEGER NOT NULL DEFAULT 0")) {
                 db.execSQL(
                     "UPDATE messaging_bindings SET pausedAt = CAST(strftime('%s','now') AS INTEGER) * 1000 " +
-                        "WHERE paused = 1 AND blocked = 0",
+                        "WHERE paused = 1 AND blocked = 0 AND NOT (invalidStreak >= 3 AND conversationId IN " +
+                        "(SELECT conversationId FROM conversation_sessions WHERE step IN ('HANDOFF', 'HUMAN')))",
                 )
             }
         }

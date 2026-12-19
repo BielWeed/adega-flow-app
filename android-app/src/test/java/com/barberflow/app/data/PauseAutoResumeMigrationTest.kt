@@ -36,6 +36,11 @@ class PauseAutoResumeMigrationTest {
     private val blockedChat = "wa:" + "3".repeat(64)
     private val pausedUnlinkedChat = "wa:" + "4".repeat(64)
     private val waitingChat = "wa:" + "5".repeat(64)
+    // Pedido da loja sem resposta que a 0.2.x pausou por limite (pause(needsAttention = true) deixa invalidStreak >= 3).
+    private val limitedHandoffChat = "wa:" + "6".repeat(64)
+    private val limitedHumanChat = "wa:" + "7".repeat(64)
+    // Mesma pausa por limite, mas a sessão está num passo normal: não é pedido da loja, ganha a hora.
+    private val limitedMenuChat = "wa:" + "8".repeat(64)
 
     private fun schemaFile(version: Int): File {
         val relative = "schemas/com.barberflow.app.data.AppDatabase/$version.json"
@@ -118,6 +123,16 @@ class PauseAutoResumeMigrationTest {
         // Pedido que está com a loja e ainda sem resposta: vínculo NÃO pausado, motivo HUMAN, sessão em HANDOFF.
         binding(db, waitingChat, "Esperando", "c5", 0, 5000L, 900L, 4900L, 0, 0, attentionReason = "HUMAN", attentionAt = 4800L)
         db.execSQL("INSERT INTO conversation_sessions (conversationId, clientId, step, updatedAt, orderKey) VALUES ('$waitingChat', 'c5', 'HANDOFF', 4800, 'ok-1')")
+        // Pedido da loja ainda sem resposta que o limite por conversa pausou: pausado, invalidStreak >= 3, sessão HANDOFF/HUMAN.
+        db.execSQL("INSERT INTO clients (id, name, phone, nameConfirmed, createdAt) VALUES ('c6', 'Limite Handoff', '34999990006', 1, 10)")
+        db.execSQL("INSERT INTO clients (id, name, phone, nameConfirmed, createdAt) VALUES ('c7', 'Limite Human', '34999990007', 1, 10)")
+        db.execSQL("INSERT INTO clients (id, name, phone, nameConfirmed, createdAt) VALUES ('c8', 'Limite Menu', '34999990008', 1, 10)")
+        binding(db, limitedHandoffChat, "Limite Handoff", "c6", 1, 6000L, 1000L, 5900L, 0, 3, attentionReason = "HUMAN", attentionAt = 5800L)
+        db.execSQL("INSERT INTO conversation_sessions (conversationId, clientId, step, updatedAt, orderKey) VALUES ('$limitedHandoffChat', 'c6', 'HANDOFF', 5800, 'ok-2')")
+        binding(db, limitedHumanChat, "Limite Human", "c7", 1, 7000L, 1100L, 6900L, 0, 4)
+        db.execSQL("INSERT INTO conversation_sessions (conversationId, clientId, step, updatedAt, orderKey) VALUES ('$limitedHumanChat', 'c7', 'HUMAN', 6800, 'ok-3')")
+        binding(db, limitedMenuChat, "Limite Menu", "c8", 1, 8000L, 1200L, 7900L, 0, 3)
+        db.execSQL("INSERT INTO conversation_sessions (conversationId, clientId, step, updatedAt, orderKey) VALUES ('$limitedMenuChat', 'c8', 'MAIN_MENU', 7800, 'ok-4')")
     }
 
     private fun columns(db: SupportSQLiteDatabase, table: String): List<String> =
@@ -186,7 +201,23 @@ class PauseAutoResumeMigrationTest {
             assertEquals(4800L, waiting.attentionAt)
             assertEquals("HANDOFF", db.dao().conversation(waitingChat)?.step)
 
-            assertEquals("nenhuma linha some", 5, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM messaging_bindings").use { it.moveToFirst(); it.getInt(0) })
+            // O que dói de verdade: pausa por limite da 0.2.x sobre pedido da loja sem resposta continua permanente (0),
+            // senão uma hora depois da atualização o robô voltaria e responderia por cima do pedido.
+            val limitedHandoff = requireNotNull(db.dao().messagingBinding(limitedHandoffChat))
+            assertEquals("pausa por limite sobre pedido da loja (HANDOFF) não ganha hora", 0L, limitedHandoff.pausedAt)
+            assertTrue(limitedHandoff.paused)
+            assertEquals(3, limitedHandoff.invalidStreak)
+            assertEquals("HUMAN", limitedHandoff.attentionReason)
+            assertEquals("HANDOFF", db.dao().conversation(limitedHandoffChat)?.step)
+            val limitedHuman = requireNotNull(db.dao().messagingBinding(limitedHumanChat))
+            assertEquals("passo legado HUMAN também fica permanente", 0L, limitedHuman.pausedAt)
+            assertTrue(limitedHuman.paused)
+            assertEquals("HUMAN", db.dao().conversation(limitedHumanChat)?.step)
+            // Pausa por limite fora de pedido da loja ganha a hora normalmente.
+            val limitedMenu = requireNotNull(db.dao().messagingBinding(limitedMenuChat))
+            assertTrue("limite em conversa normal ganha 1h; veio ${limitedMenu.pausedAt}", limitedMenu.pausedAt in expectedRange)
+
+            assertEquals("nenhuma linha some", 8, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM messaging_bindings").use { it.moveToFirst(); it.getInt(0) })
         } finally {
             db.close()
         }

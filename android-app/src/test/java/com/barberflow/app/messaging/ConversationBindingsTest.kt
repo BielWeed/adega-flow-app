@@ -498,7 +498,7 @@ class ConversationBindingsTest {
         assertEquals(0, resumed.invalidStreak)
         assertNull("o motivo de atenção sai junto com a volta", resumed.attentionReason)
         assertNull(resumed.attentionAt)
-        assertEquals(t0 + 1_000L + PAUSE_AUTO_RESUME_MS, resumed.automationSince)
+        assertEquals(resumeGeneration(t0 + 1_000L), resumed.automationSince)
         assertNull(db.dao().conversation(id))
         assertNull(db.menus().get(id))
         assertEquals("CANCELLED", db.dao().outboxMessage("pending-exp")?.state)
