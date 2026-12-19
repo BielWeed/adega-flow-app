@@ -8,6 +8,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +78,7 @@ import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
@@ -169,6 +172,63 @@ internal fun filterCardapioProducts(
     return sortProductsForDisplay(filtered)
 }
 
+internal enum class StockBadgeTone { LOW, SOLD_OUT }
+
+internal data class CardapioStockBadge(
+    val text: String,
+    val tone: StockBadgeTone,
+)
+
+private fun isVariantManuallyOutOfStock(product: Product, variant: ProductVariant): Boolean {
+    if (!product.temperatureApplies) {
+        return !variant.naturalInStock
+    }
+    val naturalAvailable = variant.naturalPriceCents != null && variant.naturalInStock
+    val coldAvailable = variant.coldPriceCents != null && variant.coldInStock
+    return !naturalAvailable && !coldAvailable
+}
+
+/**
+ * Selos de contagem de estoque na linha do produto do Cardápio:
+ * - "Em falta" do produto inteiro vence e não mostra selos de contagem;
+ * - embalagem sem contagem (`stockCount == null`) não mostra selo;
+ * - embalagem marcada manualmente em falta vence a contagem na exibição;
+ * - `0` (esgotado) mostra "Esgotado" em vermelho; `1` mostra "Resta 1"; `N > 1` mostra "Restam N".
+ * Quando o produto tem mais de uma embalagem ativa, inclui o nome da embalagem no selo.
+ */
+internal fun productStockBadges(
+    product: Product,
+    variants: List<ProductVariant>,
+): List<CardapioStockBadge> {
+    if (!product.inStock) return emptyList()
+    val active = variants
+        .filter { it.productId == product.id && it.active }
+        .sortedBy { it.sortOrder }
+    val includeVariantLabel = active.size > 1
+    return active.mapNotNull { variant ->
+        val count = variant.stockCount ?: return@mapNotNull null
+        val prefix = if (includeVariantLabel) "${variant.label.trim()} · " else ""
+        when {
+            isVariantManuallyOutOfStock(product, variant) -> CardapioStockBadge(
+                text = "${prefix}Em falta",
+                tone = StockBadgeTone.SOLD_OUT,
+            )
+            variant.isSoldOut || count <= 0 -> CardapioStockBadge(
+                text = "${prefix}Esgotado",
+                tone = StockBadgeTone.SOLD_OUT,
+            )
+            count == 1 -> CardapioStockBadge(
+                text = "${prefix}Resta 1",
+                tone = StockBadgeTone.LOW,
+            )
+            else -> CardapioStockBadge(
+                text = "${prefix}Restam $count",
+                tone = StockBadgeTone.LOW,
+            )
+        }
+    }
+}
+
 /** Aba Cardápio (tela 02): busca sem acento, chips de categoria, em falta num toque e edição em folha. */
 @Composable
 internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
@@ -182,6 +242,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
 
     var productSheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingProductId by rememberSaveable { mutableStateOf<String?>(null) }
+    var copySourceProductId by rememberSaveable { mutableStateOf<String?>(null) }
     var productSheetSession by rememberSaveable { mutableIntStateOf(0) }
 
     var categorySheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -228,6 +289,16 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
         if (catalogLoaded && productSheetOpen && editingProductId != null && editingProduct == null) {
             productSheetOpen = false
             editingProductId = null
+            copySourceProductId = null
+        }
+    }
+
+    val copySourceProduct = copySourceProductId?.let { id -> snapshot.product(id) }
+    LaunchedEffect(catalogLoaded, productSheetOpen, copySourceProductId, copySourceProduct) {
+        if (catalogLoaded && productSheetOpen && copySourceProductId != null && copySourceProduct == null) {
+            productSheetOpen = false
+            editingProductId = null
+            copySourceProductId = null
         }
     }
 
@@ -381,6 +452,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     val subtitle = remember(product, productVariants) {
                         productSubtitle(product, productVariants)
                     }
+                    val stockBadges = remember(product, productVariants) {
+                        productStockBadges(product, productVariants)
+                    }
                     val rowBackground = if (product.inStock) normalRowBackground else OutOfStockRowBackground
 
                     Column(
@@ -405,9 +479,11 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             product = product,
                             priceLine = priceLine,
                             subtitle = subtitle,
+                            stockBadges = stockBadges,
                             busy = host.busy,
                             onEdit = {
                                 editingProductId = product.id
+                                copySourceProductId = null
                                 productSheetSession += 1
                                 productSheetOpen = true
                             },
@@ -459,6 +535,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
         FloatingActionButton(
             onClick = {
                 editingProductId = null
+                copySourceProductId = null
                 productSheetSession += 1
                 productSheetOpen = true
             },
@@ -478,12 +555,19 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
         }
     }
 
-    if (productSheetOpen && (editingProductId == null || editingProduct != null)) {
+    if (
+        productSheetOpen &&
+        (editingProductId == null || editingProduct != null) &&
+        (copySourceProductId == null || copySourceProduct != null)
+    ) {
         val nextProductOrder = remember(snapshot.products) {
             (snapshot.products.maxOfOrNull { it.sortOrder } ?: 0) + 1
         }
         val variantsForEditing = remember(editingProduct, snapshot.variants) {
             editingProduct?.let { prod -> snapshot.variants.filter { it.productId == prod.id } }.orEmpty()
+        }
+        val variantsForCopy = remember(copySourceProduct, snapshot.variants) {
+            copySourceProduct?.let { prod -> snapshot.variants.filter { it.productId == prod.id } }.orEmpty()
         }
         ProductEditSheet(
             db = db,
@@ -497,10 +581,12 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             onDismiss = {
                 productSheetOpen = false
                 editingProductId = null
+                copySourceProductId = null
             },
             onSaved = { savedCategoryId ->
                 productSheetOpen = false
                 editingProductId = null
+                copySourceProductId = null
                 if (query.isBlank()) {
                     selectedCategoryId = savedCategoryId
                 }
@@ -508,6 +594,18 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             onArchived = {
                 productSheetOpen = false
                 editingProductId = null
+                copySourceProductId = null
+            },
+            copyFrom = copySourceProduct,
+            copyFromVariants = variantsForCopy,
+            onCopyProduct = {
+                val sourceId = editingProductId
+                if (sourceId != null) {
+                    copySourceProductId = sourceId
+                    editingProductId = null
+                    productSheetSession += 1
+                    productSheetOpen = true
+                }
             },
         )
     }
@@ -679,11 +777,13 @@ private fun AddCategoryChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardapioProductRow(
     product: Product,
     priceLine: String,
     subtitle: String,
+    stockBadges: List<CardapioStockBadge>,
     busy: Boolean,
     onEdit: () -> Unit,
     onToggleInStock: (Boolean) -> Unit,
@@ -738,14 +838,27 @@ private fun CardapioProductRow(
                     ),
                     color = MaterialTheme.colorScheme.error,
                 )
-            } else if (subtitle.isNotEmpty()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            } else {
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (stockBadges.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        stockBadges.forEach { badge ->
+                            CardapioStockBadgePill(badge = badge)
+                        }
+                    }
+                }
             }
         }
         Box(
@@ -762,6 +875,35 @@ private fun CardapioProductRow(
                 colors = cardapioSwitchColors(),
             )
         }
+    }
+}
+
+@Composable
+private fun CardapioStockBadgePill(badge: CardapioStockBadge) {
+    val isSoldOut = badge.tone == StockBadgeTone.SOLD_OUT
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (isSoldOut) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            BarberColors.WaitingCard
+        },
+    ) {
+        Text(
+            text = badge.text,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+            ),
+            color = if (isSoldOut) {
+                MaterialTheme.colorScheme.error
+            } else {
+                BarberColors.WaitingTitle
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 

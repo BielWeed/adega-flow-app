@@ -70,6 +70,23 @@
   - busca;
   - foto.
 
+### 3-bis. Revisão aprovada pelo dono em 18/12 ~18:10 (VENCE o item 3 onde conflitar)
+Motivo, nas palavras dele sobre o bloco de embalagens da 0.2.4: "tá muito confusa, sabe? Muito confusa mesmo".
+Desenho: `docs/design/2026-12-adega/08-embalagens-simples-e-sugestoes.png`. Ele disse: "Aprovo, pode programar".
+- **Tela do produto:** cada embalagem vira UMA LINHA de tabela (nome | Natural | Gelada | ›), com uma linha de aviso
+  embaixo do nome ("Restam N" em vinho, "Esgotado"/"Gelada em falta"/"Em falta" em vermelho). Preço de temperatura
+  em falta aparece apagado. Sem caixas de preço nem botões de falta na tela do produto. "+ Adicionar embalagem" abre a folha vazia.
+- **Folha da embalagem (abre ao tocar na linha):** título = nome da embalagem; "QUAL EMBALAGEM?" com os botões prontos
+  + "Outra…" (só "Outra…" mostra o campo de texto livre; rótulo antigo que não bate com nenhum botão abre com "Outra…"
+  marcado e o texto preenchido); tabela "Preço | Tem agora" com Natural e Gelada (preço + interruptor "Tem agora", que
+  SUBSTITUI os botões "em falta": desligado = em falta); dica "Deixe o preço vazio se não vende essa temperatura";
+  bloco "Estoque acabando" (interruptor, − número +, ajuda); "Retornável (casco)" (preço do casco só com ele ligado);
+  rodapé "Remover embalagem" (vermelho) e "Pronto". Sem "Vende gelada e natural" desligado: só UMA linha "Preço" + "Tem agora".
+- **Nome com sugestões:** ao digitar (a partir de 2 letras, sem acento e sem maiúscula importar) aparece até 6
+  sugestões de bebidas comuns de adega, de uma lista FIXA dentro do app (sem internet, custo zero). Tocar preenche o
+  NOME, escolhe a categoria existente que combina (se houver; senão deixa como está) e o "Tem álcool". Nunca preenche
+  preço. A lista some quando o texto bate exatamente com a escolhida ou quando o campo perde o foco.
+
 ### 3. Cadastro mais fácil (`ProductEditSheet`)
 - **Ordem dos campos:** Nome → Categoria → Embalagens e preços → (recolhidos) Retornável e Estoque acabando.
 - **"Tem álcool":** vem LIGADO em produto novo (aprovado pelo dono). Hoje começa `false` (linha 390).
