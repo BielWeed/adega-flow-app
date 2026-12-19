@@ -9,8 +9,11 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -306,5 +309,23 @@ class OutboxDispatcherTest {
                 maint2?.await()
             }
         }
+    }
+
+    @Test fun `cancellation after Sent still records SENT`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("cancel-sent", "chat", "Olá", "cancel-sent"))
+        lateinit var dispatchJob: Job
+        val cancellingAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                // O serviço é cancelado logo depois que o envio já saiu, antes de gravar SENT.
+                dispatchJob.cancel()
+                return SendResult.Sent
+            }
+        }
+        dispatchJob = launch(start = CoroutineStart.LAZY) {
+            OutboxDispatcher(db, cancellingAdapter, pauseGate = { false }).dispatch("cancel-sent")
+        }
+        dispatchJob.start()
+        dispatchJob.join()
+        assertEquals("SENT", db.dao().outboxMessage("cancel-sent")?.state)
     }
 }

@@ -152,10 +152,12 @@ class OrderConversationCoordinator(
             val state = stored.state
             val normalized = normalizeCommand(turn.body)
 
-            // (1) ASK_NAME sem nenhuma resposta do robô desta fase que tenha SAÍDO: engole texto que não é comando global.
+            // (1) ASK_NAME: engole enquanto a pergunta do nome DESTA fase ainda não chegou ao cliente, ou enquanto há um
+            // "não entendi" na fila e o balão seguinte também não é nome: o nome válido continua passando.
             if (state.step == OrderStep.ASK_NAME &&
                 !isGlobalCommand(normalized) &&
-                !nameQuestionReachedClient(turn.conversationId, turn.clientId, state.orderKey)
+                (!nameQuestionReachedClient(turn.conversationId, turn.clientId, state.orderKey) ||
+                    parseOrderClientName(turn.body) == null)
             ) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
@@ -357,7 +359,6 @@ class OrderConversationCoordinator(
         // Mesma regra que a máquina usa para reenviar a lista (uma definição só).
         if (!rebuiltReached && isListDependentChoice(state, text, normalized)) return false
         return when (state.step) {
-            OrderStep.START,
             OrderStep.ASK_NAME,
             OrderStep.QUANTITY,
             OrderStep.ADDRESS_TEXT,
@@ -365,10 +366,11 @@ class OrderConversationCoordinator(
             OrderStep.COMPLETE,
             -> true
 
-            // Passos que comprometem (18+ e criação/alteração a partir do resumo) não aceitam escolha
+            // Passos que comprometem (18+, criação/alteração a partir do resumo e exclusão LGPD) não aceitam escolha
             // numérica enquanto o prompt ainda está PENDING; apenas comandos globais passam acima.
             OrderStep.ASK_AGE_18,
             OrderStep.REVIEW,
+            OrderStep.LGPD_CONFIRM,
             -> false
 
             OrderStep.MAIN_MENU -> choice != null && choice in 1..4
@@ -396,8 +398,7 @@ class OrderConversationCoordinator(
                 (choice != null && state.menu.getOrNull(choice - 1) != null)
 
             OrderStep.CHANGE -> isBackCommand(normalized) || parseCashChange(text) != CashAnswer.Invalid
-            OrderStep.LGPD_CONFIRM -> choice != null && choice in 1..2
-            OrderStep.HANDOFF -> false
+            OrderStep.START, OrderStep.HANDOFF -> false
         }
     }
 

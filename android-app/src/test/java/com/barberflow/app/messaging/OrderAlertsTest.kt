@@ -116,6 +116,34 @@ class OrderAlertsTest : OwnerNoticeHarness() {
         assertEquals(0, shadowOf(manager).allNotifications.size)
     }
 
+    @Test fun `a client who finishes checkout and sends 1 in the same burst stops at review until the summary is sent`() = runBlocking {
+        // Até o passo de troco (CHANGE): o próximo "100" monta o resumo (REVIEW), e um "1" no mesmo lote não pode gravar.
+        say(chat, *untilReview.dropLast(1).toTypedArray())
+        assertEquals(OrderStep.CHANGE, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        val at = clock + 60_000L
+        assertEquals(
+            SendResult.Sent,
+            processor(now = { at }).process(
+                batch(
+                    chat,
+                    event("burst-change", "100", time = at - 1),
+                    event("burst-confirm", "1", time = at),
+                ),
+            ),
+        )
+        assertEquals("o pedido não pode gravar antes de o resumo sair", OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertTrue(allOrders().isEmpty())
+        assertEquals(0, delivered)
+        assertEquals(0, shadowOf(manager).allNotifications.size)
+        assertTrue(fake.sent.last().second.contains("Confira seu pedido"))
+
+        // Depois que o resumo saiu, confirmar "1" grava o pedido de verdade e avisa o dono.
+        assertEquals(SendResult.Sent, confirm(chat, eventKey = "confirm-after-review", at = at + 1_000L))
+        val order = allOrders().single().order
+        assertEquals(1, delivered)
+        assertNotNull(orderPosted("novo:${order.id}"))
+    }
+
     @Test fun `an order the store refuses never notifies`() = runBlocking {
         say(chat, *untilReview)
         // A loja fecha entre o resumo e o "1": o pedido é recusado e nada é gravado.

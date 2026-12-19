@@ -2,7 +2,10 @@ package com.barberflow.app.messaging
 
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
+import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.StatusChangeResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +54,7 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         adapter: MessagingAdapter = gated,
         pacing: ReplyPacing = ReplyPacing.None,
         snapshotCurrent: suspend () -> Boolean = { true },
+        notificationDismissed: suspend () -> Boolean = { false },
         enabled: suspend () -> Boolean = { settings.operationalEnabled && !settings.paused && settings.listenerConnected },
     ) = OperationalMessageProcessor(
         db = db,
@@ -61,6 +65,7 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         settings = settings,
         replyPacing = pacing,
         snapshotCurrent = snapshotCurrent,
+        notificationDismissed = notificationDismissed,
         conversationEngine = orderEngine(),
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
     )
@@ -72,11 +77,11 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         proc().process(batch(chat, event(id, body, t)))
     }
 
-    private suspend fun goToReview() {
-        say(chat, *untilReview)
-        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+    private suspend fun goToReview(chatId: String = chat) {
+        say(chatId, *untilReview)
+        assertEquals("REVIEW", db.dao().conversation(chatId)?.step)
         fake.sent.clear()
-        t = clock + 60_000L
+        if (t < clock + 60_000L) t = clock + 60_000L
     }
 
     private inner class UnavailableOnce : MessagingAdapter {
@@ -399,5 +404,156 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals("SENT", db.dao().outboxMessage("reply:a1")?.state)
         assertEquals(1, sent().size)
         assertTrue(sent().single().contains("nome", ignoreCase = true))
+    }
+
+    // ---------- B2: confirmacao pendente descartada por lote novo / editado / apagado ----------
+
+    @Test
+    fun `pending confirmation missing from the new batch warns the owner`() = runBlocking {
+        goToReview()
+        t += 1_000L
+        val confirmEvent = event("b2-confirm", "1", t)
+        var snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, confirmEvent)),
+        )
+        assertEquals(1, allOrders().count { it.order.clientId == "client" && it.order.status == OrderStatus.NEW })
+        assertEquals("PENDING", db.dao().outboxMessage("reply:b2-confirm")?.state)
+        assertTrue(sent().isEmpty())
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Novo lote traz apenas "valeu" (sem o "1"): a confirmacao pendente morre e o dono precisa ser avisado.
+        t += 1_000L
+        val thanksEvent = event("b2-valeu", "valeu", t)
+        assertEquals(SendResult.Sent, proc().process(batch(chat, thanksEvent)))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-confirm")?.state)
+        val expectedWarning =
+            "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        assertEquals(
+            listOf(DismissedConfirmationWarning(expectedWarning, t)),
+            settings.dismissedConfirmationWarnings,
+        )
+
+        // Controle 1: se a confirmacao ja gerou aviso de notificacao dispensada, cancelar depois nao avisa de novo.
+        settings.clearDismissedConfirmationWarnings()
+        val chatDismissed = "wa:" + "c".repeat(64)
+        registerLinkedClient(chatDismissed, "client-b2-dismissed", "Carlos Lima")
+        goToReview(chatDismissed)
+
+        t += 1_000L
+        val dismissedConfirm = event("b2-d-confirm", "1", t)
+        var snapshotValidD = true
+        var dismissedD = false
+        val dismissedProc = proc(
+            pacing = ReplyPacing {
+                snapshotValidD = false
+                dismissedD = true
+            },
+            snapshotCurrent = { snapshotValidD },
+            notificationDismissed = { dismissedD },
+        )
+        assertNull(dismissedProc.process(batch(chatDismissed, dismissedConfirm)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:b2-d-confirm")?.state)
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+
+        // Dono tocou "Ja conferi": quando o lote novo sem o "1" cancela a linha, nao reabre o aviso.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        t += 1_000L
+        assertEquals(SendResult.Sent, proc().process(batch(chatDismissed, event("b2-d-valeu", "valeu", t))))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-d-confirm")?.state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Controle 2: se o dono cancela o pedido no app antes do lote novo, a confirmacao anterior ja caiu pelo
+        // cancelamento (`OrderStore.moveStatus`) e nao gera aviso falso.
+        val chatOrders = "wa:" + "d".repeat(64)
+        registerLinkedClient(chatOrders, "client-b2-orders", "Rita Souza")
+        goToReview(chatOrders)
+
+        t += 1_000L
+        var snapshotValidO = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValidO = false },
+                snapshotCurrent = { snapshotValidO },
+            ).process(batch(chatOrders, event("b2-o-confirm", "1", t))),
+        )
+        val order = allOrders().single { it.order.clientId == "client-b2-orders" }.order
+        assertEquals("PENDING", db.dao().outboxMessage("reply:b2-o-confirm")?.state)
+
+        t += 1_000L
+        assertTrue(OrderStore(db).moveStatus(order.id, OrderStatus.CANCELLED, t, "teste") is StatusChangeResult.Moved)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-o-confirm")?.state)
+        assertEquals(SendResult.Sent, proc().process(batch(chatOrders, event("b2-o-valeu", "valeu", t))))
+        assertTrue(
+            "cancelamento do pedido pelo dono no app nao deve gerar aviso de confirmacao nao enviada",
+            settings.dismissedConfirmationWarnings.isEmpty(),
+        )
+    }
+
+    @Test
+    fun `edited or deleted confirmation during pacing cancels pending row and warns the owner`() = runBlocking {
+        // Parte A: cliente edita o "1" durante a espera (mesmo timestamp, nova chave).
+        goToReview()
+        t += 1_000L
+        val editTs = t
+        var snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, event("b2-edit-1", "1", editTs))),
+        )
+        assertEquals(1, allOrders().count { it.order.clientId == "client" && it.order.status == OrderStatus.NEW })
+        assertEquals("PENDING", db.dao().outboxMessage("reply:b2-edit-1")?.state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        assertNull(proc().process(batch(chat, event("b2-edit-replaced", "opa", editTs))))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-edit-1")?.state)
+        assertTrue(sent().isEmpty())
+        val expectedEditWarning =
+            "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        assertEquals(
+            listOf(DismissedConfirmationWarning(expectedEditWarning, editTs)),
+            settings.dismissedConfirmationWarnings,
+        )
+
+        // Parte B: cliente apaga o "1" durante a espera (mesmo timestamp, marcador de mensagem apagada).
+        settings.clearDismissedConfirmationWarnings()
+        val chatDel = "wa:" + "e".repeat(64)
+        registerLinkedClient(chatDel, "client-b2-del", "Maria Souza")
+        goToReview(chatDel)
+
+        t += 1_000L
+        val delTs = t
+        var snapshotValidDel = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValidDel = false },
+                snapshotCurrent = { snapshotValidDel },
+            ).process(batch(chatDel, event("b2-del-1", "1", delTs))),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:b2-del-1")?.state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        val deletedEvent = OperationalEvent(
+            eventKey = "b2-del-gone",
+            body = "🚫 Mensagem apagada",
+            timestamp = delTs,
+            own = false,
+            media = true,
+            mediaKind = MediaKind.DELETED,
+            mediaFromBodyOnly = true,
+        )
+        assertNull(proc().process(batch(chatDel, deletedEvent)))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-del-1")?.state)
+        val expectedDelWarning =
+            "A resposta do pedido de Maria Souza já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        assertEquals(
+            listOf(DismissedConfirmationWarning(expectedDelWarning, delTs)),
+            settings.dismissedConfirmationWarnings,
+        )
     }
 }

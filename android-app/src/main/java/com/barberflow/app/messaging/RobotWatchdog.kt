@@ -112,7 +112,8 @@ internal object RobotWatchdog {
         val app = context.applicationContext
         var robotActive = false
         try {
-            if (!MessagingSettings(app).operationalEnabled) {
+            val settings = MessagingSettings(app)
+            if (!settings.operationalEnabled) {
                 cancel(app)
                 KeepAlive.stop(app)
                 // Robô desligado de vez (ou dados apagados): um aviso de parada que sobrou na bandeja perdeu o sentido.
@@ -120,10 +121,15 @@ internal object RobotWatchdog {
                 return
             }
             if (!robotLicenseProvider(app)) {
-                // Perdeu a ativação com o robô configurado: avisa UMA vez antes de desligar o vigia e o modo ligado.
+                // Perdeu a ativação com o robô ligado: avisa UMA vez antes de desligar o vigia e o modo ligado.
                 // Teste grátis que acabou tem aviso próprio: "não está ativado" seria mentira para quem testou.
+                // Com o robô já pausado pela dona, ainda grava o marco do relógio (trialRound), mas apenas desliga o
+                // vigia e o modo ligado sem levantar alarme. A pausa do limite da hora volta sozinha: ali o robô
+                // ficaria calado sem licença e sem aviso depois que ela acabasse, então avisa.
                 val trialEnded = trialRound(app)?.trialExpired == true
-                RobotAlerts(app).raise(if (trialEnded) RobotAlertKind.TESTE_VENCIDO else RobotAlertKind.ATIVACAO)
+                if (!settings.paused || settings.pausedOnlyForHourlyLimit()) {
+                    RobotAlerts(app).raise(if (trialEnded) RobotAlertKind.TESTE_VENCIDO else RobotAlertKind.ATIVACAO)
+                }
                 cancel(app)
                 KeepAlive.stop(app)
                 return

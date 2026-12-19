@@ -3,12 +3,18 @@ package com.barberflow.app.messaging
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderDraftItem
+import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.Temperature
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -497,5 +503,336 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("vb5", "1")
         assertEquals(OrderStep.PRODUCT, state().step)
         assertEquals("cat-01", state().categoryId)
+    }
+
+    private suspend fun toPaymentStep(prefix: String) {
+        toProductList()
+        fromProductListToCart(prefix)
+        clientSays("${prefix}n1", "1")
+        clientSays("${prefix}n2", "1")
+        clientSays("${prefix}a1", "Rua das Flores, 120")
+        assertEquals(OrderStep.PAYMENT, state().step)
+    }
+
+    private suspend fun toReviewStep(prefix: String) {
+        toPaymentStep(prefix)
+        clientSays("${prefix}r1", "1")
+        assertEquals(OrderStep.REVIEW, state().step)
+    }
+
+    @Test
+    fun `burst payment choice then 1 never places order before review is sent`() = runBlocking<Unit> {
+        toPaymentStep("pr")
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evPay = event("pr-pay", "1", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evPay)),
+        )
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:pr-pay")?.state)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evConfirm = event("pr-confirm", "1", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evPay, evConfirm)),
+        )
+        assertTrue("nenhum pedido gravado antes do resumo sair", allOrders().isEmpty())
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:pr-pay")?.state)
+        assertNull(db.dao().outboxMessage("reply:pr-confirm"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evPay, evConfirm)))
+        assertTrue("ainda nenhum pedido gravado", allOrders().isEmpty())
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:pr-pay")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("Confira seu pedido"))
+
+        clientSays("pr-after", "1")
+        assertEquals(OrderStep.COMPLETE, state().step)
+        assertEquals(1, allOrders().size)
+    }
+
+    @Test
+    fun `burst 1 after unsent apagar confirmation never erases the client`() = runBlocking<Unit> {
+        clientSays("ap1", "oi")
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evApagar = event("ap2", "APAGAR", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evApagar)),
+        )
+        assertEquals(OrderStep.LGPD_CONFIRM, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ap2")?.state)
+        assertNull(db.dao().client("client")?.anonymizedAt)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evConfirm = event("ap3", "1", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evApagar, evConfirm)),
+        )
+        assertNull("rajada antes da pergunta sair não pode apagar dados", db.dao().client("client")?.anonymizedAt)
+        assertEquals(OrderStep.LGPD_CONFIRM, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ap2")?.state)
+        assertNull(db.dao().outboxMessage("reply:ap3"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evApagar, evConfirm)))
+        assertNull(db.dao().client("client")?.anonymizedAt)
+        assertEquals(OrderStep.LGPD_CONFIRM, state().step)
+        assertEquals("SENT", db.dao().outboxMessage("reply:ap2")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("Apagar seus dados?"))
+
+        clientSays("ap4", "1")
+        assertNotNull(db.dao().client("client")?.anonymizedAt)
+        assertTrue(sent().last(), sent().last().contains("Seus dados foram apagados"))
+    }
+
+    @Test
+    fun `burst after open-order-limit refusal keeps the refusal`() = runBlocking<Unit> {
+        val created = OrderStore(db).createOrder(
+            draft = OrderDraft(
+                orderKey = "lim-open-1",
+                clientId = "client",
+                conversationId = chat,
+                items = listOf(
+                    OrderDraftItem(
+                        productId = SampleCatalog.PROD_HEINEKEN_ID,
+                        variantId = SampleCatalog.VAR_HEINEKEN_FARDO_ID,
+                        temperature = Temperature.COLD,
+                        quantity = 1,
+                        expectedUnitPriceCents = 6490L,
+                    ),
+                ),
+                customerBringsDeposit = null,
+                neighborhoodId = SampleCatalog.NB_CENTRO_ID,
+                deliveryAddress = "Rua das Flores, 120",
+                paymentMethod = PaymentMethod.PIX,
+                expectedTotalCents = 6490L + 500L,
+            ),
+            now = clock,
+        )
+        assertTrue(created is CreateOrderResult.Created)
+
+        clientSays("ol1", "oi")
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evOne = event("ol2", "1", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evOne)),
+        )
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ol2")?.state)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evExtra = event("ol3", "quero pedir", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evOne, evExtra)),
+        )
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ol2")?.state)
+        assertNull(db.dao().outboxMessage("reply:ol3"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evOne, evExtra)))
+        assertEquals("SENT", db.dao().outboxMessage("reply:ol2")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("ainda está em andamento"))
+        assertFalse(sent().last(), sent().last().contains("Escolha uma categoria"))
+
+        clientSays("ol4", "0")
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Fazer pedido*"))
+    }
+
+    @Test
+    fun `burst after closed-store notice in START keeps the pending notice instead of replacing it`() = runBlocking<Unit> {
+        // Aviso de loja fechada (termina em START) mantido durante rajada em pacing. Aqui o cliente veria o mesmo texto de
+        // qualquer jeito (o motor repetia o aviso); o que muda é que a linha pendente não é cancelada e refeita.
+        RoomStoreRepository(db).setOpen(false)
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evClosed = event("st1", "oi", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evClosed)),
+        )
+        assertEquals(OrderStep.START, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:st1")?.state)
+
+        t += 500L
+        val evExtra = event("st2", "quero cerveja", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evClosed, evExtra)),
+        )
+        assertEquals(OrderStep.START, state().step)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:st1")?.state)
+        assertNull(db.dao().outboxMessage("reply:st2"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evClosed, evExtra)))
+        assertEquals("SENT", db.dao().outboxMessage("reply:st1")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("No momento estamos fechados"))
+    }
+
+    @Test
+    fun `thanks right after the erase confirmation never replaces Seus dados foram apagados with the name question`() = runBlocking<Unit> {
+        // APAGAR (LGPD) confirmado com "1" e um "obrigado" no mesmo lote: o cliente PRECISA ler que os dados foram apagados.
+        // Depois do apagar a conversa volta ao START com o cadastro vazio; sem a trava, o "obrigado" reabria o cadastro
+        // e a pergunta do nome cancelava a confirmação do apagamento antes de ela sair.
+        t += 5_000L
+        assertEquals(SendResult.Sent, proc().process(batch(otherChat, event("st3", "APAGAR", t))))
+        val beforeErase = sent().size
+        t += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            proc().process(batch(otherChat, event("st4", "1", t - 1), event("st5", "obrigado", t))),
+        )
+        assertEquals(beforeErase + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("Seus dados foram apagados"))
+        assertFalse(sent().last(), sent().last().contains("qual é o seu *nome*"))
+        assertEquals("SENT", db.dao().outboxMessage("reply:st4")?.state)
+        assertNull("o 'obrigado' do mesmo lote não gera resposta própria", db.dao().outboxMessage("reply:st5"))
+        assertNotNull(db.dao().client("client2")?.anonymizedAt)
+
+        // Controle: depois que a confirmação do apagamento SAIU, o próximo "oi" volta a abrir o cadastro normalmente.
+        t += 5_000L
+        assertEquals(SendResult.Sent, proc().process(batch(otherChat, event("st6", "oi", t))))
+        assertTrue(sent().last(), sent().last().contains("qual é o seu *nome*"))
+    }
+
+    @Test
+    fun `burst 3 after alter items on review never removes from the reopened cart`() = runBlocking<Unit> {
+        toReviewStep("ai")
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evAlter = event("ai-2", "2", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter)),
+        )
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(1, state().cart.size)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ai-2")?.state)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evRemove = event("ai-3", "3", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter, evRemove)),
+        )
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals("3 em rajada não pode remover item do carrinho reaberto ainda não visto", 1, state().cart.size)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ai-2")?.state)
+        assertNull(db.dao().outboxMessage("reply:ai-3"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evAlter, evRemove)))
+        assertEquals(OrderStep.CART, state().step)
+        assertEquals(1, state().cart.size)
+        assertEquals("SENT", db.dao().outboxMessage("reply:ai-2")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("3️⃣ *Tirar último item*"))
+
+        clientSays("ai-4", "2")
+        assertEquals(OrderStep.QUANTITY, state().step)
+    }
+
+    @Test
+    fun `burst 2 after alter address on review never picks from the reopened neighborhood list`() = runBlocking<Unit> {
+        toReviewStep("aa")
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evAlter = event("aa-3", "3", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter)),
+        )
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertNull(state().neighborhoodId)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evPick = event("aa-2", "2", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter, evPick)),
+        )
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertNull("2 em rajada não pode escolher da lista de bairros reaberta ainda não vista", state().neighborhoodId)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertNull(db.dao().outboxMessage("reply:aa-2"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evAlter, evPick)))
+        assertEquals(OrderStep.NEIGHBORHOOD, state().step)
+        assertNull("após envio da lista reaberta, neighborhoodId segue nulo", state().neighborhoodId)
+        assertEquals("SENT", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ Centro"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ Vila Nova"))
+
+        clientSays("aa-4", "2")
+        assertEquals(OrderStep.ADDRESS_TEXT, state().step)
+        assertEquals("nb-vila-nova", state().neighborhoodId)
     }
 }

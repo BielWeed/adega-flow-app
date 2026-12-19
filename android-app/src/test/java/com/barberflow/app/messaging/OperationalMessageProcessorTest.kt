@@ -890,4 +890,179 @@ class OperationalMessageProcessorTest {
             settings.clearLocalData()
         }
     }
+
+    @Test fun `chatty burst after name question was sent does not trip loop breaker and keeps real name`() = runBlocking {
+        val newChat = "wa:" + "8".repeat(64)
+        var t = clock
+        var snapshotValid = true
+        fun deferDuringPacingProc() = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { t },
+            replyPacing = ReplyPacing { snapshotValid = false },
+            snapshotCurrent = { snapshotValid },
+        )
+        fun normalProc() = OperationalMessageProcessor(db, fake, { true }, now = { t })
+        fun newBatch(vararg evs: OperationalEvent) =
+            OperationalBatch(newChat, OperationalIdentitySource.SHORTCUT, "Contato Novo", evs.toList())
+
+        val e1 = OperationalEvent("chatty-name-1", "Oi", t, own = false)
+        assertEquals(SendResult.Sent, normalProc().process(newBatch(e1)))
+        assertEquals("SENT", db.dao().outboxMessage("reply:chatty-name-1")?.state)
+        assertEquals("ASK_NAME", db.dao().conversation(newChat)?.step)
+
+        t += 2_000L
+        val e2 = OperationalEvent("chatty-name-2", "Bom dia", t, own = false)
+        snapshotValid = true
+        assertNull(deferDuringPacingProc().process(newBatch(e1, e2)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
+        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertFalse(bindings.get(newChat)!!.paused)
+
+        t += 500L
+        val e3 = OperationalEvent("chatty-name-3", "Tudo bem?", t, own = false)
+        snapshotValid = true
+        assertNull(deferDuringPacingProc().process(newBatch(e1, e2, e3)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
+        assertNull(db.dao().outboxMessage("reply:chatty-name-3"))
+        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertFalse(bindings.get(newChat)!!.paused)
+
+        t += 500L
+        val e4 = OperationalEvent("chatty-name-4", "Quero pedir cerveja", t, own = false)
+        snapshotValid = true
+        assertNull(deferDuringPacingProc().process(newBatch(e1, e2, e3, e4)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
+        assertNull(db.dao().outboxMessage("reply:chatty-name-4"))
+        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertFalse(bindings.get(newChat)!!.paused)
+
+        t += 500L
+        val e5 = OperationalEvent("chatty-name-5", "Gabriel", t, own = false)
+        assertEquals(SendResult.Sent, normalProc().process(newBatch(e1, e2, e3, e4, e5)))
+        val binding = requireNotNull(bindings.get(newChat))
+        assertFalse("Rajada tagarela não pode pausar a conversa", binding.paused)
+        assertEquals(0, binding.invalidStreak)
+        val client = requireNotNull(db.dao().client(requireNotNull(binding.clientId)))
+        assertTrue(client.nameConfirmed)
+        assertEquals("Gabriel", client.name)
+        assertEquals("ASK_AGE_18", db.dao().conversation(newChat)?.step)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:chatty-name-2")?.state)
+        assertTrue(fake.sent.last().second.contains("Prazer, *Gabriel*!"))
+    }
+
+    @Test fun `unavailable confirmation after dismissal between gate and send records warning`() = runBlocking {
+        seedAdegaCatalog(db)
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        try {
+            val setup = listOf(
+                "Oi, boa noite", "1", "1", "1", "1", "1", "1", "1", "1",
+                "Rua das Flores, 120, portão azul", "4", "100",
+            )
+            setup.forEachIndexed { i, text ->
+                val t = clock - 30_000L + i * 1_000L
+                val res = OperationalMessageProcessor(
+                    db = db,
+                    adapter = fake,
+                    enabled = { true },
+                    now = { t },
+                    conversationEngine = adegaRoomEngine(),
+                ).process(batch(event("b1-setup-$i", text, time = t)))
+                assertEquals("Passo $i ($text) deve responder", SendResult.Sent, res)
+            }
+            assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+
+            var snapshotValid = true
+            var dismissed = false
+            val dismissedBetweenGateAndSend = object : MessagingAdapter {
+                override suspend fun send(conversationId: String, body: String): SendResult {
+                    // A notificação some exatamente entre o gate (OutboxDispatcher) e a entrega.
+                    snapshotValid = false
+                    dismissed = true
+                    return SendResult.Unavailable("Notificação indisponível")
+                }
+            }
+            val result = OperationalMessageProcessor(
+                db = db,
+                adapter = dismissedBetweenGateAndSend,
+                enabled = { true },
+                now = { clock },
+                settings = settings,
+                snapshotCurrent = { snapshotValid },
+                notificationDismissed = { dismissed },
+                conversationEngine = adegaRoomEngine(),
+            ).process(batch(event("b1-confirm", "1", time = clock)))
+
+            assertEquals(SendResult.Unavailable("Notificação indisponível"), result)
+            assertEquals(1, OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).size)
+            val row = requireNotNull(db.dao().outboxMessage("reply:b1-confirm"))
+            assertEquals("regra de nova tentativa preservada: linha volta a PENDING", "PENDING", row.state)
+            assertEquals(1, row.attempts)
+            assertEquals(clock + 1_000L, row.nextAttemptAt)
+            val expectedWarning =
+                "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            assertEquals(
+                listOf(DismissedConfirmationWarning(expectedWarning, clock)),
+                settings.dismissedConfirmationWarnings,
+            )
+            assertEquals(expectedWarning, settings.lastDiagnostic)
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test fun `echo of reply acknowledged with Ja conferi does not pause conversation`() = runBlocking {
+        seedAdegaCatalog(db)
+        val throwingAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult =
+                throw IllegalStateException("falha em voo")
+        }
+        val first = OperationalMessageProcessor(db, throwingAdapter, { true }, now = { clock - 2 })
+            .process(batch(event("b4-hi", "oi", time = clock - 2)))
+        assertTrue(first is SendResult.Failed)
+        val uncertainRow = requireNotNull(db.dao().outboxMessage("reply:b4-hi"))
+        assertEquals("UNCERTAIN", uncertainRow.state)
+        assertEquals(1, uncertainRow.attempts)
+
+        // Dono toca "Já conferi": a linha UNCERTAIN vira FAILED mantendo attempts > 0.
+        assertEquals(1, db.dao().acknowledgeUncertainOutbox())
+        val failedRow = requireNotNull(db.dao().outboxMessage("reply:b4-hi"))
+        assertEquals("FAILED", failedRow.state)
+        assertEquals(1, failedRow.attempts)
+
+        // Eco da própria resposta chega depois: não pode pausar a conversa como fala humana.
+        val afterEcho = processor().process(
+            batch(
+                event("b4-echo", failedRow.body, own = true, time = clock - 1),
+                event("b4-next", "1", time = clock),
+            ),
+        )
+        assertEquals(SendResult.Sent, afterEcho)
+        assertFalse("eco de resposta marcada com Já conferi não pode pausar a conversa", bindings.get(chat)!!.paused)
+        assertTrue(hasInboundEvent("b4-echo"))
+        assertEquals(1, fake.sent.size)
+        assertEquals("MAIN_MENU", db.dao().conversation(chat)?.step)
+
+        // Controle: linha FAILED sem nenhuma tentativa de envio (attempts == 0) não conta como eco.
+        assertNotEquals(
+            -1L,
+            db.dao().enqueue(
+                OutboxEntity("failed-never-tried", chat, "Texto nunca tentado", "failed-never-tried", state = "FAILED", attempts = 0),
+            ),
+        )
+        assertNull(
+            processor().process(
+                batch(event("b4-own-zero-attempts", "Texto nunca tentado", own = true, time = clock)),
+            ),
+        )
+        assertTrue(bindings.get(chat)!!.paused)
+    }
 }
