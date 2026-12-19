@@ -111,6 +111,7 @@ sealed interface OrderReply {
         val outOfStockItem: String? = null,
         val hasMore: Boolean = false,
         val hasPrevious: Boolean = false,
+        val hasBack: Boolean = false,
     ) : OrderReply
 
     /** Lista de embalagens de um produto (`choose_variant`). */
@@ -120,6 +121,7 @@ sealed interface OrderReply {
         val outOfStockItem: String? = null,
         val hasMore: Boolean = false,
         val hasPrevious: Boolean = false,
+        val hasBack: Boolean = false,
     ) : OrderReply
 
     /** Escolha de temperatura da embalagem (`choose_temperature`). */
@@ -127,6 +129,8 @@ sealed interface OrderReply {
         val productName: String,
         val variantLabel: String,
         val options: List<TemperatureOption>,
+        val hasBack: Boolean = false,
+        val backToVariants: Boolean = false,
     ) : OrderReply
 
     /**

@@ -111,7 +111,7 @@ class MenuRebuildOnInvalidInputTest {
         val products = inProducts()
         val temp = step(products.next, "1", AdegaTestFixture.context())
         assertEquals(OrderStep.TEMPERATURE, temp.next.step)
-        assertEquals(listOf("temp:COLD", "temp:NATURAL"), temp.next.menu)
+        assertEquals(listOf("temp:COLD", "temp:NATURAL", "back"), temp.next.menu)
 
         val retry = step(temp.next, "abc", AdegaTestFixture.context(catalog = withoutColdHeineken()))
         assertEquals(OrderStep.QUANTITY, retry.next.step)

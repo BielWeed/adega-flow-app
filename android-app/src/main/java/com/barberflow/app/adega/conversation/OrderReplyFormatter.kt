@@ -386,6 +386,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 reply.offers.map(::offerMenuLine),
                 hasMore = reply.hasMore,
                 hasPrevious = reply.hasPrevious,
+                backLabel = if (reply.hasBack) BACK_TO_CATEGORIES_LABEL else null,
             ),
             FOOTER_ITEM_WITH_MENU,
         )
@@ -395,6 +396,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 reply.variants.map(::offerMenuLine),
                 hasMore = reply.hasMore,
                 hasPrevious = reply.hasPrevious,
+                backLabel = if (reply.hasBack) BACK_TO_PRODUCTS_LABEL else null,
             ),
             FOOTER_OPTION_WITH_MENU,
         )
@@ -407,8 +409,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 }
                 MenuLine(label, "— ${Brl.format(opt.unitPriceCents)}")
             }
+            val backLabel = when {
+                !reply.hasBack -> null
+                reply.backToVariants -> BACK_TO_VARIANTS_LABEL
+                else -> BACK_TO_PRODUCTS_LABEL
+            }
             joinBlocks(
-                numberedEntries(lines),
+                numberedEntries(lines, backLabel = backLabel),
                 FOOTER_OPTION_WITH_MENU,
             )
         }
@@ -887,19 +894,18 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         startIndex: Int = 1,
         hasMore: Boolean = false,
         hasPrevious: Boolean = false,
+        backLabel: String? = null,
     ): String {
         val optionLines = items.mapIndexed { i, item ->
             val prefix = "${MenuCopy.numberPrefix(startIndex + i)} "
             val available = (MAX_MENU_LINE_LENGTH - prefix.length).coerceAtLeast(1)
             "$prefix${formatMenuEntry(item.label, item.detail, available)}"
         }.joinToString("\n")
-        val navStart = startIndex + items.size
         val nav = buildList {
-            if (hasMore) add("${MenuCopy.numberPrefix(navStart)} ${MenuCopy.MORE_OPTIONS_LABEL}")
-            if (hasPrevious) {
-                val prevNum = navStart + if (hasMore) 1 else 0
-                add("${MenuCopy.numberPrefix(prevNum)} ${MenuCopy.PREVIOUS_OPTIONS_LABEL}")
-            }
+            var nextNum = startIndex + items.size
+            if (hasMore) add("${MenuCopy.numberPrefix(nextNum++)} ${MenuCopy.MORE_OPTIONS_LABEL}")
+            if (hasPrevious) add("${MenuCopy.numberPrefix(nextNum++)} ${MenuCopy.PREVIOUS_OPTIONS_LABEL}")
+            if (!backLabel.isNullOrBlank()) add("${MenuCopy.numberPrefix(nextNum)} ${prefix("⬅️ ")}$backLabel")
         }.joinToString("\n")
         return joinBlocks(optionLines, nav)
     }
@@ -938,6 +944,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         /** Opções que valem no menu principal, onde a conversa fica depois do aviso de pedido em andamento. */
         private const val OPEN_ORDERS_LIMIT_OPTIONS = "3️⃣ Ver meu pedido\n4️⃣ Falar com a loja\n0️⃣ Menu principal"
         private const val NO_ITEMS_HELP = "Se precisar de ajuda, responda *4* para falar com a loja."
+        private const val BACK_TO_CATEGORIES_LABEL = "Voltar às categorias"
+        private const val BACK_TO_PRODUCTS_LABEL = "Voltar aos produtos"
+        private const val BACK_TO_VARIANTS_LABEL = "Voltar às embalagens"
         private const val FOOTER_OPTION = "Responda com o *número* da opção."
         private const val FOOTER_OPTION_WITH_MENU = "Responda com o *número* da opção.\n0️⃣ Menu principal"
         private const val FOOTER_CATEGORY_WITH_MENU = "Responda com o *número* da categoria.\n0️⃣ Menu principal"
