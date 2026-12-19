@@ -26,6 +26,9 @@ private val CLOCK_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPatter
 /** Quanto tempo o aviso de "loja fechada" já dado a uma conversa vale antes de repetir. */
 private const val CLOSED_NOTICE_WINDOW_MS: Long = 60L * 60_000L
 
+/** Quantos pedidos em andamento a resposta ao STATUS lista; o resto vira "e mais N em andamento" (cliente conhecido não tem limite). */
+private const val STATUS_MAX_ORDERS_SHOWN = 5
+
 /**
  * Máquina de estados pura da conversa de pedido da adega.
  * Não acessa banco, relógio nem I/O; devolve [OrderDecision.Reply] ou [OrderDecision.PlaceOrder]
@@ -253,7 +256,9 @@ class OrderStateMachine(
         val hasOpenCart = state.cart.isNotEmpty() &&
             state.step !in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)
         val canReturnToMenu = menuResetOpensMainMenu(nextState, ctx)
-        val others = openOrders.drop(1).map { order ->
+        // Cliente conhecido não tem limite: a lista tem teto para a mensagem caber (4096) e a dica final não ser cortada.
+        val shown = openOrders.take(STATUS_MAX_ORDERS_SHOWN)
+        val others = shown.drop(1).map { order ->
             OrderStatusLine(
                 orderNumber = order.orderNumber,
                 status = order.status,
@@ -274,6 +279,7 @@ class OrderStateMachine(
                 deliveredAt = formatEpochTime(latest.deliveredAt, ctx.zone),
                 resumeHint = hasOpenCart,
                 others = others,
+                hiddenCount = openOrders.size - shown.size,
                 menuHint = canReturnToMenu,
                 menuShortcuts = menuNumberShortcutsActive(nextState, ctx),
             ),
@@ -807,6 +813,15 @@ class OrderStateMachine(
                         reply = OrderReply.StoreClosed(OrderReplyFormatter.formatOpeningHours(ctx.hours)),
                     )
                 }
+                // O menor nunca passa pelo menu principal (não grava a confirmação de idade e volta por aqui a cada sessão),
+                // então o aviso do começo sai daqui: número novo com pedido em andamento não monta carrinho.
+                val counting = OpenOrderPolicy.countingOpenOrders(ctx.openOrders, ctx.now)
+                if (OpenOrderPolicy.blocksNewOrder(ctx.isNewCustomer, counting.size)) {
+                    return OrderDecision.Reply(
+                        next = minorState.copy(step = OrderStep.MAIN_MENU, menu = emptyList(), page = 0),
+                        reply = OrderReply.OpenOrdersLimit(counting.first().orderNumber),
+                    )
+                }
                 val nonAlcCategories = ctx.catalog.visibleCategories(includeAlcohol = false)
                 if (nonAlcCategories.isEmpty()) {
                     return OrderDecision.Reply(
@@ -821,18 +836,21 @@ class OrderStateMachine(
                     pageItems.forEach { add("cat:${it.id}") }
                     if (hasMore) add("more")
                 }
-                OrderDecision.Reply(
-                    next = minorState.copy(
-                        step = OrderStep.CATEGORY,
-                        menu = tokens,
-                        page = 0,
-                        categoryId = null,
+                withOpenOrderNotice(
+                    OrderDecision.Reply(
+                        next = minorState.copy(
+                            step = OrderStep.CATEGORY,
+                            menu = tokens,
+                            page = 0,
+                            categoryId = null,
+                        ),
+                        reply = OrderReply.MinorRestricted(
+                            categories = pageItems.map { it.name },
+                            hasMore = hasMore,
+                            hasPrevious = false,
+                        ),
                     ),
-                    reply = OrderReply.MinorRestricted(
-                        categories = pageItems.map { it.name },
-                        hasMore = hasMore,
-                        hasPrevious = false,
-                    ),
+                    ctx,
                 )
             }
 
@@ -1616,6 +1634,7 @@ internal fun withOpenOrderNotice(decision: OrderDecision.Reply, ctx: OrderTurnCo
         reply is OrderReply.CartSummary ||
         reply is OrderReply.CartEmptied ||
         reply is OrderReply.RepeatLastOrder ||
+        reply is OrderReply.MinorRestricted ||
         reply is OrderReply.AlcoholCutoffMidOrder
     if (!opensOrderFlow) return decision
     val latest = OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now) ?: return decision

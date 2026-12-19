@@ -226,6 +226,21 @@ class RobotTextNeverLooksLikeMediaTest {
                 menuHint = false,
             ),
         )
+        // Lista de STATUS com teto: "e mais N em andamento" no fim, com e sem os atalhos numerados.
+        listOf(true, false).forEach { shortcuts ->
+            add(
+                OrderReply.OrderStatusReply(
+                    orderNumber = 30,
+                    status = OrderStatus.NEW,
+                    paymentMethod = PaymentMethod.CASH,
+                    totalCents = 13_480L,
+                    eta = "30 a 45 min",
+                    hiddenCount = 25,
+                    menuHint = true,
+                    menuShortcuts = shortcuts,
+                ),
+            )
+        }
         add(
             OrderReply.OrderStatusReply(
                 orderNumber = 15,

@@ -350,6 +350,8 @@ sealed interface OrderReply {
         val deliveredAt: String? = null,
         val resumeHint: Boolean = false,
         val others: List<OrderStatusLine> = emptyList(),
+        /** Pedidos em andamento além do primeiro e dos [others] mostrados (a lista tem teto; o resto some do texto). */
+        val hiddenCount: Int = 0,
         val menuHint: Boolean = false,
         /**
          * `true` quando a conversa fica onde "3" e "4" valem direto (menu principal): o texto do pedido cancelado manda

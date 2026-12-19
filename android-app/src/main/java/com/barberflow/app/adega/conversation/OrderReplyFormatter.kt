@@ -712,8 +712,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             )
         }
         val all = listOf(primary) + reply.others
-        val header = "Você tem *${all.size} pedidos* em andamento:"
+        val header = "Você tem *${all.size + reply.hiddenCount} pedidos* em andamento:"
         val blocks = all.map { formatStatusBlock(it, reply.menuShortcuts) }
+        if (reply.hiddenCount > 0) {
+            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item.
+            val help = if (reply.menuShortcuts) "responda *4*" else "responda *loja*"
+            val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja ($help)."
+            return joinBlocks(header, *blocks.toTypedArray(), more, hint)
+        }
         return joinBlocks(header, *blocks.toTypedArray(), hint)
     }
 

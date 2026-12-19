@@ -65,7 +65,24 @@ regra que protege a adega de trote sem travar quem já é cliente.
   a etiqueta "OUTRO PEDIDO ABERTO" nele.
 - **A etiqueta só aparece no cartão do pedido novo**, não na folha de detalhes.
 
+## Menor de idade
+
+O menor (responde "não tenho 18") nunca passa pelo menu principal e nunca grava a confirmação de idade, então volta pela
+pergunta de idade a cada sessão. O aviso do começo sai dali também: número novo menor com pedido em andamento recebe o
+mesmo texto do item 4 (menu principal, sem cardápio; 3, 4 e 0 valem e a restrição de menor continua); menor conhecido com
+pedido em andamento recebe a linha do "pedido separado" no topo da lista de itens sem álcool. A loja fechada continua sendo
+respondida antes.
+
+## STATUS com muitos pedidos
+
+Como o cliente conhecido não tem limite, a resposta ao STATUS lista no máximo os **5 pedidos mais recentes** e termina com
+"e mais N em andamento — para ver os outros, fale com a loja", mantendo a dica final (cabe em uma mensagem, 4096).
+
+## Brecha conhecida (já existia antes, não é consequência desta regra)
+
+**Pedir para APAGAR os dados (LGPD) religa o telefone a um cliente novo e zera o limite**: o histórico de entregas some,
+então o mesmo número volta a ser "número novo" sem pedido em andamento. Nada foi feito para isso neste lote (só anotado).
+
 ## Fica sem cobertura
 
-- Fluxo do menor de idade (responde "não tenho 18" no cadastro): ele cai direto na lista de itens sem álcool, sem passar
-  pelo menu principal, então o aviso do começo não o alcança; vale a rede de segurança da confirmação.
+- A etiqueta "OUTRO PEDIDO ABERTO" só foi testada no modelo e na regra (Room), não renderizada na tela.

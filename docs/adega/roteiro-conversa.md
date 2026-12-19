@@ -157,6 +157,8 @@ Responda com o *número* da categoria.
 ```
 - **Sem emojis:** *(idêntico)*
 
+*(Regra do limite de 18/12: o menor não passa pelo menu principal. Ao escolher `2` aqui, número novo com 1 pedido em andamento recebe `open_orders_limit` e fica em `MAIN_MENU` (3, 4 e 0 valem; a restrição de menor continua); menor conhecido com pedido em andamento recebe a linha `open_order_notice` no topo desta mesma mensagem. Loja fechada continua sendo respondida antes.)*
+
 #### `minor_no_items` (escolheu `2` em `ASK_AGE_18` — loja só tem itens alcoólicos disponíveis)
 - **Com emojis:**
 ```text
@@ -961,6 +963,7 @@ Você já tem o pedido *#{{order_number}}* em andamento. Este será um *pedido s
 *Total:* {{total}} ({{payment_display}})
 {{resume_hint}}
 ```
+*(Com mais de um pedido em andamento, o texto vira "Você tem *N pedidos* em andamento:" e lista no MÁXIMO os 5 mais recentes; se houver mais, termina com `e mais {{hidden}} em andamento — para ver os outros, fale com a loja (responda *4*).` (em etapa de lista: `responda *loja*`), antes da dica final. Assim o texto cabe em uma mensagem.)*
 *(Mapeamento de `{{status_label}}` / `{{status_detail}}` para a fila de [decisao-socio-2026-12-17.md:47](docs/adega/decisao-socio-2026-12-17.md#L47):*
 - `NOVO`: `Recebido` / `Seu pedido chegou na loja e aguarda confirmação.` *(se Pix: `+ A loja confere o Pix no banco antes de liberar.`)*
 - `ACEITO`: `Em preparo` / `Pedido aceito! Estamos separando seus itens. Previsão: {{eta}}.`
