@@ -1590,7 +1590,7 @@ class OperationalMessageProcessorTest {
         }
     }
 
-    @Test fun `finalizeOperationalAttempt schedules the retry for futureSkewRetryAt until MAX_RETRIES without counting a failure`() = runBlocking {
+    @Test fun `finalizeOperationalAttempt schedules the retry for futureSkewRetryAt until MAX_SKEW_RETRIES without counting a failure`() = runBlocking {
         val settings = connectedSettings()
         val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
         try {
@@ -1600,13 +1600,13 @@ class OperationalMessageProcessorTest {
             val retryAt = requireNotNull(proc.futureSkewRetryAt)
             settings.diagnostic("Nenhum evento")
 
-            // Tentativas 0 e 1 (< MAX_RETRIES): devolve a nova tentativa, sem contar falha nem gravar diagnóstico.
-            for (attempt in 0 until OperationalEventDispatcher.MAX_RETRIES) {
+            // Passadas 0 e 1 (< MAX_SKEW_RETRIES): devolve a nova tentativa, sem contar falha nem gravar diagnóstico.
+            for (skewAttempt in 0 until OperationalEventDispatcher.MAX_SKEW_RETRIES) {
                 assertEquals(
-                    RetryDirective(retryAt),
+                    RetryDirective(retryAt, skew = true),
                     finalizeOperationalAttempt(
                         result = null,
-                        work = QueuedOperationalWork(skewedBatch, "k-skew", attempt = attempt),
+                        work = QueuedOperationalWork(skewedBatch, "k-skew", skewAttempt = skewAttempt),
                         settings = settings,
                         canRetry = { true },
                         findPendingRetryAt = { null },
@@ -1622,7 +1622,7 @@ class OperationalMessageProcessorTest {
             assertNull(
                 finalizeOperationalAttempt(
                     result = null,
-                    work = QueuedOperationalWork(skewedBatch, "k-skew", attempt = 0),
+                    work = QueuedOperationalWork(skewedBatch, "k-skew", skewAttempt = 0),
                     settings = settings,
                     canRetry = { false },
                     findPendingRetryAt = { null },
@@ -1633,11 +1633,11 @@ class OperationalMessageProcessorTest {
             assertEquals(0, prefs.getInt("op_failures", 0))
             assertEquals("Nenhum evento", settings.lastDiagnostic)
 
-            // Esgotou (attempt == MAX_RETRIES): sem nova tentativa, grava o diagnóstico e não conta falha operacional.
+            // Esgotou (skewAttempt == MAX_SKEW_RETRIES): sem nova tentativa, grava o diagnóstico e não conta falha operacional.
             assertNull(
                 finalizeOperationalAttempt(
                     result = null,
-                    work = QueuedOperationalWork(skewedBatch, "k-skew", attempt = OperationalEventDispatcher.MAX_RETRIES),
+                    work = QueuedOperationalWork(skewedBatch, "k-skew", skewAttempt = OperationalEventDispatcher.MAX_SKEW_RETRIES),
                     settings = settings,
                     canRetry = { true },
                     findPendingRetryAt = { null },
@@ -1655,7 +1655,7 @@ class OperationalMessageProcessorTest {
             assertNull(
                 finalizeOperationalAttempt(
                     result = null,
-                    work = QueuedOperationalWork(skewedBatch, "k-skew", attempt = OperationalEventDispatcher.MAX_RETRIES),
+                    work = QueuedOperationalWork(skewedBatch, "k-skew", skewAttempt = OperationalEventDispatcher.MAX_SKEW_RETRIES),
                     settings = settings,
                     canRetry = { true },
                     findPendingRetryAt = { null },

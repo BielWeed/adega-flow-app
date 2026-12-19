@@ -429,7 +429,6 @@ class OperationalMessageProcessor(
                         currentTime,
                     )
                 if (isUnansweredRepeat) {
-                    ignoredInbound += event
                     repeatedInbound += event
                     prevCustomer = event
                     prevCustomerIdx = eventIdx
@@ -453,12 +452,22 @@ class OperationalMessageProcessor(
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 }
             }
+            // A repetição só é gravada como vista quando o lote realmente segue para ser processado (ou já tem a resposta da
+            // anterior na fila): se a cota recusar o lote (REJECTED) o original não foi processado, e gastar a repetição
+            // agora poderia perder o "1" caso o original saia do retrato antes da próxima passada.
+            suspend fun claimRepeats() {
+                if (repeatedInbound.isEmpty()) return
+                if (!snapshotCurrent()) throw StaleBatchException()
+                for (event in repeatedInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+            }
+            if (eligibleInbound.isEmpty()) claimRepeats()
             if (!conversationEngine.acceptsTurns(db)) {
                 // Loja sem cadastro: calado, sem cliente provisório, sem cota, sem reenviar resposta pendente.
                 if (eligibleInbound.isEmpty()) return@withTransaction TransactionOutcome.Nothing
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                claimRepeats()
                 dao.saveMessagingBinding(
                     initialBinding.copy(
                         lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }, repeatedMaxTimestamp),
@@ -627,6 +636,7 @@ class OperationalMessageProcessor(
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                claimRepeats()
                 dao.saveMessagingBinding(
                     initialBinding.copy(
                         lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }, repeatedMaxTimestamp),
@@ -640,7 +650,7 @@ class OperationalMessageProcessor(
             val quota = settings?.checkOperationalQuota(batch.identityHash, currentTime, initialBinding.automationSince)
                 ?: OperationalQuotaResult.ALLOWED
             when (quota) {
-                OperationalQuotaResult.ALLOWED -> Unit
+                OperationalQuotaResult.ALLOWED -> claimRepeats()
                 OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
                 OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
                     if (!snapshotCurrent()) throw StaleBatchException()

@@ -39,13 +39,19 @@ internal data class QueuedOperationalWork(
     val batch: OperationalBatch,
     val notificationKey: String,
     val attempt: Int = 0,
+    /**
+     * Novas passadas por relógio adiantado (lote recusado, nada processado): contador PRÓPRIO, para que elas não gastem as
+     * tentativas de ENVIO (`attempt`) que a resposta ainda vai precisar quando o lote finalmente for processado.
+     */
+    val skewAttempt: Int = 0,
     /** eventKey -> robot clock when the robot first saw the event (prazo contado da chegada, ver [OperationalEventAge]). */
     val receivedAt: Map<String, Long> = emptyMap(),
     /** Own events of snapshots this one replaced in the queue; not part of `batch.events`, which must match the live notification. */
     val carriedOwnEvents: List<OperationalEvent> = emptyList(),
 )
 
-internal data class RetryDirective(val nextAttemptAt: Long)
+/** [skew] = a nova tentativa é por relógio adiantado (conta em `skewAttempt`, não em `attempt`). */
+internal data class RetryDirective(val nextAttemptAt: Long, val skew: Boolean = false)
 
 /**
  * Decouples operational notification consumption from per-conversation retry backoff so one
@@ -103,8 +109,14 @@ internal class OperationalEventDispatcher(
             val work = nextWork() ?: break
             try {
                 val retry = processAttempt(work)
-                if (retry != null && work.attempt < MAX_RETRIES && !closed.get()) {
-                    scheduleRetry(work.copy(attempt = work.attempt + 1), retry.nextAttemptAt)
+                if (retry != null && !closed.get()) {
+                    if (retry.skew) {
+                        if (work.skewAttempt < MAX_SKEW_RETRIES) {
+                            scheduleRetry(work.copy(skewAttempt = work.skewAttempt + 1), retry.nextAttemptAt)
+                        }
+                    } else if (work.attempt < MAX_RETRIES) {
+                        scheduleRetry(work.copy(attempt = work.attempt + 1), retry.nextAttemptAt)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -334,6 +346,8 @@ internal class OperationalEventDispatcher(
         /** Conversations waiting (not notifications). */
         internal const val MAX_QUEUE_CAPACITY = 2_048
         internal const val MAX_RETRIES = 2
+        /** Teto próprio das novas passadas por relógio adiantado; não divide o orçamento de [MAX_RETRIES] (envio). */
+        internal const val MAX_SKEW_RETRIES = 2
         internal const val MAX_RETRY_DELAY_MS = 5_000L
         private const val RETRY_WAKE_LOCK_BUFFER_MS = 5_000L
         private const val MAX_CARRIED_OWN_EVENTS = 25
@@ -398,13 +412,13 @@ internal suspend fun finalizeOperationalAttempt(
     futureSkewRetryAt: Long? = null,
     onFutureSkewExhausted: (suspend () -> Unit)? = null,
 ): RetryDirective? {
-    // Lote recusado só por pequeno adiantamento do relógio: tenta de novo logo depois desse instante (até MAX_RETRIES), sem
+    // Lote recusado só por pequeno adiantamento do relógio: tenta de novo logo depois desse instante (até MAX_SKEW_RETRIES, contador próprio), sem
     // contar falha; o aviso só é gravado quando as tentativas esgotam (e se a notificação ainda vale, para canRetry).
     if (result == null && futureSkewRetryAt != null) {
-        if (work.attempt < OperationalEventDispatcher.MAX_RETRIES && canRetry()) {
-            return RetryDirective(futureSkewRetryAt)
+        if (work.skewAttempt < OperationalEventDispatcher.MAX_SKEW_RETRIES && canRetry()) {
+            return RetryDirective(futureSkewRetryAt, skew = true)
         }
-        if (work.attempt >= OperationalEventDispatcher.MAX_RETRIES) {
+        if (work.skewAttempt >= OperationalEventDispatcher.MAX_SKEW_RETRIES) {
             if (onFutureSkewExhausted != null) {
                 onFutureSkewExhausted()
             } else if (work.batch.events.any { !it.own && processorHandles(it, ProductionOrderEngine) }) {

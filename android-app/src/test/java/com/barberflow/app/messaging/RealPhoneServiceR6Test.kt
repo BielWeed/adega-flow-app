@@ -680,4 +680,112 @@ class RealPhoneServiceR6Test {
             settings.clearLocalData()
         }
     }
+
+    private fun skewTestSettings() = MessagingSettings(context).apply {
+        setListenerConnected(false)
+        clearLocalData()
+        operationalEnabled = true
+        paused = false
+        setListenerConnected(true)
+    }
+
+    private fun skewTestBatch(key: String, at: Long) = OperationalBatch(
+        identityHash = "wa:" + "c".repeat(64),
+        identitySource = OperationalIdentitySource.SHORTCUT,
+        displayLabel = "Cliente",
+        events = listOf(OperationalEvent(key, "1", at, own = false)),
+    )
+
+    @Test(timeout = 30_000)
+    fun `a clock-skew retry does not spend the send budget, so the reply keeps its three send attempts`() = runBlocking {
+        val settings = skewTestSettings()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val attempts = java.util.concurrent.CopyOnWriteArrayList<Int>()
+            val finished = CompletableDeferred<Unit>()
+            val dispatcher = OperationalEventDispatcher(
+                scope = scope,
+                now = System::currentTimeMillis,
+                processAttempt = { work ->
+                    attempts += work.attempt
+                    val first = attempts.size == 1
+                    // 1ª passada: lote recusado por relógio adiantado. Depois: o pedido já está gravado, mas o envio da
+                    // confirmação dá Unavailable todas as vezes.
+                    val directive = finalizeOperationalAttempt(
+                        result = if (first) null else SendResult.Unavailable("sem ação de resposta"),
+                        work = work,
+                        settings = settings,
+                        canRetry = { true },
+                        findPendingRetryAt = { System.currentTimeMillis() + 20L },
+                        futureSkewRetryAt = if (first) System.currentTimeMillis() + 20L else null,
+                    )
+                    if (directive == null) finished.complete(Unit)
+                    directive
+                },
+            )
+            try {
+                assertTrue(dispatcher.enqueue(skewTestBatch("budget-1", System.currentTimeMillis()), "k-budget"))
+                withTimeout(10_000) { finished.await() }
+                delay(300)
+                assertEquals(
+                    "1 passada de relógio + as 3 tentativas de envio (0, 1 e 2), nenhuma a menos e nenhuma a mais",
+                    listOf(0, 0, 1, 2),
+                    attempts.toList(),
+                )
+            } finally {
+                dispatcher.stopAndJoin()
+            }
+        } finally {
+            scope.cancel()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `a clock-skew retry for an event almost 5 s ahead only runs after the event instant`() = runBlocking {
+        val settings = skewTestSettings()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val calls = AtomicInteger(0)
+            val secondRunAt = AtomicLong(0L)
+            val finished = CompletableDeferred<Unit>()
+            // A mensagem vem 4,99 s à frente: o instante da nova tentativa (+50 ms de folga) passa do teto de 5 s do atraso.
+            val eventAt = System.currentTimeMillis() + 4_990L
+            val dispatcher = OperationalEventDispatcher(
+                scope = scope,
+                now = System::currentTimeMillis,
+                processAttempt = { work ->
+                    if (calls.incrementAndGet() == 1) {
+                        finalizeOperationalAttempt(
+                            result = null,
+                            work = work,
+                            settings = settings,
+                            canRetry = { true },
+                            findPendingRetryAt = { null },
+                            futureSkewRetryAt = eventAt + OperationalMessageProcessor.FUTURE_SKEW_BUFFER_MS,
+                        )
+                    } else {
+                        secondRunAt.set(System.currentTimeMillis())
+                        finished.complete(Unit)
+                        null
+                    }
+                },
+            )
+            try {
+                assertTrue(dispatcher.enqueue(skewTestBatch("edge-1", eventAt), "k-edge"))
+                withTimeout(15_000) { finished.await() }
+                assertTrue(
+                    "a nova tentativa rodou ${eventAt - secondRunAt.get()} ms ANTES do horário da mensagem",
+                    secondRunAt.get() >= eventAt,
+                )
+            } finally {
+                dispatcher.stopAndJoin()
+            }
+        } finally {
+            scope.cancel()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
 }

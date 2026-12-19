@@ -154,6 +154,49 @@ class OrderRepeatedAnswerTest : OwnerNoticeHarness() {
         assertEquals(1, allOrders().size)
     }
 
+    @Test fun `a batch refused by the temporary send limit does not burn the repeat, so the original and its repeat are decided again next time`() = runBlocking {
+        goToReview()
+        val a = base
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            setListenerConnected(true)
+        }
+        try {
+            val generation = bindings.get(chat)!!.automationSince
+            // Janela de cota datada de 30 s à frente: um lote agora cai em REJECTED (limite temporário), sem pausar a conversa.
+            assertEquals(OperationalQuotaResult.ALLOWED, settings.claimOperationalReplyOutcome(chat, a + 30_000L, generation))
+            fun processorAt(now: Long) = OperationalMessageProcessor(
+                db = db,
+                adapter = fake,
+                enabled = { true },
+                now = { now },
+                settings = settings,
+                conversationEngine = orderEngine(),
+            )
+            val original = event("j1", "1", a)
+            val repeat = event("j2", "1", a + 1_000)
+
+            assertNull(processorAt(a + 1_500L).process(batch(chat, original, repeat)))
+            assertEquals("nada foi gravado", 0, allOrders().size)
+            assertFalse("o original não foi processado nem gasto", hasInboundEvent("j1"))
+            assertFalse("a repetição não pode ser gasta se o original não foi processado", hasInboundEvent("j2"))
+            assertEquals(0, sent().size)
+
+            // Passada a janela, o mesmo retrato é decidido de novo: um pedido, uma confirmação, repetição vista.
+            assertEquals(SendResult.Sent, processorAt(a + 40_000L).process(batch(chat, original, repeat)))
+            assertEquals(1, allOrders().size)
+            assertEquals(1, sent().size)
+            assertNull(row("j2"))
+            assertTrue(hasInboundEvent("j2"))
+        } finally {
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
+
     @Test fun `robot echo between the two 1 keeps both messages`() = runBlocking {
         val summary = goToReview()
         val a = base
