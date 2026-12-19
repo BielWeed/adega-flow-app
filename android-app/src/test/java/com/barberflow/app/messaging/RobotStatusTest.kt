@@ -1,7 +1,10 @@
 package com.barberflow.app.messaging
 
 import com.barberflow.app.adega.ui.ActivationBannerModel
+import com.barberflow.app.activation.TRIAL_EXPIRED_MESSAGE
+import com.barberflow.app.adega.ui.TrialBannerModel
 import com.barberflow.app.adega.ui.buildActivationBanner
+import com.barberflow.app.adega.ui.buildTrialBanner
 import com.barberflow.app.conversationDisplayName
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
@@ -11,6 +14,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /** O robô só aparece "ligado" quando todo sinal está a favor (Foco 2 da revisão). */
 class RobotStatusTest {
@@ -212,4 +218,49 @@ class RobotStatusTest {
         assertNull(buildActivationBanner(ok.copy(licensed = false, androidSupported = false)))
     }
 
+    // ---- teste grátis na tela inicial (desenho 19/12/2026, emendas 1 e 10) ----
+
+    private val saoPaulo = ZoneId.of("America/Sao_Paulo")
+    private val trialEnd = Instant.parse("2026-12-27T02:59:59Z") // sábado, 26/12, 23:59:59 em São Paulo
+
+    @Test fun `trial banner shows the end day in the business zone, highlighted only with two days or less`() {
+        assertEquals(
+            TrialBannerModel("Teste grátis: termina sábado, 26/12", "Ver", highlighted = false),
+            buildTrialBanner(ok.copy(trialEndsAt = trialEnd), saoPaulo),
+        )
+        assertEquals(
+            TrialBannerModel("Teste grátis: termina sábado, 26/12", "Ver", highlighted = true),
+            buildTrialBanner(ok.copy(trialEndsAt = trialEnd, trialEndingSoon = true), saoPaulo),
+        )
+        // Controle: o dia depende do fuso do negócio, não do UTC.
+        assertEquals(
+            "Teste grátis: termina domingo, 27/12",
+            buildTrialBanner(ok.copy(trialEndsAt = trialEnd), ZoneOffset.UTC)?.text,
+        )
+    }
+
+    @Test fun `no trial banner outside an active trial`() {
+        assertNull(buildTrialBanner(null, saoPaulo))
+        assertNull(buildTrialBanner(ok, saoPaulo))
+        assertNull(buildTrialBanner(ok.copy(licensed = false, trialExpired = true), saoPaulo))
+    }
+
+    @Test fun `expired trial shows the design sentence and offers to send the device code`() {
+        val expired = ok.copy(licensed = false, trialExpired = true, deviceCode = "ABCD-EFGH")
+        assertEquals(
+            "Seu teste acabou. Seus dados estão salvos. O atendimento automático parou. Para continuar, fale com a gente.",
+            TRIAL_EXPIRED_MESSAGE,
+        )
+        assertEquals(
+            ActivationBannerModel(TRIAL_EXPIRED_MESSAGE, "Enviar meu código", sharesDeviceCode = true),
+            buildActivationBanner(expired),
+        )
+        // Sem o código do aparelho não há o que enviar: o toque leva à Ativação.
+        assertEquals(
+            ActivationBannerModel(TRIAL_EXPIRED_MESSAGE, "Ativar"),
+            buildActivationBanner(expired.copy(deviceCode = null)),
+        )
+        assertNull(buildActivationBanner(expired.copy(androidSupported = false)))
+    }
 }
+

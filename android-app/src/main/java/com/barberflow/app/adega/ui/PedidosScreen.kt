@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +59,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.activation.TRIAL_EXPIRED_MESSAGE
+import com.barberflow.app.activation.shareDeviceCode
+import com.barberflow.app.activation.trialBannerText
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.CashierDay
@@ -241,6 +245,23 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 PedidosActionBanner(
                     text = banner.text,
                     actionLabel = banner.actionLabel,
+                    onClick = {
+                        val code = robotStatus?.deviceCode
+                        // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
+                        if (banner.sharesDeviceCode && code != null && shareDeviceCode(context, code)) Unit
+                        else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                    },
+                )
+            }
+        }
+
+        // Teste grátis em andamento: faixa fixa com o dia em que termina (destaque faltando 2 dias ou menos).
+        buildTrialBanner(robotStatus, data.zone)?.let { banner ->
+            item(key = "trial-banner") {
+                PedidosActionBanner(
+                    text = banner.text,
+                    actionLabel = banner.actionLabel,
+                    highlighted = banner.highlighted,
                     onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
                 )
             }
@@ -561,14 +582,42 @@ private fun StatusChipsRow(
 }
 
 /** Aviso "ative o aparelho" da tela de Pedidos: quando o Android suporta o robô mas o aparelho ainda não foi ativado. */
-internal data class ActivationBannerModel(val text: String, val actionLabel: String)
+internal data class ActivationBannerModel(
+    val text: String,
+    val actionLabel: String,
+    /** O toque abre o "Enviar pelo WhatsApp" do código do aparelho (teste vencido) em vez de só abrir a Ativação. */
+    val sharesDeviceCode: Boolean = false,
+)
+
+/** Faixa do teste grátis ATIVO na tela de Pedidos: a data de término no fuso do negócio, em destaque com 2 dias ou menos. */
+internal data class TrialBannerModel(val text: String, val actionLabel: String, val highlighted: Boolean)
+
+internal fun buildTrialBanner(status: RobotStatus?, zone: ZoneId): TrialBannerModel? {
+    val endsAt = status?.trialEndsAt ?: return null
+    if (status.trialExpired) return null
+    return TrialBannerModel(
+        text = trialBannerText(endsAt, zone),
+        actionLabel = "Ver",
+        highlighted = status.trialEndingSoon,
+    )
+}
 
 internal fun buildActivationBanner(status: RobotStatus?): ActivationBannerModel? =
     if (status != null && status.androidSupported && !status.licensed) {
-        ActivationBannerModel(
-            text = "Ative o aparelho para o robô responder",
-            actionLabel = "Ativar",
-        )
+        if (status.trialExpired) {
+            // Teste vencido: nada foi apagado, só o robô parou. O botão é o que já existe, de enviar o código do aparelho.
+            val canShare = status.deviceCode != null
+            ActivationBannerModel(
+                text = TRIAL_EXPIRED_MESSAGE,
+                actionLabel = if (canShare) "Enviar meu código" else "Ativar",
+                sharesDeviceCode = canShare,
+            )
+        } else {
+            ActivationBannerModel(
+                text = "Ative o aparelho para o robô responder",
+                actionLabel = "Ativar",
+            )
+        }
     } else {
         null
     }
@@ -578,14 +627,19 @@ private fun PedidosActionBanner(
     text: String,
     actionLabel: String,
     onClick: () -> Unit,
+    /** Em destaque (teste grátis terminando): mesma paleta de "atenção" do resto do app. */
+    highlighted: Boolean = false,
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = if (highlighted) BarberColors.WaitingCard else MaterialTheme.colorScheme.primaryContainer,
+        border = if (highlighted) BorderStroke(1.5.dp, BarberColors.WaitingBorder) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .heightIn(min = 48.dp)
+            // Cor sozinha não basta para quem não a enxerga: o leitor de tela também diz que está em destaque.
+            .semantics { if (highlighted) stateDescription = "Em destaque" },
     ) {
         Row(
             modifier = Modifier
@@ -597,20 +651,20 @@ private fun PedidosActionBanner(
                 Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(if (highlighted) BarberColors.WaitingDot else MaterialTheme.colorScheme.primary),
             )
             Spacer(Modifier.width(10.dp))
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
             Text(
                 text = actionLabel,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
     }
