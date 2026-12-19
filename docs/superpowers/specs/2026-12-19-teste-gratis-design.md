@@ -58,3 +58,49 @@ e arquivo antigo de 5 colunas; aviso de teste repetido; app aceita teste válido
 substitui permanente; permanente substitui teste; relógio atrasado não devolve dias; vencimento sem
 reiniciar o app derruba `automationAllowed`; faixa mostra data certa no fuso; tela de vencido com dados
 acessíveis. Controles negativos nos pontos de trava. Suíte inteira no CI do GitHub.
+
+## Emendas depois do crítico de desenho (19/12, ~00:30) — VENCEM o texto acima
+
+Decisões técnicas minhas dentro do rumo aprovado; nada muda o que o dono aprovou.
+
+**App**
+1. Durante o teste (ativo OU vencido) o campo de colar código continua à vista. O estado não diz
+   "Ativado ✓", diz "Teste grátis até <dia>, <data>" ou "Teste grátis acabou". `ActivationView` ganha
+   `plan` e `trialExpiresAt` com valor padrão, no FIM dos campos.
+2. `activate()` RELÊ o arquivo dentro do mutex (não confia em `state`). Leitura falhou → recusa gravar
+   teste (`STORAGE`). Guardado é permanente válido → `ALREADY_PERMANENT`, não grava. Teste por cima de
+   teste: aceita só se o novo vence DEPOIS (prorrogação); senão recusa sem gravar.
+3. O cache de `view()` vale só até `trialExpiresAt`. `maiorAgoraVisto` vive num `AtomicLong` em memória,
+   atualizado a cada `view()`, e NUNCA entra em `State` (view roda sem mutex). Gravação em disco só em
+   `initialize`, `activate` e na rodada do vigia — nunca em `view()` (thread da tela).
+4. `maiorAgoraVisto` mora em arquivo SEPARADO em `noBackupFilesDir` (`activation-clock.v1`); ilegível =
+   ausente; não participa do caminho do permanente; sobrevive a `deactivate()` e a "apagar dados".
+   A interface `ActivationStore` não muda.
+5. O valor guardado nunca passa do `expiresAt` do teste ativo (teto). A primeira conferência é sempre a
+   do permanente com `ACTIVATION_CLOCK`. Teste obrigatório: maior = 2099 e o permanente continua liberando.
+6. "Agora" do teste = max(relógio, maiorAgoraVisto, `issuedAt` do token).
+7. Enums novos no FIM: `ActivationProblem.TRIAL_EXPIRED`, `ActivationResult.TRIAL_EXPIRED`,
+   `ActivationResult.ALREADY_PERMANENT`. Teste de outro aparelho responde "é de outro aparelho"
+   (conferir também o plano trial no caminho do `claimedDeviceId`). Vencido x falsificado: verificar com
+   now = `issuedAt` declarado, depois comparar `expiresAt` com o agora efetivo.
+8. Vigia (`RobotWatchdog`/`RobotAlerts`): com teste vencido o aviso diz "Seu teste grátis acabou", não
+   "não está ativado".
+9. Lembrete de 2 dias: id de notificação PRÓPRIO (canal pode ser o mesmo), disparado pela rodada do vigia,
+   "já avisei" guardado por `licenseId`. Não usar o espaço do `NOTIFICATION_ID 7101`.
+10. Faixa: na tela inicial do painel (onde aparece o estado do robô) e na tela de Ativação. Fuso: o do
+    negócio (`BusinessTimezone`).
+
+**Gerador do PC**
+11. Vencimento = fim do 7º dia (23:59:59 de America/Sao_Paulo) contado do dia da emissão, para o robô não
+    parar no meio de um sábado. `--dias N` (1..30) só aceito com `--teste`; `gerar --dias` sem `--teste`
+    continua recusado. O `clock` chega até `handleGenerate`; `vence` no registro sai do `expiresAt` do token.
+    Ordem dos campos do token inalterada.
+12. Aviso de teste repetido e a linha "vence em dd/mm" vão para stderr (o .bat mostra na tela); stdout é
+    SÓ o token (o .bat copia stdout para a área de transferência).
+13. Leitor do "teste repetido": não depende de cabeçalho, separador, BOM, data nem codificação. Em cada
+    linha procura o token (prefixo `eyJhbGciOiJFUzI1NiIs`), decodifica o payload e confere `plan=="trial"`
+    e o mesmo `deviceId`; data do aviso = `issuedAt` em São Paulo. Linha a linha, decodificação tolerante,
+    teto por linha; qualquer erro (Excel travando) = "não consegui conferir" no stderr e segue. Confere
+    ANTES de gravar a linha nova.
+14. Menu do .bat sem padrão: Enter vazio ou outra resposta pergunta de novo. Ao gerar teste, o .bat diz
+    "o cliente precisa do app na versão 0.2.6 ou mais nova".
