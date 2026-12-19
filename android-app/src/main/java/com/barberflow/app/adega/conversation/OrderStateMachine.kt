@@ -5,6 +5,7 @@ import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.MenuOffer
+import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderStatus
@@ -298,9 +299,11 @@ class OrderStateMachine(
                 }
                 .maxByOrNull { it.createdAt }
             if (openPix != null) {
+                val next = idleToMainMenu(state, ctx).copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0)
                 return OrderDecision.Reply(
-                    next = idleToMainMenu(state, ctx).copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0),
-                    reply = OrderReply.MediaPixReceipt(openPix.orderNumber),
+                    next = next,
+                    // O "3" só acompanha onde vale como atalho; sem cadastro completo em START ele cairia no cadastro.
+                    reply = OrderReply.MediaPixReceipt(openPix.orderNumber, trackByNumber = menuNumberShortcutsActive(next, ctx)),
                     effects = listOf(OrderEffect.MarkAttention(AttentionReason.PIX_RECEIPT)),
                     unrecognizedInput = false,
                 )
@@ -842,28 +845,42 @@ class OrderStateMachine(
         input: OrderInput,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        return when (parseMenuNumber(input.text)) {
-            1 -> openCategories(
-                state = state.copy(
-                    cart = emptyList(),
-                    customerBringsDeposit = null,
-                    neighborhoodId = null,
-                    address = null,
-                    addressLocked = false,
-                    paymentMethod = null,
-                    cashChangeForCents = null,
-                    reviewedTotalCents = null,
-                    priceUpdatePending = false,
-                    firstContact = false,
-                    invalidCount = 0,
-                    mediaCount = 0,
-                    softErrorCount = 0,
+        val choice = parseMenuNumber(input.text)
+        // Aviso NO COMEÇO: número novo que já tem pedido em andamento não abre cardápio nem "repetir"; fica no menu.
+        if ((choice == 1 || choice == 2) && ctx.isNewCustomer) {
+            val counting = OpenOrderPolicy.countingOpenOrders(ctx.openOrders, ctx.now)
+            if (OpenOrderPolicy.blocksNewOrder(ctx.isNewCustomer, counting.size)) {
+                return OrderDecision.Reply(
+                    next = state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0, firstContact = false),
+                    reply = OrderReply.OpenOrdersLimit(counting.first().orderNumber),
+                )
+            }
+        }
+        return when (choice) {
+            1 -> withOpenOrderNotice(
+                openCategories(
+                    state = state.copy(
+                        cart = emptyList(),
+                        customerBringsDeposit = null,
+                        neighborhoodId = null,
+                        address = null,
+                        addressLocked = false,
+                        paymentMethod = null,
+                        cashChangeForCents = null,
+                        reviewedTotalCents = null,
+                        priceUpdatePending = false,
+                        firstContact = false,
+                        invalidCount = 0,
+                        mediaCount = 0,
+                        softErrorCount = 0,
+                    ),
+                    ctx = ctx,
+                    page = 0,
                 ),
-                ctx = ctx,
-                page = 0,
+                ctx,
             )
 
-            2 -> OrderCheckout.startRepeatLastOrder(state, ctx)
+            2 -> withOpenOrderNotice(OrderCheckout.startRepeatLastOrder(state, ctx), ctx)
             3 -> handleStatus(state, ctx)
             4 -> handoffHuman(state, ctx)
             else -> invalidForCurrentStep(state, ctx)
@@ -1457,7 +1474,6 @@ internal fun storeDisplayName(settings: StoreSettings): String =
 internal fun menuResetOpensMainMenu(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
     isRegistrationComplete(state, ctx) && ctx.storeStatus.open
 
-/** Nome confirmado e maioridade resolvida (confirmada, ou a sessão já foi marcada como menor). */
 /**
  * "3" (Meu pedido) e "4" (Falar com a loja) valem direto neste passo: no menu principal, e logo depois do pedido
  * confirmado (cliente já cadastrado), onde as mensagens do robô mandam responder *3* para acompanhar. Em passo de lista
@@ -1474,6 +1490,7 @@ internal fun idleToMainMenu(state: OrderConversationState, ctx: OrderTurnContext
         state
     }
 
+/** Nome confirmado e maioridade resolvida (confirmada, ou a sessão já foi marcada como menor). */
 internal fun isRegistrationComplete(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
     ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
 
@@ -1586,6 +1603,24 @@ internal fun openOrdersNewestFirst(openOrders: List<Order>): List<Order> =
 
 internal fun latestOpenOrder(openOrders: List<Order>): Order? =
     openOrdersNewestFirst(openOrders).firstOrNull()
+
+/**
+ * Cliente CONHECIDO com pedido em andamento (que conta: aberto há menos de 12 h) que começa outro: a PRIMEIRA mensagem do
+ * fluxo ganha, na mesma mensagem, a linha "este será um pedido separado" citando o pedido mais recente. Só as respostas
+ * que abrem o pedido (categorias, carrinho, resumo do repetir) levam a linha; recusa, atendimento e "sem itens" não.
+ */
+internal fun withOpenOrderNotice(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
+    val reply = decision.reply ?: return decision
+    val opensOrderFlow = reply is OrderReply.ChooseCategory ||
+        reply is OrderReply.RepeatNoHistory ||
+        reply is OrderReply.CartSummary ||
+        reply is OrderReply.CartEmptied ||
+        reply is OrderReply.RepeatLastOrder ||
+        reply is OrderReply.AlcoholCutoffMidOrder
+    if (!opensOrderFlow) return decision
+    val latest = OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now) ?: return decision
+    return decision.copy(reply = OrderReply.WithOpenOrderNotice(latest.orderNumber, reply))
+}
 
 internal fun formatEpochTime(epochMs: Long?, zone: ZoneId): String? =
     epochMs?.let { Instant.ofEpochMilli(it).atZone(zone).format(CLOCK_TIME_FORMATTER) }

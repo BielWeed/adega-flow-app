@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderItem
@@ -69,7 +70,9 @@ class OrderStore(
         }
         val customer = customersDao.client(draft.clientId)?.toCustomerProfile()
         val isNewCustomer = ordersDao.deliveredCountForClient(draft.clientId) == 0
-        val openOrdersCount = ordersDao.openOrdersForClient(draft.clientId).size
+        // Quem conta para o limite (aberto há menos de 12 h) é decidido por OpenOrderPolicy dentro de OrderRules, na MESMA
+        // transação que grava o pedido: duas confirmações seguidas do mesmo número novo não passam as duas.
+        val openOrders = ordersDao.openOrdersForClient(draft.clientId).map { it.toDomain() }
 
         val input = OrderRuleInput(
             draft = draft,
@@ -79,7 +82,8 @@ class OrderStore(
             neighborhood = neighborhood,
             customer = customer,
             isNewCustomer = isNewCustomer,
-            openOrdersForClient = openOrdersCount,
+            openOrders = openOrders,
+            now = now,
         )
         val priced = when (val outcome = OrderRules.price(input)) {
             is PricingOutcome.Rejected -> return@withTransaction CreateOrderResult.Rejected(outcome.reason)
@@ -298,6 +302,27 @@ class OrderStore(
 
     override suspend fun openOrdersForClient(clientId: String): List<Order> =
         db.orders().openOrdersForClient(clientId).map { it.toDomain() }
+
+    /**
+     * Número do outro pedido do MESMO cliente que estava em andamento quando [orderId] foi criado (pela regra de
+     * [OpenOrderPolicy]: aberto e criado há menos de 12 h), para a etiqueta "OUTRO PEDIDO ABERTO". Calculado na hora de
+     * exibir, só com datas já gravadas: nenhuma coluna nova, nenhuma migração. null se não havia, se o pedido não
+     * existe ou se o cliente foi apagado (sem `clientId` não dá para ligar os pedidos).
+     */
+    suspend fun otherOpenOrderNumberAtCreation(orderId: String): Int? = db.withTransaction {
+        val entity = db.orders().order(orderId) ?: return@withTransaction null
+        val clientId = entity.clientId ?: return@withTransaction null
+        val order = entity.toDomain()
+        val others = db.orders()
+            .otherOrdersForClientBetween(
+                clientId = clientId,
+                excludeId = orderId,
+                from = order.createdAt - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS,
+                until = order.createdAt,
+            )
+            .map { it.toDomain() }
+        OpenOrderPolicy.otherOpenAtCreation(order, others)?.orderNumber
+    }
 
     override suspend fun lastOrderForClient(clientId: String): OrderWithItems? = db.withTransaction {
         val entity = db.orders().lastNonCancelledOrderForClient(clientId) ?: return@withTransaction null

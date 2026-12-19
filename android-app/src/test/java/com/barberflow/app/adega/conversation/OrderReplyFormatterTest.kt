@@ -1336,10 +1336,30 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `open_orders_limit matches roteiro identically in both styles`() {
-        val reply = OrderReply.OpenOrdersLimit(2)
-        val expected = "Você já tem *2 pedidos em andamento* com a gente. Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
+        val reply = OrderReply.OpenOrdersLimit(12)
+        val expected = "Seu pedido *#12* ainda está em andamento.\n" +
+            "Como é seu primeiro pedido com a gente, o próximo fica liberado assim que este for entregue. " +
+            "Para acrescentar algo, fale com a loja:\n\n" +
+            "3️⃣ Ver meu pedido\n" +
+            "4️⃣ Falar com a loja\n" +
+            "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
+        // Corrida rara em que o número do pedido não é conhecido: o texto não inventa número.
+        val unknown = OrderReply.OpenOrdersLimit(null)
+        assertTrue(withEmojis.format(unknown).startsWith("Seu pedido anterior ainda está em andamento.\n"))
+        assertFalse(withEmojis.format(unknown).contains("#"))
+        assertEquals(withEmojis.format(unknown), plain.format(unknown))
+    }
+
+    @Test
+    fun `open order notice is one extra line on top of the same message, identical in both styles`() {
+        val categories = OrderReply.ChooseCategory("Adega Teste", listOf("Cervejas", "Gelo e Carvão"))
+        val wrapped = OrderReply.WithOpenOrderNotice(12, categories)
+        val line = "Você já tem o pedido *#12* em andamento. Este será um *pedido separado*, com entrega própria."
+        assertEquals(line + "\n\n" + withEmojis.format(categories), withEmojis.format(wrapped))
+        assertEquals(line + "\n\n" + plain.format(categories), plain.format(wrapped))
+        assertEquals(withEmojis.options(categories), withEmojis.options(wrapped))
     }
 
     @Test

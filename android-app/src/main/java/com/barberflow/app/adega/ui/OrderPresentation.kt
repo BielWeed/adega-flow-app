@@ -19,6 +19,8 @@ internal enum class OrderBadge(val text: String) {
     BOTTLE_EXCHANGE("TROCAR CASCO"),
     PIX_CHECK("PIX — CONFERIR NO BANCO"),
     LOCATION("LOCALIZAÇÃO NA CONVERSA"),
+    /** O mesmo cliente já tinha outro pedido em andamento quando este chegou; o texto leva o número: [orderBadgeText]. */
+    OTHER_OPEN_ORDER("OUTRO PEDIDO ABERTO"),
 }
 
 internal enum class OrderAction {
@@ -40,9 +42,19 @@ internal data class OrderCardModel(
     val addressLine: String,
     val paymentChip: String,
     val badges: List<OrderBadge>,
+    /** Número do outro pedido que estava em andamento do mesmo cliente quando este chegou (null = nenhum). */
+    val otherOpenOrderNumber: Int? = null,
     val totalText: String,
     val actions: List<OrderAction>,
-)
+) {
+    /** Texto da etiqueta; "OUTRO PEDIDO ABERTO" leva o número do outro pedido ("OUTRO PEDIDO ABERTO: #12"). */
+    fun badgeText(badge: OrderBadge): String =
+        if (badge == OrderBadge.OTHER_OPEN_ORDER && otherOpenOrderNumber != null) {
+            "${badge.text}: #$otherOpenOrderNumber"
+        } else {
+            badge.text
+        }
+}
 
 internal enum class StepState { DONE, CURRENT, TODO }
 
@@ -70,7 +82,12 @@ internal data class OrdersBoard(
     val closedToday: List<OrderWithItems>,
 )
 
-internal fun orderCardModel(order: OrderWithItems, nowEpochMs: Long, zone: ZoneId): OrderCardModel {
+internal fun orderCardModel(
+    order: OrderWithItems,
+    nowEpochMs: Long,
+    zone: ZoneId,
+    otherOpenOrderNumber: Int? = null,
+): OrderCardModel {
     val o = order.order
     val timeText = formatClockTime(o.createdAt, zone)
     val elapsedMinutes = if (nowEpochMs >= o.createdAt) {
@@ -121,6 +138,7 @@ internal fun orderCardModel(order: OrderWithItems, nowEpochMs: Long, zone: ZoneI
         if (o.needsBottleExchange) add(OrderBadge.BOTTLE_EXCHANGE)
         if (o.paymentMethod == PaymentMethod.PIX) add(OrderBadge.PIX_CHECK)
         if (o.hasLocationPin) add(OrderBadge.LOCATION)
+        if (otherOpenOrderNumber != null) add(OrderBadge.OTHER_OPEN_ORDER)
     }
 
     val actions = when (o.status) {
@@ -144,6 +162,7 @@ internal fun orderCardModel(order: OrderWithItems, nowEpochMs: Long, zone: ZoneI
         addressLine = addressLine,
         paymentChip = paymentChip,
         badges = badges,
+        otherOpenOrderNumber = otherOpenOrderNumber,
         totalText = AdegaMoney.format(o.totalCents),
         actions = actions,
     )

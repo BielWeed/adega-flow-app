@@ -275,7 +275,8 @@ class InMemoryAdega(
         } else {
             neighborhoodsById[draft.neighborhoodId]
         }
-        val openCount = ordersById.values.count { it.order.clientId == draft.clientId && it.order.status.isOpen }
+        // Mesma regra do banco (OrderStore): quem conta para o limite é decidido por OpenOrderPolicy dentro de OrderRules.
+        val openOrders = ordersById.values.map { it.order }.filter { it.clientId == draft.clientId && it.status.isOpen }
         val isNew = isNewCustomer(draft.clientId)
 
         val outcome = OrderRules.price(
@@ -287,7 +288,8 @@ class InMemoryAdega(
                 neighborhood = neighborhood,
                 customer = customer,
                 isNewCustomer = isNew,
-                openOrdersForClient = openCount,
+                openOrders = openOrders,
+                now = now,
             ),
         )
         val priced = when (outcome) {

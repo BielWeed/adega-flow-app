@@ -220,9 +220,10 @@ class StockOrderStoreTest {
         assertEquals(tSet, afterFirst.stockSetAt)
         assertFalse(afterFirst.isSoldOut)
 
+        // Mesmo cliente (número novo): o 1º pedido tem de já ter 12 h ou mais para não contar no limite de 1 em andamento.
         val second = orderStore.createOrder(
             draft("ord-dec-2", listOf(fardoCold(1)), expectedTotalCents = 7190L),
-            now = tSet + 2_000L,
+            now = tSet + 13L * 60L * 60_000L,
         )
         assertTrue(second is CreateOrderResult.Created)
         val afterSecond = requireNotNull(catalogRepo.snapshot().variant(fardo.id))
@@ -339,7 +340,9 @@ class StockOrderStoreTest {
         assertEquals(1, catalogRepo.snapshot().variant(fardo.id)?.stockCount)
 
         // Caso 2: estoque 2, dois pedidos pedem 2 -> um vence (zera para 0) e o segundo recebe StockShortage(available = 0).
-        clock += 5_000L
+        // 13 h depois: quem venceu o caso 1 já não conta como pedido em andamento (limite de 1 do número novo), então a
+        // recusa do segundo continua sendo só de estoque.
+        clock += 13L * 60L * 60_000L
         assertTrue(catalogRepo.saveVariant(fardo.copy(stockCount = 2)))
         val gate2 = CompletableDeferred<Unit>()
         val results2 = coroutineScope {

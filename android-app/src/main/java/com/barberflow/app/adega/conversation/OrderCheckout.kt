@@ -5,6 +5,7 @@ import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.MenuOffer
 import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.OrderQuote
@@ -1463,7 +1464,10 @@ internal object OrderCheckout {
                 orderKey = newOrderKey(),
                 minorThisSession = state.minorThisSession,
             ),
-            reply = OrderReply.OpenOrdersLimit(reason.max),
+            // O aviso de verdade já veio no menu; aqui é a rede de segurança (corrida, ou pedido que entrou por outro caminho).
+            reply = OrderReply.OpenOrdersLimit(
+                reason.orderNumber ?: OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.orderNumber,
+            ),
         )
 
         is OrderRejection.BelowMinimum -> {

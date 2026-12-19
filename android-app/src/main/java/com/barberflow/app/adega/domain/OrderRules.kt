@@ -8,7 +8,13 @@ data class OrderRuleInput(
     val neighborhood: Neighborhood?,
     val customer: CustomerProfile?,
     val isNewCustomer: Boolean,
-    val openOrdersForClient: Int,
+    /**
+     * Pedidos do cliente que NÃO estão fechados, como o banco os devolve (sem filtro de idade). Quem decide quais contam
+     * para o limite é [OpenOrderPolicy] (aberto há menos de 12 h), com o relógio de [now]: a regra mora num lugar só.
+     */
+    val openOrders: List<Order>,
+    /** Hora da gravação (epoch ms): o relógio do limite de 12 h. */
+    val now: Long,
 )
 
 data class PricedLine(
@@ -96,9 +102,16 @@ object OrderRules {
             return PricingOutcome.Rejected(OrderRejection.StoreClosed(reason))
         }
 
-        if (input.openOrdersForClient >= settings.maxOpenOrdersPerClient) {
+        // Rede de segurança do limite (o aviso de verdade vem no menu da conversa): número novo = 1 pedido em
+        // andamento; cliente conhecido = sem limite; aberto há 12 h ou mais não conta. `maxOpenOrdersPerClient` é legado.
+        val countingOpen = OpenOrderPolicy.countingOpenOrders(input.openOrders, input.now)
+        if (OpenOrderPolicy.blocksNewOrder(input.isNewCustomer, countingOpen.size)) {
             return PricingOutcome.Rejected(
-                OrderRejection.TooManyOpenOrders(input.openOrdersForClient, settings.maxOpenOrdersPerClient),
+                OrderRejection.TooManyOpenOrders(
+                    open = countingOpen.size,
+                    max = OpenOrderPolicy.NEW_CUSTOMER_OPEN_ORDER_LIMIT,
+                    orderNumber = countingOpen.first().orderNumber,
+                ),
             )
         }
 

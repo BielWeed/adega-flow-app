@@ -147,7 +147,11 @@ sealed interface OrderRejection {
     data object EmptyCart : OrderRejection
     data class TooManyLines(val lines: Int, val max: Int) : OrderRejection
     data class StoreClosed(val reason: StoreClosedReason) : OrderRejection
-    data class TooManyOpenOrders(val open: Int, val max: Int) : OrderRejection
+    /**
+     * Número novo que já tem [open] pedido(s) em andamento (limite [max]). [orderNumber] = o mais recente deles, para a
+     * conversa dizer "Seu pedido *#12* ainda está em andamento".
+     */
+    data class TooManyOpenOrders(val open: Int, val max: Int, val orderNumber: Int? = null) : OrderRejection
     data class NeighborhoodUnavailable(val neighborhoodId: String) : OrderRejection
     data class InvalidQuantity(val productId: String, val variantId: String, val quantity: Int, val max: Int) : OrderRejection
     data class ItemUnavailable(val productId: String, val variantId: String, val temperature: Temperature) : OrderRejection

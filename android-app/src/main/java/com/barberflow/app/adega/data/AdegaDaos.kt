@@ -164,6 +164,10 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE clientId = :clientId AND status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY createdAt DESC, orderNumber DESC")
     suspend fun openOrdersForClient(clientId: String): List<OrderEntity>
 
+    /** Outros pedidos do cliente criados em [from, until]: base da etiqueta "OUTRO PEDIDO ABERTO" (sem coluna nova). */
+    @Query("SELECT * FROM orders WHERE clientId = :clientId AND id != :excludeId AND createdAt >= :from AND createdAt <= :until")
+    suspend fun otherOrdersForClientBetween(clientId: String, excludeId: String, from: Long, until: Long): List<OrderEntity>
+
     @Query("SELECT * FROM orders WHERE clientId = :clientId AND status != 'CANCELLED' ORDER BY createdAt DESC, orderNumber DESC LIMIT 1")
     suspend fun lastNonCancelledOrderForClient(clientId: String): OrderEntity?
 

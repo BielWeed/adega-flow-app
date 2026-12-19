@@ -84,7 +84,8 @@ class StockDomainTest {
         neighborhood = centro,
         customer = adultCustomer,
         isNewCustomer = false,
-        openOrdersForClient = 0,
+        openOrders = emptyList(),
+        now = 1_800_000_000_000L,
     )
 
     @Test

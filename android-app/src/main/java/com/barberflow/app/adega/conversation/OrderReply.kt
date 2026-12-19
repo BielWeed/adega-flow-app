@@ -127,7 +127,6 @@ sealed interface OrderReply {
         val productName: String,
         val variantLabel: String,
         val options: List<TemperatureOption>,
-        val outOfStockItem: String? = null,
     ) : OrderReply
 
     /**
@@ -327,8 +326,19 @@ sealed interface OrderReply {
         val next: OrderReply? = null,
     ) : OrderReply
 
-    /** Limite anti-abuso de pedidos simultâneos em andamento (`open_orders_limit`). */
-    data class OpenOrdersLimit(val max: Int) : OrderReply
+    /**
+     * Número novo que já tem um pedido em andamento (`open_orders_limit`): o robô não abre o cardápio e diz que o próximo
+     * fica liberado quando este for entregue. [orderNumber] é o pedido em andamento (null só na corrida rara em que a
+     * conversa não o conhece: o texto fica sem o número).
+     */
+    data class OpenOrdersLimit(val orderNumber: Int?) : OrderReply
+
+    /**
+     * Cliente CONHECIDO com pedido em andamento que começa outro: [inner] (a primeira mensagem do fluxo, como a lista de
+     * categorias ou o resumo do repetir) sai na MESMA mensagem, com uma linha no topo avisando que o novo é separado.
+     * [orderNumber] = o pedido em andamento mais recente.
+     */
+    data class WithOpenOrderNotice(val orderNumber: Int, val inner: OrderReply) : OrderReply
 
     /** Resposta ao comando STATUS com pedido encontrado (`order_status`). */
     data class OrderStatusReply(
@@ -359,7 +369,15 @@ sealed interface OrderReply {
     ) : OrderReply
 
     /** Recebimento de imagem ou documento com pedido Pix aberto (`media_pix_receipt`). */
-    data class MediaPixReceipt(val orderNumber: Int) : OrderReply
+    data class MediaPixReceipt(
+        val orderNumber: Int,
+        /**
+         * `true` quando a conversa fica onde "3" acompanha o pedido (`menuNumberShortcutsActive`). `false` (cadastro
+         * incompleto em START, ex.: menor depois de a loja devolver a conversa ao robô): o 3 cairia no cadastro, então o
+         * texto manda escrever *STATUS*, que vale em qualquer passo.
+         */
+        val trackByNumber: Boolean = true,
+    ) : OrderReply
 
     /** Pedido de confirmação antes de apagar dados LGPD (`lgpd_confirm`). */
     data object LgpdConfirm : OrderReply

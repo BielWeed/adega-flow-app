@@ -132,7 +132,8 @@ class OrderRulesTest {
         neighborhood: Neighborhood? = centro,
         customer: CustomerProfile? = adultCustomer,
         isNewCustomer: Boolean = false,
-        openOrdersForClient: Int = 0,
+        openOrders: List<Order> = emptyList(),
+        now: Long = NOW,
     ) = OrderRuleInput(
         draft = draft,
         catalog = catalog,
@@ -141,7 +142,37 @@ class OrderRulesTest {
         neighborhood = neighborhood,
         customer = customer,
         isNewCustomer = isNewCustomer,
-        openOrdersForClient = openOrdersForClient,
+        openOrders = openOrders,
+        now = now,
+    )
+
+    /** Pedido do cliente do teste ainda em andamento, criado há [ageMs] antes de [NOW]. */
+    private fun openOrder(number: Int, ageMs: Long, status: OrderStatus = OrderStatus.NEW) = Order(
+        id = "ord-$number",
+        orderNumber = number,
+        clientId = adultCustomer.clientId,
+        conversationId = null,
+        status = status,
+        subtotalCents = 6490L,
+        depositTotalCents = 0L,
+        deliveryFeeCents = 700L,
+        totalCents = 7190L,
+        paymentMethod = PaymentMethod.PIX,
+        cashChangeForCents = null,
+        pixPrepayRequired = false,
+        neighborhoodId = centro.id,
+        neighborhoodName = centro.name,
+        deliveryAddress = "Rua das Flores, 123",
+        deliveryReference = "",
+        hasLocationPin = false,
+        customerNameSnapshot = adultCustomer.name,
+        customerPhoneSnapshot = "",
+        isNewCustomer = true,
+        containsAlcohol = true,
+        age18ConfirmedAt = adultCustomer.age18ConfirmedAt,
+        needsBottleExchange = false,
+        estimatedDeliveryLabel = "30 a 45 min",
+        createdAt = NOW - ageMs,
     )
 
     @Test
@@ -359,15 +390,80 @@ class OrderRulesTest {
     }
 
     @Test
-    fun `rejects when client has too many open orders`() {
+    fun `new number with one open order is refused with the number of that order`() {
         assertEquals(
-            PricingOutcome.Rejected(OrderRejection.TooManyOpenOrders(open = 2, max = 2)),
-            OrderRules.price(baseInput(openOrdersForClient = 2)),
+            PricingOutcome.Rejected(OrderRejection.TooManyOpenOrders(open = 1, max = 1, orderNumber = 12)),
+            OrderRules.price(baseInput(isNewCustomer = true, openOrders = listOf(openOrder(12, ageMs = 60_000L)))),
         )
+        // Vários abertos: cita o mais recente.
         assertEquals(
-            PricingOutcome.Rejected(OrderRejection.TooManyOpenOrders(open = 3, max = 2)),
-            OrderRules.price(baseInput(openOrdersForClient = 3)),
+            PricingOutcome.Rejected(OrderRejection.TooManyOpenOrders(open = 2, max = 1, orderNumber = 13)),
+            OrderRules.price(
+                baseInput(
+                    isNewCustomer = true,
+                    openOrders = listOf(openOrder(12, ageMs = 2 * HOUR_MS), openOrder(13, ageMs = 60_000L)),
+                ),
+            ),
         )
+    }
+
+    @Test
+    fun `new number with no open order passes the limit`() {
+        assertTrue(OrderRules.price(baseInput(isNewCustomer = true)) is PricingOutcome.Priced)
+    }
+
+    @Test
+    fun `known customer has no limit however many orders are open`() {
+        val many = (1..5).map { openOrder(it, ageMs = it * 60_000L) }
+        assertTrue(OrderRules.price(baseInput(isNewCustomer = false, openOrders = many)) is PricingOutcome.Priced)
+    }
+
+    @Test
+    fun `the legacy number saved in the settings no longer decides the limit`() {
+        val open = listOf(openOrder(12, ageMs = 60_000L))
+        // Legado 20: o número novo continua limitado a 1.
+        assertTrue(
+            OrderRules.price(
+                baseInput(settings = defaultSettings.copy(maxOpenOrdersPerClient = 20), isNewCustomer = true, openOrders = open),
+            ) is PricingOutcome.Rejected,
+        )
+        // Legado 1: o conhecido continua sem limite.
+        assertTrue(
+            OrderRules.price(
+                baseInput(
+                    settings = defaultSettings.copy(maxOpenOrdersPerClient = 1),
+                    isNewCustomer = false,
+                    openOrders = open + openOrder(13, ageMs = 120_000L),
+                ),
+            ) is PricingOutcome.Priced,
+        )
+    }
+
+    @Test
+    fun `an order open for 11h59 counts, for 12h exactly or 12h01 it does not`() {
+        fun outcomeFor(ageMs: Long) =
+            OrderRules.price(baseInput(isNewCustomer = true, openOrders = listOf(openOrder(12, ageMs = ageMs))))
+
+        assertTrue(outcomeFor(12 * HOUR_MS - 60_000L) is PricingOutcome.Rejected)
+        assertTrue(outcomeFor(12 * HOUR_MS - 1L) is PricingOutcome.Rejected)
+        assertTrue(outcomeFor(12 * HOUR_MS) is PricingOutcome.Priced)
+        assertTrue(outcomeFor(12 * HOUR_MS + 60_000L) is PricingOutcome.Priced)
+    }
+
+    @Test
+    fun `the clock is injected, the same order counts or not depending on now`() {
+        val open = listOf(openOrder(12, ageMs = 0L))
+        assertTrue(OrderRules.price(baseInput(isNewCustomer = true, openOrders = open, now = NOW + 11 * HOUR_MS)) is PricingOutcome.Rejected)
+        assertTrue(OrderRules.price(baseInput(isNewCustomer = true, openOrders = open, now = NOW + 13 * HOUR_MS)) is PricingOutcome.Priced)
+    }
+
+    @Test
+    fun `closed orders never count even if the caller hands them over`() {
+        val closed = listOf(
+            openOrder(12, ageMs = 60_000L, status = OrderStatus.DELIVERED),
+            openOrder(13, ageMs = 60_000L, status = OrderStatus.CANCELLED),
+        )
+        assertTrue(OrderRules.price(baseInput(isNewCustomer = true, openOrders = closed)) is PricingOutcome.Priced)
     }
 
     @Test
@@ -710,5 +806,10 @@ class OrderRulesTest {
         assertEquals(null, OrderRules.quote(listOf(offer to 2), customerBringsDeposit = null, deliveryFeeCents = 0L))
         assertEquals(null, OrderRules.quote(listOf(offer to 1), customerBringsDeposit = null, deliveryFeeCents = 1L))
         assertEquals(null, OrderRules.quote(listOf(offer to 0), customerBringsDeposit = null, deliveryFeeCents = 0L))
+    }
+
+    private companion object {
+        const val NOW = 1_797_552_600_000L
+        const val HOUR_MS = 60L * 60_000L
     }
 }

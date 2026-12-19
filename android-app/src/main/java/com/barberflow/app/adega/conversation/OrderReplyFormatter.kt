@@ -98,12 +98,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.ChooseTemperature -> {
             val title = productVariantHeader(reply.productName, reply.variantLabel)
-            val header = if (reply.outOfStockItem != null) {
-                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta.\n$title\nGelada ou natural?"
-            } else {
-                "$title\nGelada ou natural?"
-            }
-            joinBlocks(header, options(reply))
+            joinBlocks("$title\nGelada ou natural?", options(reply))
         }
 
         is OrderReply.CartSummary -> formatCartSummary(reply)
@@ -290,9 +285,21 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.AlcoholCutoffMidOrder -> formatAlcoholCutoffMidOrder(reply)
 
         is OrderReply.OpenOrdersLimit -> {
-            val orderWord = if (reply.max == 1) "pedido" else "pedidos"
-            "Você já tem *${reply.max} $orderWord em andamento* com a gente. Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
+            val first = if (reply.orderNumber != null) {
+                "Seu pedido *#${reply.orderNumber}* ainda está em andamento."
+            } else {
+                "Seu pedido anterior ainda está em andamento."
+            }
+            joinBlocks(
+                "$first\nComo é seu primeiro pedido com a gente, o próximo fica liberado assim que este for entregue. Para acrescentar algo, fale com a loja:",
+                OPEN_ORDERS_LIMIT_OPTIONS,
+            )
         }
+
+        is OrderReply.WithOpenOrderNotice -> joinBlocks(
+            "Você já tem o pedido *#${reply.orderNumber}* em andamento. Este será um *pedido separado*, com entrega própria.",
+            format(reply.inner),
+        )
 
         is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
 
@@ -312,10 +319,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             reply.currentOptions,
         )
 
-        is OrderReply.MediaPixReceipt -> joinBlocks(
-            "Recebi sua imagem!${suffix(" 💸")}",
-            "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#${reply.orderNumber}*. Para acompanhar, responda *3*.",
-        )
+        is OrderReply.MediaPixReceipt -> {
+            val track = if (reply.trackByNumber) "responda *3*" else "escreva *STATUS*"
+            joinBlocks(
+                "Recebi sua imagem!${suffix(" 💸")}",
+                "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#${reply.orderNumber}*. Para acompanhar, $track.",
+            )
+        }
 
         OrderReply.LgpdConfirm -> joinBlocks(
             "*Apagar seus dados?*",
@@ -561,13 +571,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido."
 
         is OrderReply.AlcoholCutoffMidOrder -> reply.next?.let(::options).orEmpty()
-        is OrderReply.OpenOrdersLimit ->
-            "Para acompanhar, responda *3*, ou responda *4* para falar com o atendimento."
+        is OrderReply.OpenOrdersLimit -> OPEN_ORDERS_LIMIT_OPTIONS
+        is OrderReply.WithOpenOrderNotice -> options(reply.inner)
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
         is OrderReply.MediaNotSupported -> reply.currentOptions
-        is OrderReply.MediaPixReceipt -> TRACK_HINT
+        is OrderReply.MediaPixReceipt -> if (reply.trackByNumber) TRACK_HINT else TRACK_HINT_STATUS
         OrderReply.LgpdConfirm -> joinBlocks(
             "1️⃣ *Sim, apagar meus dados*\n2️⃣ *Cancelar*",
             FOOTER_OPTION,
@@ -918,6 +928,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     companion object {
         /** Depois do pedido confirmado a conversa fica onde "3" vale como status (ver `menuNumberShortcutsActive`). */
         private const val TRACK_HINT = "Para acompanhar, responda *3*."
+        private const val TRACK_HINT_STATUS = "Para acompanhar, escreva *STATUS*."
+        /** Opções que valem no menu principal, onde a conversa fica depois do aviso de pedido em andamento. */
+        private const val OPEN_ORDERS_LIMIT_OPTIONS = "3️⃣ Ver meu pedido\n4️⃣ Falar com a loja\n0️⃣ Menu principal"
         private const val NO_ITEMS_HELP = "Se precisar de ajuda, responda *4* para falar com a loja."
         private const val FOOTER_OPTION = "Responda com o *número* da opção."
         private const val FOOTER_OPTION_WITH_MENU = "Responda com o *número* da opção.\n0️⃣ Menu principal"

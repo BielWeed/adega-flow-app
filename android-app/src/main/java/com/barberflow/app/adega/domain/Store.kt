@@ -29,6 +29,11 @@ data class StoreSettings(
     /** Nome do titular da chave Pix, mostrado ao cliente ({{pix_holder}} do roteiro). Vazio = não mostra. */
     val pixHolderName: String = "",
     val newNumberPixFirst: Boolean = false,
+    /**
+     * LEGADO, sem efeito desde 18/12/2026: o limite de pedidos em andamento agora é a regra de [OpenOrderPolicy]
+     * (número novo = 1, conhecido = sem limite, aberto há 12 h ou mais não conta). O campo segue gravado e validado só
+     * para lojas existentes e cópias de segurança antigas continuarem restaurando, sem migração de banco.
+     */
     val maxOpenOrdersPerClient: Int = 2,
     val maxUnitsPerItem: Int = 50,
     val inactiveClientRetentionDays: Int = 180,

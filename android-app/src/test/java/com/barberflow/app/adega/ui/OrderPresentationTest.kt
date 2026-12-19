@@ -427,4 +427,24 @@ class OrderPresentationTest {
 
         assertEquals(listOf("today-can", "today-del"), board.closedToday.map { it.order.id })
     }
+
+    @Test
+    fun `other open order badge shows with the number of the other order and not without it`() {
+        val order = pngOrder24()
+        val now = epochMs(thursday, 21, 40)
+
+        val without = orderCardModel(order, now, zone)
+        assertEquals(false, OrderBadge.OTHER_OPEN_ORDER in without.badges)
+        assertNull(without.otherOpenOrderNumber)
+
+        val with = orderCardModel(order, now, zone, otherOpenOrderNumber = 12)
+        assertEquals(
+            listOf(OrderBadge.NEW_CUSTOMER, OrderBadge.CHECK_ID, OrderBadge.OTHER_OPEN_ORDER),
+            with.badges,
+        )
+        assertEquals("OUTRO PEDIDO ABERTO: #12", with.badgeText(OrderBadge.OTHER_OPEN_ORDER))
+        // As outras etiquetas não mudam de texto.
+        assertEquals("CLIENTE NOVO", with.badgeText(OrderBadge.NEW_CUSTOMER))
+        assertEquals("TROCAR CASCO", with.badgeText(OrderBadge.BOTTLE_EXCHANGE))
+    }
 }

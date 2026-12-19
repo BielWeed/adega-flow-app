@@ -94,7 +94,6 @@ class RobotTextNeverLooksLikeMediaTest {
                 productName = "Heineken",
                 variantLabel = "Fardo com 12",
                 options = listOf(TemperatureOption(Temperature.NATURAL, 6490L)),
-                outOfStockItem = "Heineken Fardo · gelada",
             ),
         )
         CartVariant.entries.forEach { variant ->
@@ -183,7 +182,12 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.StoreClosed("Qui: 20:00 às 21:00"))
         add(OrderReply.AlcoholCutoffMidOrder("23:00", listOf("Heineken"), next = OrderReply.ChooseCategory("Adega Teste", categories)))
         add(OrderReply.AlcoholCutoffMidOrder("23:00", listOf("Heineken")))
-        add(OrderReply.OpenOrdersLimit(3))
+        add(OrderReply.OpenOrdersLimit(12))
+        add(OrderReply.OpenOrdersLimit(null))
+        // Aviso de pedido em andamento do cliente conhecido, no topo da primeira mensagem do fluxo.
+        add(OrderReply.WithOpenOrderNotice(12, OrderReply.ChooseCategory("Adega Teste", categories)))
+        add(OrderReply.WithOpenOrderNotice(12, OrderReply.RepeatNoHistory(categories)))
+        add(OrderReply.WithOpenOrderNotice(13, OrderReply.CartSummary("Seu último pedido está no carrinho", cart)))
         OrderStatus.entries.forEach { status ->
             add(
                 OrderReply.OrderStatusReply(
@@ -263,6 +267,7 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.MediaNotSupported("1 para continuar"))
         add(OrderReply.MediaNotSupported("1 para continuar", mainMenu = true))
         add(OrderReply.MediaPixReceipt(14))
+        add(OrderReply.MediaPixReceipt(14, trackByNumber = false))
         add(OrderReply.LgpdConfirm)
         add(OrderReply.LgpdDeleted())
         add(OrderReply.LgpdDeleted(openOrderNumber = 14))

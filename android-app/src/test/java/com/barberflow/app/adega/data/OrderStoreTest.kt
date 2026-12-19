@@ -227,7 +227,8 @@ class OrderStoreTest {
             items = listOf(fardoColdItem.copy(expectedUnitPriceCents = 6990L), geloItem),
             expectedTotalCents = 9190L,
         )
-        val second = (orderStore.createOrder(secondDraft, baseNow + 10_000L) as CreateOrderResult.Created).order
+        // 13 h depois: o 1º pedido já não conta como "em andamento" (número novo tem limite de 1) e segue aberto.
+        val second = (orderStore.createOrder(secondDraft, baseNow + 13L * 60L * 60_000L) as CreateOrderResult.Created).order
         assertEquals(2, second.order.orderNumber)
         assertEquals(8190L, second.order.subtotalCents)
         assertEquals(1000L, second.order.deliveryFeeCents)
@@ -276,7 +277,8 @@ class OrderStoreTest {
             items = listOf(fardoColdItem.copy(expectedUnitPriceCents = 7990L), geloItem),
             expectedTotalCents = 9890L,
         )
-        val next = (orderStore.createOrder(nextDraft, baseNow + 3_000L) as CreateOrderResult.Created).order
+        // 13 h depois: o 1º pedido já não conta como "em andamento" (número novo tem limite de 1).
+        val next = (orderStore.createOrder(nextDraft, baseNow + 13L * 60L * 60_000L) as CreateOrderResult.Created).order
         assertEquals(2, next.order.orderNumber)
     }
 
@@ -420,7 +422,8 @@ class OrderStoreTest {
                 neighborhoodId = jardins.id,
                 expectedTotalCents = 8890L,
             ),
-            baseNow + 5_000L,
+            // 13 h depois: o 1º pedido já não conta como "em andamento" (número novo tem limite de 1).
+            baseNow + 13L * 60L * 60_000L,
         )
         assertTrue(second is CreateOrderResult.Created)
 
@@ -428,7 +431,7 @@ class OrderStoreTest {
         assertEquals("Av. Brasil, 500", afterSecond.savedAddress)
         assertNull(afterSecond.savedReference)
         assertEquals(jardins.id, afterSecond.savedNeighborhoodId)
-        assertEquals(baseNow + 5_000L, afterSecond.lastOrderAt)
+        assertEquals(baseNow + 13L * 60L * 60_000L, afterSecond.lastOrderAt)
     }
 
     @Test
@@ -439,7 +442,8 @@ class OrderStoreTest {
         )
 
         val orderA = (orderStore.createOrder(baseDraft(orderKey = "ord-a"), baseNow) as CreateOrderResult.Created).order.order
-        val orderB = (orderStore.createOrder(baseDraft(orderKey = "ord-b"), baseNow + 1_000L) as CreateOrderResult.Created).order.order
+        // 13 h depois: o pedido A (número novo, limite de 1 em andamento) já não conta.
+        val orderB = (orderStore.createOrder(baseDraft(orderKey = "ord-b"), baseNow + 13L * 60L * 60_000L) as CreateOrderResult.Created).order.order
 
         assertEquals(
             StatusChangeResult.NotAllowed(OrderStatus.NEW, OrderStatus.DELIVERED),
@@ -510,11 +514,11 @@ class OrderStoreTest {
 
         val longReason = "  " + "m".repeat(260) + "  "
         val cancelled = (
-            orderStore.moveStatus(orderB.id, OrderStatus.CANCELLED, baseNow + 6_000L, longReason)
+            orderStore.moveStatus(orderB.id, OrderStatus.CANCELLED, baseNow + 13L * 60L * 60_000L + 6_000L, longReason)
                 as StatusChangeResult.Moved
             ).order
         assertEquals(OrderStatus.CANCELLED, cancelled.status)
-        assertEquals(baseNow + 6_000L, cancelled.cancelledAt)
+        assertEquals(baseNow + 13L * 60L * 60_000L + 6_000L, cancelled.cancelledAt)
         assertEquals("m".repeat(240), cancelled.cancelReason)
 
         assertEquals("CANCELLED", db.dao().outboxMessage("out-b")!!.state)
@@ -543,8 +547,10 @@ class OrderStoreTest {
         assertTrue(customerRepo.isNewCustomer("cli-1"))
 
         // Pedido cancelado também não transforma o cliente em recorrente.
-        val cancelled = (orderStore.createOrder(baseDraft(orderKey = "ord-cancel"), baseNow + 2_500L) as CreateOrderResult.Created).order.order
-        assertTrue(orderStore.moveStatus(cancelled.id, OrderStatus.CANCELLED, baseNow + 2_800L) is StatusChangeResult.Moved)
+        // 13 h depois: o 1º pedido (ainda em andamento) já não conta no limite de 1 do número novo.
+        val cancelledAt = baseNow + 13L * 60L * 60_000L
+        val cancelled = (orderStore.createOrder(baseDraft(orderKey = "ord-cancel"), cancelledAt) as CreateOrderResult.Created).order.order
+        assertTrue(orderStore.moveStatus(cancelled.id, OrderStatus.CANCELLED, cancelledAt + 300L) is StatusChangeResult.Moved)
         assertTrue(customerRepo.isNewCustomer("cli-1"))
 
         // Só ao entregar vira cliente recorrente.
@@ -608,7 +614,8 @@ class OrderStoreTest {
                     clientId = "cli-no-phone",
                     conversationId = "wa:conv-missing",
                 ),
-                baseNow + 1_000L,
+                // 13 h depois: o pedido anterior deste número novo já não conta no limite de 1 em andamento.
+                baseNow + 13L * 60L * 60_000L,
             ) as CreateOrderResult.Created
             ).order.order
         assertEquals("", noBindingOrder.customerPhoneSnapshot)

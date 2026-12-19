@@ -131,7 +131,8 @@ class InMemoryAdegaStockTest {
         assertEquals("o número do pedido não foi gasto pela recusa", 1, exact.order.order.orderNumber)
         assertEquals(0, adega.variant(fardoId).stockCount)
 
-        val soldOut = adega.createOrder(draft("k-zero", fardo(Temperature.COLD, 1)), now = clock + 3_000L)
+        // 13 h depois: o pedido acima já não conta como "em andamento" (número novo tem limite de 1), então a recusa é só de estoque.
+        val soldOut = adega.createOrder(draft("k-zero", fardo(Temperature.COLD, 1)), now = clock + 13L * 60L * 60_000L)
         assertEquals(
             CreateOrderResult.Rejected(
                 OrderRejection.StockShortage(SampleCatalog.PROD_HEINEKEN_ID, fardoId, requested = 1, available = 0),

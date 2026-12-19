@@ -827,6 +827,9 @@ private fun OrderCardItem(
     onNotifyCustomer: () -> Unit,
 ) {
     var loadedItems by remember(order.id) { mutableStateOf<List<OrderItem>>(emptyList()) }
+    // "OUTRO PEDIDO ABERTO": o outro pedido do cliente que estava em andamento quando este chegou. Vem das datas já
+    // gravadas (sem coluna nova) e não muda depois da criação; falha de leitura só esconde a etiqueta.
+    var otherOpenOrderNumber by remember(order.id) { mutableStateOf<Int?>(null) }
     LaunchedEffect(order.id, order.status) {
         val full = withContext(Dispatchers.IO) {
             try {
@@ -841,9 +844,20 @@ private fun OrderCardItem(
             loadedItems = full.items
         }
     }
+    LaunchedEffect(order.id) {
+        otherOpenOrderNumber = withContext(Dispatchers.IO) {
+            try {
+                orderStore.otherOpenOrderNumberAtCreation(order.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
     val orderWithItems = remember(order, loadedItems) { OrderWithItems(order, loadedItems) }
-    val card = remember(orderWithItems, nowEpochMs, zone) {
-        orderCardModel(orderWithItems, nowEpochMs, zone)
+    val card = remember(orderWithItems, nowEpochMs, zone, otherOpenOrderNumber) {
+        orderCardModel(orderWithItems, nowEpochMs, zone, otherOpenOrderNumber)
     }
 
     if (order.status == OrderStatus.NEW) {
@@ -950,11 +964,12 @@ private fun NewOrderCard(
                         val (bg, fg) = when (badge) {
                             OrderBadge.CHECK_ID,
                             OrderBadge.BOTTLE_EXCHANGE,
+                            OrderBadge.OTHER_OPEN_ORDER,
                             OrderBadge.PIX_CHECK -> SoftWarningBg to SoftWarningText
                             OrderBadge.LOCATION -> PaymentChipBg to MaterialTheme.colorScheme.onSurfaceVariant
                             OrderBadge.NEW_CUSTOMER -> SoftPinkBg to MaterialTheme.colorScheme.primary
                         }
-                        SmallPillChip(text = badge.text, containerColor = bg, contentColor = fg)
+                        SmallPillChip(text = card.badgeText(badge), containerColor = bg, contentColor = fg)
                     }
                     if (card.paymentChip.isNotBlank()) {
                         SmallPillChip(
