@@ -1128,12 +1128,13 @@ internal object OrderCheckout {
             } else {
                 emitPlaceOrder(state, ctx, newOrderKey)
             }
-            2 -> openCart(state, state.cart, ctx, feedback = "")
+            // Alterar itens ou endereço a partir do resumo reabre uma lista numerada: segura números até a tela sair.
+            2 -> openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
             3 -> {
                 if (savedAddressAndNeighborhood(ctx) != null) {
-                    openAddressChoice(state, ctx)
+                    openAddressChoice(state, ctx).asRebuiltMenu()
                 } else {
-                    openNeighborhoods(state, ctx, page = 0, afterLocation = false)
+                    openNeighborhoods(state, ctx, page = 0, afterLocation = false).asRebuiltMenu()
                 }
             }
 

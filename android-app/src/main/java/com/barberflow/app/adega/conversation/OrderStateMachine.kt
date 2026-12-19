@@ -2243,7 +2243,8 @@ internal fun OrderStep.isListStep(): Boolean = when (this) {
     else -> false
 }
 
-private fun OrderConversationState.hasSelectableMenu(): Boolean = step.isListStep() && menu.isNotEmpty()
+private fun OrderConversationState.hasSelectableMenu(): Boolean =
+    step == OrderStep.CART || step == OrderStep.ADDRESS_CHOICE || (step.isListStep() && menu.isNotEmpty())
 
 /** Marca a resposta como "lista refeita" quando ela deixa uma lista numerada no estado (só aí há o que segurar). */
 internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
@@ -2265,17 +2266,17 @@ internal fun OrderDecision.Reply.asPageChangeFrom(previous: OrderConversationSta
 internal fun OrderDecision.Reply.fallbackToCategoriesAsRebuilt(): OrderDecision.Reply =
     if (next.step == OrderStep.CATEGORY) asRebuiltMenu() else this
 
-/** O texto do cliente é a escolha de um item da lista numerada (e não um comando que não depende da lista)? */
+/** O texto do cliente é a escolha de um item/opção de uma lista numerada (e não um comando que não depende dela)? */
 internal fun isListDependentChoice(state: OrderConversationState, text: String, normalized: String): Boolean {
-    if (!state.step.isListStep()) return false
     val choice = parseMenuNumber(text)
     return when (state.step) {
         OrderStep.CART -> {
             val cmd = normalized.trimEnd { it in "?!.,;:" }.trim()
-            cmd == "ver mais" || cmd == "anteriores" || (choice != null && choice >= 4)
+            cmd == "ver mais" || cmd == "anteriores" || choice != null
         }
 
-        else -> choice != null
+        OrderStep.ADDRESS_CHOICE -> choice != null
+        else -> state.step.isListStep() && choice != null
     }
 }
 

@@ -162,6 +162,38 @@ class TrialRobotTest {
         assertEquals("sem repetir o toque", 1, shadowOf(notifications).size())
     }
 
+    @Test fun `expired trial with paused robot turns watchdog off without alarm and still checkpoints clock`() {
+        val expires = activateTrial()
+        MessagingSettings(context).paused = true
+        RobotWatchdog.arm(context)
+        now = expires.plusSeconds(1)
+        clockStore.value = null
+
+        RobotWatchdog.run(context)
+
+        assertNull("com robô já pausado, teste vencido não levanta alarme", alert())
+        assertNull(reminder())
+        assertTrue("o vigia se desliga", alarms().isEmpty())
+        assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        // O relógio grava o maior instante visto, com teto no vencimento do teste (ActivationTrialTest).
+        assertEquals("mesmo pausado, grava o marco do relógio", expires, clockStore.value)
+    }
+
+    @Test fun `expired trial during the hourly-limit pause still says the trial ended`() {
+        val expires = activateTrial()
+        val settings = MessagingSettings(context)
+        settings.pauseForGlobalHourlyLimit()
+        RobotWatchdog.arm(context)
+        now = expires.plusSeconds(1)
+        clockStore.value = null
+
+        RobotWatchdog.run(context)
+
+        assertEquals(RobotAlerts.TEXT_TESTE_VENCIDO, requireNotNull(alert()).text())
+        assertTrue("o vigia se desliga", alarms().isEmpty())
+        assertEquals("a rodada do teste grátis segue gravando o marco do relógio", expires, clockStore.value)
+    }
+
     @Test fun `not a trial - the old not-activated alert is untouched`() {
         now = t0
         RobotWatchdog.run(context) // nada guardado: licença falsa

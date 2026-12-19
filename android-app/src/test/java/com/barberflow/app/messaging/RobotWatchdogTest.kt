@@ -258,6 +258,42 @@ class RobotWatchdogTest {
         assertNull("após ativar o aviso de ativação sai da bandeja", alert())
     }
 
+    @Test fun `no license with paused robot turns watchdog off without alarm`() {
+        MessagingSettings(context).paused = true
+        robotLicenseProvider = { false }
+        RobotWatchdog.arm(context)
+
+        RobotWatchdog.run(context)
+
+        assertEquals(0, rebinds)
+        assertTrue(alarms().isEmpty())
+        assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertNull("com robô já pausado, perder licença não levanta alarme de ativação", alert())
+    }
+
+    @Test fun `no license during the hourly-limit pause still alarms, since that pause ends by itself`() {
+        val settings = MessagingSettings(context)
+        settings.pauseForGlobalHourlyLimit()
+        assertTrue(settings.paused)
+        assertTrue(settings.pausedOnlyForHourlyLimit())
+        RobotWatchdog.arm(context)
+        robotLicenseProvider = { false }
+
+        RobotWatchdog.run(context)
+
+        assertNotNull("pausa da hora volta sozinha: sem licença o robô ficaria calado sem aviso", alert())
+        assertTrue("o vigia continua se desligando sem licença", alarms().isEmpty())
+        assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+    }
+
+    @Test fun `owner pause is not the hourly-limit pause`() {
+        // Controle: a pausa da dona (e a de segurança) não é a da hora; segue calando o alarme.
+        val settings = MessagingSettings(context)
+        settings.paused = true
+        assertFalse(settings.pausedOnlyForHourlyLimit())
+        assertFalse(MessagingSettings(context).also { it.paused = false }.pausedOnlyForHourlyLimit())
+    }
+
     @Test fun `a run delivers a pending alert signal that nobody drained`() {
         val settings = MessagingSettings(context)
         MessagingSettings(context).setListenerConnected(true)
