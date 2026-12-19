@@ -988,6 +988,69 @@ class CardapioScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `editing an existing product does not open the suggestion list by itself, typing does`() {
+        val repo = RoomCatalogRepository(db)
+        seedCountedProduct(repo)
+        assertTrue(
+            "o nome salvo precisa casar com sugestões, senão o teste não prova nada",
+            ProductSuggestions.suggest("Heineken 350 ml").isNotEmpty(),
+        )
+
+        val activity = launchCardapio()
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto")
+        assertTrue("nenhuma sugestão sem digitar", activity.suggestionNamesShown().isEmpty())
+
+        activity.setText("Nome do produto", "Heinek")
+        assertTrue("digitar abre a lista", activity.suggestionNamesShown().isNotEmpty())
+    }
+
+    @Test
+    fun `a suggestion never sends the product to a hidden category`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveCategory(Category("cat-lata", "Cervejas em lata", sortOrder = 2, active = false))
+        }
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        activity.setText("Nome do produto", "skol lata")
+        val pick = ProductSuggestions.suggest("skol lata").first()
+        activity.click(pick.name)
+
+        assertEquals(pick.name, activity.editableText("Nome do produto"))
+        assertTrue("fica em Cervejas (ativa)", activity.isSelectedInTopWindow("Cervejas"))
+        assertFalse("não vai para a oculta", activity.isSelectedInTopWindow("Cervejas em lata (oculta)"))
+    }
+
+    @Test
+    fun `the incomplete packaging notice is announced again on every Salvar`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking { repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1)) }
+        val activity = launchCardapio()
+        activity.click("+ Produto")
+        activity.shows("Novo produto")
+        activity.setText("Nome do produto", "Brahma 350 ml")
+        activity.openRow("Nova embalagem")
+        activity.click("Lata")
+        activity.done()
+
+        fun notice(): String? = roots(activity).last().walk().firstNotNullOfOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+                .firstOrNull { it.startsWith("Confira as embalagens marcadas em vermelho.") }
+        }
+        activity.click("Salvar produto")
+        val first = notice()
+        assertNotNull(first)
+        activity.click("Salvar produto")
+        val second = notice()
+        assertNotNull(second)
+        assertTrue("o texto muda para o leitor de tela reanunciar: [$first] [$second]", first != second)
+    }
+
+    @Test
     fun `Outra shows the free text field and an old label opens already on Outra`() {
         val repo = RoomCatalogRepository(db)
         runBlocking {

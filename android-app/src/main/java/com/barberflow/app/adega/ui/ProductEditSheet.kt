@@ -532,7 +532,9 @@ internal fun ProductEditSheet(
     var categoryTouched by rememberSaveable(formKey) { mutableStateOf(false) }
     var alcoholTouched by rememberSaveable(formKey) { mutableStateOf(false) }
     var nameHadFocus by rememberSaveable(formKey) { mutableStateOf(false) }
-    var suggestionsDismissed by rememberSaveable(formKey) { mutableStateOf(false) }
+    // Começa fechada: só digitar nesta abertura abre a lista (editar um produto não pode abrir sozinha).
+    var suggestionsDismissed by rememberSaveable(formKey) { mutableStateOf(true) }
+    var noticeTick by rememberSaveable(formKey) { mutableStateOf(0) }
     LaunchedEffect(categories, categoryId, initialSelectedCategory) {
         if (categoryId.isEmpty() && initialSelectedCategory.isNotEmpty()) {
             categoryId = initialSelectedCategory
@@ -602,8 +604,10 @@ internal fun ProductEditSheet(
         suggestionsDismissed = true
         nameError = null
         if (!categoryTouched) {
-            val bestName = ProductSuggestions.bestCategory(suggestion.kind, categories.map { it.name })
-            categories.firstOrNull { it.name == bestName }?.let { categoryId = it.id }
+            // Só categorias ativas: uma "(oculta)" some do cardápio.
+            val activeCategories = categories.filter { it.active }
+            val bestName = ProductSuggestions.bestCategory(suggestion.kind, activeCategories.map { it.name })
+            activeCategories.firstOrNull { it.name == bestName }?.let { categoryId = it.id }
         }
         if (!alcoholTouched) isAlcoholic = suggestion.alcoholic
     }
@@ -672,7 +676,6 @@ internal fun ProductEditSheet(
                     .onFocusChanged { focus ->
                         if (focus.isFocused) {
                             nameHadFocus = true
-                            suggestionsDismissed = false
                         } else if (nameHadFocus) {
                             suggestionsDismissed = true
                         }
@@ -901,7 +904,9 @@ internal fun ProductEditSheet(
                     variantErrors = validation.variantErrors
                     if (validation.variantErrors.isNotEmpty()) {
                         // A tela do produto só mostra a linha; este aviso (liveRegion) diz ao leitor de tela que há erro.
-                        sheetError = VARIANT_ERRORS_NOTICE
+                        // O caractere invisível alterna a cada Salvar: texto igual não seria anunciado de novo.
+                        noticeTick += 1
+                        sheetError = VARIANT_ERRORS_NOTICE + if (noticeTick % 2 == 0) "\u200B" else ""
                     }
                     if (validation.isValid) {
                         val productToSave = validation.parsedProduct
@@ -1222,7 +1227,14 @@ private fun NameSuggestionList(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 2.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = if (suggestions.size == 1) "1 sugestão" else "${suggestions.size} sugestões"
+                },
+        ) {
             suggestions.forEachIndexed { index, suggestion ->
                 Column(
                     modifier = Modifier
