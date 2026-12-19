@@ -27,8 +27,12 @@ sealed interface OwnerNotice {
     /** O cliente desta conversa pediu uma pessoa (a conversa foi para o atendimento da loja). */
     data class StoreRequested(val conversationId: String, val at: Long = System.currentTimeMillis()) : OwnerNotice
 
-    /** O próprio cliente mandou "0" e a conversa voltou ao robô: o aviso do pedido sai da bandeja (só depois da gravação). */
-    data class LeftWaiting(val conversationId: String) : OwnerNotice
+    /**
+     * A conversa deixou de esperar a loja (o cliente mandou "0" ou a pausa de 1 hora acabou sozinha): o aviso do pedido sai
+     * da bandeja só depois da gravação. Com [resetThrottle] (volta automática depois de 1 hora) age igual ao "Devolver ao
+     * robô" (`ownerReturned`), limpando também a janela de som de 30 min.
+     */
+    data class LeftWaiting(val conversationId: String, val resetThrottle: Boolean = false) : OwnerNotice
 
     /** O robô gravou um pedido novo (só quando o pedido foi criado de verdade nesta rodada). */
     data class OrderCreated(val orderId: String) : OwnerNotice
@@ -59,7 +63,11 @@ internal object OwnerNoticeDelivery {
         try {
             when (notice) {
                 is OwnerNotice.StoreRequested -> deliverStoreRequest(context, db, notice.conversationId, notice.at)
-                is OwnerNotice.LeftWaiting -> StoreRequestAlerts(context).cancel(notice.conversationId)
+                is OwnerNotice.LeftWaiting -> if (notice.resetThrottle) {
+                    StoreRequestAlerts(context).ownerReturned(notice.conversationId)
+                } else {
+                    StoreRequestAlerts(context).cancel(notice.conversationId)
+                }
                 is OwnerNotice.OrderCreated -> deliverOrder(context, db, notice.orderId, OrderNoticeKind.CREATED)
                 is OwnerNotice.OrderCancelled -> deliverOrder(context, db, notice.orderId, OrderNoticeKind.CANCELLED)
             }

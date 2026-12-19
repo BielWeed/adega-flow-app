@@ -153,8 +153,8 @@ class OperationalMessageProcessor(
             droppedConfirmationClientId = null
             if (!snapshotCurrent()) throw StaleBatchException()
             val dao = db.dao()
-            val initialBinding = bindings.get(batch.identityHash)
-            if (initialBinding != null && initialBinding.blocked) {
+            val loadedBinding = bindings.get(batch.identityHash)
+            if (loadedBinding != null && loadedBinding.blocked) {
                 dao.cancelPendingOutbox(batch.identityHash)
                 var newInbound = false
                 for (event in eventsAndCarried) {
@@ -179,8 +179,33 @@ class OperationalMessageProcessor(
                     }
                 }
                 if (cancelledExpired) {
-                    expiredConfirmationClientId = initialBinding?.clientId ?: dao.conversation(batch.identityHash)?.clientId ?: ""
+                    expiredConfirmationClientId = loadedBinding?.clientId ?: dao.conversation(batch.identityHash)?.clientId ?: ""
                 }
+            }
+            // Pausa de 1 hora por conversa (fala do dono ou limite/anti-laço): retoma de forma preguiçosa na próxima mensagem,
+            // a menos que o próprio lote traga uma fala NOVA do dono mais recente que pausedAt (nesse caso, renova a hora).
+            // Sem timer: nada acontece enquanto ninguém escreve. Pedido que está com a loja e ainda sem resposta nem chega
+            // aqui (vínculo não pausado, pausedAt = 0); quando a loja responde, a fala dela grava a hora.
+            val initialBinding = if (
+                loadedBinding != null &&
+                pauseExpired(loadedBinding, currentTime) &&
+                wasEnabled &&
+                enabled()
+            ) {
+                val hasNewOwnerSpeech = eventsAndCarried.any { event ->
+                    event.own &&
+                        event.timestamp > loadedBinding.pausedAt &&
+                        !isEventSeen(event.eventKey) &&
+                        isHumanOwnSpeech(batch.identityHash, event)
+                }
+                if (!hasNewOwnerSpeech && bindings.autoResumeIfExpired(batch.identityHash, currentTime)) {
+                    ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
+                    bindings.get(batch.identityHash)
+                } else {
+                    loadedBinding
+                }
+            } else {
+                loadedBinding
             }
             val initialClientId = initialBinding?.clientId
             val missingLinkedClient = initialClientId != null && dao.client(initialClientId) == null
@@ -204,7 +229,13 @@ class OperationalMessageProcessor(
                         }
                     }
                 }
-                if ((ownSeen || duplicateLinkedClient) && initialBinding != null) bindings.pause(batch.identityHash)
+                if (initialBinding != null) {
+                    when {
+                        ownSeen -> bindings.pause(batch.identityHash, now = currentTime)
+                        // Cliente ligado a outra conversa: nunca volta sozinho (o outro veria os pedidos deste).
+                        duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
+                    }
+                }
                 // Sem vínculo ainda (robô desligado/pausado não registra contato novo) mas o dono falou: o evento acabou de ir
                 // para inbound_events e não volta; sem o vínculo já pausado o robô responderia na próxima mensagem.
                 if (ownSeen && initialBinding == null) {
@@ -219,6 +250,7 @@ class OperationalMessageProcessor(
                             lastProcessedAt = 0,
                             blocked = false,
                             invalidStreak = 0,
+                            pausedAt = currentTime,
                         ),
                     )
                 }
@@ -228,11 +260,11 @@ class OperationalMessageProcessor(
                     missingLinkedClient && newInbound ->
                         "Vínculo da conversa sem cliente cadastrado; o robô não respondeu"
                     ownSeen && initialBinding != null && !initialBinding.paused ->
-                        "Você respondeu nesta conversa; o robô parou de responder nela"
+                        "Você respondeu nesta conversa; o robô volta nela 1 hora depois da sua última mensagem"
                     (disabled || !wasEnabled) && newInbound ->
                         "Robô desligado; não respondeu"
                     initialBinding?.paused == true && newInbound ->
-                        "Conversa com o dono; o robô não responde até você devolver"
+                        pausedConversationReason(initialBinding)
                     initialBinding == null && newInbound ->
                         "Conversa sem vínculo disponível; o robô não respondeu"
                     else -> null
@@ -254,9 +286,9 @@ class OperationalMessageProcessor(
             }
             if (unseenOwn) {
                 if (!snapshotCurrent()) throw StaleBatchException()
-                bindings.pause(batch.identityHash)
+                bindings.pause(batch.identityHash, now = currentTime)
                 return@withTransaction TransactionOutcome.Silent(
-                    "Você respondeu nesta conversa; o robô parou de responder nela",
+                    "Você respondeu nesta conversa; o robô volta nela 1 hora depois da sua última mensagem",
                 )
             }
             // Same-timestamp messages (WhatsApp may truncate timestamps to whole seconds) stay eligible only when
@@ -427,7 +459,7 @@ class OperationalMessageProcessor(
                     OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
                     OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
                         val nextStreak = maxOf(initialBinding.invalidStreak, LOOP_BREAKER_LIMIT)
-                        dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak))
+                        dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
                         dao.cancelPendingOutbox(batch.identityHash)
                         TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince)
                     }
@@ -465,7 +497,7 @@ class OperationalMessageProcessor(
                 OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
                     if (!snapshotCurrent()) throw StaleBatchException()
                     val nextStreak = maxOf(initialBinding.invalidStreak, LOOP_BREAKER_LIMIT)
-                    dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak))
+                    dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
                     dao.cancelPendingOutbox(batch.identityHash)
                     for (event in events) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     return@withTransaction TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince)
@@ -602,6 +634,7 @@ class OperationalMessageProcessor(
                 lastProcessedAt = maxOf(currentBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }),
                 invalidStreak = streak,
                 paused = currentBinding.paused || loopPaused,
+                pausedAt = if (!currentBinding.paused && loopPaused) currentTime else currentBinding.pausedAt,
             )
             dao.saveMessagingBinding(savedBinding)
             val finalSession = dao.conversation(batch.identityHash)
@@ -1075,7 +1108,7 @@ class OperationalMessageProcessor(
             return DispatchGate.Cancel("Conversa bloqueada; o robô não responde")
         }
         if (current.paused) {
-            return DispatchGate.Cancel("Conversa com o dono; o robô não responde até você devolver")
+            return DispatchGate.Cancel(pausedConversationReason(current))
         }
         if (current.clientId != expectedClient || current.automationSince != generation) {
             return DispatchGate.Cancel("Vínculo da conversa mudou; o robô não respondeu")
@@ -1145,6 +1178,14 @@ class OperationalMessageProcessor(
         ) : TransactionOutcome
     }
     private class StaleBatchException : RuntimeException()
+
+    /**
+     * Pausa por limite: conta 1 hora da pausa, MENOS quando o pedido está com a loja e ainda sem resposta (sessão em
+     * HANDOFF/HUMAN): o vínculo não estava pausado, então ninguém respondeu o pedido; pausedAt = 0 nunca volta sozinho.
+     * Quando a loja responder, a fala dela grava a hora (ver [ConversationBindings.pause]).
+     */
+    private suspend fun quotaPausedAt(conversationId: String, currentTime: Long): Long =
+        if (stepNeedsOwner(db.dao().conversation(conversationId)?.step)) 0L else currentTime
 
     companion object {
         // The service may be recreated while a callback is finishing. Serialize all instances in this process.

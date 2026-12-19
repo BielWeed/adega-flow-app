@@ -196,6 +196,8 @@ class LocalDataTransfer(
         val detectedPhone: String? = null,
         val attentionReason: String? = null,
         val attentionAt: Long? = null,
+        /** null = cópia anterior à pausa de 1 hora (sem o campo); 0 = pausa que só sai com "Devolver"; > 0 = pausa de 1 hora. */
+        val pausedAt: Long? = null,
     )
 
     private class ParsedTables(
@@ -981,6 +983,10 @@ class LocalDataTransfer(
                 detectedPhone = raw.detectedPhone,
                 attentionReason = raw.attentionReason,
                 attentionAt = raw.attentionAt,
+                // Pausa de 1 hora restaurada recomeça o prazo a partir da restauração; pausa que só sai com "Devolver"
+                // (pausedAt = 0 na cópia, ou conversa que nem estava pausada) continua assim; cópia antiga sem o campo trata
+                // a pausa como de 1 hora; conversa bloqueada nunca expira.
+                pausedAt = if (!raw.blocked && raw.wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
             )
         }
 
@@ -1611,6 +1617,7 @@ class LocalDataTransfer(
         var detectedPhone: String? = null
         var attentionReason: String? = null
         var attentionAt: Long? = null
+        var pausedAt: Long? = null
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
@@ -1627,6 +1634,7 @@ class LocalDataTransfer(
                 "attentionReason" -> attentionReason = readOptionalText(stream, "attentionReason")
                     ?.takeIf { reason -> AttentionReason.entries.any { it.name == reason } }
                 "attentionAt" -> attentionAt = readOptionalEpoch(stream, "attentionAt")
+                "pausedAt" -> pausedAt = if (skipIfNull(stream)) null else readStrictLong(stream, "pausedAt")
                 else -> stream.skipValue()
             }
         }
@@ -1644,6 +1652,7 @@ class LocalDataTransfer(
             detectedPhone = detectedPhone,
             attentionReason = attentionReason,
             attentionAt = if (attentionReason == null) null else attentionAt,
+            pausedAt = pausedAt,
         )
     }
 

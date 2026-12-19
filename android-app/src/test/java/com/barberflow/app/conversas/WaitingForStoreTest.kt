@@ -3,6 +3,7 @@ package com.barberflow.app.conversas
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -101,5 +102,18 @@ class WaitingForStoreTest {
         assertEquals(fallback, formatAskedAgo(0L, now))
         assertEquals(fallback, formatAskedAgo(1_000L, now)) // 1970: relógio sintético
         assertEquals(fallback, formatAskedAgo(now + 3_600_000L, now)) // no futuro
+    }
+
+    @Test fun `a request the store answered leaves the waiting list after 1 hour while the unanswered and the permanent ones stay`() {
+        val t0 = now - PAUSE_AUTO_RESUME_MS
+        val bindings = listOf(
+            binding("answered-expired", "c1", paused = true).copy(pausedAt = t0),
+            binding("answered-active", "c2", paused = true).copy(pausedAt = now - 30 * 60_000L),
+            binding("unanswered", "c1", paused = false),
+            binding("permanent", "c2", paused = true),
+        )
+        val sessions = bindings.mapIndexed { idx, b -> session(b.conversationId, at = t0 + idx * 1_000L) }
+        val list = waitingForStore(bindings, sessions, clients, now = now)
+        assertEquals(setOf("answered-active", "unanswered", "permanent"), list.map { it.conversationId }.toSet())
     }
 }

@@ -1343,7 +1343,7 @@ class ProcessorInfraGuardsTest {
         assertNull(db.dao().outboxMessage("reply:conv-confirm"))
         val pausedBinding = requireNotNull(bindings.get(chat))
         assertTrue(pausedBinding.paused)
-        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(pausedBinding, db.dao().conversation(chat)))
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(pausedBinding, db.dao().conversation(chat), now = pausedBinding.pausedAt))
         assertEquals(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON, settings.conversationPauseReason(chat))
         assertFalse("o limite de uma conversa nunca pausa o robô inteiro", settings.paused)
     }

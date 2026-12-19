@@ -311,8 +311,8 @@ fun OperationalConversationsPanel(
     val activeConversations = remember(conversations) { conversations.filterNot { it.blocked } }
     val blockedConversations = remember(conversations) { conversations.filter { it.blocked } }
     val sharedClients = remember(conversations) { sharedClientIds(conversations) }
-    val summaryCounts = remember(conversations, sessionsByConversation) {
-        summarizeConversationStates(conversations, sessionsByConversation)
+    val summaryCounts = remember(conversations, sessionsByConversation, nowEpochMs) {
+        summarizeConversationStates(conversations, sessionsByConversation, nowEpochMs)
     }
 
     val requestBlock: (String, String) -> Unit = { id, name ->
@@ -471,6 +471,7 @@ fun OperationalConversationsPanel(
                     conversation,
                     sessionsByConversation[conversation.conversationId],
                     sharedClients,
+                    nowEpochMs,
                 )
                 val hasSharedClient = conversation.clientId != null && conversation.clientId in sharedClients
                 val displayName = conversationDisplayName(conversation, client)
@@ -566,6 +567,7 @@ fun OperationalConversationsPanel(
             menuConversation,
             sessionsByConversation[menuConversation.conversationId],
             sharedClients,
+            nowEpochMs,
         )
         ConversationActionsSheet(
             name = menuName,

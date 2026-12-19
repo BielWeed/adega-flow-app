@@ -67,6 +67,12 @@ data class MessagingBindingEntity(
     val detectedPhone: String? = null,
     val attentionReason: String? = null,
     val attentionAt: Long? = null,
+    /**
+     * Hora (ms) em que a pausa desta conversa começou ou foi renovada pela última fala do dono; a pausa acaba sozinha 1 hora
+     * depois (ver `pauseExpired`). `0` = pausa que nunca acaba sozinha (ligar/desligar cliente, bloqueio, cliente ligado a
+     * outra conversa, limite sobre pedido da loja ainda sem resposta) ou conversa não pausada.
+     */
+    @ColumnInfo(defaultValue = "0") val pausedAt: Long = 0,
 )
 
 @Entity(tableName = "clients")
@@ -173,7 +179,7 @@ interface AppDao {
         OrderEventEntity::class,
         ErasedClientEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

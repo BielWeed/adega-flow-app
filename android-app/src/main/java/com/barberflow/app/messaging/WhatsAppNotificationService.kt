@@ -220,14 +220,14 @@ internal class OperationalEventDispatcher(
         val iterator = ownMemory.entries.iterator()
         while (iterator.hasNext()) {
             val oldest = iterator.next().value
-            val expired = rememberedAt - oldest.rememberedAt > OperationalEventAge.ANSWER_LIMIT_MS
+            val expired = rememberedAt - oldest.rememberedAt > OperationalEventAge.OWN_OBSERVABLE_MS
             if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired) iterator.remove() else break
         }
     }
 
     private fun forgetOwn(conversationId: String, arrivedAt: Long): RememberedOwn? {
         val remembered = ownMemory.remove(conversationId) ?: return null
-        return remembered.takeIf { arrivedAt - it.rememberedAt <= OperationalEventAge.ANSWER_LIMIT_MS }
+        return remembered.takeIf { arrivedAt - it.rememberedAt <= OperationalEventAge.OWN_OBSERVABLE_MS }
     }
 
     private fun carryOwnEvents(
@@ -246,7 +246,7 @@ internal class OperationalEventDispatcher(
         }
         return candidates
             .asSequence()
-            .filter { it.eventKey !in live && arrivedAt - it.timestamp <= OperationalEventAge.ANSWER_LIMIT_MS }
+            .filter { it.eventKey !in live && arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS }
             .distinctBy { it.eventKey }
             .sortedBy { it.timestamp }
             .toList()
@@ -338,7 +338,7 @@ internal class OperationalEventDispatcher(
         private const val RETRY_WAKE_LOCK_BUFFER_MS = 5_000L
         private const val MAX_CARRIED_OWN_EVENTS = 25
         private const val MAX_RECEIPTS = 65_536
-        /** Conversations whose own events are remembered after the worker took them; each is forgotten after 30 min. */
+        /** Conversations whose own events are remembered after the worker took them; each is forgotten after 1 hour (OWN_OBSERVABLE_MS). */
         private const val MAX_REMEMBERED_CONVERSATIONS = 256
     }
 }
@@ -370,11 +370,11 @@ internal suspend fun deliverOperationalReply(
     )
     return when (quotaOutcome) {
         OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT -> {
-            bindings.pause(conversationId, needsAttention = true)
+            bindings.pause(conversationId, needsAttention = true, now = now())
             SendResult.Unavailable(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON)
         }
         OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
-            bindings.pause(conversationId, needsAttention = true)
+            bindings.pause(conversationId, needsAttention = true, now = now())
             SendResult.Unavailable(MessagingSettings.CONVERSATION_HOURLY_PAUSE_REASON)
         }
         OperationalQuotaResult.GLOBAL_HOURLY_LIMIT ->

@@ -1150,6 +1150,88 @@ class LocalDataTransferTest {
         }
     }
 
+    @Test
+    fun exportCarriesPausedAtAndRestoreRestartsTheHourOnlyForExpiringPauses() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val dao = sourceDb.dao()
+        dao.saveClient(ClientEntity("cli-3", "Terceiro", ""))
+        // Pausa de 1 hora (a loja respondeu), pausa que só sai com "Devolver", bloqueada, pausa manual sem cliente e pedido
+        // da loja ainda sem resposta (vínculo não pausado, motivo HUMAN).
+        dao.saveMessagingBinding(MessagingBindingEntity(chatMaria, "Maria", "cli-1", paused = true, lastSeenAt = baseNow, pausedAt = 123_456L))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatJoao, "João", "cli-2", paused = true, lastSeenAt = baseNow, pausedAt = 0L))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatBlocked, "Bloqueado", null, paused = true, lastSeenAt = baseNow, blocked = true, pausedAt = 0L))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatManualPaused, "Manual", null, paused = true, lastSeenAt = baseNow, pausedAt = 777L))
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(chatOrphan, "Esperando", "cli-3", paused = false, lastSeenAt = baseNow, attentionReason = "HUMAN", attentionAt = baseNow - 1L, pausedAt = 0L),
+        )
+
+        val exported = LocalDataTransfer(sourceDb, now = { baseNow }).exportJson()
+        val exportedBindings = JSONObject(exported).getJSONObject("tables").getJSONArray("messaging_bindings")
+        assertEquals(5, exportedBindings.length())
+        for (i in 0 until exportedBindings.length()) {
+            assertTrue("pausedAt entra no arquivo de cópia", exportedBindings.getJSONObject(i).has("pausedAt"))
+        }
+
+        val restoreNow = baseNow + 50_000L
+        LocalDataTransfer(targetDb, now = { restoreNow }).restoreJson(exported)
+
+        val restoredTemp = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
+        assertTrue(restoredTemp.paused)
+        assertEquals("pausa de 1 hora recomeça a hora na restauração", restoreNow, restoredTemp.pausedAt)
+
+        val restoredPermanent = requireNotNull(targetDb.dao().messagingBinding(chatJoao))
+        assertTrue(restoredPermanent.paused)
+        assertEquals("pausa que só sai com Devolver continua sem prazo", 0L, restoredPermanent.pausedAt)
+
+        val restoredBlocked = requireNotNull(targetDb.dao().messagingBinding(chatBlocked))
+        assertTrue(restoredBlocked.blocked)
+        assertEquals(0L, restoredBlocked.pausedAt)
+
+        val restoredManual = requireNotNull(targetDb.dao().messagingBinding(chatManualPaused))
+        assertNull(restoredManual.clientId)
+        assertEquals(restoreNow, restoredManual.pausedAt)
+
+        // O caso que dói: o pedido da loja sem resposta volta pausado (como sempre) e SEM prazo: nenhuma hora o devolve ao robô.
+        val restoredWaiting = requireNotNull(targetDb.dao().messagingBinding(chatOrphan))
+        assertTrue(restoredWaiting.paused)
+        assertEquals(0L, restoredWaiting.pausedAt)
+        assertEquals("HUMAN", restoredWaiting.attentionReason)
+    }
+
+    @Test
+    fun backupFromBeforeThePauseHourTurnsEveryUnblockedPauseIntoAOneHourPause() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val dao = sourceDb.dao()
+        dao.saveMessagingBinding(MessagingBindingEntity(chatMaria, "Maria", "cli-1", paused = true, lastSeenAt = baseNow, pausedAt = 0L))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatJoao, "João", "cli-2", paused = false, lastSeenAt = baseNow))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatBlocked, "Bloqueado", null, paused = true, lastSeenAt = baseNow, blocked = true))
+
+        // Cópia antiga: o campo pausedAt nem existe no arquivo.
+        val oldStyle = JSONObject(LocalDataTransfer(sourceDb, now = { baseNow }).exportJson())
+        val rows = oldStyle.getJSONObject("tables").getJSONArray("messaging_bindings")
+        for (i in 0 until rows.length()) rows.getJSONObject(i).remove("pausedAt")
+
+        val restoreNow = baseNow + 90_000L
+        LocalDataTransfer(targetDb, now = { restoreNow }).restoreJson(oldStyle.toString())
+
+        assertEquals("pausa de cópia antiga vira pausa de 1 hora", restoreNow, requireNotNull(targetDb.dao().messagingBinding(chatMaria)).pausedAt)
+        assertEquals("conversa que nem estava pausada continua sem prazo", 0L, requireNotNull(targetDb.dao().messagingBinding(chatJoao)).pausedAt)
+        assertEquals(0L, requireNotNull(targetDb.dao().messagingBinding(chatBlocked)).pausedAt)
+    }
+
+    @Test
+    fun pausedAtThatIsNotANumberRefusesTheWholeBackupAndChangesNothing() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        sourceDb.dao().saveMessagingBinding(MessagingBindingEntity(chatMaria, "Maria", "cli-1", paused = true, lastSeenAt = baseNow, pausedAt = 5L))
+        val broken = JSONObject(LocalDataTransfer(sourceDb, now = { baseNow }).exportJson())
+        broken.getJSONObject("tables").getJSONArray("messaging_bindings").getJSONObject(0).put("pausedAt", "amanhã")
+
+        val error = runCatching { LocalDataTransfer(targetDb, now = { baseNow }).restoreJson(broken.toString()) }.exceptionOrNull() as? BackupValidationException
+        assertNotNull(error)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+        assertNull(targetDb.dao().messagingBinding(chatMaria))
+    }
+
     private suspend fun seedRichAdega(db: AppDatabase) {
         val catalogRepo = RoomCatalogRepository(db)
         val storeRepo = RoomStoreRepository(db)

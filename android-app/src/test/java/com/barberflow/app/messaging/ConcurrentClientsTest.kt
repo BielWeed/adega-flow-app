@@ -364,7 +364,7 @@ class ConcurrentClientsTest {
                 assertTrue(spamBinding.paused)
                 assertEquals(
                     ConversationDisplayState.NEEDS_YOU,
-                    conversationDisplayState(spamBinding, db.dao().conversation(spamChat)),
+                    conversationDisplayState(spamBinding, db.dao().conversation(spamChat), now = spamBinding.pausedAt),
                 )
                 assertEquals(MessagingSettings.CONVERSATION_MINUTE_PAUSE_REASON, settings.conversationPauseReason(spamChat))
                 assertFalse("Per-minute limit on one chat must never pause robot globally", settings.paused)

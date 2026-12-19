@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -120,6 +121,7 @@ import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -138,6 +140,9 @@ private val CLIENTS_CARD_SHAPE_BOTTOM = RoundedCornerShape(
 
 @Volatile
 internal var clientesNowEpochMs: () -> Long = System::currentTimeMillis
+
+/** De quanto em quanto tempo a tela Clientes relê a hora (cartão "esperando a loja" e fim da pausa de 1 hora). */
+private const val WAITING_CLOCK_REFRESH_MS = 30_000L
 
 internal const val ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE =
     "Este cliente teve os dados apagados e não pode ser editado."
@@ -222,8 +227,16 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val filteredClients = remember(clients, query) { filterClients(clients, query) }
     // Quem pediu a loja e está parado esperando: cartão no topo e aviso na linha do cliente. Um cliente pode ter mais de
     // uma conversa; basta UMA em pedido para marcá-lo (nada de associateBy descartando as outras).
-    val waiting = remember(data.messagingBindings, data.conversations, data.clients) {
-        waitingForStore(data.messagingBindings, data.conversations, data.clients)
+    // A hora anda sozinha: quando a pausa da loja passa de 1 hora a conversa sai do cartão sem esperar outro dado mudar.
+    var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(WAITING_CLOCK_REFRESH_MS)
+            nowEpochMs = clientesNowEpochMs()
+        }
+    }
+    val waiting = remember(data.messagingBindings, data.conversations, data.clients, nowEpochMs) {
+        waitingForStore(data.messagingBindings, data.conversations, data.clients, nowEpochMs)
     }
     val waitingClientIds = remember(waiting) { waiting.mapNotNullTo(HashSet()) { it.clientId } }
     val appContext = LocalContext.current.applicationContext
@@ -280,7 +293,7 @@ internal fun ClientesScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 item(key = "waiting-for-store", contentType = "waiting") {
                     WaitingForStoreCard(
                         waiting = waiting,
-                        nowEpochMs = clientesNowEpochMs(),
+                        nowEpochMs = nowEpochMs,
                         busy = host.busy,
                         stackButton = stackWaitingButton,
                         onReturn = { request ->

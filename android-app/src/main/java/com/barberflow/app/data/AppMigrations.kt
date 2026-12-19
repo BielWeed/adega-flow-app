@@ -31,9 +31,27 @@ object AppMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /**
+     * 3 -> 4: a pausa da conversa volta sozinha 1 hora depois da última fala do dono (`messaging_bindings.pausedAt`, ms;
+     * `0` = nunca volta sozinha). Nenhuma linha some e nenhuma coluna antiga muda. As pausas que já existem (pausada e não
+     * bloqueada) ganham 1 hora A PARTIR DA ATUALIZAÇÃO (não temos a hora da fala antiga); conversa não pausada e conversa
+     * bloqueada ficam em `0`. A carimbada só acontece junto com a criação da coluna: rodar de novo não mexe em nada.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            if (addColumnIfMissing(db, "messaging_bindings", "pausedAt", "INTEGER NOT NULL DEFAULT 0")) {
+                db.execSQL(
+                    "UPDATE messaging_bindings SET pausedAt = CAST(strftime('%s','now') AS INTEGER) * 1000 " +
+                        "WHERE paused = 1 AND blocked = 0",
+                )
+            }
+        }
+    }
 
-    private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, type: String) {
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
+    /** Devolve `true` quando a coluna foi criada agora, `false` quando já existia. */
+    private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, type: String): Boolean {
         val exists = db.query("PRAGMA table_info(`$table`)").use { cursor ->
             val nameIndex = cursor.getColumnIndexOrThrow("name")
             var found = false
@@ -44,5 +62,6 @@ object AppMigrations {
             found
         }
         if (!exists) db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $type")
+        return !exists
     }
 }

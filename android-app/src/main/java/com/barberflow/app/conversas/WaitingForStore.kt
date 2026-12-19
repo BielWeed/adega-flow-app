@@ -4,6 +4,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.isWaitingForStore
+import com.barberflow.app.messaging.pauseExpired
 
 private const val MIN_PLAUSIBLE_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
 private const val MINUTE_MS = 60_000L
@@ -23,11 +24,15 @@ internal data class WaitingForStore(
     val requestedAt: Long?,
 )
 
-/** Conversas esperando a loja, a mais antiga primeiro (quem espera há mais tempo aparece no topo). */
+/**
+ * Conversas esperando a loja, a mais antiga primeiro (quem espera há mais tempo aparece no topo). A loja já respondeu e a
+ * pausa passou de 1 hora ([pauseExpired]): o robô volta na próxima mensagem do cliente, então a conversa sai da lista.
+ */
 internal fun waitingForStore(
     bindings: List<MessagingBindingEntity>,
     sessions: List<ConversationSessionEntity>,
     clients: List<ClientEntity>,
+    now: Long = System.currentTimeMillis(),
 ): List<WaitingForStore> {
     val handoffByConversation = sessions.asSequence().filter { it.step == "HANDOFF" }.associateBy { it.conversationId }
     if (handoffByConversation.isEmpty()) return emptyList()
@@ -35,7 +40,7 @@ internal fun waitingForStore(
     return bindings.asSequence()
         .mapNotNull { binding ->
             val session = handoffByConversation[binding.conversationId] ?: return@mapNotNull null
-            if (!isWaitingForStore(binding, session)) return@mapNotNull null
+            if (!isWaitingForStore(binding, session) || pauseExpired(binding, now)) return@mapNotNull null
             WaitingForStore(
                 conversationId = binding.conversationId,
                 clientId = binding.clientId,

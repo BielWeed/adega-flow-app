@@ -891,4 +891,90 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertTrue(client.nameConfirmed)
         assertEquals("Maria", client.name)
     }
+
+    // ---------- a pausa da loja volta sozinha 1 hora depois da última fala dela ----------
+
+    @Test fun `a request nobody answered never goes back to the robot by itself, however long the client waits`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        assertEquals("HANDOFF", step())
+        assertFalse(bindings.get(chat)!!.paused)
+        assertEquals(0L, bindings.get(chat)!!.pausedAt)
+
+        clientSays("late-1", "tem alguém aí?", 61)
+        clientSays("late-2", "oi", 200)
+        clientSays("late-3", "por favor", 500)
+
+        assertEquals("sem resposta da loja o pedido continua parado na loja", "HANDOFF", step())
+        assertEquals("HUMAN", bindings.get(chat)!!.attentionReason)
+        assertFalse(bindings.get(chat)!!.paused)
+        assertEquals(0L, bindings.get(chat)!!.pausedAt)
+        assertNotNull("o aviso do dono continua na bandeja", posted())
+        // Só o aviso e os lembretes (no máximo 3) saíram: nenhum menu do robô por cima do pedido.
+        assertTrue(sent().all { it == confirmation || it == reminder })
+    }
+
+    @Test fun `once the store answered, the first client message after 1 hour brings the robot back with a clean slate and takes the notice away`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        t = clock + 60_000L
+        proc().process(batch(chat, event("store", "Oi, já vou te atender", t, own = true)))
+        val answeredAt = t
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals(answeredAt, bindings.get(chat)!!.pausedAt)
+        assertEquals("HANDOFF", step())
+
+        // 59 min depois da fala da loja: segue calado e a conversa ainda espera a loja.
+        clientSays("c-59", "oi", 60)
+        assertEquals(listOf(confirmation), sent())
+        assertEquals("HANDOFF", step())
+        assertNotNull(posted())
+
+        // 61 min depois da fala da loja: o robô volta sozinho, responde com o menu e o aviso sai da bandeja.
+        clientSays("c-62", "oi", 62)
+        val resumed = requireNotNull(bindings.get(chat))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertNull("o motivo de atenção sai junto", resumed.attentionReason)
+        assertEquals("MAIN_MENU", step())
+        assertEquals(2, sent().size)
+        assertNull("o aviso de pedido sai da bandeja depois da volta", posted())
+    }
+
+    @Test fun `a limit pause over a request still waiting for the store never expires and the store's own message starts the hour`() = runBlocking {
+        clientSays("ask", "atendente", 0)
+        repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) {
+            settings.claimOperationalReply(chat, clock + 11 * 60_000L, bindings.get(chat)!!.automationSince)
+        }
+        // O lembrete devido bate na cota por conversa e pausa a conversa.
+        clientSays("m11", "oi", 11)
+        val limited = requireNotNull(bindings.get(chat))
+        assertTrue("o limite pausou a conversa", limited.paused)
+        assertEquals("HANDOFF", step())
+        assertEquals("pedido sem resposta da loja: a pausa do limite não tem hora", 0L, limited.pausedAt)
+
+        // Horas depois o cliente escreve de novo e o robô NÃO volta por cima do pedido.
+        val repliesBefore = sent().size
+        clientSays("m300", "alô", 300)
+        assertEquals(repliesBefore, sent().size)
+        assertEquals("HANDOFF", step())
+        assertTrue(bindings.get(chat)!!.paused)
+
+        // A loja responde: a fala dela grava a hora, e uma hora depois o robô volta.
+        t = clock + 301 * 60_000L
+        proc().process(batch(chat, event("store", "Oi, já te atendo", t, own = true)))
+        assertEquals(t, bindings.get(chat)!!.pausedAt)
+        clientSays("m360", "oi", 360)
+        assertEquals("a loja falou há 59 min: ainda é a hora dela", "HANDOFF", step())
+        clientSays("m362", "oi", 362)
+        assertFalse(bindings.get(chat)!!.paused)
+        assertEquals("MAIN_MENU", step())
+    }
+
+    @Test fun `LeftWaiting from the automatic return clears the ring limit like the owner's button, the client's own zero keeps it`() = runBlocking {
+        val throttle = StoreRequestThrottle(context)
+        throttle.record(chat, clock)
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.LeftWaiting(chat))
+        assertFalse("o zero do cliente só tira o aviso", throttle.allows(chat, clock + 60_000L))
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.LeftWaiting(chat, resetThrottle = true))
+        assertTrue("a volta automática age como o Devolver", throttle.allows(chat, clock + 60_000L))
+    }
 }

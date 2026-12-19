@@ -418,4 +418,174 @@ class ConversationBindingsTest {
         bindings.observe(other, "Maria Zap", 20)
         assertEquals("Maria Zap", bindings.get(other)!!.displayLabel)
     }
+
+    // ---------- a pausa volta sozinha 1 hora depois da última fala do dono ----------
+
+    @Test fun `pauseExpired respects the exact 60 minute boundary, permanent zero, unpaused and blocked`() {
+        val pausedAt = 1_700_000_000_000L
+        val base = MessagingBindingEntity(id, "Maria", "c1", paused = true, lastSeenAt = pausedAt, pausedAt = pausedAt)
+
+        assertEquals(60 * 60_000L, PAUSE_AUTO_RESUME_MS)
+        assertFalse("60 min - 1 ms ainda está pausada", pauseExpired(base, pausedAt + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue("exatamente 60 min já expirou", pauseExpired(base, pausedAt + PAUSE_AUTO_RESUME_MS))
+        assertTrue("61 min já expirou", pauseExpired(base, pausedAt + PAUSE_AUTO_RESUME_MS + 60_000L))
+        assertFalse("pausedAt = 0 é pausa permanente", pauseExpired(base.copy(pausedAt = 0L), pausedAt + PAUSE_AUTO_RESUME_MS * 10))
+        assertFalse("conversa bloqueada nunca expira", pauseExpired(base.copy(blocked = true), pausedAt + PAUSE_AUTO_RESUME_MS * 10))
+        assertFalse("conversa não pausada não está expirada", pauseExpired(base.copy(paused = false), pausedAt + PAUSE_AUTO_RESUME_MS * 10))
+        assertFalse("relógio recuado: a hora ainda não chegou", pauseExpired(base, pausedAt - PAUSE_AUTO_RESUME_MS))
+    }
+
+    @Test fun `pause records pausedAt while link, unlink, block, resume, unblock and separate reset it to zero`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        bindings.observe(id, "Maria", t0)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.get(id)!!.paused)
+        assertEquals("ligar cliente cria pausa permanente (pausedAt = 0)", 0L, bindings.get(id)!!.pausedAt)
+        assertFalse(pauseExpired(bindings.get(id)!!, t0 + PAUSE_AUTO_RESUME_MS * 2))
+
+        assertTrue(bindings.resume(id, t0 + 1_000L))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        assertTrue(bindings.pause(id, now = t0 + 2_000L))
+        assertEquals(t0 + 2_000L, bindings.get(id)!!.pausedAt)
+
+        // Desligar o cliente de uma conversa com pausa temporária volta para pausa permanente.
+        assertTrue(bindings.unlink(id))
+        assertTrue(bindings.get(id)!!.paused)
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        assertTrue(bindings.link(id, "c1"))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        assertTrue(bindings.pause(id, now = t0 + 3_000L))
+        assertTrue(bindings.block(id))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+        assertTrue(bindings.unblock(id, t0 + 4_000L))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        assertTrue(bindings.pause(id, now = t0 + 5_000L))
+        assertTrue(bindings.separate(id, t0 + 6_000L))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+
+        // pause(now = 0) é o "nunca volta sozinho" (cliente ligado a outra conversa).
+        assertTrue(bindings.pause(id, now = 0L))
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+        assertTrue(bindings.get(id)!!.paused)
+    }
+
+    @Test fun `autoResumeIfExpired resumes at the expiry generation clearing session, menu, outbox and attention, and refuses the exceptions`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        bindings.observe(id, "Maria", t0)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, t0))
+        assertTrue(bindings.pause(id, now = t0 + 1_000L))
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(invalidStreak = 3, attentionReason = "HUMAN", attentionAt = t0))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "bk-exp"))
+        db.menus().save(ConversationMenuEntity(id, "MAIN", "[]", t0))
+        db.dao().enqueue(OutboxEntity("pending-exp", id, "oi", "pending-exp"))
+
+        // 1 ms antes da hora: não retoma.
+        assertFalse(bindings.autoResumeIfExpired(id, t0 + 1_000L + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue(bindings.get(id)!!.paused)
+        assertNotNull(db.dao().conversation(id))
+
+        // 61 min depois: retoma com geração igual a pausedAt + 1 h (e não "agora").
+        val afterHour = t0 + 1_000L + PAUSE_AUTO_RESUME_MS + 60_000L
+        assertTrue(bindings.autoResumeIfExpired(id, afterHour))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertEquals(0, resumed.invalidStreak)
+        assertNull("o motivo de atenção sai junto com a volta", resumed.attentionReason)
+        assertNull(resumed.attentionAt)
+        assertEquals(t0 + 1_000L + PAUSE_AUTO_RESUME_MS, resumed.automationSince)
+        assertNull(db.dao().conversation(id))
+        assertNull(db.menus().get(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("pending-exp")?.state)
+
+        // Recusa: pausedAt = 0, bloqueada, cliente apagado e cliente ligado a outra conversa. Nada muda.
+        db.dao().saveMessagingBinding(resumed.copy(paused = true, pausedAt = 0L))
+        assertFalse(bindings.autoResumeIfExpired(id, afterHour + PAUSE_AUTO_RESUME_MS * 2))
+
+        db.dao().saveMessagingBinding(resumed.copy(paused = true, blocked = true, pausedAt = t0))
+        assertFalse(bindings.autoResumeIfExpired(id, afterHour + PAUSE_AUTO_RESUME_MS * 2))
+
+        db.dao().saveMessagingBinding(resumed.copy(paused = true, blocked = false, clientId = "missing", pausedAt = t0))
+        assertFalse(bindings.autoResumeIfExpired(id, afterHour + PAUSE_AUTO_RESUME_MS * 2))
+
+        bindings.observe(other, "Outra", t0)
+        db.dao().saveMessagingBinding(resumed.copy(paused = true, blocked = false, clientId = "c1", pausedAt = t0))
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(clientId = "c1", paused = false, blocked = false))
+        assertFalse(bindings.autoResumeIfExpired(id, afterHour + PAUSE_AUTO_RESUME_MS * 2))
+        assertTrue(bindings.get(id)!!.paused)
+        assertEquals(t0, bindings.get(id)!!.pausedAt)
+    }
+
+    @Test fun `autoResumeIfExpired never touches a conversation that is only waiting for the store`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        bindings.observe(id, "Maria", t0)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, t0))
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(attentionReason = "HUMAN", attentionAt = t0))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "bk-wait"))
+
+        // Pedido sem resposta da loja: vínculo não pausado, pausedAt = 0. Nem 10 horas depois o robô volta sozinho.
+        assertFalse(bindings.autoResumeIfExpired(id, t0 + PAUSE_AUTO_RESUME_MS * 10))
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+        assertEquals("HUMAN", bindings.get(id)!!.attentionReason)
+    }
+
+    @Test fun `a limit pause on a request still waiting for the store never expires but a limit pause elsewhere does`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        bindings.observe(id, "Maria", t0)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, t0))
+
+        // Sem sessão parada na loja: o limite conta a hora normalmente.
+        assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 1_000L))
+        assertEquals(t0 + 1_000L, bindings.get(id)!!.pausedAt)
+        // Limite sobre conversa já pausada não estende a hora que ela tinha.
+        assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 9_000L))
+        assertEquals(t0 + 1_000L, bindings.get(id)!!.pausedAt)
+
+        // Pedido da loja ainda sem resposta (HANDOFF, vínculo não pausado): o limite grava pausedAt = 0.
+        assertTrue(bindings.resume(id, t0 + 10_000L))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "bk-wait"))
+        assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 20_000L))
+        assertTrue(bindings.get(id)!!.paused)
+        assertEquals(0L, bindings.get(id)!!.pausedAt)
+        assertFalse(pauseExpired(bindings.get(id)!!, t0 + PAUSE_AUTO_RESUME_MS * 10))
+
+        // Quando a loja fala (pause comum), a fala dela grava a hora, e dali a 1 hora a pausa vence.
+        assertTrue(bindings.pause(id, now = t0 + 30_000L))
+        assertEquals(t0 + 30_000L, bindings.get(id)!!.pausedAt)
+        assertTrue(pauseExpired(bindings.get(id)!!, t0 + 30_000L + PAUSE_AUTO_RESUME_MS))
+    }
+
+    @Test fun `relink does not turn an expired pause into a permanent one, keeps the hour of an active pause and keeps a waiting request stopped`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        bindings.observe(id, "Maria", t0)
+        assertTrue(bindings.link(id, "c1"))
+        assertTrue(bindings.resume(id, t0))
+        assertTrue(bindings.pause(id, now = t0))
+
+        // Dentro da hora: relink mantém paused e a hora.
+        assertTrue(bindings.relink(id, "c2", t0 + 30 * 60_000L))
+        val activeAfterRelink = requireNotNull(bindings.get(id))
+        assertTrue(activeAfterRelink.paused)
+        assertEquals(t0, activeAfterRelink.pausedAt)
+
+        // Depois de 1 hora: relink não transforma pausa vencida em pausa permanente.
+        assertTrue(bindings.relink(id, "c1", t0 + PAUSE_AUTO_RESUME_MS + 60_000L))
+        val expiredAfterRelink = requireNotNull(bindings.get(id))
+        assertFalse(expiredAfterRelink.paused)
+        assertEquals(0L, expiredAfterRelink.pausedAt)
+
+        // Pedido que está com a loja e ainda sem resposta (vínculo não pausado, HANDOFF): continua parado, sem hora.
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "bk-wait"))
+        assertTrue(bindings.relink(id, "c2", t0 + PAUSE_AUTO_RESUME_MS * 5))
+        val waitingAfterRelink = requireNotNull(bindings.get(id))
+        assertTrue("o pedido da loja não pode voltar sozinho para o robô", waitingAfterRelink.paused)
+        assertEquals(0L, waitingAfterRelink.pausedAt)
+    }
 }
