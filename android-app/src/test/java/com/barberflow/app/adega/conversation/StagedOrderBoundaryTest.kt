@@ -112,7 +112,7 @@ class StagedOrderBoundaryTest {
         )
         val next = send(oldMenu, "3")
         assertEquals(OrderStep.PRODUCT, next.next.step)
-        assertTrue(next.next.menu.all { it.startsWith("prod:") || it == "more" || it == "prev" })
+        assertTrue(next.next.menu.all { it.startsWith("prod:") || it == "more" || it == "prev" || it == "back" })
     }
 
     // ---------- idade e álcool no meio do caminho ----------

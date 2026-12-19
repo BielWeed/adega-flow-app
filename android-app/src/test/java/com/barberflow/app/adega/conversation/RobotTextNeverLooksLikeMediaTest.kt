@@ -77,16 +77,18 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.MainMenu("Lucas", expired = true))
         add(OrderReply.ChooseCategory("Adega Teste", categories))
         add(OrderReply.ChooseCategory("Adega Teste", categories, firstContactName = "Lucas", alcoholCutoff = "23:00", hasMore = true))
-        add(OrderReply.ChooseProduct("Cervejas", offers))
+        add(OrderReply.ChooseProduct("Cervejas", offers, hasBack = true))
         add(OrderReply.ChooseProduct("Cervejas", listOf(OfferLine("Heineken lata", 590L, fromPrice = true))))
-        add(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "Skol Litrão", hasMore = true, hasPrevious = true))
-        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L, fromPrice = true), OfferLine("Fardo com 12", 6490L))))
-        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L)), outOfStockItem = "Fardo com 12", hasMore = true, hasPrevious = true))
+        add(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "Skol Litrão", hasMore = true, hasPrevious = true, hasBack = true))
+        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L, fromPrice = true), OfferLine("Fardo com 12", 6490L)), hasBack = true))
+        add(OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L)), outOfStockItem = "Fardo com 12", hasMore = true, hasPrevious = true, hasBack = true))
         add(
             OrderReply.ChooseTemperature(
                 productName = "Heineken",
                 variantLabel = "Fardo com 12",
                 options = listOf(TemperatureOption(Temperature.COLD, 6990L), TemperatureOption(Temperature.NATURAL, 6490L)),
+                hasBack = true,
+                backToVariants = true,
             ),
         )
         add(
@@ -94,6 +96,8 @@ class RobotTextNeverLooksLikeMediaTest {
                 productName = "Heineken",
                 variantLabel = "Fardo com 12",
                 options = listOf(TemperatureOption(Temperature.NATURAL, 6490L)),
+                hasBack = true,
+                backToVariants = false,
             ),
         )
         CartVariant.entries.forEach { variant ->

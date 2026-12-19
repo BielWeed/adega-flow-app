@@ -111,7 +111,7 @@ class StagedOrderAndStockTest {
         val cats = reply(mainMenuState(), "1", c)
         val prods = reply(cats.next, "1", c)
         assertEquals(OrderStep.PRODUCT, prods.next.step)
-        assertEquals(listOf("prod:p-hnk", "prod:p-brh"), prods.next.menu)
+        assertEquals(listOf("prod:p-hnk", "prod:p-brh", "back"), prods.next.menu)
 
         val prodText = withEmojis.format(prods.reply!!)
         assertTrue(prodText, prodText.contains("1️⃣ Heineken lata — a partir de R$ 5,90"))
@@ -122,7 +122,7 @@ class StagedOrderAndStockTest {
         assertEquals(OrderStep.VARIANT, variants.next.step)
         assertEquals("p-hnk", variants.next.selectedProductId)
         assertNull(variants.next.selectedVariantId)
-        assertEquals(listOf("var:v-hnk-un", "var:v-hnk-fardo"), variants.next.menu)
+        assertEquals(listOf("var:v-hnk-un", "var:v-hnk-fardo", "back"), variants.next.menu)
         val varText = withEmojis.format(variants.reply!!)
         assertTrue(varText, varText.startsWith("*Heineken lata* — qual embalagem?"))
         assertTrue(varText, varText.contains("1️⃣ Unidade — a partir de R$ 5,90"))
@@ -133,7 +133,7 @@ class StagedOrderAndStockTest {
         assertEquals(OrderStep.TEMPERATURE, temps.next.step)
         assertEquals("p-hnk", temps.next.selectedProductId)
         assertEquals("v-hnk-fardo", temps.next.selectedVariantId)
-        assertEquals(listOf("temp:COLD", "temp:NATURAL"), temps.next.menu)
+        assertEquals(listOf("temp:COLD", "temp:NATURAL", "back"), temps.next.menu)
         val tempText = withEmojis.format(temps.reply!!)
         assertTrue(tempText, tempText.startsWith("*Heineken lata · Fardo com 12*\nGelada ou natural?"))
         assertTrue(tempText, tempText.contains("1️⃣ Gelada — R$ 69,90"))
@@ -589,9 +589,9 @@ class StagedOrderAndStockTest {
             eta = "30 a 45 min",
         )
         val replies = listOf(
-            OrderReply.ChooseProduct("Cervejas", listOf(OfferLine("Heineken lata", 590L, fromPrice = true))),
-            OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L, fromPrice = true), OfferLine("Fardo com 12", 6490L))),
-            OrderReply.ChooseTemperature("Heineken lata", "Fardo com 12", listOf(TemperatureOption(Temperature.COLD, 6990L), TemperatureOption(Temperature.NATURAL, 6490L))),
+            OrderReply.ChooseProduct("Cervejas", listOf(OfferLine("Heineken lata", 590L, fromPrice = true)), hasBack = true),
+            OrderReply.ChooseVariant("Heineken lata", listOf(OfferLine("Unidade", 590L, fromPrice = true), OfferLine("Fardo com 12", 6490L)), hasBack = true),
+            OrderReply.ChooseTemperature("Heineken lata", "Fardo com 12", listOf(TemperatureOption(Temperature.COLD, 6990L), TemperatureOption(Temperature.NATURAL, 6490L)), hasBack = true, backToVariants = true),
             OrderReply.AskQuantity("Heineken lata · Fardo com 12 · Gelada", unitPriceCents = 6990L, remainingStock = 4),
             OrderReply.AskQuantity("Heineken lata · Fardo com 12 · Natural", unitPriceCents = 6490L, remainingStock = 2, onlyNaturalNotice = true),
             OrderReply.QuantityAboveStock(2),
@@ -606,7 +606,7 @@ class StagedOrderAndStockTest {
                 menuHint = false,
             ),
         )
-        val decorativeEmojis = listOf("🍻", "🛒", "⚠️", "📋", "✅", "📦", "📍", "💳", "💵", "🔄", "🕒", "💸", "👋")
+        val decorativeEmojis = listOf("🍻", "🛒", "⚠️", "📋", "✅", "📦", "📍", "💳", "💵", "🔄", "🕒", "💸", "👋", "⬅️")
         for (item in replies) {
             val formatted = plain.format(item)
             for (emoji in decorativeEmojis) {

@@ -1119,6 +1119,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3️⃣ Skol Litrão — R$ 10,90 (casco)
 > 4️⃣ Heineken Long Neck — R$ 7,50
 >
+> 5️⃣ ⬅️ Voltar às categorias
+>
 > Responda com o *número* do item.
 > 0️⃣ Menu principal
 
@@ -1133,6 +1135,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 >
 > 1️⃣ Gelada — R$ 64,90
 > 2️⃣ Natural — R$ 59,90
+>
+> 3️⃣ ⬅️ Voltar aos produtos
 >
 > Responda com o *número* da opção.
 > 0️⃣ Menu principal
@@ -1180,6 +1184,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 1️⃣ Gelo filtrado — R$ 22,00
 > 2️⃣ Gelo de coco — R$ 12,00
 > 3️⃣ Carvão — R$ 18,00
+>
+> 4️⃣ ⬅️ Voltar às categorias
 >
 > Responda com o *número* do item.
 > 0️⃣ Menu principal
@@ -1459,6 +1465,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 2️⃣ Brahma — R$ 44,90
 > 3️⃣ Skol Litrão — R$ 10,90 (casco)
 > 4️⃣ Heineken Long Neck — R$ 7,50
+>
+> 5️⃣ ⬅️ Voltar às categorias
 >
 > Responda com o *número* do item.
 > 0️⃣ Menu principal

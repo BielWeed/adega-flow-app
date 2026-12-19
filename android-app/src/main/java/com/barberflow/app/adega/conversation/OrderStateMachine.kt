@@ -29,6 +29,9 @@ private const val CLOSED_NOTICE_WINDOW_MS: Long = 60L * 60_000L
 /** Quantos pedidos em andamento a resposta ao STATUS lista; o resto vira "e mais N em andamento" (cliente conhecido não tem limite). */
 private const val STATUS_MAX_ORDERS_SHOWN = 5
 
+/** Token de menu da opção numerada de voltar nas etapas de produto, embalagem e temperatura. */
+private const val BACK_TOKEN = "back"
+
 /**
  * Máquina de estados pura da conversa de pedido da adega.
  * Não acessa banco, relógio nem I/O; devolve [OrderDecision.Reply] ou [OrderDecision.PlaceOrder]
@@ -924,6 +927,29 @@ class OrderStateMachine(
         }
     }
 
+    private fun backFromProduct(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
+        openCategories(state, ctx, page = 0)
+
+    private fun backFromVariant(
+        state: OrderConversationState,
+        productId: String,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
+        return openProducts(state, ctx, categoryId = catId, page = 0)
+    }
+
+    private fun backFromTemperature(
+        state: OrderConversationState,
+        productId: String,
+        includeAlcohol: Boolean,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply = if (hasMultipleVariants(sellableOffersForProduct(ctx, productId, includeAlcohol))) {
+        openVariants(state, ctx, productId = productId, page = 0)
+    } else {
+        backFromVariant(state, productId, ctx)
+    }
+
     private fun handleProduct(
         state: OrderConversationState,
         input: OrderInput,
@@ -931,11 +957,12 @@ class OrderStateMachine(
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
-            return openCategories(state, ctx, page = 0)
+            return backFromProduct(state, ctx)
         }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         return when {
+            token == BACK_TOKEN -> backFromProduct(state, ctx)
             token == "more" -> openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = state.page + 1)
                 .asPageChangeFrom(state)
             token == "prev" -> openProducts(
@@ -996,12 +1023,12 @@ class OrderStateMachine(
         val productId = state.selectedProductId
             ?: return openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = 0)
         if (isBackCommand(normalized)) {
-            val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
-            return openProducts(state, ctx, categoryId = catId, page = 0)
+            return backFromVariant(state, productId, ctx)
         }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         return when {
+            token == BACK_TOKEN -> backFromVariant(state, productId, ctx)
             token == "more" -> openVariants(state, ctx, productId = productId, page = state.page + 1)
                 .asPageChangeFrom(state)
             token == "prev" -> openVariants(
@@ -1052,19 +1079,13 @@ class OrderStateMachine(
             ?: return openVariants(state, ctx, productId = productId, page = 0)
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
         if (isBackCommand(normalized)) {
-            val variantCount = sellableOffersForProduct(ctx, productId, includeAlcohol)
-                .map { it.variant.id }
-                .distinct()
-                .size
-            return if (variantCount > 1) {
-                openVariants(state, ctx, productId = productId, page = 0)
-            } else {
-                val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
-                openProducts(state, ctx, categoryId = catId, page = 0)
-            }
+            return backFromTemperature(state, productId, includeAlcohol, ctx)
         }
         val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        if (token == BACK_TOKEN) {
+            return backFromTemperature(state, productId, includeAlcohol, ctx)
+        }
         if (!token.startsWith("temp:")) return invalidForCurrentStep(state, ctx)
         val temperature = runCatching { Temperature.valueOf(token.removePrefix("temp:")) }.getOrNull()
             ?: return invalidForCurrentStep(state, ctx)
@@ -1586,6 +1607,9 @@ internal fun sellableOffersForProduct(
     includeAlcohol: Boolean,
 ): List<MenuOffer> = ctx.catalog.offers(includeAlcohol = includeAlcohol).filter { it.product.id == productId }
 
+internal fun hasMultipleVariants(productOffers: List<MenuOffer>): Boolean =
+    productOffers.map { it.variant.id }.distinct().size > 1
+
 internal fun toOfferLine(offer: MenuOffer): OfferLine = OfferLine(
     label = formatItemLabel(offer.product.name, offer.variant.label, offer.temperature),
     unitPriceCents = offer.unitPriceCents,
@@ -1744,6 +1768,7 @@ internal fun openProducts(
         pageGroups.forEach { add("prod:${it.first().product.id}") }
         if (hasMore) add("more")
         if (hasPrevious) add("prev")
+        add(BACK_TOKEN)
     }
 
     return OrderDecision.Reply(
@@ -1767,6 +1792,7 @@ internal fun openProducts(
             outOfStockItem = outOfStockItem,
             hasMore = hasMore,
             hasPrevious = hasPrevious,
+            hasBack = true,
         ),
     )
 }
@@ -1814,6 +1840,7 @@ internal fun openVariants(
         pageGroups.forEach { add("var:${it.first().variant.id}") }
         if (hasMore) add("more")
         if (hasPrevious) add("prev")
+        add(BACK_TOKEN)
     }
 
     return OrderDecision.Reply(
@@ -1837,6 +1864,7 @@ internal fun openVariants(
             outOfStockItem = outOfStockItem,
             hasMore = hasMore,
             hasPrevious = hasPrevious,
+            hasBack = true,
         ),
     )
 }
@@ -1859,8 +1887,8 @@ internal fun openTemperatures(
     variantId: String,
 ): OrderDecision.Reply {
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-    val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
-        .filter { it.variant.id == variantId }
+    val productOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+    val variantOffers = productOffers.filter { it.variant.id == variantId }
     if (variantOffers.isEmpty()) {
         return openVariants(state, ctx, productId = productId, page = 0)
     }
@@ -1868,7 +1896,7 @@ internal fun openTemperatures(
         return openQuantityForOffer(state, ctx, variantOffers.single())
     }
     val first = variantOffers.first()
-    val tokens = variantOffers.map { "temp:${it.temperature.name}" }
+    val tokens = variantOffers.map { "temp:${it.temperature.name}" } + BACK_TOKEN
     return OrderDecision.Reply(
         next = state.copy(
             step = OrderStep.TEMPERATURE,
@@ -1888,6 +1916,8 @@ internal fun openTemperatures(
             productName = first.product.name,
             variantLabel = first.variant.label,
             options = variantOffers.map { TemperatureOption(it.temperature, it.unitPriceCents) },
+            hasBack = true,
+            backToVariants = hasMultipleVariants(productOffers),
         ),
     )
 }
@@ -2287,7 +2317,13 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
             if (ctx.catalog.category(state.categoryId.orEmpty()) == null) return true
             if (state.menu.any { it.startsWith("offer:") }) {
                 val pages = paginateMenuItems(offers)
-                listIsStale(state, valid = offers.map(::encodeOfferToken).toSet(), pageCount = pages.size, requireItems = true)
+                listIsStale(
+                    state,
+                    valid = offers.map(::encodeOfferToken).toSet(),
+                    pageCount = pages.size,
+                    requireItems = true,
+                    allowBack = true,
+                )
             } else {
                 val productGroups = offers.groupBy { it.product.id }.values.toList()
                 val pages = paginateMenuItems(productGroups)
@@ -2296,6 +2332,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
                     valid = productGroups.map { "prod:${it.first().product.id}" }.toSet(),
                     pageCount = pages.size,
                     requireItems = true,
+                    allowBack = true,
                 )
             }
         }
@@ -2311,6 +2348,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
                 valid = variantGroups.map { "var:${it.first().variant.id}" }.toSet(),
                 pageCount = pages.size,
                 requireItems = true,
+                allowBack = true,
             )
         }
 
@@ -2324,6 +2362,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
                 valid = variantOffers.map { "temp:${it.temperature.name}" }.toSet(),
                 pageCount = 1,
                 requireItems = true,
+                allowBack = true,
             )
         }
 
@@ -2376,9 +2415,10 @@ private fun listIsStale(
     valid: Set<String>,
     pageCount: Int,
     requireItems: Boolean,
+    allowBack: Boolean = false,
 ): Boolean {
     if (requireItems && valid.isEmpty()) return true
-    val shown = state.menu.filter { it != "more" && it != "prev" }
+    val shown = state.menu.filter { it != "more" && it != "prev" && (!allowBack || it != BACK_TOKEN) }
     if (requireItems && shown.isEmpty()) return true
     if (shown.any { it !in valid }) return true
     val lastIndex = (pageCount - 1).coerceAtLeast(0)
@@ -2433,6 +2473,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             offers = offers,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
+            hasBack = BACK_TOKEN in state.menu,
         )
     }
 
@@ -2448,6 +2489,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             variants = variants,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
+            hasBack = BACK_TOKEN in state.menu,
         )
     }
 
@@ -2455,8 +2497,8 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
         val productId = state.selectedProductId.orEmpty()
         val variantId = state.selectedVariantId.orEmpty()
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-        val variantOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
-            .filter { it.variant.id == variantId }
+        val productOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+        val variantOffers = productOffers.filter { it.variant.id == variantId }
         val opts = state.menu.filter { it.startsWith("temp:") }.mapNotNull { token ->
             runCatching { Temperature.valueOf(token.removePrefix("temp:")) }.getOrNull()?.let { temp ->
                 variantOffers.firstOrNull { it.temperature == temp }?.let {
@@ -2468,6 +2510,8 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             productName = ctx.catalog.product(productId)?.name.orEmpty(),
             variantLabel = ctx.catalog.variant(variantId)?.label.orEmpty(),
             options = opts,
+            hasBack = BACK_TOKEN in state.menu,
+            backToVariants = hasMultipleVariants(productOffers),
         )
     }
 
