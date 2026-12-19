@@ -56,5 +56,20 @@ interface InboundConversationEngine {
      * reivindica os eventos e fica calado ANTES de criar cliente provisório, mexer na cota ou responder.
      */
     suspend fun acceptsTurns(db: AppDatabase): Boolean = true
+    /**
+     * true = a mensagem [body], igual à anterior do cliente e sem fala do robô entre as duas, NÃO precisa ser processada de
+     * novo: neste ponto da conversa repetir não muda nada, e processar só geraria uma segunda resposta. Na dúvida, false
+     * (o robô responde normalmente): quem digita adiantado pode estar escolhendo DOIS passos seguidos com o mesmo número.
+     * [priorReplyDedupKey] = null: a anterior veio neste mesmo lote e ainda não foi processada (o passo salvo é o passo em
+     * que ELA será processada); senão é a chave de deduplicação da resposta dela, que ainda está na fila (o passo salvo é o
+     * que ela deixou). Só leitura: nunca grava.
+     */
+    suspend fun isRedundantRepeat(
+        db: AppDatabase,
+        conversationId: String,
+        body: String,
+        priorReplyDedupKey: String?,
+        now: Long,
+    ): Boolean = false
     fun open(db: AppDatabase, isBlocked: suspend (conversationId: String) -> Boolean): InboundConversationCoordinator
 }

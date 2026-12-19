@@ -39,6 +39,36 @@ class OrderInboundEngine(
     /** Loja sem cadastro (sem linha ou nome em branco): o robô fica calado. */
     override suspend fun acceptsTurns(db: AppDatabase): Boolean = storeRegistered(db)
 
+    /**
+     * O "1" repetido só é descartado em DOIS pontos, onde processá-lo de novo não muda nada e só geraria uma segunda mensagem:
+     * - no resumo do pedido (REVIEW), com a anterior ainda neste lote: o primeiro "1" grava o pedido e o segundo cairia em
+     *   COMPLETE, que só reabriria o menu principal;
+     * - logo depois do pedido gravado (COMPLETE), com a confirmação dele ainda na fila: mesma coisa.
+     * NUNCA em passo que escolhe ou soma algo (menu principal, categoria, produto, embalagem, temperatura, quantidade, carrinho,
+     * casco, endereço, pagamento, troco, 18+, exclusão de dados): ali o cliente que digita adiantado pode estar escolhendo DOIS
+     * passos seguidos com o mesmo número, ou duas unidades, e descartar o segundo perderia item do pedido. Só o número "1".
+     * Conversa vencida (tempo limite) também não conta: o próximo "1" recomeça a conversa em vez de confirmar.
+     */
+    override suspend fun isRedundantRepeat(
+        db: AppDatabase,
+        conversationId: String,
+        body: String,
+        priorReplyDedupKey: String?,
+        now: Long,
+    ): Boolean {
+        if (parseMenuNumber(body) != 1) return false
+        val dao = db.dao()
+        val session = dao.conversation(conversationId) ?: return false
+        val timeoutMinutes = (dao.conversationPreferences() ?: ConversationPreferencesEntity()).timeoutMinutes
+        if (now - session.updatedAt > timeoutMinutes.toLong() * 60_000L) return false
+        return when (session.step) {
+            OrderStep.REVIEW.name -> priorReplyDedupKey == null
+            OrderStep.COMPLETE.name ->
+                priorReplyDedupKey != null && priorReplyDedupKey.startsWith(OrderConversationCoordinator.CONFIRMATION_DEDUP_PREFIX)
+            else -> false
+        }
+    }
+
     override fun open(
         db: AppDatabase,
         isBlocked: suspend (conversationId: String) -> Boolean,

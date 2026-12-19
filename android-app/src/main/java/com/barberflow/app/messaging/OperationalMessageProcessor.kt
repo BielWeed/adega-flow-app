@@ -11,6 +11,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
+import java.util.Locale
 import java.util.UUID
 
 internal fun processorHandles(
@@ -50,6 +51,18 @@ class OperationalMessageProcessor(
     internal var lastCarriedOutboxId: String? = null
         private set
 
+    /** Instante seguro para reprocessar um lote recusado só por pequeno adiantamento do relógio (<= MAX_RETRY_DELAY_MS). */
+    @Volatile
+    internal var futureSkewRetryAt: Long? = null
+        private set
+
+    /** Esgotadas as novas tentativas por relógio adiantado: só então o aviso é gravado (uma vez, e só se havia mensagem a responder). */
+    internal fun recordFutureSkewSilence(batch: OperationalBatch) {
+        if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
+            recordSilence(batch, FUTURE_TIMESTAMP_SILENCE_REASON)
+        }
+    }
+
     // Shares the lock with restore/erase: a batch never writes while local data is being replaced.
     suspend fun process(
         batch: OperationalBatch,
@@ -57,6 +70,7 @@ class OperationalMessageProcessor(
         carriedOwnEvents: List<OperationalEvent> = emptyList(),
     ): SendResult? = DataMaintenanceLock.withProcessingIfIdle withLock@{
         lastCarriedOutboxId = null
+        futureSkewRetryAt = null
         val currentTime = now()
         if (!batch.identityHash.matches(IDENTITY_HASH_REGEX)) return@withLock null
         if (currentTime < 0) {
@@ -71,11 +85,36 @@ class OperationalMessageProcessor(
         ) return@withLock null
         // A fala do dono carregada de uma versão antiga da notificação vale o mesmo: relógio recuado = não se sabe se ela
         // veio antes ou depois da mensagem; na dúvida o robô não responde (o lote inteiro é recusado, como no caso abaixo).
-        val carriedFromFuture = carriedOwnEvents.any { it.own && it.timestamp > currentTime }
-        if (carriedFromFuture || batch.events.any { it.timestamp <= 0 || it.timestamp > currentTime }) {
-            if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
-                val reason = if (carriedFromFuture || batch.events.any { it.timestamp > currentTime }) {
-                    "Mensagem com horário adiantado em relação ao relógio; o robô não respondeu"
+        // Adiantamento PEQUENO (até MAX_RETRY_DELAY_MS) é só o WhatsApp carimbando a mensagem alguns instantes à frente do
+        // relógio do aparelho: o lote segue recusado agora, mas o chamador reagenda para logo depois desse instante
+        // (futureSkewRetryAt) e o aviso só é gravado se as novas tentativas esgotarem. Horário inválido (<= 0) ou
+        // adiantamento maior nunca reagenda.
+        val hasInvalidTimestamp = batch.events.any { it.timestamp <= 0 }
+        var maxFutureTimestamp = Long.MIN_VALUE
+        for (event in batch.events) {
+            if (event.timestamp > currentTime && event.timestamp > maxFutureTimestamp) {
+                maxFutureTimestamp = event.timestamp
+            }
+        }
+        for (event in carriedOwnEvents) {
+            if (event.own && event.timestamp > currentTime && event.timestamp > maxFutureTimestamp) {
+                maxFutureTimestamp = event.timestamp
+            }
+        }
+        val hasFutureTimestamp = maxFutureTimestamp > currentTime
+        if (hasInvalidTimestamp || hasFutureTimestamp) {
+            val retryableFutureSkew = !hasInvalidTimestamp &&
+                hasFutureTimestamp &&
+                (maxFutureTimestamp - currentTime) <= OperationalEventDispatcher.MAX_RETRY_DELAY_MS
+            if (retryableFutureSkew) {
+                futureSkewRetryAt = if (maxFutureTimestamp > Long.MAX_VALUE - FUTURE_SKEW_BUFFER_MS) {
+                    Long.MAX_VALUE
+                } else {
+                    maxFutureTimestamp + FUTURE_SKEW_BUFFER_MS
+                }
+            } else if (settings != null && batch.events.any { !it.own && routable(it) && !isEventSeen(it.eventKey) }) {
+                val reason = if (hasFutureTimestamp) {
+                    FUTURE_TIMESTAMP_SILENCE_REASON
                 } else {
                     "Mensagem com horário inválido; o robô não respondeu"
                 }
@@ -303,21 +342,111 @@ class OperationalMessageProcessor(
                 .filter { it.eventKey in seenInboundKeys }
                 .map { it.timestamp }
                 .toSet()
+            // Mensagem do cliente igual à anterior (aparada, minúsculas), sem fala do robô entre as duas e com a anterior ainda
+            // SEM resposta (veio no mesmo lote, nunca processada; ou a resposta dela ainda está PENDING na fila) é um toque
+            // repetido: vira "vista" e não é processada, para não sair uma segunda resposta. SÓ quando o motor aprova
+            // (`isRedundantRepeat`): na adega o cliente monta o pedido por número, e "1","1" seguidos podem ser DOIS passos
+            // de propósito. Na dúvida o robô responde normalmente.
+            val ownInEvents = events.withIndex()
+                .filter { it.value.own && it.value.timestamp > initialBinding.automationSince }
+            val ownInCarried = carriedOwn.filter { it.timestamp > initialBinding.automationSince }
+            fun hasOwnBetween(prev: OperationalEvent, prevIdx: Int, curr: OperationalEvent, currIdx: Int): Boolean {
+                val inBatch = ownInEvents.any { (ownIdx, own) ->
+                    (own.timestamp > prev.timestamp || (own.timestamp == prev.timestamp && ownIdx > prevIdx)) &&
+                        (own.timestamp < curr.timestamp || (own.timestamp == curr.timestamp && ownIdx < currIdx))
+                }
+                if (inBatch) return true
+                return ownInCarried.any { own -> own.timestamp in prev.timestamp..curr.timestamp }
+            }
             val ignoredInbound = mutableListOf<OperationalEvent>()
+            val repeatedInbound = mutableListOf<OperationalEvent>()
             val eligibleInbound = mutableListOf<OperationalEvent>()
-            for (event in inboundInWindow) {
-                if (event.eventKey in seenInboundKeys) continue
+            var prevCustomer: OperationalEvent? = null
+            var prevCustomerIdx = -1
+            var prevAwaitingReply = false
+            // true = a anterior (ou a primeira de uma fila de repetições) está NESTE lote e ainda não foi processada.
+            var prevInThisBatch = false
+            // Chave de deduplicação da resposta pendente da anterior, quando ela já foi processada em lote anterior.
+            var prevReplyKey: String? = null
+            fun forgetPrev() {
+                prevCustomer = null
+                prevCustomerIdx = -1
+                prevAwaitingReply = false
+                prevInThisBatch = false
+                prevReplyKey = null
+            }
+            for ((eventIdx, event) in events.withIndex()) {
+                if (event.own || event.timestamp <= initialBinding.automationSince) continue
+                val normalizedBody = if (event.media) "" else normalizeRepeatBody(event.body)
+                if (event.eventKey in seenInboundKeys) {
+                    if (normalizedBody.isEmpty()) {
+                        forgetPrev()
+                    } else {
+                        val outbox = dao.outboxMessage("reply:${event.eventKey}")
+                            ?.takeIf { it.conversationId == batch.identityHash }
+                        val prior = prevCustomer
+                        val continuedPendingRepeat = outbox == null &&
+                            prior != null &&
+                            prevAwaitingReply &&
+                            normalizeRepeatBody(prior.body) == normalizedBody &&
+                            !hasOwnBetween(prior, prevCustomerIdx, event, eventIdx)
+                        if (!continuedPendingRepeat) {
+                            prevInThisBatch = false
+                            prevReplyKey = outbox?.deduplicationKey
+                        }
+                        prevCustomer = event
+                        prevCustomerIdx = eventIdx
+                        prevAwaitingReply = (outbox?.state == "PENDING" && outbox.attempts < 3) || continuedPendingRepeat
+                    }
+                    continue
+                }
                 if (!routable(event)) {
                     ignoredInbound += event
+                    forgetPrev()
                     continue
                 }
                 if (event.timestamp < initialBinding.lastProcessedAt) continue
                 if (event.timestamp == initialBinding.lastProcessedAt && event.timestamp !in seenInboundTimestamps) {
                     ignoredInbound += event
+                    forgetPrev()
+                    continue
+                }
+                val prior = prevCustomer
+                // O passo salvo da conversa só vale como "o passo em que a anterior será/foi processada" se nenhuma outra
+                // mensagem deste lote ainda sem processar vier antes dela.
+                val priorIsFirstToProcess = if (prevInThisBatch) eligibleInbound.size == 1 else eligibleInbound.isEmpty()
+                val isUnansweredRepeat = normalizedBody.isNotEmpty() &&
+                    prior != null &&
+                    prevAwaitingReply &&
+                    normalizeRepeatBody(prior.body) == normalizedBody &&
+                    !hasOwnBetween(prior, prevCustomerIdx, event, eventIdx) &&
+                    priorIsFirstToProcess &&
+                    conversationEngine.isRedundantRepeat(
+                        db,
+                        batch.identityHash,
+                        event.body,
+                        if (prevInThisBatch) null else prevReplyKey,
+                        currentTime,
+                    )
+                if (isUnansweredRepeat) {
+                    ignoredInbound += event
+                    repeatedInbound += event
+                    prevCustomer = event
+                    prevCustomerIdx = eventIdx
                     continue
                 }
                 eligibleInbound += event
+                if (normalizedBody.isNotEmpty()) {
+                    prevCustomer = event
+                    prevCustomerIdx = eventIdx
+                    prevAwaitingReply = true
+                    prevInThisBatch = true
+                    prevReplyKey = null
+                } else {
+                    forgetPrev()
+                }
             }
+            val repeatedMaxTimestamp = repeatedInbound.maxOfOrNull { it.timestamp } ?: 0L
             if (ignoredInbound.isNotEmpty()) {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 for (event in ignoredInbound) {
@@ -331,19 +460,33 @@ class OperationalMessageProcessor(
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 dao.saveMessagingBinding(
-                    initialBinding.copy(lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp })),
+                    initialBinding.copy(
+                        lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }, repeatedMaxTimestamp),
+                    ),
                 )
                 return@withTransaction TransactionOutcome.Silent(STORE_NOT_REGISTERED_SILENCE)
             }
             if (eligibleInbound.isEmpty()) {
                 val existingClient = initialBinding.clientId ?: return@withTransaction TransactionOutcome.Nothing
+                // Só repetições (a resposta da anterior ainda na fila): a marca d'água avança até a repetição, para o reenvio
+                // da resposta pendente da anterior seguir como se a repetição não existisse.
+                val effectiveBinding = if (repeatedInbound.isNotEmpty()) {
+                    val nextProcessedAt = maxOf(initialBinding.lastProcessedAt, repeatedMaxTimestamp)
+                    if (nextProcessedAt > initialBinding.lastProcessedAt) {
+                        initialBinding.copy(lastProcessedAt = nextProcessedAt).also { dao.saveMessagingBinding(it) }
+                    } else {
+                        initialBinding
+                    }
+                } else {
+                    initialBinding
+                }
                 val inboundEvents = inboundInWindow.filter { routable(it) }
                 val batchOutboxIds = inboundEvents.asSequence().map { "reply:${it.eventKey}" }.toSet()
                 val latestInbound = inboundEvents.lastOrNull()
-                if (latestInbound == null || latestInbound.timestamp != initialBinding.lastProcessedAt) {
+                if (latestInbound == null || latestInbound.timestamp != effectiveBinding.lastProcessedAt) {
                     // Balão de confirmação apagado (vira mídia/placeholder no mesmo segundo) ou substituído só por mídia.
                     val latestSeenTimestamp = inboundInWindow.lastOrNull()?.timestamp
-                    if (latestSeenTimestamp != null && latestSeenTimestamp >= initialBinding.lastProcessedAt) {
+                    if (latestSeenTimestamp != null && latestSeenTimestamp >= effectiveBinding.lastProcessedAt) {
                         val confirmationResult = eligiblePendingConfirmations(batch.identityHash, batchOutboxIds)
                         if (confirmationResult.cancelledUnwarned) {
                             if (!snapshotCurrent()) throw StaleBatchException()
@@ -454,17 +597,17 @@ class OperationalMessageProcessor(
                             }
                         }
                         TransactionOutcome.Dispatch(
-                            binding = initialBinding.copy(clientId = existingClient),
+                            binding = effectiveBinding.copy(clientId = existingClient),
                             items = pendingItems,
                             carriedOutboxId = carriedRetryId,
                         )
                     }
                     OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
                     OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
-                        val nextStreak = maxOf(initialBinding.invalidStreak, LOOP_BREAKER_LIMIT)
-                        dao.saveMessagingBinding(initialBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
+                        val nextStreak = maxOf(effectiveBinding.invalidStreak, LOOP_BREAKER_LIMIT)
+                        dao.saveMessagingBinding(effectiveBinding.copy(paused = true, invalidStreak = nextStreak, pausedAt = quotaPausedAt(batch.identityHash, currentTime)))
                         dao.cancelPendingOutbox(batch.identityHash)
-                        TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince)
+                        TransactionOutcome.ConversationQuotaPaused(quota, effectiveBinding.automationSince)
                     }
                     OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> TransactionOutcome.GlobalQuotaPaused
                     OperationalQuotaResult.REJECTED ->
@@ -485,7 +628,9 @@ class OperationalMessageProcessor(
                 dao.cancelPendingOutbox(batch.identityHash)
                 for (event in eligibleInbound) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                 dao.saveMessagingBinding(
-                    initialBinding.copy(lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp })),
+                    initialBinding.copy(
+                        lastProcessedAt = maxOf(initialBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }, repeatedMaxTimestamp),
+                    ),
                 )
                 return@withTransaction TransactionOutcome.Silent(
                     "Conversa com o dono; o robô não responde até você devolver",
@@ -634,7 +779,7 @@ class OperationalMessageProcessor(
                 currentBinding.paused || bindings.clientLinkedElsewhere(batch.identityHash, clientId))
                 throw StaleBatchException()
             val savedBinding = currentBinding.copy(
-                lastProcessedAt = maxOf(currentBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }),
+                lastProcessedAt = maxOf(currentBinding.lastProcessedAt, eligibleInbound.maxOf { it.timestamp }, repeatedMaxTimestamp),
                 invalidStreak = streak,
                 paused = currentBinding.paused || loopPaused,
                 pausedAt = if (!currentBinding.paused && loopPaused) currentTime else currentBinding.pausedAt,
@@ -993,6 +1138,9 @@ class OperationalMessageProcessor(
         }
     }
 
+    private fun normalizeRepeatBody(body: String): String =
+        body.trim().lowercase(Locale.ROOT)
+
     private fun normalizeBody(body: String): String =
         body
             .replace("\r\n", "\n")
@@ -1193,6 +1341,9 @@ class OperationalMessageProcessor(
     companion object {
         // The service may be recreated while a callback is finishing. Serialize all instances in this process.
         internal const val LOOP_BREAKER_LIMIT = 3
+        internal const val FUTURE_SKEW_BUFFER_MS = 50L
+        internal const val FUTURE_TIMESTAMP_SILENCE_REASON =
+            "Mensagem com horário adiantado em relação ao relógio; o robô não respondeu"
         private const val ROBOT_ECHO_LOOKBACK = 30
         private val IDENTITY_HASH_REGEX = Regex("wa:[0-9a-f]{64}")
         private val HORIZONTAL_SPACES = Regex("[ \t]+")

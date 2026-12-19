@@ -395,7 +395,25 @@ internal suspend fun finalizeOperationalAttempt(
     settings: MessagingSettings,
     canRetry: suspend () -> Boolean,
     findPendingRetryAt: suspend () -> Long?,
+    futureSkewRetryAt: Long? = null,
+    onFutureSkewExhausted: (suspend () -> Unit)? = null,
 ): RetryDirective? {
+    // Lote recusado só por pequeno adiantamento do relógio: tenta de novo logo depois desse instante (até MAX_RETRIES), sem
+    // contar falha; o aviso só é gravado quando as tentativas esgotam (e se a notificação ainda vale, para canRetry).
+    if (result == null && futureSkewRetryAt != null) {
+        if (work.attempt < OperationalEventDispatcher.MAX_RETRIES && canRetry()) {
+            return RetryDirective(futureSkewRetryAt)
+        }
+        if (work.attempt >= OperationalEventDispatcher.MAX_RETRIES) {
+            if (onFutureSkewExhausted != null) {
+                onFutureSkewExhausted()
+            } else if (work.batch.events.any { !it.own && processorHandles(it, ProductionOrderEngine) }) {
+                val label = work.batch.displayLabel.trim().ifBlank { "Conversa" }
+                settings.diagnostic("${OperationalMessageProcessor.FUTURE_TIMESTAMP_SILENCE_REASON} ($label)")
+            }
+        }
+        return null
+    }
     val retry = if (
         result is SendResult.Unavailable &&
         !MessagingSettings.isQuotaUnavailable(result) &&
@@ -640,6 +658,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             canRetry = { authorized() && currentMatches() },
             findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) },
+            futureSkewRetryAt = processor.futureSkewRetryAt,
+            onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
         )
     }
 
