@@ -671,6 +671,9 @@ class LocalDataTransfer(
                 Instant.parse(resolvedExportedAt).toEpochMilli()
             } catch (e: DateTimeException) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
+            } catch (e: ArithmeticException) {
+                // Data válida para o Instant mas fora da faixa de milissegundos (ex.: "+300000000-01-01T00:00:00Z").
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             }
             deferredTablesError?.let { throw it }
             val parsedTables = tablesData
