@@ -410,6 +410,40 @@ class RobotAlertsTest {
         assertNull("a dona pausou", posted())
     }
 
+    // ---------- canal silencioso desligado pela dona (porte da caca do BF: aviso grave sai pelo canal que toca) ----------
+
+    private fun blockChannel(channel: String) {
+        manager.deleteNotificationChannel(channel)
+        manager.createNotificationChannel(NotificationChannel(channel, "bloqueado", NotificationManager.IMPORTANCE_NONE))
+    }
+
+    @Test fun `a serious alert inside the sound guard is not lost when only the silent pause channel is blocked`() {
+        val watch = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
+        watch.edit().putLong("alert_last_sound_at", clock - 10 * minute).commit() // tocou há 10 min: o aviso iria no silencioso
+        blockChannel(RobotAlerts.CHANNEL_PAUSA)
+        assertTrue("o canal que toca está aberto", RobotAlerts.areAlertsEnabled(context))
+
+        assertTrue("o silencioso foi desligado, o que toca não: o aviso grave sai por ele", alerts().raise(RobotAlertKind.PLANO_VENCIDO))
+
+        assertEquals(RobotAlerts.CHANNEL_PARADO, requireNotNull(posted()).channelId)
+        assertEquals("PLANO_VENCIDO", watch.getString("alert_active_kind", null))
+        assertEquals("tocou: a guarda de 30 min recomeça", clock, watch.getLong("alert_last_sound_at", 0L))
+    }
+
+    @Test fun `both channels blocked still posts nothing and burns nothing, even for a serious alert inside the guard`() {
+        val watch = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
+        val soundAt = clock - 10 * minute
+        watch.edit().putLong("alert_last_sound_at", soundAt).commit()
+        blockChannel(RobotAlerts.CHANNEL_PAUSA)
+        blockChannel(RobotAlerts.CHANNEL_PARADO)
+
+        assertFalse(alerts().raise(RobotAlertKind.FALHAS))
+
+        assertNull(posted())
+        assertNull(watch.getString("alert_active_kind", null))
+        assertEquals(soundAt, watch.getLong("alert_last_sound_at", 0L))
+    }
+
     // ---------- avisos ligados? (RobotStatus.alertsEnabled) ----------
 
     @Test fun `alerts are enabled only with permission, notifications on and the loud channel not blocked`() {
