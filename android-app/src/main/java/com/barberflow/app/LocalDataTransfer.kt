@@ -26,6 +26,7 @@ import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -666,8 +667,8 @@ class LocalDataTransfer(
             if (!seenExportedAt || exportedAtInvalid || resolvedExportedAt.isNullOrBlank()) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
-            try {
-                Instant.parse(resolvedExportedAt)
+            val exportedAtMs = try {
+                Instant.parse(resolvedExportedAt).toEpochMilli()
             } catch (e: DateTimeException) {
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             }
@@ -677,7 +678,7 @@ class LocalDataTransfer(
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
 
-            return buildValidatedBackup(parsedTables, nowMs)
+            return buildValidatedBackup(parsedTables, nowMs, exportedAtMs)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -921,7 +922,7 @@ class LocalDataTransfer(
         )
     }
 
-    private fun buildValidatedBackup(parsed: ParsedTables, nowMs: Long): ValidatedBackup {
+    private fun buildValidatedBackup(parsed: ParsedTables, nowMs: Long, exportedAtMs: Long): ValidatedBackup {
         val categoryIds = parsed.categoryIds
         val productIds = parsed.productIds
         val neighborhoodIds = parsed.neighborhoodIds
@@ -967,7 +968,13 @@ class LocalDataTransfer(
 
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
-            val manuallyPausedUnlinked = raw.clientId == null && raw.wasPaused
+            // Pausa de 1 hora que já tinha vencido quando a cópia foi feita: na tela ela já aparecia como "robô ativo"
+            // (a volta no banco só acontece quando o cliente escreve). Restaurar não pode pausar de novo por mais 1 hora.
+            // Bloqueada, pausa sem prazo (pausedAt = 0) e cópia antiga sem o campo (null) seguem como estavam.
+            val pauseAlreadyExpired = !raw.blocked && raw.wasPaused && raw.pausedAt != null && raw.pausedAt > 0L &&
+                exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
+            val wasPaused = raw.wasPaused && !pauseAlreadyExpired
+            val manuallyPausedUnlinked = raw.clientId == null && wasPaused
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
             MessagingBindingEntity(
                 conversationId = raw.conversationId,
@@ -976,7 +983,7 @@ class LocalDataTransfer(
                 // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou esperando a loja (cliente pediu uma
                 // pessoa; a sessão `HANDOFF` não vai na cópia, então só a pausa segura o robô) continua pausada; o resto volta
                 // respondendo. Mensagem antiga não é reprocessada (`automationSince` abaixo).
-                paused = raw.blocked || raw.wasPaused || raw.attentionReason == AttentionReason.HUMAN.name,
+                paused = raw.blocked || wasPaused || raw.attentionReason == AttentionReason.HUMAN.name,
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,
@@ -989,7 +996,7 @@ class LocalDataTransfer(
                 // Pausa de 1 hora restaurada recomeça o prazo a partir da restauração; pausa que só sai com "Devolver"
                 // (pausedAt = 0 na cópia, ou conversa que nem estava pausada) continua assim; cópia antiga sem o campo trata
                 // a pausa como de 1 hora; conversa bloqueada nunca expira.
-                pausedAt = if (!raw.blocked && raw.wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
+                pausedAt = if (!raw.blocked && wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
             )
         }
 

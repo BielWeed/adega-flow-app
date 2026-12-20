@@ -1158,10 +1158,11 @@ class LocalDataTransferTest {
         dao.saveClient(ClientEntity("cli-3", "Terceiro", ""))
         // Pausa de 1 hora (a loja respondeu), pausa que só sai com "Devolver", bloqueada, pausa manual sem cliente e pedido
         // da loja ainda sem resposta (vínculo não pausado, motivo HUMAN).
-        dao.saveMessagingBinding(MessagingBindingEntity(chatMaria, "Maria", "cli-1", paused = true, lastSeenAt = baseNow, pausedAt = 123_456L))
+        // pausedAt a 10 minutos da cópia: ainda é uma pausa de 1 hora em andamento (uma mais velha não é restaurada).
+        dao.saveMessagingBinding(MessagingBindingEntity(chatMaria, "Maria", "cli-1", paused = true, lastSeenAt = baseNow, pausedAt = baseNow - 600_000L))
         dao.saveMessagingBinding(MessagingBindingEntity(chatJoao, "João", "cli-2", paused = true, lastSeenAt = baseNow, pausedAt = 0L))
         dao.saveMessagingBinding(MessagingBindingEntity(chatBlocked, "Bloqueado", null, paused = true, lastSeenAt = baseNow, blocked = true, pausedAt = 0L))
-        dao.saveMessagingBinding(MessagingBindingEntity(chatManualPaused, "Manual", null, paused = true, lastSeenAt = baseNow, pausedAt = 777L))
+        dao.saveMessagingBinding(MessagingBindingEntity(chatManualPaused, "Manual", null, paused = true, lastSeenAt = baseNow, pausedAt = baseNow - 300_000L))
         dao.saveMessagingBinding(
             MessagingBindingEntity(chatOrphan, "Esperando", "cli-3", paused = false, lastSeenAt = baseNow, attentionReason = "HUMAN", attentionAt = baseNow - 1L, pausedAt = 0L),
         )
