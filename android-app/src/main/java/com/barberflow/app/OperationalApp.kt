@@ -137,6 +137,7 @@ fun OperationalApp(
     openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
+    openRoboGuiaRequest: Int = 0,
 ) {
     val defaultFlows = remember(db) { OperationalDataFlows.from(db) }
     OperationalApp(
@@ -147,6 +148,7 @@ fun OperationalApp(
         openActivationRequest = openActivationRequest,
         openTabRequest = openTabRequest,
         openTab = openTab,
+        openRoboGuiaRequest = openRoboGuiaRequest,
     )
 }
 
@@ -159,6 +161,7 @@ internal fun OperationalApp(
     openActivationRequest: Int = 0,
     openTabRequest: Int = 0,
     openTab: MainTab? = null,
+    openRoboGuiaRequest: Int = 0,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -275,6 +278,13 @@ internal fun OperationalApp(
         if (openActivationRequest > handledOpenActivationRequest) {
             handledOpenActivationRequest = openActivationRequest
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+        }
+    }
+    var handledOpenRoboGuiaRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(openRoboGuiaRequest) {
+        if (openRoboGuiaRequest > handledOpenRoboGuiaRequest) {
+            handledOpenRoboGuiaRequest = openRoboGuiaRequest
+            go(nav.navigate(Destination.RoboGuia))
         }
     }
     // Toque na notificação de cliente ou de pedido (MainActivity): abre a aba pedida, uma vez por toque.

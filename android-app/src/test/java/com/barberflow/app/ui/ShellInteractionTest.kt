@@ -11,6 +11,7 @@ import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -25,6 +26,7 @@ import com.barberflow.app.instalacao.KEY_PASSO2_FEITO
 import com.barberflow.app.instalacao.KEY_PASSO3_FEITO
 import com.barberflow.app.instalacao.PREFS_BATERIA
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PACKAGE
+import com.barberflow.app.instalacao.settingsActivityLauncher
 import com.barberflow.licensing.DeviceCode
 import java.io.File
 import kotlinx.coroutines.flow.first
@@ -39,6 +41,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
 /**
@@ -578,6 +581,30 @@ class ShellInteractionTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         activity.shows("Ativação")
         activity.doesNotShow("Aparelho ativado")
+    }
+
+    @Test fun `Instalacao shows Politica de privacidade link that opens ACTION_VIEW and handles missing browser`() {
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Política de privacidade")
+        activity.click("Política de privacidade")
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull("Tocar em Política de privacidade deve abrir o navegador", started)
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("https://bielweed.github.io/privacidade/", started.dataString)
+
+        val previousLauncher = settingsActivityLauncher
+        try {
+            settingsActivityLauncher = { _, _ -> throw ActivityNotFoundException("sem navegador") }
+            activity.click("Política de privacidade")
+            assertFalse(activity.isFinishing)
+            assertEquals(
+                "Abra no navegador: bielweed.github.io/privacidade",
+                ShadowToast.getTextOfLatestToast(),
+            )
+        } finally {
+            settingsActivityLauncher = previousLauncher
+        }
     }
 
     // --- orientação inicial (Foco 5) ---
