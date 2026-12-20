@@ -326,14 +326,11 @@ class OperationalMessageProcessor(
             // a menos que o próprio lote traga uma fala NOVA do dono mais recente que pausedAt (nesse caso, renova a hora).
             // Sem timer: nada acontece enquanto ninguém escreve. Pedido que está com a loja e ainda sem resposta nem chega
             // aqui (vínculo não pausado, pausedAt = 0); quando a loja responde, a fala dela grava a hora.
-            val initialBinding = if (
-                loadedBinding != null &&
-                pauseExpired(loadedBinding, currentTime) &&
-                wasEnabled &&
-                enabled()
-            ) {
+            val expiredPause = loadedBinding != null && pauseExpired(loadedBinding, currentTime)
+            val canAutoResume = expiredPause && wasEnabled && enabled()
+            val initialBinding = if (canAutoResume) {
                 // Mesmo corte do `ownSeen` abaixo: fala anterior à geração (troca de cliente no meio da pausa) não conta.
-                val ownSpeechAfter = maxOf(loadedBinding.pausedAt, loadedBinding.automationSince)
+                val ownSpeechAfter = maxOf(loadedBinding!!.pausedAt, loadedBinding.automationSince)
                 val hasNewOwnerSpeech = eventsAndCarried.any { event ->
                     event.own &&
                         event.timestamp > ownSpeechAfter &&
@@ -354,7 +351,8 @@ class OperationalMessageProcessor(
             val duplicateLinkedClient = initialClientId != null && bindings.clientLinkedElsewhere(batch.identityHash, initialClientId)
             val disabled = !(initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient) && !enabled()
             // Queda do ouvinte dentro da transação não é desligamento: desfaz o lote sem queimar a mensagem nem cancelar a fila.
-            if (disabled && listenerDroppedWhileOn()) throw StaleBatchException()
+            // Pausa já vencida que não pôde voltar porque o ouvinte caiu agora há pouco: também não é desligamento.
+            if ((disabled || (expiredPause && !canAutoResume)) && listenerDroppedWhileOn()) throw StaleBatchException()
             if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || disabled) {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)

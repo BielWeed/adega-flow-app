@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Caça E (20/12/2026), vinda do Barber Flow: achados da revisão da Adega 0.3.3 sobre a pausa da conversa e o pedido de
@@ -193,5 +194,41 @@ class CacaETest : OwnerNoticeHarness() {
         OperationalMessageProcessor(db, gated, { false }, now = { t }, settings = settings).recordOwnerSpeechOfStaleBatch(batch(chat, own))
         assertFalse(db.dao().messagingBinding(chat)!!.paused)
         assertFalse(eventSeen("e4d-own"))
+    }
+
+    // ---------- Achado 5: pausa vencida + queda do ouvinte no meio não queima a mensagem do cliente ----------
+
+    @Test fun `caca E5 - expired pause and listener drop in the middle do not burn the client message`() = runBlocking {
+        t = clock
+        assertTrue(bindings.pause(chat, now = t - 2 * hour))
+        settings.setListenerConnected(false)
+        val calls = AtomicInteger(0)
+        val dropping = OperationalMessageProcessor(
+            db, gated, { calls.getAndIncrement() == 0 }, now = { t }, onDispatch = { expected = it }, settings = settings,
+            conversationEngine = orderEngine(),
+        )
+        val m = event("e5-m1", "oi", time = t - 1_000L)
+        assertNull(dropping.process(batch(chat, m)))
+        assertFalse("a mensagem do cliente não pode ser marcada como vista", eventSeen("e5-m1"))
+        assertTrue(db.dao().messagingBinding(chat)!!.paused)
+
+        // O ouvinte volta e a releitura da bandeja traz a mensagem: a pausa venceu e o robô responde.
+        settings.setListenerConnected(true)
+        t += 2_000L
+        assertEquals(SendResult.Sent, proc().process(batch(chat, m)))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `caca E5 - control - expired pause with the robot really off still records and stays silent`() = runBlocking {
+        t = clock
+        assertTrue(bindings.pause(chat, now = t - 2 * hour))
+        val calls = AtomicInteger(0)
+        val off = OperationalMessageProcessor(
+            db, gated, { calls.getAndIncrement() == 0 }, now = { t }, onDispatch = { expected = it }, settings = settings,
+            conversationEngine = orderEngine(),
+        )
+        assertNull(off.process(batch(chat, event("e5c-m1", "oi", time = t - 1_000L))))
+        assertTrue(eventSeen("e5c-m1"))
+        assertTrue(fake.sent.isEmpty())
     }
 }
