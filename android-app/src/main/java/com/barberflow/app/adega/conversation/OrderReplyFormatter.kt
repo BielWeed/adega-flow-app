@@ -302,6 +302,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             options(reply),
         )
 
+        is OrderReply.OrderStatusNoneClosed -> joinBlocks(
+            "Não encontrei nenhum pedido em andamento por aqui.",
+            storeClosedNotice(reply.openingHours),
+        )
+
         is OrderReply.MediaNotSupported -> joinBlocks(
             "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
             // Com a loja fechada não há menu que funcione: só o horário (o "1", o "2" e o "0" cairiam no silêncio do aviso).
@@ -581,6 +586,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
+        is OrderReply.OrderStatusNoneClosed -> ""
         is OrderReply.MediaNotSupported -> if (reply.openingHours != null) "" else reply.currentOptions
         is OrderReply.MediaPixReceipt -> if (reply.trackByNumber) TRACK_HINT else TRACK_HINT_STATUS
         OrderReply.LgpdConfirm -> joinBlocks(
@@ -721,9 +727,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val blocks = all.map { formatStatusBlock(it, reply.menuShortcuts) }
         if (reply.hiddenCount > 0) {
             // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item,
-            // então o caminho é "0" (volta ao menu principal) e depois "4".
-            val help = if (reply.menuShortcuts) "responda *4*" else "mande *0* e depois *4*"
-            val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja ($help)."
+            // então o caminho é "0" (volta ao menu principal) e depois "4" — mas só onde o "0" abre o menu (`menuHint`).
+            // Com a loja fechada ou no cadastro ele não abre: o texto não promete esse caminho.
+            val help = when {
+                reply.menuShortcuts -> " (responda *4*)"
+                reply.menuHint -> " (mande *0* e depois *4*)"
+                else -> ""
+            }
+            val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja$help."
             return joinBlocks(header, *blocks.toTypedArray(), more, hint)
         }
         return joinBlocks(header, *blocks.toTypedArray(), hint)
