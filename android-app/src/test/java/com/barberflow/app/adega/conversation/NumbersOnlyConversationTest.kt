@@ -8,6 +8,7 @@ import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -510,6 +511,24 @@ class NumbersOnlyConversationTest {
         assertEquals(OrderReply.OrderStatusNone, open.reply)
     }
 
+    @Test
+    fun `status without orders while closed leaves the conversation at START so the next message after opening is greeted`() {
+        val closed = closedContext()
+        val open = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer())
+        for (step in listOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
+            val before = closedWarned(inState(step))
+            val status = handle(before, "status", closed)
+            assertTrue("$step", status.reply is OrderReply.OrderStatusNoneClosed)
+            // A resposta diz "assim que abrirmos, é só mandar uma mensagem": o estado tem de ser o do aviso de loja fechada.
+            assertEquals("$step", OrderStep.START, status.next.step)
+            if (step == OrderStep.COMPLETE) assertNotEquals("$step", before.orderKey, status.next.orderKey)
+            // A loja abriu: o "oi" seguinte é atendido, não vira "não consegui entender".
+            val greeting = handle(status.next, "oi", open)
+            assertFalse("$step: ${greeting.reply}", greeting.reply is OrderReply.InvalidInput)
+            assertEquals("$step", 0, greeting.next.invalidCount)
+        }
+    }
+
     /** Opções anunciadas no texto: números com keycap, `*N*` depois de "responda/mande/digite/depois/ou" e comandos em palavra. */
     private fun announcedOptions(text: String): List<String> = buildList {
         for (n in 0..10) if (text.contains(MenuCopy.numberPrefix(n))) add(n.toString())
@@ -574,7 +593,7 @@ class NumbersOnlyConversationTest {
                         val decision = runCatching { machine.handle(state, input, ctx) }.getOrNull() as? OrderDecision.Reply ?: continue
                         val reply = decision.reply ?: continue
                         // Só o STATUS: a mídia e a localização com a loja fechada seguem como na 0.3.4 (o F2 ficou de fora).
-                        if (reply !is OrderReply.OrderStatusReply && reply !is OrderReply.OrderStatusNoneClosed) continue
+                        if (reply !is OrderReply.OrderStatusReply && reply !is OrderReply.OrderStatusNoneClosed && reply !is OrderReply.OrderStatusNone) continue
                         val text = withEmojis.format(reply) + "\n" + withEmojis.options(reply)
                         for (option in announcedOptions(text)) {
                             checked++
