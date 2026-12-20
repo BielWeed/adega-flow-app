@@ -9,6 +9,7 @@ import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -450,7 +451,11 @@ class NumbersOnlyConversationTest {
                 // O que já funcionava continua igual: o aviso à loja e o estado da conversa não dependem de a loja estar aberta.
                 assertEquals("$where: o aviso de mídia à loja continua", whenOpen.effects, whenClosed.effects)
                 assertTrue(where, whenClosed.effects.contains(OrderEffect.MarkAttention(AttentionReason.MEDIA)))
-                assertEquals("$where: o estado segue o mesmo", closedWarned(whenOpen.next), whenClosed.next)
+                // O estado é o de um TEXTO com a loja fechada (não o de mídia com a loja aberta): nada de passo avançado.
+                val sameKeys = OrderStateMachine { "k" }
+                val asText = sameKeys.handle(closedWarned(state), OrderInput("zzz"), closed) as OrderDecision.Reply
+                val asMedia = sameKeys.handle(closedWarned(state), OrderInput("", kind), closed) as OrderDecision.Reply
+                assertEquals("$where: o estado é o do texto com a loja fechada", asText.next, asMedia.next)
 
                 val notice = whenClosed.reply as OrderReply.MediaNotSupported
                 for (f in listOf(withEmojis, plain)) {
@@ -647,6 +652,216 @@ class NumbersOnlyConversationTest {
         sweep(registering, registeringStates)
         assertTrue("a varredura precisa testar opções de verdade (testou $checked)", checked >= 10)
         assertEquals("opção anunciada com a loja fechada ficou em silêncio:\n" + silent.joinToString("\n"), emptyList<String>(), silent)
+    }
+
+    // --- loja fechada: mídia e localização fazem o que um TEXTO faz, e a loja que reabre encontra o fluxo normal ----------
+
+    private val everyMediaKind = listOf(MediaKind.AUDIO, MediaKind.STICKER, MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.LOCATION)
+
+    private val registeredClosedCtx get() = closedContext()
+    private val registeredOpenCtx get() = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer())
+
+    /** Um estado por passo em que o cadastro já está resolvido, com e sem carrinho (cadastro e HANDOFF têm testes próprios). */
+    private fun resolvedStates(): List<Pair<String, OrderConversationState>> {
+        val skipped = setOf(OrderStep.ASK_NAME, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM, OrderStep.HANDOFF)
+        val addressSteps = setOf(
+            OrderStep.REPEAT_ADDRESS, OrderStep.ADDRESS_CHOICE, OrderStep.NEIGHBORHOOD, OrderStep.ADDRESS_TEXT,
+            OrderStep.ADDRESS_LOCATION_COMPLEMENT, OrderStep.PAYMENT, OrderStep.CHANGE, OrderStep.REVIEW,
+        )
+        return buildList {
+            for (step in OrderStep.entries - skipped) {
+                for (withCart in listOf(false, true)) {
+                    add(
+                        "$step${if (withCart) " com carrinho" else ""}" to OrderConversationState(
+                            step = step,
+                            orderKey = "num-only-0",
+                            cart = if (withCart) listOf(heinekenLine()) else emptyList(),
+                            // Uma lista que já não bate com o catálogo de agora: é o caso em que a máquina refaz a lista.
+                            menu = if (step == OrderStep.START || step == OrderStep.MAIN_MENU || step == OrderStep.COMPLETE) {
+                                emptyList()
+                            } else {
+                                listOf("cat:cat-cervejas", "cat:cat-gone")
+                            },
+                            categoryId = "cat-cervejas",
+                            selectedProductId = "p-heineken",
+                            selectedVariantId = "v-heineken-fardo",
+                            address = if (step in addressSteps) "Rua das Flores, 120" else null,
+                            hasLocationPin = step == OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** O que a loja que reabre tem de encontrar: o "Oi" abre o menu principal e o "1" abre as categorias, de um pedido novo. */
+    private fun assertReopenedStoreStartsNormally(afterClosed: OrderConversationState, openCtx: OrderTurnContext, where: String) {
+        val hi = machine.handle(afterClosed, OrderInput("Oi"), openCtx) as OrderDecision.Reply
+        assertEquals("$where: o 'Oi' da loja aberta abre o menu principal", OrderStep.MAIN_MENU, hi.next.step)
+        assertTrue("$where: o 'Oi' responde o menu principal, não ${hi.reply}", hi.reply is OrderReply.MainMenu)
+        assertTrue("$where: o 'Oi' não grava aviso nenhum", hi.effects.isEmpty())
+        assertTrue("$where: pedido novo, sem carrinho", hi.next.cart.isEmpty())
+        assertNull("$where: pedido novo, sem endereço", hi.next.address)
+        assertEquals("$where: pedido novo, sem pin", false, hi.next.hasLocationPin)
+        val one = machine.handle(hi.next, OrderInput("1"), openCtx) as OrderDecision.Reply
+        assertEquals("$where: o 1 abre as categorias", OrderStep.CATEGORY, one.next.step)
+        assertTrue("$where: o 1 responde as categorias, não ${one.reply}", one.reply is OrderReply.ChooseCategory)
+    }
+
+    @Test
+    fun `media and location while the store is closed leave the state a text would leave, plus the store warning`() {
+        var checked = 0
+        for ((where, state) in resolvedStates()) {
+            for (warnedBefore in listOf(false, true)) {
+                val from = if (warnedBefore) closedWarned(state) else state
+                val ctx = registeredClosedCtx
+                val asText = OrderStateMachine { "k" }.handle(from, OrderInput("zzz"), ctx) as OrderDecision.Reply
+                for (kind in everyMediaKind) {
+                    val here = "$where / $kind / aviso antes=$warnedBefore"
+                    val asMedia = OrderStateMachine { "k" }.handle(from, OrderInput("", kind), ctx) as OrderDecision.Reply
+                    checked++
+                    // O aviso de loja fechada é um efeito de texto (abre a janela de silêncio); a mídia não o abre.
+                    fun OrderConversationState.noWindow() = copy(closedNoticeUntil = null, closedNoticeOutboxId = null)
+                    assertEquals("$here: o mesmo próximo estado do texto", asText.next.noWindow(), asMedia.next.noWindow())
+                    assertEquals("$here: a loja continua sendo avisada", listOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA)), asMedia.effects)
+                    assertFalse("$here: não refaz lista", asMedia.menuRebuilt)
+                    assertFalse("$here: não conta como mensagem não entendida", asMedia.unrecognizedInput)
+                    assertTrue("$here: nunca passa a HANDOFF", asMedia.next.step != OrderStep.HANDOFF)
+                    val reply = requireNotNull(asMedia.reply)
+                    for (f in listOf(withEmojis, plain)) {
+                        val text = f.format(reply)
+                        assertTrue("$here: diz que já avisou a loja\n$text", text.contains("avisei a loja", ignoreCase = true))
+                        assertTrue("$here: diz que está fechada\n$text", text.contains("No momento estamos fechados."))
+                        assertTrue("$here: traz o horário\n$text", text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
+                        assertFalse("$here: não pede número\n$text", text.contains("*número*"))
+                        assertEquals("$here: nenhuma opção", "", f.options(reply))
+                    }
+                }
+            }
+        }
+        assertTrue("a varredura precisa cobrir os passos (cobriu $checked)", checked >= 100)
+    }
+
+    @Test
+    fun `media and location while the store is closed, then the store reopens, gives the normal flow from every step`() {
+        var checked = 0
+        for ((where, state) in resolvedStates()) {
+            for (kind in everyMediaKind) {
+                // Uma vez e duas vezes (duas mídias seguidas eram o que levava ao laço).
+                for (times in 1..2) {
+                    var current = closedWarned(state)
+                    repeat(times) {
+                        current = (machine.handle(current, OrderInput("", kind), registeredClosedCtx) as OrderDecision.Reply).next
+                    }
+                    checked++
+                    assertReopenedStoreStartsNormally(current, registeredOpenCtx, "$where / $kind x$times")
+                }
+            }
+            // Controle: o texto sempre fez isso, então o oráculo do teste está certo.
+            val afterText = (machine.handle(closedWarned(state), OrderInput("zzz"), registeredClosedCtx) as OrderDecision.Reply).next
+            assertReopenedStoreStartsNormally(afterText, registeredOpenCtx, "$where / texto (controle)")
+        }
+        assertTrue("a varredura precisa cobrir os passos (cobriu $checked)", checked >= 200)
+    }
+
+    @Test
+    fun `R1 location while closed with no neighborhood or payment method never hands off`() {
+        val noNeighborhoods = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(),
+            storeStatus = AdegaTestFixture.closedStatus,
+            neighborhoods = emptyList(),
+        ).copy(closedNoticeDelivered = true)
+        val noPayment = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(),
+            storeStatus = AdegaTestFixture.closedStatus,
+            settings = AdegaTestFixture.settings.copy(acceptPix = false, acceptCardOnDelivery = false, acceptCash = false),
+        ).copy(closedNoticeDelivered = true)
+        val cases = listOf(
+            Triple("ADDRESS_CHOICE sem bairros", inState(OrderStep.ADDRESS_CHOICE, cart = listOf(heinekenLine())), noNeighborhoods),
+            Triple("NEIGHBORHOOD sem bairros", inState(OrderStep.NEIGHBORHOOD, cart = listOf(heinekenLine()), menu = listOf("nb:nb-centro")), noNeighborhoods),
+            Triple("PAYMENT sem forma de pagamento", inState(OrderStep.PAYMENT, cart = listOf(heinekenLine()), menu = listOf("pay:PIX")), noPayment),
+        )
+        for ((where, state, closed) in cases) {
+            val noted = machine.handle(closedWarned(state), OrderInput("", MediaKind.LOCATION), closed) as OrderDecision.Reply
+            assertEquals("$where: volta ao início, como um texto", OrderStep.START, noted.next.step)
+            assertTrue("$where: não pausa a conversa nem chama a dona como atendimento", noted.effects.none { it is OrderEffect.MarkAttention && it.reason != AttentionReason.MEDIA })
+            assertTrue("$where: responde que a loja está fechada", withEmojis.format(requireNotNull(noted.reply)).contains("No momento estamos fechados."))
+            val reopened = AdegaTestFixture.context(
+                customer = AdegaTestFixture.confirmedCustomer(),
+                neighborhoods = closed.neighborhoods,
+                settings = closed.settings,
+            )
+            assertReopenedStoreStartsNormally(noted.next, reopened, where)
+        }
+    }
+
+    @Test
+    fun `R2 location while closed does not advance the address step or take the next hello as the complement`() {
+        val closed = registeredClosedCtx
+        // Endereço por texto: a localização NÃO avança para o complemento (o "Oi" da reabertura virava o complemento).
+        val typing = machine.handle(closedWarned(inState(OrderStep.ADDRESS_TEXT, cart = listOf(heinekenLine()))), OrderInput("", MediaKind.LOCATION), closed) as OrderDecision.Reply
+        assertEquals(OrderStep.START, typing.next.step)
+        assertNull("o pin não vira endereço gravado", typing.next.address)
+        assertEquals(false, typing.next.hasLocationPin)
+        assertReopenedStoreStartsNormally(typing.next, registeredOpenCtx, "ADDRESS_TEXT")
+    }
+
+    @Test
+    fun `R2 location while closed over a list the machine would rebuild keeps no new list and no pending number`() {
+        val closed = registeredClosedCtx
+        // Lista que a máquina refaria (item que já não vale) sem que o cliente visse a nova: nada de lista nova guardada.
+        for (step in listOf(OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.VARIANT, OrderStep.CART, OrderStep.NEIGHBORHOOD, OrderStep.PAYMENT, OrderStep.ADDRESS_CHOICE)) {
+            val stale = inState(step, cart = listOf(heinekenLine()), menu = listOf("cat:cat-cervejas", "cat:cat-gone"))
+                .copy(categoryId = "cat-cervejas", selectedProductId = "p-heineken", selectedVariantId = "v-heineken-fardo")
+            val noted = machine.handle(closedWarned(stale), OrderInput("", MediaKind.LOCATION), closed) as OrderDecision.Reply
+            assertEquals("$step: volta ao início", OrderStep.START, noted.next.step)
+            assertTrue("$step: nenhuma lista guardada", noted.next.menu.isEmpty())
+            assertFalse("$step: não deixa lista refeita pendente", noted.menuRebuilt)
+            // O número que o cliente tinha na tela velha NÃO escolhe nada na loja que reabre.
+            val reopenedPick = machine.handle(noted.next, OrderInput("2"), registeredOpenCtx) as OrderDecision.Reply
+            assertEquals("$step: o 2 depois de reabrir é início de conversa, não escolha de item", OrderStep.MAIN_MENU, reopenedPick.next.step)
+            assertTrue("$step: ${reopenedPick.reply}", reopenedPick.reply is OrderReply.MainMenu)
+            assertReopenedStoreStartsNormally(noted.next, registeredOpenCtx, "$step (lista velha)")
+        }
+    }
+
+    @Test
+    fun `R3 two media while closed, then hello after reopening, is the normal flow and not the loop breaker`() {
+        for (kind in listOf(MediaKind.AUDIO, MediaKind.STICKER, MediaKind.IMAGE, MediaKind.DOCUMENT)) {
+            for (start in listOf(OrderStep.START, OrderStep.COMPLETE)) {
+                val first = machine.handle(closedWarned(inState(start)), OrderInput("", kind), registeredClosedCtx) as OrderDecision.Reply
+                val second = machine.handle(first.next, OrderInput("", kind), registeredClosedCtx) as OrderDecision.Reply
+                assertReopenedStoreStartsNormally(second.next, registeredOpenCtx, "$start/$kind")
+                assertEquals("$start/$kind: nada de contagem de inválidos pendurada", 0, second.next.invalidCount)
+                assertEquals("$start/$kind: nada de contagem de mídia pendurada", 0, second.next.mediaCount)
+            }
+        }
+        // Mesmo com três mídias seguidas com a loja fechada, a conversa não é entregue ao laço (HANDOFF) nem fica muda.
+        var current = closedWarned(inState(OrderStep.START))
+        repeat(4) {
+            val d = machine.handle(current, OrderInput("", MediaKind.AUDIO), registeredClosedCtx) as OrderDecision.Reply
+            assertTrue("a ${it + 1}ª mídia ainda responde", d.reply != null)
+            assertTrue("a ${it + 1}ª mídia não vai a HANDOFF", d.next.step != OrderStep.HANDOFF)
+            assertTrue(d.effects.none { e -> e is OrderEffect.MarkAttention && e.reason == AttentionReason.LOOP })
+            current = d.next
+        }
+    }
+
+    @Test
+    fun `R4 cancelling the erase-my-data question while closed gives the closed notice and not the silent menu`() {
+        val state = inState(OrderStep.LGPD_CONFIRM)
+        // Aviso ainda não entregue: o cliente recebe o texto de loja fechada.
+        val notDelivered = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer(), storeStatus = AdegaTestFixture.closedStatus)
+        val cancel = machine.handle(state, OrderInput("2"), notDelivered) as OrderDecision.Reply
+        assertTrue("o 2 não devolve o menu mudo (veio ${cancel.reply})", cancel.reply is OrderReply.StoreClosed)
+        assertEquals(OrderStep.START, cancel.next.step)
+        // Aviso já entregue e valendo: fica em silêncio como qualquer texto, mas nunca oferece o menu que ficaria mudo.
+        val delivered = machine.handle(closedWarned(state), OrderInput("2"), closedContext()) as OrderDecision.Reply
+        assertTrue("o 2 com o aviso entregue não oferece o menu (veio ${delivered.reply})", delivered.reply !is OrderReply.MainMenu)
+        // Controle: com a loja aberta o "2" continua devolvendo o menu principal.
+        val open = machine.handle(state, OrderInput("2"), registeredOpenCtx) as OrderDecision.Reply
+        assertTrue(open.reply is OrderReply.MainMenu)
+        assertEquals(OrderStep.MAIN_MENU, open.next.step)
     }
 
     @Test

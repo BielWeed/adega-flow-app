@@ -244,7 +244,7 @@ sealed interface OrderReply {
 
     /**
      * Localização recebida fora dos passos de endereço (`location_noted`). Com [openingHours] (a loja está fechada) a
-     * resposta não leva opções: nenhum número do menu serviria, e o texto avisa o horário em vez disso.
+     * resposta não leva opções nem usa a localização: diz que a loja foi avisada e traz o horário, como em [StoreClosed].
      */
     data class LocationNoted(val currentOptions: String, val openingHours: String? = null) : OrderReply
 
@@ -388,9 +388,9 @@ sealed interface OrderReply {
          */
         val zeroThenFourReachesStore: Boolean = true,
         /**
-         * Não nulo quando a loja está fechada (e o cadastro já está resolvido): o aviso à loja e o estado da conversa são
-         * os mesmos, mas a resposta não leva menu nem opções, porque o "1", o "2" e o "0" cairiam no silêncio do aviso de
-         * loja fechada. O texto traz o horário de funcionamento, formatado como em [StoreClosed].
+         * Não nulo quando a loja está fechada (e o cadastro já está resolvido): a conversa volta ao início, como com um
+         * texto, e a resposta não leva menu nem opções (o "1", o "2" e o "0" cairiam no silêncio do aviso de loja
+         * fechada). O texto diz que a loja foi avisada e traz o horário de funcionamento, formatado como em [StoreClosed].
          */
         val openingHours: String? = null,
     ) : OrderReply

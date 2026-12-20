@@ -300,8 +300,10 @@ class OrderStateMachine(
         kind: MediaKind,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        if (kind == MediaKind.LOCATION) {
-            return withoutClosedStoreMenu(handleLocationMedia(state, ctx), ctx)
+        // Loja fechada com o cadastro resolvido: a mídia faz o que um texto faria (ver closedStoreMediaDecision).
+        val closedLikeText = closedStoreAnswersMediaLikeText(state, ctx)
+        if (kind == MediaKind.LOCATION && !closedLikeText) {
+            return handleLocationMedia(state, ctx)
         }
 
         if (kind in setOf(MediaKind.IMAGE, MediaKind.IMAGE_WITH_CAPTION, MediaKind.DOCUMENT) &&
@@ -323,6 +325,12 @@ class OrderStateMachine(
                     unrecognizedInput = false,
                 )
             }
+        }
+
+        // O comprovante Pix (acima) vem antes. Daqui em diante, com a loja fechada, nada conta como mensagem inválida,
+        // nada avança passo e nada vira atendimento (HANDOFF/LOOP): o próximo "Oi" com a loja aberta encontra o início.
+        if (closedLikeText) {
+            return closedStoreMediaDecision(state, kind, ctx)
         }
 
         val nextInvalid = state.invalidCount + 1
@@ -383,21 +391,6 @@ class OrderStateMachine(
             else -> state.copy(invalidCount = nextInvalid, mediaCount = nextMedia, softErrorCount = 0)
         }
 
-        // Loja fechada: o aviso à loja e o estado são os de sempre, mas o texto não oferece menu nenhum (o "1", o "2" e o
-        // "0" cairiam no silêncio do aviso de loja fechada). Só o horário.
-        if (closedStoreHidesMenu(targetState.step, ctx)) {
-            return OrderDecision.Reply(
-                next = targetState,
-                reply = OrderReply.MediaNotSupported(
-                    currentOptions = "",
-                    zeroThenFourReachesStore = false,
-                    openingHours = OrderReplyFormatter.formatOpeningHours(ctx.hours),
-                ),
-                effects = extraEffects,
-                unrecognizedInput = unrecognized,
-            )
-        }
-
         // A lista reapresentada sai do catálogo de agora: item que deixou de valer não aparece nem renumera o que vem depois.
         val stale = staleMenuRebuild(targetState, ctx)
         if (stale != null) {
@@ -435,17 +428,25 @@ class OrderStateMachine(
     }
 
     /**
-     * Com a loja fechada e o cadastro resolvido, a localização é registrada como sempre (estado e efeitos iguais), mas a
-     * resposta não oferece lista nem "0 Menu principal": o aviso só diz que recebeu e o horário.
+     * Loja fechada e cadastro resolvido: áudio, foto, figurinha, documento e localização fazem exatamente o que um TEXTO
+     * faz com a loja fechada ([storeClosedDecision]: volta ao início, sem carrinho, sem lista, sem contagem de inválidos),
+     * mais o aviso à loja ([AttentionReason.MEDIA]). Nada avança passo, endereço ou menu, e nada vai a atendimento: o texto
+     * "já avisei a loja, estamos fechados" é verdade, e a próxima mensagem com a loja aberta abre o fluxo normal.
      */
-    private fun withoutClosedStoreMenu(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
-        if (!closedStoreHidesMenu(decision.next.step, ctx)) return decision
-        return decision.copy(
-            reply = OrderReply.LocationNoted(
-                currentOptions = "",
-                openingHours = OrderReplyFormatter.formatOpeningHours(ctx.hours),
-            ),
-            menuRebuilt = false,
+    private fun closedStoreMediaDecision(
+        state: OrderConversationState,
+        kind: MediaKind,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val openingHours = OrderReplyFormatter.formatOpeningHours(ctx.hours)
+        val reply = if (kind == MediaKind.LOCATION) {
+            OrderReply.LocationNoted(currentOptions = "", openingHours = openingHours)
+        } else {
+            OrderReply.MediaNotSupported(currentOptions = "", zeroThenFourReachesStore = false, openingHours = openingHours)
+        }
+        return storeClosedDecision(state, ctx).copy(
+            reply = reply,
+            effects = listOf(OrderEffect.MarkAttention(AttentionReason.MEDIA)),
         )
     }
 
@@ -1528,6 +1529,9 @@ class OrderStateMachine(
                         reply = OrderReply.AskAge18(ctx.customer.name),
                     )
 
+                    // Loja fechada: o menu principal ofereceria "1" e "2" que cairiam no silêncio do aviso de loja fechada.
+                    !ctx.storeStatus.open -> storeClosedDecision(state, ctx)
+
                     else -> OrderDecision.Reply(
                         next = OrderConversationState(
                             step = OrderStep.MAIN_MENU,
@@ -1548,12 +1552,16 @@ internal fun storeDisplayName(settings: StoreSettings): String =
     settings.storeName.trim().ifEmpty { "loja" }
 
 /**
- * Loja fechada e cadastro resolvido: nenhum menu serve, porque o "1", o "2" e o "0" voltariam ao aviso de loja fechada, que
- * depois de entregue fica em silêncio. Nome, idade e a confirmação de apagar dados funcionam com a loja fechada e
- * continuam repetindo a pergunta do passo.
+ * Loja fechada e cadastro resolvido: é a mesma condição em que uma mensagem de TEXTO cai em `storeClosedDecision`. Nome,
+ * idade e a confirmação de apagar dados funcionam com a loja fechada e continuam repetindo a pergunta do passo; em START
+ * sem cadastro completo o início também pergunta nome ou idade antes de avisar que fechou.
  */
-internal fun closedStoreHidesMenu(step: OrderStep, ctx: OrderTurnContext): Boolean =
-    !ctx.storeStatus.open && step != OrderStep.ASK_NAME && step != OrderStep.ASK_AGE_18 && step != OrderStep.LGPD_CONFIRM
+internal fun closedStoreAnswersMediaLikeText(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
+    !ctx.storeStatus.open &&
+        state.step != OrderStep.ASK_NAME &&
+        state.step != OrderStep.ASK_AGE_18 &&
+        state.step != OrderStep.LGPD_CONFIRM &&
+        !(state.step == OrderStep.START && !isRegistrationComplete(state, ctx))
 
 /**
  * Predicado único que decide se o comando `0`/`menu`/`reiniciar` abre o menu principal agora.

@@ -212,7 +212,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.LocationNoted ->
             if (reply.openingHours != null) {
-                joinBlocks("*Localização recebida!*${suffix(" 📍")}", storeClosedNotice(reply.openingHours))
+                joinBlocks("*Localização recebida!*${suffix(" 📍")} Já avisei a loja.", storeClosedNotice(reply.openingHours))
             } else {
                 joinBlocks(
                     "*Localização recebida!*${suffix(" 📍")} Vou usar na hora do endereço.",
