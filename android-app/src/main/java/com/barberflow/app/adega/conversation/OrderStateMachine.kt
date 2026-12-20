@@ -55,8 +55,9 @@ class OrderStateMachine(
      * Aviso de "loja fechada" uma vez por conversa. Sem isto, cada texto recebido com a loja fechada
      * devolvia o aviso e zerava o contador do loop-breaker (a resposta não conta como "não entendi"),
      * então outro robô do outro lado mantinha o laço até a trava de respostas por conversa.
-     * Com o aviso já dado e a janela valendo, a resposta some (os efeitos, como confirmar nome e 18+,
-     * continuam). Loja aberta num turno qualquer encerra a janela.
+     * Com o aviso já dado e a janela valendo, a resposta some (os efeitos, como confirmar nome e 18+ e o aviso
+     * à loja de uma mídia, continuam). Mídia e localização com a loja fechada usam o MESMO aviso e a MESMA janela.
+     * Loja aberta num turno qualquer encerra a janela.
      */
     private fun applyClosedNoticeWindow(
         state: OrderConversationState,
@@ -69,7 +70,7 @@ class OrderStateMachine(
             return if (decision.next.closedNoticeUntil == null && decision.next.closedNoticeOutboxId == null) decision
             else decision.copy(next = decision.next.copy(closedNoticeUntil = null, closedNoticeOutboxId = null))
         }
-        if (decision.reply !is OrderReply.StoreClosed) {
+        if (!isClosedStoreNotice(decision.reply)) {
             // Loja fechada e outra resposta (status, atendente, nome...): a janela do aviso segue valendo.
             return if (decision.next.closedNoticeUntil == until && decision.next.closedNoticeOutboxId == noticeId) decision
             else decision.copy(next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId))
@@ -426,6 +427,12 @@ class OrderStateMachine(
             menuRebuilt = ctx.rebuiltMenuUndelivered && targetState.hasSelectableMenu(),
         )
     }
+
+    /** O aviso de loja fechada: o de texto e o de mídia/localização (que também diz "já avisei a loja"). */
+    private fun isClosedStoreNotice(reply: OrderReply?): Boolean =
+        reply is OrderReply.StoreClosed ||
+            (reply is OrderReply.MediaNotSupported && reply.openingHours != null) ||
+            (reply is OrderReply.LocationNoted && reply.openingHours != null)
 
     /**
      * Loja fechada e cadastro resolvido: áudio, foto, figurinha, documento e localização fazem exatamente o que um TEXTO

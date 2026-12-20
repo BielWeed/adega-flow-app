@@ -445,7 +445,7 @@ class NumbersOnlyConversationTest {
         for (state in states) {
             for (kind in closedMedia) {
                 val where = "${state.step}/$kind"
-                val whenClosed = machine.handle(closedWarned(state), OrderInput("", kind), closed) as OrderDecision.Reply
+                val whenClosed = machine.handle(state, OrderInput("", kind), closed) as OrderDecision.Reply
                 val whenOpen = machine.handle(state, OrderInput("", kind), open) as OrderDecision.Reply
 
                 // O que já funcionava continua igual: o aviso à loja e o estado da conversa não dependem de a loja estar aberta.
@@ -453,8 +453,8 @@ class NumbersOnlyConversationTest {
                 assertTrue(where, whenClosed.effects.contains(OrderEffect.MarkAttention(AttentionReason.MEDIA)))
                 // O estado é o de um TEXTO com a loja fechada (não o de mídia com a loja aberta): nada de passo avançado.
                 val sameKeys = OrderStateMachine { "k" }
-                val asText = sameKeys.handle(closedWarned(state), OrderInput("zzz"), closed) as OrderDecision.Reply
-                val asMedia = sameKeys.handle(closedWarned(state), OrderInput("", kind), closed) as OrderDecision.Reply
+                val asText = sameKeys.handle(state, OrderInput("zzz"), closed) as OrderDecision.Reply
+                val asMedia = sameKeys.handle(state, OrderInput("", kind), closed) as OrderDecision.Reply
                 assertEquals("$where: o estado é o do texto com a loja fechada", asText.next, asMedia.next)
 
                 val notice = whenClosed.reply as OrderReply.MediaNotSupported
@@ -720,14 +720,15 @@ class NumbersOnlyConversationTest {
                     val here = "$where / $kind / aviso antes=$warnedBefore"
                     val asMedia = OrderStateMachine { "k" }.handle(from, OrderInput("", kind), ctx) as OrderDecision.Reply
                     checked++
-                    // O aviso de loja fechada é um efeito de texto (abre a janela de silêncio); a mídia não o abre.
-                    fun OrderConversationState.noWindow() = copy(closedNoticeUntil = null, closedNoticeOutboxId = null)
-                    assertEquals("$here: o mesmo próximo estado do texto", asText.next.noWindow(), asMedia.next.noWindow())
+                    assertEquals("$here: o mesmo próximo estado do texto, inclusive a janela do aviso", asText.next, asMedia.next)
+                    assertEquals("$here: responde ou cala como o texto", asText.reply == null, asMedia.reply == null)
+                    assertEquals("$here: avisa a janela como o texto", asText.closedNoticeIssued, asMedia.closedNoticeIssued)
                     assertEquals("$here: a loja continua sendo avisada", listOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA)), asMedia.effects)
                     assertFalse("$here: não refaz lista", asMedia.menuRebuilt)
                     assertFalse("$here: não conta como mensagem não entendida", asMedia.unrecognizedInput)
                     assertTrue("$here: nunca passa a HANDOFF", asMedia.next.step != OrderStep.HANDOFF)
-                    val reply = requireNotNull(asMedia.reply)
+                    // Com o aviso já entregue e a janela valendo a resposta some, como a do texto (o aviso à loja segue).
+                    val reply = asMedia.reply ?: continue
                     for (f in listOf(withEmojis, plain)) {
                         val text = f.format(reply)
                         assertTrue("$here: diz que já avisou a loja\n$text", text.contains("avisei a loja", ignoreCase = true))
@@ -782,7 +783,7 @@ class NumbersOnlyConversationTest {
             Triple("PAYMENT sem forma de pagamento", inState(OrderStep.PAYMENT, cart = listOf(heinekenLine()), menu = listOf("pay:PIX")), noPayment),
         )
         for ((where, state, closed) in cases) {
-            val noted = machine.handle(closedWarned(state), OrderInput("", MediaKind.LOCATION), closed) as OrderDecision.Reply
+            val noted = machine.handle(state, OrderInput("", MediaKind.LOCATION), closed) as OrderDecision.Reply
             assertEquals("$where: volta ao início, como um texto", OrderStep.START, noted.next.step)
             assertTrue("$where: não pausa a conversa nem chama a dona como atendimento", noted.effects.none { it is OrderEffect.MarkAttention && it.reason != AttentionReason.MEDIA })
             assertTrue("$where: responde que a loja está fechada", withEmojis.format(requireNotNull(noted.reply)).contains("No momento estamos fechados."))
@@ -836,15 +837,49 @@ class NumbersOnlyConversationTest {
                 assertEquals("$start/$kind: nada de contagem de mídia pendurada", 0, second.next.mediaCount)
             }
         }
-        // Mesmo com três mídias seguidas com a loja fechada, a conversa não é entregue ao laço (HANDOFF) nem fica muda.
-        var current = closedWarned(inState(OrderStep.START))
-        repeat(4) {
-            val d = machine.handle(current, OrderInput("", MediaKind.AUDIO), registeredClosedCtx) as OrderDecision.Reply
-            assertTrue("a ${it + 1}ª mídia ainda responde", d.reply != null)
-            assertTrue("a ${it + 1}ª mídia não vai a HANDOFF", d.next.step != OrderStep.HANDOFF)
-            assertTrue(d.effects.none { e -> e is OrderEffect.MarkAttention && e.reason == AttentionReason.LOOP })
+    }
+
+    @Test
+    fun `five media in a row while closed give one reply and four silences, and the store is warned every time`() {
+        val kinds = listOf(MediaKind.AUDIO, MediaKind.STICKER, MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.LOCATION)
+        var current = inState(OrderStep.START)
+        val replies = mutableListOf<OrderReply?>()
+        for (kind in kinds) {
+            val d = machine.handle(current, OrderInput("", kind), registeredClosedCtx) as OrderDecision.Reply
+            replies += d.reply
+            assertEquals("$kind: o aviso à loja continua", listOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA)), d.effects)
+            assertTrue("$kind: nunca vai a HANDOFF", d.next.step != OrderStep.HANDOFF)
+            assertFalse("$kind: não conta como não entendida (o aviso segue)", d.unrecognizedInput)
             current = d.next
         }
+        assertEquals("1 resposta e 4 silêncios", listOf(true, false, false, false, false), replies.map { it != null })
+        assertTrue("a resposta é o aviso de mídia com a loja fechada", replies.first() is OrderReply.MediaNotSupported)
+        assertReopenedStoreStartsNormally(current, registeredOpenCtx, "depois das 5 mídias")
+    }
+
+    @Test
+    fun `media after a text that opened the closed window is silent, and text after a media that opened it is silent too`() {
+        val closed = registeredClosedCtx
+        for (kind in everyMediaKind) {
+            val text = machine.handle(inState(OrderStep.START), OrderInput("zzz"), closed) as OrderDecision.Reply
+            assertTrue("o texto abre a janela com o aviso", text.reply is OrderReply.StoreClosed && text.closedNoticeIssued)
+            val media = machine.handle(text.next, OrderInput("", kind), closed) as OrderDecision.Reply
+            assertEquals("$kind depois do texto: silêncio", null, media.reply)
+            assertEquals("$kind depois do texto: o aviso à loja segue", listOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA)), media.effects)
+
+            val first = machine.handle(inState(OrderStep.START), OrderInput("", kind), closed) as OrderDecision.Reply
+            assertTrue("$kind abre a janela com o aviso", first.reply != null && first.closedNoticeIssued)
+            assertTrue("$kind: a janela vale", (first.next.closedNoticeUntil ?: 0L) > AdegaTestFixture.NOW)
+            val textAfter = machine.handle(first.next.copy(closedNoticeOutboxId = "reply:closed-0"), OrderInput("zzz"), closed) as OrderDecision.Reply
+            assertEquals("texto depois de $kind: silêncio", null, textAfter.reply)
+        }
+        // Aviso que NÃO saiu (outbox cancelada ou na fila): a janela não vale e o aviso se repete, como com o texto.
+        val notOut = registeredClosedCtx.copy(closedNoticeDelivered = false)
+        val first = machine.handle(inState(OrderStep.START), OrderInput("", MediaKind.AUDIO), notOut) as OrderDecision.Reply
+        val again = machine.handle(first.next, OrderInput("", MediaKind.AUDIO), notOut) as OrderDecision.Reply
+        assertTrue("aviso que não saiu é repetido", again.reply is OrderReply.MediaNotSupported)
+        val textAfter = machine.handle(first.next, OrderInput("zzz"), notOut) as OrderDecision.Reply
+        assertTrue("o texto também repete o aviso que não saiu", textAfter.reply is OrderReply.StoreClosed)
     }
 
     @Test
