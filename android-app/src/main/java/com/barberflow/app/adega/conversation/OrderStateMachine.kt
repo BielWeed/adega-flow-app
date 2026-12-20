@@ -295,7 +295,7 @@ class OrderStateMachine(
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (kind == MediaKind.LOCATION) {
-            return handleLocationMedia(state, ctx)
+            return withoutClosedStoreMenu(handleLocationMedia(state, ctx), ctx)
         }
 
         if (kind in setOf(MediaKind.IMAGE, MediaKind.IMAGE_WITH_CAPTION, MediaKind.DOCUMENT) &&
@@ -377,6 +377,21 @@ class OrderStateMachine(
             else -> state.copy(invalidCount = nextInvalid, mediaCount = nextMedia, softErrorCount = 0)
         }
 
+        // Loja fechada: o aviso à loja e o estado são os de sempre, mas o texto não oferece menu nenhum (o "1", o "2" e o
+        // "0" cairiam no silêncio do aviso de loja fechada). Só o horário.
+        if (closedStoreHidesMenu(targetState.step, ctx)) {
+            return OrderDecision.Reply(
+                next = targetState,
+                reply = OrderReply.MediaNotSupported(
+                    currentOptions = "",
+                    zeroThenFourReachesStore = false,
+                    openingHours = OrderReplyFormatter.formatOpeningHours(ctx.hours),
+                ),
+                effects = extraEffects,
+                unrecognizedInput = unrecognized,
+            )
+        }
+
         // A lista reapresentada sai do catálogo de agora: item que deixou de valer não aparece nem renumera o que vem depois.
         val stale = staleMenuRebuild(targetState, ctx)
         if (stale != null) {
@@ -410,6 +425,21 @@ class OrderStateMachine(
             effects = extraEffects,
             unrecognizedInput = unrecognized,
             menuRebuilt = ctx.rebuiltMenuUndelivered && targetState.hasSelectableMenu(),
+        )
+    }
+
+    /**
+     * Com a loja fechada e o cadastro resolvido, a localização é registrada como sempre (estado e efeitos iguais), mas a
+     * resposta não oferece lista nem "0 Menu principal": o aviso só diz que recebeu e o horário.
+     */
+    private fun withoutClosedStoreMenu(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
+        if (!closedStoreHidesMenu(decision.next.step, ctx)) return decision
+        return decision.copy(
+            reply = OrderReply.LocationNoted(
+                currentOptions = "",
+                openingHours = OrderReplyFormatter.formatOpeningHours(ctx.hours),
+            ),
+            menuRebuilt = false,
         )
     }
 
@@ -1510,6 +1540,14 @@ class OrderStateMachine(
 
 internal fun storeDisplayName(settings: StoreSettings): String =
     settings.storeName.trim().ifEmpty { "loja" }
+
+/**
+ * Loja fechada e cadastro resolvido: nenhum menu serve, porque o "1", o "2" e o "0" voltariam ao aviso de loja fechada, que
+ * depois de entregue fica em silêncio. Nome, idade e a confirmação de apagar dados funcionam com a loja fechada e
+ * continuam repetindo a pergunta do passo.
+ */
+internal fun closedStoreHidesMenu(step: OrderStep, ctx: OrderTurnContext): Boolean =
+    !ctx.storeStatus.open && step != OrderStep.ASK_NAME && step != OrderStep.ASK_AGE_18 && step != OrderStep.LGPD_CONFIRM
 
 /**
  * Predicado único que decide se o comando `0`/`menu`/`reiniciar` abre o menu principal agora.

@@ -1,9 +1,11 @@
 package com.barberflow.app.adega.conversation
 
+import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -396,6 +398,156 @@ class NumbersOnlyConversationTest {
         }
         assertTrue("a varredura precisa encontrar o anúncio em algum estado", announcing >= 4)
         assertEquals("anunciou 0 e depois 4 onde isso não leva à loja:\n" + broken.joinToString("\n"), emptyList<String>(), broken)
+    }
+
+    // --- loja fechada: nenhuma resposta anuncia um caminho que termina em silêncio --------------------------------------
+
+    private val closedMedia = listOf(MediaKind.AUDIO, MediaKind.STICKER, MediaKind.IMAGE)
+
+    private fun closedWarned(state: OrderConversationState) = state.copy(
+        closedNoticeUntil = AdegaTestFixture.NOW + 3_600_000L,
+        closedNoticeOutboxId = "reply:closed-0",
+    )
+
+    /** Cliente cadastrado, loja fechada e o aviso "loja fechada" já entregue: o "1" e o "0" ficam em silêncio. */
+    private fun closedContext(openOrders: List<com.barberflow.app.adega.domain.Order> = emptyList()) =
+        AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(),
+            storeStatus = AdegaTestFixture.closedStatus,
+            openOrders = openOrders,
+        ).copy(closedNoticeDelivered = true)
+
+    @Test
+    fun `media while the store is closed warns the store as before but offers no menu that would stay silent`() {
+        val closed = closedContext()
+        val open = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer())
+        val states = listOf(
+            inState(OrderStep.START),
+            inState(OrderStep.MAIN_MENU),
+            inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas", "cat:cat-destilados")),
+            inState(OrderStep.CART, cart = listOf(heinekenLine())),
+        )
+        for (state in states) {
+            for (kind in closedMedia) {
+                val where = "${state.step}/$kind"
+                val whenClosed = machine.handle(closedWarned(state), OrderInput("", kind), closed) as OrderDecision.Reply
+                val whenOpen = machine.handle(state, OrderInput("", kind), open) as OrderDecision.Reply
+
+                // O que já funcionava continua igual: o aviso à loja e o estado da conversa não dependem de a loja estar aberta.
+                assertEquals("$where: o aviso de mídia à loja continua", whenOpen.effects, whenClosed.effects)
+                assertTrue(where, whenClosed.effects.contains(OrderEffect.MarkAttention(AttentionReason.MEDIA)))
+                assertEquals("$where: o estado segue o mesmo", closedWarned(whenOpen.next), whenClosed.next)
+
+                val notice = whenClosed.reply as OrderReply.MediaNotSupported
+                for (f in listOf(withEmojis, plain)) {
+                    val text = f.format(notice)
+                    assertTrue("$where: $text", text.startsWith("Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja."))
+                    assertTrue("$where: diz que a loja está fechada\n$text", text.contains("No momento estamos fechados."))
+                    assertTrue("$where: traz o horário\n$text", text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
+                    assertFalse("$where: não oferece pedido\n$text", text.contains("Fazer pedido"))
+                    assertFalse("$where: não pede número\n$text", text.contains("*número*"))
+                    assertFalse("$where: não promete 0 e depois 4\n$text", text.contains("*0* e depois"))
+                    assertEquals("$where: nenhuma opção", "", f.options(notice))
+                }
+                // Controle: com a loja aberta o aviso continua levando o menu de sempre.
+                assertTrue(where, withEmojis.format(whenOpen.reply!!).contains("*número*"))
+            }
+        }
+    }
+
+    @Test
+    fun `media while the store is closed and the name or age is being asked still repeats the question`() {
+        val fresh = AdegaTestFixture.context(
+            customer = AdegaTestFixture.newCustomer(),
+            isNewCustomer = true,
+            storeStatus = AdegaTestFixture.closedStatus,
+        )
+        val askName = machine.handle(inState(OrderStep.ASK_NAME), audio(), fresh) as OrderDecision.Reply
+        assertEquals(OrderStep.ASK_NAME, askName.next.step)
+        assertTrue(withEmojis.format(askName.reply!!), withEmojis.format(askName.reply!!).contains("qual é o seu *nome*?"))
+
+        val nameKnown = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer().copy(age18ConfirmedAt = null),
+            storeStatus = AdegaTestFixture.closedStatus,
+        )
+        val askAge = machine.handle(inState(OrderStep.ASK_AGE_18), audio(), nameKnown) as OrderDecision.Reply
+        assertEquals(OrderStep.ASK_AGE_18, askAge.next.step)
+        assertTrue(withEmojis.format(askAge.reply!!), withEmojis.format(askAge.reply!!).contains("*Sim, tenho 18 anos ou mais*"))
+    }
+
+    /** Opções anunciadas no texto: números com keycap, `*N*` depois de "responda/mande/digite/depois/ou" e comandos em palavra. */
+    private fun announcedOptions(text: String): List<String> = buildList {
+        for (n in 0..10) if (text.contains(MenuCopy.numberPrefix(n))) add(n.toString())
+        Regex("(?i)(?:responda|mande|digite|depois|ou)\\s+\\*(\\d+)\\*").findAll(text).forEach { add(it.groupValues[1]) }
+        Regex("(?i)(?:responda|mande|digite|escreva)\\s+\\*([A-Za-z]+)\\*").findAll(text).forEach { add(it.groupValues[1]) }
+    }.distinct()
+
+    /**
+     * Varredura com a loja fechada: TODA opção anunciada numa resposta, mandada no passo seguinte, tem de produzir uma
+     * resposta (nunca o silêncio da janela do aviso "loja fechada").
+     */
+    @Test
+    fun `every option announced in a reply while the store is closed gets a reply`() {
+        val registered = AdegaTestFixture.confirmedCustomer()
+        val pixOrder = AdegaTestFixture.sampleOrder(id = "ord-closed-pix", orderNumber = 15, status = OrderStatus.NEW, paymentMethod = PaymentMethod.PIX)
+        val closedStatus = AdegaTestFixture.closedStatus
+        val warned = mapOf(
+            "cadastrado, sem pedidos" to closedContext(),
+            "cadastrado, Pix aberto" to closedContext(listOf(pixOrder)),
+        )
+        val warnedStates = listOf(
+            inState(OrderStep.START),
+            inState(OrderStep.MAIN_MENU),
+            inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas", "cat:cat-destilados", "cat:cat-refris", "cat:cat-gelo")),
+            inState(OrderStep.PRODUCT, menu = listOf("prod:p-heineken")),
+            inState(OrderStep.CART, cart = listOf(heinekenLine())),
+            inState(OrderStep.QUANTITY, cart = listOf(skolLine())),
+            inState(OrderStep.ADDRESS_TEXT, cart = listOf(heinekenLine())),
+            inState(OrderStep.COMPLETE),
+        ).map(::closedWarned)
+        val registering = mapOf(
+            "sem nome" to AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer(), isNewCustomer = true, storeStatus = closedStatus),
+            "sem idade" to AdegaTestFixture.context(customer = registered.copy(age18ConfirmedAt = null), storeStatus = closedStatus),
+            "sem idade, Pix aberto" to AdegaTestFixture.context(customer = registered.copy(age18ConfirmedAt = null), storeStatus = closedStatus, openOrders = listOf(pixOrder)),
+        )
+        val registeringStates = listOf(inState(OrderStep.START), inState(OrderStep.ASK_NAME), inState(OrderStep.ASK_AGE_18))
+        val inputs = listOf(
+            audio(),
+            OrderInput("", MediaKind.IMAGE),
+            OrderInput("", MediaKind.STICKER),
+            OrderInput("", MediaKind.DOCUMENT),
+            OrderInput("", MediaKind.LOCATION),
+            OrderInput("zzz"),
+            OrderInput("0"),
+            OrderInput("1"),
+            OrderInput("4"),
+        )
+        var checked = 0
+        val silent = mutableListOf<String>()
+        fun sweep(contexts: Map<String, OrderTurnContext>, states: List<OrderConversationState>) {
+            for ((ctxName, ctx) in contexts) {
+                for (state in states) {
+                    if (ctxName.startsWith("sem nome") && state.step == OrderStep.ASK_AGE_18) continue
+                    if (ctxName.startsWith("sem idade") && state.step == OrderStep.ASK_NAME) continue
+                    for (input in inputs) {
+                        val decision = runCatching { machine.handle(state, input, ctx) }.getOrNull() as? OrderDecision.Reply ?: continue
+                        val reply = decision.reply ?: continue
+                        val text = withEmojis.format(reply) + "\n" + withEmojis.options(reply)
+                        for (option in announcedOptions(text)) {
+                            checked++
+                            val followUp = machine.handle(decision.next, OrderInput(option), ctx) as? OrderDecision.Reply
+                            if (followUp?.reply == null) {
+                                silent += "$ctxName / ${state.step} / ${input.text.ifEmpty { input.mediaKind.name }} -> '$option' ficou em silêncio (${reply::class.simpleName})"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        sweep(warned, warnedStates)
+        sweep(registering, registeringStates)
+        assertTrue("a varredura precisa testar opções de verdade (testou $checked)", checked >= 10)
+        assertEquals("opção anunciada com a loja fechada ficou em silêncio:\n" + silent.joinToString("\n"), emptyList<String>(), silent)
     }
 
     @Test
