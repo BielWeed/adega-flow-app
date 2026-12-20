@@ -42,7 +42,7 @@ class CityFeeStaleListTest {
     private fun options(d: OrderDecision.Reply): String = (d.reply as OrderReply.InvalidInput).currentOptions
 
     private val cityFooter = "procure *Outro bairro* no fim da lista"
-    private val storeFooter = "responda *loja* para falar com a gente."
+    private val storeFooter = "mande *0* e depois *4* para falar com a gente."
 
     // ---------- A taxa nasce depois da lista ----------
 

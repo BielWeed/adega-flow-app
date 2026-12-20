@@ -131,9 +131,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.QuantityTooHigh -> {
             val unitWord = if (reply.max == 1) "unidade" else "unidades"
-            // Fica *loja* (palavra): neste passo todo número digitado é QUANTIDADE, então "4" não pode virar atalho.
+            // Neste passo todo número digitado é QUANTIDADE, então "4" não vira atalho: o caminho é "0" (menu principal) e depois "4".
             joinBlocks(
-                "Por aqui o limite é de até *${reply.max} $unitWord* por item. Para quantidades maiores, responda *loja*.",
+                "Por aqui o limite é de até *${reply.max} $unitWord* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.",
                 options(reply),
             )
         }
@@ -310,11 +310,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.MediaNotSupported -> joinBlocks(
             "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
-            // No menu principal o "4" já fala com a loja; nos passos de lista o número é escolha de item e a palavra fica.
+            // No menu principal o "4" já fala com a loja; nos passos de lista o número é escolha de item: manda voltar com "0" antes.
             if (reply.mainMenu) {
                 "Para montar seu pedido agora, responda com o *número* da opção abaixo:"
             } else {
-                "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):"
+                "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):"
             },
             reply.currentOptions,
         )
@@ -511,7 +511,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val lines = reply.neighborhoods.map {
                 MenuLine(it.name, "— taxa ${Brl.format(it.deliveryFeeCents)}")
             }
-            // Fica *loja* (palavra) no fim da lista de bairros: ali todo número digitado é a escolha de um bairro.
+            // No fim da lista de bairros todo número digitado é a escolha de um bairro: o caminho até a loja é "0" e depois "4".
             val footer = when {
                 reply.afterLocation -> "Responda com o *número* do bairro.\n0️⃣ Menu principal"
                 reply.hasCityOption ->
@@ -519,7 +519,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                         "procure *Outro bairro* no fim da lista.\n0️⃣ Menu principal"
                 else ->
                     "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, " +
-                        "responda *loja* para falar com a gente.\n0️⃣ Menu principal"
+                        "mande *0* e depois *4* para falar com a gente.\n0️⃣ Menu principal"
             }
             joinBlocks(
                 numberedEntries(lines, hasMore = reply.hasMore, hasPrevious = reply.hasPrevious),

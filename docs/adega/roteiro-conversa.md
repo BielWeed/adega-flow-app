@@ -392,7 +392,7 @@ Digite apenas um *número* (ex.: *2*, *3*, *6*).
 ```
 - **Acima do limite (`{{max_qty}}`):**
 ```text
-Por aqui o limite é de até *{{max_qty}} unidades* por item. Para quantidades maiores, responda *loja*.
+Por aqui o limite é de até *{{max_qty}} unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.
 
 Digite outra quantidade ou responda *0* para o menu.
 ```
@@ -570,7 +570,7 @@ Responda com o *número* da opção.
 
 {{neighborhood_lines}}
 
-Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
+Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
 0️⃣ Menu principal
 ```
 *(Cada linha: `1️⃣ Centro — taxa R$ 5,00`.)*
@@ -580,7 +580,7 @@ Responda com o *número* do bairro. Se o seu bairro não estiver na lista, respo
 
 {{neighborhood_lines}}
 
-Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
+Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
 0️⃣ Menu principal
 ```
 
@@ -989,7 +989,7 @@ Responda com o *número* da opção.
 ```text
 Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
 
-Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):
+Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):
 
 {{current_prompt_options}}
 ```
@@ -1240,7 +1240,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3️⃣ Jardim América — taxa R$ 6,00
 > 4️⃣ São José — taxa R$ 8,00
 >
-> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
+> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
 > 0️⃣ Menu principal
 
 > **Cliente (21:13):**
@@ -1532,7 +1532,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 3️⃣ Jardim América — taxa R$ 6,00
 > 4️⃣ São José — taxa R$ 8,00
 >
-> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.
+> Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
 > 0️⃣ Menu principal
 
 > **Cliente (22:33):**

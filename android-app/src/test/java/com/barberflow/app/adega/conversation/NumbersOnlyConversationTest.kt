@@ -1,0 +1,230 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.messaging.MediaKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Regra do dono (20/12/2026, vinda do Barber Flow): no robô só existe escolha por número. Nenhuma mensagem pede ao
+ * cliente que escreva uma palavra ("loja", "menu", "atendente") e o "0" volta ao menu principal em qualquer ponto.
+ *
+ * Na adega os passos de lista, quantidade e bairro usam o número como escolha de item, então "4" ali NÃO fala com a
+ * loja. O caminho que o texto manda seguir é "0" (menu principal) e depois "4" (Falar com a loja, item 4 do menu
+ * principal da adega): cada teste abaixo segue o caminho que o texto promete e confere que ele leva à loja.
+ */
+class NumbersOnlyConversationTest {
+    private var keyCounter = 0
+    private val machine = OrderStateMachine { "num-only-${++keyCounter}" }
+    private val withEmojis = OrderReplyFormatter(withEmojis = true)
+    private val plain = OrderReplyFormatter(withEmojis = false)
+
+    /** Todo trecho que manda o cliente escrever uma palavra em vez de um número. */
+    private val typedWordInstruction = Regex(
+        "(?i)(escreva|escrever|mande a palavra|envie a palavra)|" +
+            "(responda|mande|digite)\\s+\\*?(loja|menu|voltar|atendente|status|apagar)\\b|" +
+            "\\*(loja|menu|voltar|atendente|status|apagar)\\*",
+    )
+
+    private fun inState(step: OrderStep, cart: List<CartLine> = emptyList(), menu: List<String> = emptyList()) =
+        OrderConversationState(step = step, orderKey = "num-only-0", cart = cart, menu = menu)
+
+    private fun handle(state: OrderConversationState, text: String, ctx: OrderTurnContext = AdegaTestFixture.context()) =
+        machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
+
+    private fun heinekenLine() = toCartLine(
+        AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!,
+        quantity = 1,
+    )
+
+    private fun skolLine(quantity: Int = 1) = toCartLine(
+        AdegaTestFixture.catalog.offer("p-skol-litrao", "v-skol-1l", Temperature.COLD)!!,
+        quantity = quantity,
+    )
+
+    private fun geloLine() = toCartLine(
+        AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!,
+    )
+
+    private fun assertNoTypedWord(reply: OrderReply, where: String) {
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(reply)
+            assertFalse("$where: o texto pede para escrever palavra:\n$text", typedWordInstruction.containsMatchIn(text))
+            val options = f.options(reply)
+            assertFalse("$where: as opções pedem para escrever palavra:\n$options", typedWordInstruction.containsMatchIn(options))
+        }
+    }
+
+    /** Segue o que o texto manda: "0" abre o menu principal e "4" passa a conversa para a loja. */
+    private fun assertZeroThenFourReachesTheStore(from: OrderConversationState, ctx: OrderTurnContext, where: String) {
+        val menu = handle(from, "0", ctx)
+        assertEquals("$where: 0 abre o menu principal", OrderStep.MAIN_MENU, menu.next.step)
+        assertTrue("$where: 0 responde com o menu principal", menu.reply is OrderReply.MainMenu)
+        val store = handle(menu.next, "4", ctx)
+        assertEquals("$where: 4 no menu principal chama a loja", OrderStep.HANDOFF, store.next.step)
+        assertTrue("$where: 4 no menu principal responde a despedida da loja", store.reply is OrderReply.HandoffHuman)
+    }
+
+    // --- quantidade acima do teto ----------------------------------------------------------------------------------
+
+    @Test
+    fun `quantity above the limit points to zero then four, and that path really reaches the store`() {
+        val ctx = AdegaTestFixture.context()
+        val inQuantity = inState(OrderStep.QUANTITY, cart = listOf(skolLine()))
+        val tooHigh = handle(inQuantity, "99", ctx)
+        assertEquals(OrderReply.QuantityTooHigh(50), tooHigh.reply)
+        assertNoTypedWord(tooHigh.reply!!, "quantidade acima do teto")
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(tooHigh.reply!!)
+            assertTrue(text, text.contains("mande *0* e depois *4* para falar com a loja"))
+        }
+
+        // O "4" sozinho, ali dentro, é a quantidade 4: por isso o texto manda passar pelo "0".
+        val four = handle(tooHigh.next, "4", ctx)
+        assertFalse("4 dentro da quantidade não chama a loja", four.next.step == OrderStep.HANDOFF)
+        assertFalse(four.reply is OrderReply.HandoffHuman)
+
+        assertZeroThenFourReachesTheStore(tooHigh.next, ctx, "quantidade")
+    }
+
+    // --- lista de bairros sem a opção "Outro bairro" ---------------------------------------------------------------
+
+    @Test
+    fun `neighborhood list without Outro bairro points to zero then four, and that path reaches the store`() {
+        val ctx = AdegaTestFixture.context(
+            settings = AdegaTestFixture.settings.copy(cityDeliveryFeeCents = null),
+            neighborhoods = AdegaTestFixture.neighborhoods,
+            customer = AdegaTestFixture.confirmedCustomer(),
+        )
+        val cart = inState(OrderStep.CART, cart = listOf(heinekenLine()))
+        val list = handle(cart, "1", ctx)
+        val shown = list.reply as OrderReply.ChooseNeighborhood
+        assertFalse(shown.hasCityOption)
+        assertNoTypedWord(shown, "lista de bairros")
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(shown)
+            assertTrue(text, text.contains("mande *0* e depois *4* para falar com a gente.\n0️⃣ Menu principal"))
+        }
+
+        // O "4" dentro da lista escolhe o 4º bairro, não chama a loja.
+        val picked = handle(list.next, "4", ctx)
+        assertFalse(picked.next.step == OrderStep.HANDOFF)
+
+        assertZeroThenFourReachesTheStore(list.next, ctx, "bairro")
+    }
+
+    @Test
+    fun `neighborhood list repeated after an invalid answer keeps the numeric way out`() {
+        val ctx = AdegaTestFixture.context(
+            settings = AdegaTestFixture.settings.copy(cityDeliveryFeeCents = null),
+            neighborhoods = (1..3).map { Neighborhood("nb-$it", "Bairro $it", 100L * it, sortOrder = it) },
+            customer = AdegaTestFixture.confirmedCustomer(),
+        )
+        val list = handle(inState(OrderStep.CART, cart = listOf(heinekenLine())), "1", ctx)
+        val again = handle(list.next, "abc", ctx)
+        val text = withEmojis.format(again.reply!!)
+        assertFalse(text, typedWordInstruction.containsMatchIn(text))
+        assertTrue(text, text.contains("mande *0* e depois *4*"))
+    }
+
+    // --- áudio, foto ou figurinha dentro de um passo de lista ------------------------------------------------------
+
+    @Test
+    fun `media notice inside a list step points to zero then four, and the menu itself keeps just the option 4`() {
+        val ctx = AdegaTestFixture.context()
+        val inCart = machine.handle(
+            inState(OrderStep.CART, cart = listOf(geloLine())),
+            OrderInput("", MediaKind.AUDIO),
+            ctx,
+        ) as OrderDecision.Reply
+        val notice = inCart.reply as OrderReply.MediaNotSupported
+        assertFalse(notice.mainMenu)
+        assertNoTypedWord(notice, "áudio num passo de lista")
+        assertTrue(withEmojis.format(notice), withEmojis.format(notice).contains("(ou mande *0* e depois *4* para falar com alguém):"))
+        assertZeroThenFourReachesTheStore(inCart.next, ctx, "áudio no carrinho")
+
+        // No menu principal o "4" já está na lista de opções: a frase da loja nem aparece.
+        val inMenu = machine.handle(inState(OrderStep.MAIN_MENU), OrderInput("", MediaKind.AUDIO), ctx) as OrderDecision.Reply
+        val menuText = withEmojis.format(inMenu.reply!!)
+        assertTrue(menuText, menuText.contains("4️⃣ *Falar com a loja*"))
+        assertFalse(menuText, menuText.contains("mande *0* e depois"))
+    }
+
+    // --- o "0" funciona de verdade em cada passo em que o texto o promete --------------------------------------------
+
+    @Test
+    fun `zero opens the main menu from every step that offers it, and the menu numbers match the texts`() {
+        val ctx = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer())
+        val line = skolLine()
+        val steps = listOf(
+            OrderStep.CATEGORY to inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas")),
+            OrderStep.PRODUCT to inState(OrderStep.PRODUCT, menu = listOf("prod:p-heineken")),
+            OrderStep.CART to inState(OrderStep.CART, cart = listOf(line)),
+            OrderStep.QUANTITY to inState(OrderStep.QUANTITY, cart = listOf(line)),
+            OrderStep.ADDRESS_TEXT to inState(OrderStep.ADDRESS_TEXT, cart = listOf(line)),
+            OrderStep.COMPLETE to inState(OrderStep.COMPLETE),
+        )
+        for ((step, state) in steps) {
+            val menu = handle(state, "0", ctx)
+            assertEquals("de $step", OrderStep.MAIN_MENU, menu.next.step)
+            val text = withEmojis.format(menu.reply!!)
+            // O menu principal real da adega: 1 pedido, 2 repetir, 3 status, 4 loja. Os textos citam 3 e 4.
+            assertTrue("de $step: $text", text.contains("1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*"))
+            assertEquals("de $step: 4", OrderStep.HANDOFF, handle(menu.next, "4", ctx).next.step)
+            assertTrue("de $step: 3", handle(menu.next, "3", ctx).reply is OrderReply.OrderStatusNone)
+        }
+    }
+
+    // --- varredura: o que o robô ainda pede em palavra é só o que não tem caminho em número ------------------------------
+
+    @Test
+    fun `the only words the robot still asks for are the ones with no numeric path`() {
+        val neighborhoods = listOf(NeighborhoodLine("Centro", 500L), NeighborhoodLine("Vila Nova", 700L))
+        val flagged = mutableListOf<String>()
+        val replies = listOf(
+            OrderReply.AskName("Adega Teste"),
+            OrderReply.MainMenu("Rafael"),
+            OrderReply.QuantityTooHigh(50),
+            OrderReply.QuantityInvalid,
+            OrderReply.QuantityAboveStock(4),
+            OrderReply.ChooseNeighborhood(neighborhoods),
+            OrderReply.ChooseNeighborhood(neighborhoods, hasMore = true, hasPrevious = true),
+            OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = true),
+            OrderReply.ChooseNeighborhood(neighborhoods, hasCityOption = true),
+            OrderReply.MediaNotSupported("1 para continuar"),
+            OrderReply.MediaNotSupported("1 para continuar", mainMenu = true),
+            OrderReply.MediaPixReceipt(14),
+            OrderReply.MediaPixReceipt(14, trackByNumber = false),
+            OrderReply.MinorNoItems,
+            OrderReply.NoItemsAvailable,
+            OrderReply.OpenOrdersLimit(12),
+            OrderReply.OrderStatusNone,
+            OrderReply.LgpdConfirm,
+            OrderReply.InvalidInput("1 para continuar"),
+        )
+        for (reply in replies) {
+            for (f in listOf(withEmojis, plain)) {
+                val text = f.format(reply) + "\n" + f.options(reply)
+                if (typedWordInstruction.containsMatchIn(text)) flagged += reply.toString().take(70)
+            }
+        }
+        // Sobraram duas, e as duas precisam de decisão de produto (não há número que leve até elas):
+        //  - AskName: "responda *APAGAR*" (exclusão de dados, LGPD) — o menu principal não tem opção para isso;
+        //  - MediaPixReceipt sem atalho: cadastro incompleto em START, onde "0" cai na pergunta de idade, e o "3" não
+        //    acompanha o pedido; a única forma de acompanhar ali é a palavra STATUS.
+        val distinct = flagged.map { it.substringBefore('(') }.toSet()
+        assertEquals(flagged.joinToString("\n"), setOf("AskName", "MediaPixReceipt"), distinct)
+        assertEquals(flagged.joinToString("\n"), 4, flagged.size)
+    }
+
+    @Test
+    fun `typed words are still understood even though they are no longer asked for`() {
+        val ctx = AdegaTestFixture.context()
+        for (word in listOf("loja", "atendente", "falar com a loja")) {
+            assertEquals(word, OrderStep.HANDOFF, handle(inState(OrderStep.QUANTITY, cart = listOf(skolLine())), word, ctx).next.step)
+        }
+    }
+}

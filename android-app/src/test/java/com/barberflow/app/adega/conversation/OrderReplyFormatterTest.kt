@@ -475,7 +475,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `quantity_too_high matches roteiro identically in both styles`() {
         val reply = OrderReply.QuantityTooHigh(50)
-        val expected = "Por aqui o limite é de até *50 unidades* por item. Para quantidades maiores, responda *loja*.\n\n" +
+        val expected = "Por aqui o limite é de até *50 unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.\n\n" +
             "Digite outra quantidade ou responda *0* para o menu."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -687,7 +687,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
                 "4️⃣ São José — taxa R$ 8,00\n\n" +
-                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.\n" +
+                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
         )
@@ -697,7 +697,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
                 "4️⃣ São José — taxa R$ 8,00\n\n" +
-                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, responda *loja* para falar com a gente.\n" +
+                "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.\n" +
                 "0️⃣ Menu principal",
             plain.format(reply),
         )
@@ -1599,7 +1599,7 @@ class OrderReplyFormatterTest {
     fun `media_not_supported matches roteiro identically in both styles`() {
         val reply = OrderReply.MediaNotSupported(withEmojis.options(OrderReply.MainMenu("Rafael")))
         val expected = "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.\n\n" +
-            "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou responda *loja* para falar com alguém):\n\n" +
+            "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):\n\n" +
             "1️⃣ *Fazer pedido*\n" +
             "2️⃣ *Repetir último pedido*\n" +
             "3️⃣ *Meu pedido* (status)\n" +

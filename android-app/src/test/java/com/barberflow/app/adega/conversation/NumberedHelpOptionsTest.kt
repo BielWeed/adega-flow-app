@@ -18,7 +18,7 @@ import java.time.ZoneId
  * Pedido do dono (18/12): onde o robô mandava escrever "STATUS" ou "loja", agora manda responder um NÚMERO, e o número
  * tem de funcionar de verdade no estado em que a conversa cai depois daquela mensagem. "3" e "4" são os mesmos do menu
  * principal (Meu pedido / Falar com a loja). Dentro de uma etapa em que o número já é escolha de item, quantidade ou
- * bairro, o número NUNCA vira atalho (a palavra *loja* continua valendo, por compatibilidade e nesses casos).
+ * bairro, o número NUNCA vira atalho; o texto manda "0" e depois "4" (a palavra *loja* segue sendo ENTENDIDA, mas não é mais pedida).
  */
 class NumberedHelpOptionsTest {
     private var keyCounter = 0
@@ -223,14 +223,14 @@ class NumberedHelpOptionsTest {
         val fromStart = machine.handle(startState(OrderStep.START), OrderInput("", MediaKind.AUDIO), ctx) as OrderDecision.Reply
         assertFalse(withEmojis.format(fromStart.reply!!), withEmojis.format(fromStart.reply!!).contains("responda *loja*"))
 
-        // Num passo de lista o número é escolha de item: a palavra fica.
+        // Num passo de lista o número é escolha de item: o texto manda voltar com 0 e depois pedir o 4.
         val line = toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", com.barberflow.app.adega.domain.Temperature.NONE)!!)
         val inCart = machine.handle(
             startState(OrderStep.CART).copy(cart = listOf(line)),
             OrderInput("", MediaKind.AUDIO),
             ctx,
         ) as OrderDecision.Reply
-        assertTrue(withEmojis.format(inCart.reply!!), withEmojis.format(inCart.reply!!).contains("responda *loja* para falar com alguém"))
+        assertTrue(withEmojis.format(inCart.reply!!), withEmojis.format(inCart.reply!!).contains("mande *0* e depois *4* para falar com alguém"))
     }
 
     // ---------- status: o aviso só promete o 4 onde o 4 vale ----------

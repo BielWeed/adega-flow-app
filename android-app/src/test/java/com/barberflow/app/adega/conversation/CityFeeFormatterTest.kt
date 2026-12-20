@@ -26,11 +26,11 @@ class CityFeeFormatterTest {
                 "1️⃣ Centro — taxa R$ 5,00\n" +
                 "2️⃣ Vila Nova — taxa R$ 7,00\n\n" +
                 "Responda com o *número* do bairro. Se o seu bairro não estiver na lista, " +
-                "responda *loja* para falar com a gente.\n" +
+                "mande *0* e depois *4* para falar com a gente.\n" +
                 "0️⃣ Menu principal",
             text,
         )
-        assertTrue(plain.format(OrderReply.ChooseNeighborhood(listed)).endsWith("responda *loja* para falar com a gente.\n0️⃣ Menu principal"))
+        assertTrue(plain.format(OrderReply.ChooseNeighborhood(listed)).endsWith("mande *0* e depois *4* para falar com a gente.\n0️⃣ Menu principal"))
     }
 
     @Test
