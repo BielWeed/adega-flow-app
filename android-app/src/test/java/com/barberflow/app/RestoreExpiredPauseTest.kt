@@ -67,22 +67,51 @@ class RestoreExpiredPauseTest {
         assertTrue(requireNotNull(db.dao().messagingBinding(permanentChat)).paused)
     }
 
-    @Test fun `a store request waiting for the store stays paused without deadline even when its old pause had expired`() = withDatabase { db ->
+    /**
+     * Ao vivo: a loja respondeu (pausa com prazo) e o prazo venceu, então a próxima mensagem do cliente chama
+     * `autoResumeIfExpired`, que apaga a sessão `HANDOFF` e zera a atenção: o robô volta. Restaurar uma cópia feita nesse
+     * estado tem de dar o mesmo resultado, e não deixar o cliente sem resposta até a dona tocar "Devolver".
+     * Já o pedido que a loja ainda NÃO respondeu (vínculo sem pausa) continua parado, sem prazo.
+     */
+    @Test fun `a store request whose answered pause had expired goes back to the robot and one still waiting stays paused`() = withDatabase { db ->
         seed(db)
+        db.dao().saveClient(ClientEntity("c3", "Dani", ""))
         val hour = 3_600_000L
         val t0 = 1_700_000_000_000L
         val exportNow = t0 + 5 * hour
-        val waitingChat = "wa:" + "6".repeat(64)
-        // A loja respondeu no WhatsApp há 5 horas (pausa vencida), mas o pedido de atendente nunca foi devolvido ao robô.
+        val answeredChat = "wa:" + "6".repeat(64)
+        val waitingChat = "wa:" + "a".repeat(64)
+        val freshAnsweredChat = "wa:" + "b".repeat(64)
         db.dao().saveMessagingBinding(
-            MessagingBindingEntity(waitingChat, "Esperando", "client", paused = true, lastSeenAt = t0, pausedAt = t0, attentionReason = "HUMAN", attentionAt = t0),
+            MessagingBindingEntity(answeredChat, "Respondida", "client", paused = true, lastSeenAt = t0, pausedAt = t0, attentionReason = "HUMAN", attentionAt = t0),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(waitingChat, "Esperando", "c2", paused = false, lastSeenAt = t0, attentionReason = "HUMAN", attentionAt = t0),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(freshAnsweredChat, "Recente", "c3", paused = true, lastSeenAt = exportNow, pausedAt = exportNow - 10 * 60_000L, attentionReason = "HUMAN", attentionAt = t0),
         )
         val exported = LocalDataTransfer(db, now = { exportNow }).exportJson()
-        LocalDataTransfer(db, now = { exportNow + 1_000L }).restoreJson(exported)
+        val restoreNow = exportNow + 1_000L
+        LocalDataTransfer(db, now = { restoreNow }).restoreJson(exported)
+
+        val answered = requireNotNull(db.dao().messagingBinding(answeredChat))
+        assertFalse("a pausa da loja já tinha vencido: ao vivo a próxima mensagem devolvia ao robô", answered.paused)
+        assertEquals(0L, answered.pausedAt)
+        assertNull("igual ao celular de origem, a atenção some junto", answered.attentionReason)
+        assertNull(answered.attentionAt)
         val waiting = requireNotNull(db.dao().messagingBinding(waitingChat))
-        assertTrue("o pedido esperando a loja não volta ao robô por causa de uma pausa velha", waiting.paused)
-        assertEquals("sem prazo: nenhuma hora o devolve", 0L, waiting.pausedAt)
+        assertTrue("a loja ainda não respondeu: o pedido continua esperando", waiting.paused)
+        assertEquals("sem prazo: só o Devolver tira", 0L, waiting.pausedAt)
         assertEquals("HUMAN", waiting.attentionReason)
+        val fresh = requireNotNull(db.dao().messagingBinding(freshAnsweredChat))
+        assertTrue("pausa da loja de 10 minutos continua valendo", fresh.paused)
+        assertEquals("o prazo recomeça na restauração", restoreNow, fresh.pausedAt)
+
+        // Uma segunda restauração, da cópia feita depois, não pausa de novo a conversa que voltou ao robô.
+        val exportedAgain = LocalDataTransfer(db, now = { restoreNow + 1_000L }).exportJson()
+        LocalDataTransfer(db, now = { restoreNow + 2_000L }).restoreJson(exportedAgain)
+        assertFalse(requireNotNull(db.dao().messagingBinding(answeredChat)).paused)
     }
 
     /**
@@ -98,7 +127,7 @@ class RestoreExpiredPauseTest {
         val loopChat = "wa:" + "7".repeat(64)
         val loopOldPauseChat = "wa:" + "8".repeat(64)
         val mediaChat = "wa:" + "9".repeat(64)
-        // Laço: vínculo NÃO pausado, motivo LOOP. Outro laço cuja pausa velha já venceu. E um aviso de mídia, que não segura o robô.
+        // Laço: vínculo NÃO pausado, motivo LOOP. Outro laço que a dona respondeu e cuja pausa já venceu. E um aviso de mídia.
         db.dao().saveMessagingBinding(
             MessagingBindingEntity(loopChat, "Laço", "client", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
         )
@@ -116,8 +145,9 @@ class RestoreExpiredPauseTest {
         assertEquals("sem prazo: só o Devolver tira", 0L, loop.pausedAt)
         assertEquals("LOOP", loop.attentionReason)
         val loopOld = requireNotNull(db.dao().messagingBinding(loopOldPauseChat))
-        assertTrue(loopOld.paused)
-        assertEquals("pausa velha vencida não vira prazo de 1 hora num laço", 0L, loopOld.pausedAt)
+        assertFalse("a dona respondeu e a pausa venceu: ao vivo a próxima mensagem devolvia ao robô", loopOld.paused)
+        assertEquals(0L, loopOld.pausedAt)
+        assertNull(loopOld.attentionReason)
         assertFalse("aviso de mídia não segura o robô", requireNotNull(db.dao().messagingBinding(mediaChat)).paused)
     }
 }

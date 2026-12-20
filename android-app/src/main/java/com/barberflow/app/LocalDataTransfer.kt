@@ -989,8 +989,10 @@ class LocalDataTransfer(
                 // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou parada na sessão `HANDOFF` (cliente
                 // pediu uma pessoa, HUMAN, ou o robô parou por laço, LOOP: nenhum dos dois pausa o vínculo, e a sessão não vai na
                 // cópia, então só a pausa segura o robô) continua pausada; o resto volta respondendo. Mensagem antiga não é
-                // reprocessada (`automationSince` abaixo).
-                paused = raw.blocked || wasPaused || raw.attentionReason in HANDOFF_ATTENTION_REASONS,
+                // reprocessada (`automationSince` abaixo). Exceção, igual ao celular de origem: se a dona respondeu e a pausa
+                // dela já tinha vencido, a próxima mensagem do cliente devolvia a conversa ao robô (`autoResumeIfExpired` apaga
+                // a sessão e zera a atenção), então ela também volta respondendo, sem o motivo de atenção.
+                paused = raw.blocked || wasPaused || (raw.attentionReason in HANDOFF_ATTENTION_REASONS && !pauseAlreadyExpired),
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,
@@ -998,8 +1000,8 @@ class LocalDataTransfer(
                 blocked = raw.blocked,
                 invalidStreak = 0,
                 detectedPhone = raw.detectedPhone,
-                attentionReason = raw.attentionReason,
-                attentionAt = raw.attentionAt,
+                attentionReason = if (pauseAlreadyExpired) null else raw.attentionReason,
+                attentionAt = if (pauseAlreadyExpired) null else raw.attentionAt,
                 // Pausa de 1 hora restaurada recomeça o prazo a partir da restauração; pausa que só sai com "Devolver"
                 // (pausedAt = 0 na cópia, ou conversa que nem estava pausada) continua assim; cópia antiga sem o campo trata
                 // a pausa como de 1 hora; conversa bloqueada nunca expira.
