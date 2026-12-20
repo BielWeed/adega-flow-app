@@ -60,3 +60,7 @@ O código do aparelho muda depois de restaurar o celular de fábrica e também q
 ## Onde ficam meus dados?
 
 Agenda, catálogo e conversas ficam no aparelho. Não existe servidor, conta nem login: a tela Instalação › Ativação só guarda o código de ativação no armazenamento privado do app. O app acessa a rede apenas na consulta manual de atualização, que não envia dados de clientes. Veja `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md` para o desenho da ativação.
+
+## Mandaram áudio ou foto com a loja fechada
+
+Com a loja fechada, o robô não entende áudio, foto ou figurinha: ele avisa a loja (o aviso aparece no aplicativo) e responde uma vez que estamos fechados. Às vezes a resposta ainda mostra o menu de opções, e escolher uma opção com a loja fechada não faz pedido. Quando abrir a loja, veja os avisos e responda esses clientes primeiro.
