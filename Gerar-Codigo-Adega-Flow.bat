@@ -4,7 +4,7 @@ chcp 65001 >nul
 
 rem ==========================================================================
 rem  Adega Flow - Gerador de Codigo de Ativacao (so o dono usa)
-rem  Duplo clique, cole o codigo do aparelho que o barbeiro mandou, e pronto:
+rem  Duplo clique, cole o codigo do aparelho que o cliente mandou, e pronto:
 rem  o codigo de ativacao fica copiado, e so colar no WhatsApp dele.
 rem  Antes ele pergunta o tipo: 1 - Permanente (venda), 2 - Teste gratis (7 dias),
 rem  3 - Mensal (1 mes), 4 - Trimestral (3 meses) ou 5 - Semestral (6 meses).
@@ -175,7 +175,7 @@ set "PLAN_LABEL=SEMESTRAL (6 meses)"
 :ask_device
 echo.
 set "DEVICE_CODE="
-set /p "DEVICE_CODE=Cole aqui o codigo do aparelho que o barbeiro mandou e aperte Enter: "
+set /p "DEVICE_CODE=Cole aqui o codigo do aparelho que o cliente mandou e aperte Enter: "
 if not defined DEVICE_CODE goto :invalid_code
 set "DEVICE_CODE=%DEVICE_CODE:"=%"
 set "DEVICE_CODE=%DEVICE_CODE:\=%"
@@ -189,7 +189,7 @@ goto :run_tool
 
 :invalid_code
 echo.
-echo Nao recebi nenhum codigo. Peca para o barbeiro copiar de novo em Instalacao ^> Ativacao no app.
+echo Nao recebi nenhum codigo. Peca para o cliente copiar de novo em Instalacao ^> Ativacao no app.
 echo.
 pause
 exit /b 2
@@ -306,7 +306,7 @@ if exist "%OUT_FILE%" del /f /q "%OUT_FILE%" >nul 2>&1
 echo.
 echo ==================================================
 echo   PRONTO! O codigo %PLAN_LABEL% foi COPIADO.
-echo   Agora e so abrir o WhatsApp do barbeiro e colar
+echo   Agora e so abrir o WhatsApp do cliente e colar
 echo   (segure Ctrl e aperte V) e enviar.
 echo ==================================================
 echo.

@@ -49,7 +49,8 @@ class OperationalMessageProcessor(
     // Pass by name only: devolve `(blindFrom, blindUntil)` ativos em `now` (limpando janela expirada). `(0L, 0L)` = sem janela.
     private val blindWindow: (Long) -> Pair<Long, Long> = { 0L to 0L },
     // Pass by name only: coleta clientes nascidos no escuro que passaram de 60 min (aviso único por janela à dona).
-    private val onBlindOverdue: suspend (conversationId: String, displayName: String, blindUntil: Long) -> Unit = { _, _, _ -> },
+    // `windowFrom` identifica a janela pelo INÍCIO: uma 2ª queda que junta as janelas avança o fim, não o início.
+    private val onBlindOverdue: suspend (conversationId: String, displayName: String, windowFrom: Long) -> Unit = { _, _, _ -> },
 ) {
     /** Linha de outbox preservada de um balão anterior (ex.: lista reconstruída ou pergunta do nome) tentada neste lote. */
     @Volatile
@@ -135,7 +136,7 @@ class OperationalMessageProcessor(
         val blindActive = OperationalEventAge.blindWindowActive(blindFrom, blindUntil, currentTime)
         val effectiveReceivedAt = resolveOperationalReceivedAt(db, batch.events + carriedOwnEvents, receivedAt)
         val blindOverdueEvents = mutableListOf<OperationalEvent>()
-        val events = batch.events
+        val answerableEvents = batch.events
             .filter { event ->
                 if (event.own) {
                     OperationalEventAge.observableOwn(event.timestamp, currentTime)
@@ -180,7 +181,31 @@ class OperationalMessageProcessor(
                     }
                 }
             }
-            .sortedBy { it.timestamp }
+        // Fala da dona nascida no escuro: com a janela ativa, a hora que conta é a da mensagem do cliente que o robô vai
+        // responder, não a da reconexão. Uma fala de mais de 60 min "de agora" que ainda cobre essa mensagem (a pausa de 1 hora
+        // começou menos de 1 hora antes dela) precisa chegar ao robô, senão ele responde por cima da dona.
+        val blindOwnKeys: Set<String> = run {
+            if (!blindActive) return@run emptySet()
+            val oldestAnswered = answerableEvents.filter { !it.own && routable(it) }.minOfOrNull { it.timestamp }
+                ?: return@run emptySet()
+            val answeredKeys = answerableEvents.mapTo(HashSet()) { it.eventKey }
+            batch.events.asSequence()
+                .filter {
+                    it.own && it.eventKey !in answeredKeys &&
+                        it.timestamp in blindFrom..blindUntil &&
+                        it.timestamp <= currentTime &&
+                        it.timestamp > oldestAnswered - PAUSE_AUTO_RESUME_MS
+                }
+                .mapTo(HashSet()) { it.eventKey }
+        }
+        val events = (
+            if (blindOwnKeys.isEmpty()) {
+                answerableEvents
+            } else {
+                val answeredKeys = answerableEvents.mapTo(HashSet()) { it.eventKey }
+                batch.events.filter { it.eventKey in answeredKeys || it.eventKey in blindOwnKeys }
+            }
+            ).sortedBy { it.timestamp }
         val answerableKeys = events.mapTo(HashSet()) { it.eventKey }
         val expiredOutboxIds = batch.events.asSequence()
             .filter { !it.own && routable(it) && it.eventKey !in answerableKeys }
@@ -212,6 +237,7 @@ class OperationalMessageProcessor(
                 blindOverdueEvents = blindOverdueEvents,
                 carriedOwnEvents = carriedOwnEvents,
                 currentTime = currentTime,
+                blindFrom = blindFrom,
                 blindUntil = blindUntil,
             )
             if (expiredClientId != null) {
@@ -976,6 +1002,7 @@ class OperationalMessageProcessor(
                         blindOverdueEvents = blindOverdueEvents,
                         carriedOwnEvents = carriedOwnEvents,
                         currentTime = currentTime,
+                        blindFrom = blindFrom,
                         blindUntil = blindUntil,
                     )
                 }
@@ -1130,6 +1157,7 @@ class OperationalMessageProcessor(
         blindOverdueEvents: List<OperationalEvent>,
         carriedOwnEvents: List<OperationalEvent>,
         currentTime: Long,
+        blindFrom: Long,
         blindUntil: Long,
     ): Boolean {
         if (blindOverdueEvents.isEmpty() || blindUntil <= 0L) return false
@@ -1187,7 +1215,7 @@ class OperationalMessageProcessor(
         }
         val displayName = safeConversationName(nameBinding, client)
         try {
-            onBlindOverdue(batch.identityHash, displayName, blindUntil)
+            onBlindOverdue(batch.identityHash, displayName, blindFrom)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
