@@ -963,13 +963,13 @@ Você já tem o pedido *#{{order_number}}* em andamento. Este será um *pedido s
 *Total:* {{total}} ({{payment_display}})
 {{resume_hint}}
 ```
-*(Com mais de um pedido em andamento, o texto vira "Você tem *N pedidos* em andamento:" e lista no MÁXIMO os 5 mais recentes; se houver mais, termina com `e mais {{hidden}} em andamento — para ver os outros, fale com a loja (responda *4*).` (em etapa de lista: `responda *loja*`), antes da dica final. Assim o texto cabe em uma mensagem.)*
+*(Com mais de um pedido em andamento, o texto vira "Você tem *N pedidos* em andamento:" e lista no MÁXIMO os 5 mais recentes; se houver mais, termina com `e mais {{hidden}} em andamento — para ver os outros, fale com a loja (responda *4*).` (em etapa de lista: `mande *0* e depois *4*`), antes da dica final. Assim o texto cabe em uma mensagem.)*
 *(Mapeamento de `{{status_label}}` / `{{status_detail}}` para a fila de [decisao-socio-2026-12-17.md:47](docs/adega/decisao-socio-2026-12-17.md#L47):*
 - `NOVO`: `Recebido` / `Seu pedido chegou na loja e aguarda confirmação.` *(se Pix: `+ A loja confere o Pix no banco antes de liberar.`)*
 - `ACEITO`: `Em preparo` / `Pedido aceito! Estamos separando seus itens. Previsão: {{eta}}.`
 - `SAIU`: `Saiu para entrega` / `Seu pedido já está a caminho!`
 - `ENTREGUE`: `Entregue` / `Pedido entregue às {{delivered_time}}.`
-- `CANCELADO`: `Cancelado` / `Este pedido foi cancelado. Se precisar de ajuda, responda *4* para falar com a loja.` *(quando a conversa fica no `MAIN_MENU`; em etapa de lista o `4` é escolha de item, e o texto continua `... responda *loja*.`)*
+- `CANCELADO`: `Cancelado` / `Este pedido foi cancelado. Se precisar de ajuda, responda *4* para falar com a loja.` *(quando a conversa fica no `MAIN_MENU`; em etapa de lista o `4` é escolha de item, e o texto vira `... mande *0* e depois *4* para falar com a loja.`)*
 *)*
 
 #### `order_status_none` (sem pedido hoje / recente)

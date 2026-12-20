@@ -1481,7 +1481,7 @@ class OrderReplyFormatterTest {
         )
         assertEquals(
             "📦 *Pedido #14* — *Cancelado*\n\n" +
-                "Este pedido foi cancelado. Se precisar de ajuda, responda *loja*.\n\n" +
+                "Este pedido foi cancelado. Se precisar de ajuda, mande *0* e depois *4* para falar com a loja.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Para voltar ao menu, responda *0*.",
             withEmojis.format(cancelled),

@@ -155,13 +155,14 @@ class OpenOrderLimitMinorAndStatusTest {
     }
 
     @Test
-    fun `in a list step the extra line points to the word loja because the number would pick an item`() {
+    fun `in a list step the extra line points to zero then four because the number would pick an item`() {
         val ctx = knownCustomer(*(1..8).map { open(it, ageMs = it * 60_000L) }.toTypedArray())
         val inCategory = OrderConversationState(step = OrderStep.CATEGORY, orderKey = "min-3", menu = listOf("cat:c1"))
         val r = machine.handle(inCategory, OrderInput("status"), ctx) as OrderDecision.Reply
         val text = withEmojis.format(r.reply!!)
         assertTrue(text.contains("e mais 3 em andamento"))
-        assertTrue(text.contains("*loja*"))
+        assertTrue(text, text.contains("(mande *0* e depois *4*)"))
+        assertFalse(text.contains("*loja*"))
         assertFalse(text.contains("responda *4*"))
     }
 }

@@ -722,8 +722,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val header = "Você tem *${all.size + reply.hiddenCount} pedidos* em andamento:"
         val blocks = all.map { formatStatusBlock(it, reply.menuShortcuts) }
         if (reply.hiddenCount > 0) {
-            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item.
-            val help = if (reply.menuShortcuts) "responda *4*" else "responda *loja*"
+            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item,
+            // então o caminho é "0" (volta ao menu principal) e depois "4".
+            val help = if (reply.menuShortcuts) "responda *4*" else "mande *0* e depois *4*"
             val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja ($help)."
             return joinBlocks(header, *blocks.toTypedArray(), more, hint)
         }
@@ -772,8 +773,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         OrderStatus.CANCELLED -> {
-            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item.
-            val help = if (menuShortcuts) "responda *4* para falar com a loja" else "responda *loja*"
+            // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item,
+            // então o caminho é "0" (volta ao menu principal) e depois "4".
+            val help = if (menuShortcuts) "responda *4* para falar com a loja" else "mande *0* e depois *4* para falar com a loja"
             "Cancelado" to "Este pedido foi cancelado. Se precisar de ajuda, $help."
         }
     }

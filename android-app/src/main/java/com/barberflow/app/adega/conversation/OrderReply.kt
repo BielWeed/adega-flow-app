@@ -359,7 +359,7 @@ sealed interface OrderReply {
         val menuHint: Boolean = false,
         /**
          * `true` quando a conversa fica onde "3" e "4" valem direto (menu principal): o texto do pedido cancelado manda
-         * responder *4* para falar com a loja. Em passo de lista o número é escolha de item, e o texto mantém *loja*.
+         * responder *4* para falar com a loja. Em passo de lista o número é escolha de item, e o texto manda "0" (menu principal) e depois "4".
          */
         val menuShortcuts: Boolean = false,
     ) : OrderReply

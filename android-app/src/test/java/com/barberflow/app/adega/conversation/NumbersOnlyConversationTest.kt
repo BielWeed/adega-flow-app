@@ -1,6 +1,8 @@
 package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
@@ -153,6 +155,69 @@ class NumbersOnlyConversationTest {
         assertFalse(menuText, menuText.contains("mande *0* e depois"))
     }
 
+    // --- STATUS dentro de um passo de lista: "e mais N" e pedido cancelado ----------------------------------------------
+
+    private fun knownCustomerWith(orders: List<com.barberflow.app.adega.domain.Order>) = AdegaTestFixture.context(
+        customer = AdegaTestFixture.confirmedCustomer(
+            savedAddress = "Rua das Flores, 120",
+            savedNeighborhoodId = AdegaTestFixture.nbCentro.id,
+        ),
+        isNewCustomer = false,
+        openOrders = orders,
+    )
+
+    @Test
+    fun `status cut at the limit inside a list step points to zero then four, and inside the list four picks an item`() {
+        val orders = (1..8).map { AdegaTestFixture.sampleOrder(id = "ord-$it", orderNumber = it, createdAt = AdegaTestFixture.NOW - it * 60_000L) }
+        val ctx = knownCustomerWith(orders)
+        val inCategory = inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas", "cat:cat-destilados", "cat:cat-refris", "cat:cat-gelo", "cat:cat-petiscos"))
+        val status = handle(inCategory, "status", ctx)
+        val reply = status.reply as OrderReply.OrderStatusReply
+        assertFalse(reply.menuShortcuts)
+        assertTrue(reply.hiddenCount > 0)
+        assertNoTypedWord(reply, "status cortado no limite, dentro da lista")
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(reply)
+            assertTrue(text, text.contains("para ver os outros, fale com a loja (mande *0* e depois *4*)."))
+            assertFalse(text, text.contains("responda *4*"))
+        }
+
+        // O que a mensagem NÃO manda fazer: dentro da lista o "4" escolhe a 4ª categoria, não chama a loja.
+        val inside = handle(status.next, "4", ctx)
+        assertFalse(inside.next.step == OrderStep.HANDOFF)
+        // O que ela manda fazer leva à loja.
+        assertZeroThenFourReachesTheStore(status.next, ctx, "status dentro da lista")
+    }
+
+    @Test
+    fun `status cut at the limit on the main menu keeps the direct four`() {
+        val orders = (1..8).map { AdegaTestFixture.sampleOrder(id = "ord-$it", orderNumber = it, createdAt = AdegaTestFixture.NOW - it * 60_000L) }
+        val ctx = knownCustomerWith(orders)
+        val status = handle(inState(OrderStep.MAIN_MENU), "3", ctx)
+        val reply = status.reply as OrderReply.OrderStatusReply
+        assertTrue(reply.menuShortcuts)
+        assertTrue(withEmojis.format(reply), withEmojis.format(reply).contains("fale com a loja (responda *4*)."))
+        assertEquals(OrderStep.HANDOFF, handle(status.next, "4", ctx).next.step)
+    }
+
+    @Test
+    fun `cancelled order help points to zero then four only where four is not a shortcut`() {
+        fun cancelled(shortcuts: Boolean) = OrderReply.OrderStatusReply(
+            orderNumber = 14,
+            status = OrderStatus.CANCELLED,
+            paymentMethod = PaymentMethod.CASH,
+            totalCents = 9190L,
+            eta = "30 a 45 min",
+            menuShortcuts = shortcuts,
+        )
+        for (f in listOf(withEmojis, plain)) {
+            assertTrue(f.format(cancelled(false)).contains("Se precisar de ajuda, mande *0* e depois *4* para falar com a loja."))
+            assertTrue(f.format(cancelled(true)).contains("Se precisar de ajuda, responda *4* para falar com a loja."))
+        }
+        assertNoTypedWord(cancelled(false), "pedido cancelado fora do menu principal")
+        assertNoTypedWord(cancelled(true), "pedido cancelado no menu principal")
+    }
+
     // --- o "0" funciona de verdade em cada passo em que o texto o promete --------------------------------------------
 
     @Test
@@ -204,7 +269,20 @@ class NumbersOnlyConversationTest {
             OrderReply.OrderStatusNone,
             OrderReply.LgpdConfirm,
             OrderReply.InvalidInput("1 para continuar"),
-        )
+        ) + listOf(true, false).flatMap { shortcuts ->
+            OrderStatus.entries.map { status ->
+                OrderReply.OrderStatusReply(
+                    orderNumber = 14,
+                    status = status,
+                    paymentMethod = PaymentMethod.CASH,
+                    totalCents = 9190L,
+                    eta = "30 a 45 min",
+                    hiddenCount = 3,
+                    menuHint = true,
+                    menuShortcuts = shortcuts,
+                )
+            }
+        }
         for (reply in replies) {
             for (f in listOf(withEmojis, plain)) {
                 val text = f.format(reply) + "\n" + f.options(reply)
