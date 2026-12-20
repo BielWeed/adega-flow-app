@@ -253,7 +253,13 @@ class OrderStateMachine(
         }
 
         if (latest == null) {
-            return OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
+            // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
+            val reply = if (ctx.storeStatus.open) {
+                OrderReply.OrderStatusNone
+            } else {
+                OrderReply.OrderStatusNoneClosed(OrderReplyFormatter.formatOpeningHours(ctx.hours))
+            }
+            return OrderDecision.Reply(next = nextState, reply = reply)
         }
 
         val hasOpenCart = state.cart.isNotEmpty() &&

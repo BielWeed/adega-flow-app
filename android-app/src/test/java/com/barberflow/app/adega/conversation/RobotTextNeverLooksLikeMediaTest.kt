@@ -283,6 +283,7 @@ class RobotTextNeverLooksLikeMediaTest {
             ),
         )
         add(OrderReply.OrderStatusNone)
+        add(OrderReply.OrderStatusNoneClosed("todos os dias, das 15:00 às 03:00"))
         add(OrderReply.MediaNotSupported("1 para continuar"))
         add(OrderReply.MediaNotSupported("1 para continuar", mainMenu = true))
         add(OrderReply.MediaPixReceipt(14))

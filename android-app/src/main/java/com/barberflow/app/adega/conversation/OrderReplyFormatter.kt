@@ -269,18 +269,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.OrderConfirmed -> formatOrderConfirmed(reply)
 
-        is OrderReply.StoreClosed -> {
-            val hoursBlock = if (reply.openingHours.isNotBlank()) {
-                "*Horário de funcionamento:* ${reply.openingHours}"
-            } else {
-                ""
-            }
-            joinBlocks(
-                "${prefix("🕒 ")}*No momento estamos fechados.*",
-                hoursBlock,
-                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
-            )
-        }
+        is OrderReply.StoreClosed -> storeClosedNotice(reply.openingHours)
 
         is OrderReply.AlcoholCutoffMidOrder -> formatAlcoholCutoffMidOrder(reply)
 
@@ -306,6 +295,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         OrderReply.OrderStatusNone -> joinBlocks(
             "Não encontrei nenhum pedido em andamento por aqui.",
             options(reply),
+        )
+
+        is OrderReply.OrderStatusNoneClosed -> joinBlocks(
+            "Não encontrei nenhum pedido em andamento por aqui.",
+            storeClosedNotice(reply.openingHours),
         )
 
         is OrderReply.MediaNotSupported -> joinBlocks(
@@ -585,6 +579,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
+        is OrderReply.OrderStatusNoneClosed -> ""
         is OrderReply.MediaNotSupported -> reply.currentOptions
         is OrderReply.MediaPixReceipt -> if (reply.trackByNumber) TRACK_HINT else TRACK_HINT_STATUS
         OrderReply.LgpdConfirm -> joinBlocks(
@@ -725,9 +720,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val blocks = all.map { formatStatusBlock(it, reply.menuShortcuts) }
         if (reply.hiddenCount > 0) {
             // "4" só fala com a loja onde a conversa fica no menu principal; num passo de lista o número é escolha de item,
-            // então o caminho é "0" (volta ao menu principal) e depois "4".
-            val help = if (reply.menuShortcuts) "responda *4*" else "mande *0* e depois *4*"
-            val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja ($help)."
+            // então o caminho é "0" (volta ao menu principal) e depois "4" — mas só onde o "0" abre o menu (`menuHint`).
+            // Com a loja fechada ou no cadastro ele não abre: o texto não promete esse caminho.
+            val help = when {
+                reply.menuShortcuts -> " (responda *4*)"
+                reply.menuHint -> " (mande *0* e depois *4*)"
+                else -> ""
+            }
+            val more = "e mais ${reply.hiddenCount} em andamento — para ver os outros, fale com a loja$help."
             return joinBlocks(header, *blocks.toTypedArray(), more, hint)
         }
         return joinBlocks(header, *blocks.toTypedArray(), hint)
@@ -780,6 +780,16 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val help = if (menuShortcuts) "responda *4* para falar com a loja" else "mande *0* e depois *4* para falar com a loja"
             "Cancelado" to "Este pedido foi cancelado. Se precisar de ajuda, $help."
         }
+    }
+
+    /** Aviso de loja fechada com o horário de funcionamento; o mesmo texto de [OrderReply.StoreClosed]. */
+    private fun storeClosedNotice(openingHours: String): String {
+        val hoursBlock = if (openingHours.isNotBlank()) "*Horário de funcionamento:* $openingHours" else ""
+        return joinBlocks(
+            "${prefix("🕒 ")}*No momento estamos fechados.*",
+            hoursBlock,
+            "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+        )
     }
 
     private fun prefix(emoji: String): String = if (withEmojis) emoji else ""
