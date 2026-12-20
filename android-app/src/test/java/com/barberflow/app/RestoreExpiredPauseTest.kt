@@ -84,4 +84,40 @@ class RestoreExpiredPauseTest {
         assertEquals("sem prazo: nenhuma hora o devolve", 0L, waiting.pausedAt)
         assertEquals("HUMAN", waiting.attentionReason)
     }
+
+    /**
+     * `loopBreaker` leva a sessão a HANDOFF com atenção LOOP e NÃO pausa o vínculo: quem segura o robô é só a sessão, e
+     * a sessão não vai na cópia. Sem a pausa o robô falaria por cima de quem já ouviu "Já avisei a loja".
+     */
+    @Test fun `conversa em laco (LOOP) continua pausada sem prazo depois de restaurar`() = withDatabase { db ->
+        seed(db)
+        db.dao().saveClient(ClientEntity("c3", "Dani", ""))
+        val hour = 3_600_000L
+        val t0 = 1_700_000_000_000L
+        val exportNow = t0 + 5 * hour
+        val loopChat = "wa:" + "7".repeat(64)
+        val loopOldPauseChat = "wa:" + "8".repeat(64)
+        val mediaChat = "wa:" + "9".repeat(64)
+        // Laço: vínculo NÃO pausado, motivo LOOP. Outro laço cuja pausa velha já venceu. E um aviso de mídia, que não segura o robô.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(loopChat, "Laço", "client", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(loopOldPauseChat, "Laço antigo", "c2", paused = true, lastSeenAt = t0, pausedAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(mediaChat, "Mídia", "c3", paused = false, lastSeenAt = t0, attentionReason = "MEDIA", attentionAt = t0),
+        )
+        val exported = LocalDataTransfer(db, now = { exportNow }).exportJson()
+        LocalDataTransfer(db, now = { exportNow + 1_000L }).restoreJson(exported)
+
+        val loop = requireNotNull(db.dao().messagingBinding(loopChat))
+        assertTrue("o laço não volta ao robô: a sessão que o segurava não vai na cópia", loop.paused)
+        assertEquals("sem prazo: só o Devolver tira", 0L, loop.pausedAt)
+        assertEquals("LOOP", loop.attentionReason)
+        val loopOld = requireNotNull(db.dao().messagingBinding(loopOldPauseChat))
+        assertTrue(loopOld.paused)
+        assertEquals("pausa velha vencida não vira prazo de 1 hora num laço", 0L, loopOld.pausedAt)
+        assertFalse("aviso de mídia não segura o robô", requireNotNull(db.dao().messagingBinding(mediaChat)).paused)
+    }
 }

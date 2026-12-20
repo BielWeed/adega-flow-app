@@ -118,6 +118,9 @@ class LocalDataTransfer(
         )
         private val ALLOWED_TABLES = EXPORT_TABLES.toSet()
 
+        // Os dois motivos que levam a sessão a HANDOFF (`humanHandoff` e `loopBreaker`): o robô só se cala por causa da sessão.
+        private val HANDOFF_ATTENTION_REASONS = setOf(AttentionReason.HUMAN.name, AttentionReason.LOOP.name)
+
         // Ordem de exclusão na restauração respeitando FKs (filhas antes de mães).
         private val RESTORE_REQUIRED_WIPE_TABLES = listOf(
             "conversation_menus",
@@ -983,10 +986,11 @@ class LocalDataTransfer(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
                 clientId = resolvedClientId,
-                // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou esperando a loja (cliente pediu uma
-                // pessoa; a sessão `HANDOFF` não vai na cópia, então só a pausa segura o robô) continua pausada; o resto volta
-                // respondendo. Mensagem antiga não é reprocessada (`automationSince` abaixo).
-                paused = raw.blocked || wasPaused || raw.attentionReason == AttentionReason.HUMAN.name,
+                // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou parada na sessão `HANDOFF` (cliente
+                // pediu uma pessoa, HUMAN, ou o robô parou por laço, LOOP: nenhum dos dois pausa o vínculo, e a sessão não vai na
+                // cópia, então só a pausa segura o robô) continua pausada; o resto volta respondendo. Mensagem antiga não é
+                // reprocessada (`automationSince` abaixo).
+                paused = raw.blocked || wasPaused || raw.attentionReason in HANDOFF_ATTENTION_REASONS,
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,
