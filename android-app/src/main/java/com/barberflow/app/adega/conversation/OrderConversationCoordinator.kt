@@ -177,6 +177,22 @@ class OrderConversationCoordinator(
             )
         }
 
+        // e-bis. Comprovante Pix ainda esperando para sair: o turno seguinte (áudio, foto, figurinha, "paguei", "1"...) não o
+        // cancela nem responde por cima dele. Só APAGAR, status e loja, digitados como texto, passam. Fora da janela de
+        // [PIX_RECEIPT_SWALLOW_WINDOW_MS] (comprovante preso) vale o comportamento de antes.
+        if (pendingPrompt != null && stored != null &&
+            pendingPrompt.deduplicationKey.startsWith(pendingPrompt.id + PIX_RECEIPT_MARKER) &&
+            turn.now - stored.updatedAt <= PIX_RECEIPT_SWALLOW_WINDOW_MS &&
+            !cutsThroughPixReceiptGuard(turn, stored.state)
+        ) {
+            return@withTransaction InboundTurnResult(
+                duplicate = false,
+                reply = null,
+                outboxId = pendingPrompt.id,
+                unrecognizedInput = false,
+            )
+        }
+
         // f. Prompt pendente preservado durante rajadas antes do envio.
         if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT) {
             val state = stored.state
@@ -281,6 +297,8 @@ class OrderConversationCoordinator(
                 // Aviso do pedido de uma pessoa da loja: a hora vai na chave (a fila não tem coluna de hora) e é uma das
                 // duas únicas linhas que saem enquanto a conversa espera a loja (ver HumanWaiting).
                 outcome.humanRequested -> HumanWaiting.handoffKey(turn.conversationId, turn.now, turn.eventId)
+                // Comprovante Pix: o id da linha não muda; a chave leva o marcador que a guarda e-bis reconhece.
+                outcome.pixReceiptOrderId != null -> "$id$PIX_RECEIPT_MARKER${outcome.pixReceiptOrderId}"
                 // Pergunta do nome: a chave leva o cliente e a chave do pedido, para só ELA valer como "pergunta que saiu".
                 outcome.step == OrderStep.ASK_NAME && !outcome.isConfirmation ->
                     "${askNamePrefix(turn.clientId, outcome.state.orderKey)}${turn.eventId}"
@@ -359,6 +377,20 @@ class OrderConversationCoordinator(
             humanRequested = outcome.humanRequested,
             orderCreatedId = outcome.createdOrderId,
         )
+    }
+
+    /**
+     * O texto fura a guarda do comprovante pendente? Só `TEXT` que seja APAGAR, status ("status"/"meu pedido", ou "3" com o
+     * atalho do menu valendo) ou loja ("loja"/"atendente", ou "4" com o atalho valendo). Mídia nunca fura, nem com legenda
+     * que pareça comando; "0"/"menu", "1" e "2" também não. As mesmas funções da máquina, para as duas nunca divergirem.
+     */
+    private suspend fun cutsThroughPixReceiptGuard(turn: InboundTurn, state: OrderConversationState): Boolean {
+        if (turn.mediaKind != MediaKind.TEXT) return false
+        val normalized = normalizeCommand(turn.body)
+        if (isApagarCommand(normalized)) return true
+        val menuNumbers = (normalized == "3" || normalized == "4") &&
+            runner.shortcutsActiveFor(turn.clientId, state, turn.now)
+        return isStatusRequest(normalized, menuNumbers) || isHumanRequest(normalized, menuNumbers)
     }
 
     private fun isGlobalCommand(normalized: String): Boolean =
@@ -462,6 +494,16 @@ class OrderConversationCoordinator(
         internal const val REPLY_ID_PREFIX: String = "reply:"
         internal const val CONFIRMATION_DEDUP_PREFIX: String = "confirm:"
         internal const val CONFIRMATION_ORDER_MARKER: String = "|o:"
+
+        /** Marcador da chave de dedup do comprovante Pix: `reply:<evento>|p:<pedido>` (o id da linha continua `reply:<evento>`). */
+        internal const val PIX_RECEIPT_MARKER: String = "|p:"
+
+        /**
+         * Quanto tempo depois do turno do comprovante a guarda ainda engole o turno seguinte: espera máxima do envio (6 s) mais
+         * as novas tentativas (1 s e 5 s), mais folga. Sem esse limite um comprovante preso (o dono abriu a conversa e a
+         * notificação sumiu) engoliria tudo até o tempo limite da conversa.
+         */
+        internal const val PIX_RECEIPT_SWALLOW_WINDOW_MS: Long = 20_000L
 
         /**
          * Prefixo da chave de dedup da pergunta do nome: leva o cliente e a chave do pedido (com o tamanho de cada um, para

@@ -75,6 +75,12 @@ data class OrderTurnOutcome(
     val humanRequested: Boolean = false,
     /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
     val createdOrderId: String? = null,
+    /**
+     * Id do pedido Pix do comprovante quando a resposta é [OrderReply.MediaPixReceipt] (senão null). O coordenador marca a
+     * linha da outbox com ele: enquanto o comprovante espera para sair, o turno seguinte não o cancela (ver
+     * `OrderConversationCoordinator.PIX_RECEIPT_SWALLOW_WINDOW_MS`).
+     */
+    val pixReceiptOrderId: String? = null,
 )
 
 /**
@@ -213,6 +219,10 @@ class OrderTurnRunner(
             menuRebuilt = replyDecision.menuRebuilt && !erased,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
             createdOrderId = createdOrderId,
+            pixReceiptOrderId = (finalReply as? OrderReply.MediaPixReceipt)?.let { receipt ->
+                // O comprovante nasce de um pedido aberto de `ctx.openOrders`; sem achá-lo pelo número, o número serve de marca.
+                ctx.openOrders.firstOrNull { it.orderNumber == receipt.orderNumber }?.id ?: receipt.orderNumber.toString()
+            },
         )
     }
 
@@ -235,6 +245,13 @@ class OrderTurnRunner(
 
     internal suspend fun loadSession(conversationId: String): StoredOrderSession? =
         sessions.load(conversationId)
+
+    /**
+     * "3" e "4" são atalho do menu neste estado para este cliente? Mesma regra e mesmo cadastro (inclusive o de cliente
+     * anonimizado) que a máquina usa no turno, sem montar o contexto inteiro.
+     */
+    internal suspend fun shortcutsActiveFor(clientId: String, state: OrderConversationState, now: Long): Boolean =
+        menuNumberShortcutsActive(state, customerForContext(clientId, customers.profile(clientId), state.step, timedOut = false, now))
 
     internal suspend fun saveSession(
         conversationId: String,
@@ -263,11 +280,7 @@ class OrderTurnRunner(
         val status = storeStatus.status(settings, hours, now, zone)
         val rawCustomer = customers.profile(clientId)
         val anonymized = rawCustomer?.anonymizedAt != null
-        val customer = when {
-            rawCustomer == null -> emptyCustomerProfile(clientId, now)
-            anonymized -> sanitizeAnonymizedCustomer(rawCustomer, currentStep, timedOut, now)
-            else -> rawCustomer
-        }
+        val customer = customerForContext(clientId, rawCustomer, currentStep, timedOut, now)
         val isNewCustomer = if (anonymized) true else customers.isNewCustomer(clientId)
         val openOrders = if (anonymized) emptyList() else orders.openOrdersForClient(clientId)
         val lastOrder = if (anonymized) null else orders.lastOrderForClient(clientId)
@@ -289,6 +302,18 @@ class OrderTurnRunner(
             rebuiltMenuUndelivered = rebuiltMenuUndelivered,
             withEmojis = withEmojis,
         )
+    }
+
+    private fun customerForContext(
+        clientId: String,
+        rawCustomer: CustomerProfile?,
+        currentStep: OrderStep,
+        timedOut: Boolean,
+        now: Long,
+    ): CustomerProfile = when {
+        rawCustomer == null -> emptyCustomerProfile(clientId, now)
+        rawCustomer.anonymizedAt != null -> sanitizeAnonymizedCustomer(rawCustomer, currentStep, timedOut, now)
+        else -> rawCustomer
     }
 
     private fun sanitizeAnonymizedCustomer(

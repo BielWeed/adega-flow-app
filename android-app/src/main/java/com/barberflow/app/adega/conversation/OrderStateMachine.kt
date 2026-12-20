@@ -4,6 +4,7 @@ import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.CustomerProfile
 import com.barberflow.app.adega.domain.MenuOffer
 import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.Order
@@ -132,12 +133,12 @@ class OrderStateMachine(
 
         // 3. STATUS — funciona em qualquer passo e mesmo com a loja fechada.
         val menuNumbers = menuNumberShortcutsActive(state, ctx)
-        if (isText && (isStatusCommand(normalized) || (menuNumbers && normalized == "3"))) {
+        if (isText && isStatusRequest(normalized, menuNumbers)) {
             return handleStatus(state, ctx)
         }
 
         // 4. Pedido de atendimento humano — funciona em qualquer passo e com a loja fechada.
-        if (isText && (isHumanCommand(normalized) || (menuNumbers && normalized == "4"))) {
+        if (isText && isHumanRequest(normalized, menuNumbers)) {
             return handoffHuman(state, ctx)
         }
 
@@ -1563,7 +1564,19 @@ internal fun menuResetOpensMainMenu(state: OrderConversationState, ctx: OrderTur
  * ou de quantidade esses números são escolha de item ou quantidade e NUNCA viram atalho.
  */
 internal fun menuNumberShortcutsActive(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
-    state.step == OrderStep.MAIN_MENU || (state.step == OrderStep.COMPLETE && isRegistrationComplete(state, ctx))
+    menuNumberShortcutsActive(state, ctx.customer)
+
+/** A mesma regra de [menuNumberShortcutsActive], para quem só tem o cadastro do cliente (o coordenador, sem montar o contexto). */
+internal fun menuNumberShortcutsActive(state: OrderConversationState, customer: CustomerProfile): Boolean =
+    state.step == OrderStep.MAIN_MENU || (state.step == OrderStep.COMPLETE && isRegistrationComplete(state, customer))
+
+/** "status"/"meu pedido", ou "3" onde [menuNumbers] (atalho do menu) vale: o pedido de status da máquina e do coordenador. */
+internal fun isStatusRequest(normalized: String, menuNumbers: Boolean): Boolean =
+    isStatusCommand(normalized) || (menuNumbers && normalized == "3")
+
+/** "loja"/"atendente", ou "4" onde [menuNumbers] (atalho do menu) vale: o pedido de uma pessoa da máquina e do coordenador. */
+internal fun isHumanRequest(normalized: String, menuNumbers: Boolean): Boolean =
+    isHumanCommand(normalized) || (menuNumbers && normalized == "4")
 
 /** Início de conversa de cliente cadastrado já é o menu principal: é onde "3" e "4" passam a valer. */
 internal fun idleToMainMenu(state: OrderConversationState, ctx: OrderTurnContext): OrderConversationState =
@@ -1575,7 +1588,10 @@ internal fun idleToMainMenu(state: OrderConversationState, ctx: OrderTurnContext
 
 /** Nome confirmado e maioridade resolvida (confirmada, ou a sessão já foi marcada como menor). */
 internal fun isRegistrationComplete(state: OrderConversationState, ctx: OrderTurnContext): Boolean =
-    ctx.customer.nameConfirmed && (ctx.customer.age18ConfirmedAt != null || state.minorThisSession)
+    isRegistrationComplete(state, ctx.customer)
+
+internal fun isRegistrationComplete(state: OrderConversationState, customer: CustomerProfile): Boolean =
+    customer.nameConfirmed && (customer.age18ConfirmedAt != null || state.minorThisSession)
 
 internal fun formatItemLabel(productName: String, variantLabel: String, temperature: Temperature): String {
     val base = if (variantLabel.isBlank()) productName else "$productName $variantLabel"
