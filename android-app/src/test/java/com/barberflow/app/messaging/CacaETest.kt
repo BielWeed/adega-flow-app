@@ -1,0 +1,128 @@
+package com.barberflow.app.messaging
+
+import androidx.sqlite.db.SimpleSQLiteQuery
+import com.barberflow.app.conversation.HumanWaiting
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Caça E (20/12/2026), vinda do Barber Flow: achados da revisão da Adega 0.3.3 sobre a pausa da conversa e o pedido de
+ * uma pessoa da loja. Cada teste falha no código anterior à correção que ele cobre. Relógio `t` da base; nenhum teste
+ * depende de outro. Banco, motor da adega e processador são os de verdade; só nomes inventados.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CacaETest : OwnerNoticeHarness() {
+    private lateinit var settings: MessagingSettings
+    private var t: Long = clock
+    private var expected: ConversationBinding? = null
+
+    /** O mesmo caminho do aparelho: o envio só sai se `deliverIfCurrent` deixar (vínculo, pausa, sessão). */
+    private val gated = object : MessagingAdapter {
+        override suspend fun send(conversationId: String, body: String): SendResult = deliverOperationalReply(
+            bindings = bindings,
+            settings = settings,
+            expected = expected,
+            conversationId = conversationId,
+            now = { t },
+            extraPermitted = { true },
+            effect = {
+                fake.sent += conversationId to body
+                SendResult.Sent
+            },
+        )
+    }
+
+    private fun proc(
+        pacing: ReplyPacing = ReplyPacing.None,
+        snapshotCurrent: suspend () -> Boolean = { true },
+    ) = OperationalMessageProcessor(
+        db = db,
+        adapter = gated,
+        enabled = { !settings.paused },
+        now = { t },
+        onDispatch = { expected = it },
+        settings = settings,
+        replyPacing = pacing,
+        snapshotCurrent = snapshotCurrent,
+        conversationEngine = orderEngine(),
+        onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
+    )
+
+    private fun sent(): List<String> = fake.sent.map { it.second }
+
+    private fun eventSeen(key: String): Boolean =
+        db.openHelper.writableDatabase.query(
+            SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(key)),
+        ).use { it.moveToFirst() }
+
+    @Before fun setupCacaE() {
+        settings = MessagingSettings(context).apply { operationalEnabled = true; paused = false; setListenerConnected(true) }
+        t = clock
+        expected = null
+    }
+
+    @After fun teardownCacaE() {
+        settings.setListenerConnected(false)
+    }
+
+    /** Roteiro até o resumo do pedido: o próximo "1" grava o pedido e deixa a confirmação na fila. */
+    private suspend fun goToReview() {
+        for (text in untilReview) {
+            t += 1_000L
+            val at = t
+            assertEquals(SendResult.Sent, proc().process(batch(chat, event("pre-${++eventSeq}", text, time = at))))
+        }
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        fake.sent.clear()
+    }
+
+    // ---------- Achado 2: confirmação E aviso da loja saem juntos quando o último balão foi apagado ----------
+
+    @Test fun `caca E2 - last balloon deleted still sends the order confirmation and the store notice`() = runBlocking {
+        goToReview()
+        t += 1_000L
+        val ts1 = t
+        val m1 = event("e2-m1", "1", time = ts1)
+        var valid = true
+        assertNull(proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, m1)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:e2-m1")?.state)
+
+        t = ts1 + 2_000L
+        val ts2 = t
+        val m2 = event("e2-m2", "atendente", time = ts2)
+        valid = true
+        assertNull(proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, m1, m2)))
+        assertEquals("HANDOFF", db.dao().conversation(chat)?.step)
+
+        t = ts2 + 2_000L
+        val ts3 = t
+        val m3 = event("e2-m3", "alô?", time = ts3)
+        valid = true
+        assertNull(proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, m1, m2, m3)))
+        assertEquals(ts3, db.dao().messagingBinding(chat)?.lastProcessedAt)
+        val pendingBefore = db.dao().pendingOutboxForConversation(chat)
+        assertTrue("aviso pendente: $pendingBefore", pendingBefore.any { HumanWaiting.isNotice(it.deduplicationKey) })
+        assertTrue("confirmação pendente: $pendingBefore", pendingBefore.any { it.id == "reply:e2-m1" })
+        assertTrue(sent().isEmpty())
+
+        // O cliente apaga o balão 3 durante a espera: m1 e m2 seguem intactos.
+        t = ts3 + 1_000L
+        val deleted = event("e2-m3-gone", "🚫 Mensagem apagada", time = ts3, mediaKind = MediaKind.DELETED)
+        proc().process(batch(chat, m1, m2, deleted))
+        val all = sent().joinToString(" || ")
+        assertTrue("a confirmação do pedido tem que sair: $all", all.contains("Pedido"))
+        assertTrue("o aviso da loja tem que sair: $all", all.contains("Já avisei a *Adega do Zé*"))
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+        assertEquals(1, allOrders().size)
+    }
+}
