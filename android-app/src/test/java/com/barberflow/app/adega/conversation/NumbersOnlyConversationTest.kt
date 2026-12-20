@@ -536,6 +536,8 @@ class NumbersOnlyConversationTest {
             val status = handle(closedWarned(inState(step)), "status", closed)
             assertTrue("$step: ${status.reply}", status.reply is OrderReply.OrderStatusNoneClosed)
             assertEquals("$step", OrderStep.START, status.next.step)
+            // Fase nova: a pergunta do nome feita antes do status não vale para a próxima.
+            assertNotEquals("$step", "num-only-0", status.next.orderKey)
         }
     }
 

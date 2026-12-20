@@ -258,7 +258,9 @@ class OrderStateMachine(
             // A resposta repete o aviso de loja fechada ("assim que abrirmos, é só mandar uma mensagem"), sem menu: o estado
             // tem de ser o desse aviso, em QUALQUER passo. Ficar no passo antigo faria o "oi" da reabertura virar "não consegui
             // entender", nome do cliente (ASK_NAME) ou endereço (ADDRESS_TEXT). É o mesmo reset do storeClosedDecision.
-            val closedNext = storeClosedResetState(state)
+            // Fase nova (chave nova) sempre que sai de um passo: a pergunta do nome feita antes do status não pode valer para
+            // a próxima, senão o balão que chega na rajada seguinte vira nome do cliente.
+            val closedNext = storeClosedResetState(state, newPhase = true)
             return OrderDecision.Reply(
                 next = closedNext,
                 reply = OrderReply.OrderStatusNoneClosed(OrderReplyFormatter.formatOpeningHours(ctx.hours)),
@@ -625,9 +627,18 @@ class OrderStateMachine(
         )
     }
 
-    /** Estado depois do aviso de loja fechada: START, carrinho descartado, pedido novo se havia carrinho ou pedido feito. */
-    private fun storeClosedResetState(state: OrderConversationState): OrderConversationState {
-        val key = if (state.step == OrderStep.COMPLETE || state.cart.isNotEmpty()) newOrderKey() else state.orderKey
+    /**
+     * Estado depois do aviso de loja fechada: START, carrinho descartado, pedido novo se havia carrinho ou pedido feito.
+     * Com [newPhase], também troca a chave ao sair de qualquer passo que não seja o START.
+     */
+    private fun storeClosedResetState(state: OrderConversationState, newPhase: Boolean = false): OrderConversationState {
+        val key = if (
+            state.step == OrderStep.COMPLETE || state.cart.isNotEmpty() || (newPhase && state.step != OrderStep.START)
+        ) {
+            newOrderKey()
+        } else {
+            state.orderKey
+        }
         return OrderConversationState(
             step = OrderStep.START,
             orderKey = key,

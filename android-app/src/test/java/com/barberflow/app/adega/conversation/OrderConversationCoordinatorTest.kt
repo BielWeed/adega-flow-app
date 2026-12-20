@@ -587,6 +587,34 @@ class OrderConversationCoordinatorTest {
     }
 
     @Test
+    fun `status with the store closed during the name question starts a new phase so the old question does not count`() = runBlocking<Unit> {
+        clearStoreSettings()
+        seedClient(clientId = "c-st", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
+        RoomStoreRepository(db).saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = false))
+        val coord = roomCoordinator()
+
+        val firstAsk = coord.process(turn("Oi", eventId = "st-1", clientId = "c-st"), preservePendingPrompt = true)
+        assertTrue(firstAsk.reply!!.contains("qual é o seu *nome*?"))
+        markSent(requireNotNull(firstAsk.outboxId))
+
+        val status = coord.process(turn("status", eventId = "st-2", clientId = "c-st", now = baseNow + 1_000L), preservePendingPrompt = true)
+        markSent(requireNotNull(status.outboxId), now = baseNow + 1_000L)
+        assertEquals("START", db.dao().conversation(chat)?.step)
+
+        val secondAsk = coord.process(turn("Oi", eventId = "st-3", clientId = "c-st", now = baseNow + 60_000L), preservePendingPrompt = true)
+        assertTrue(secondAsk.reply!!.contains("qual é o seu *nome*?"))
+
+        // O balão que chega antes da pergunta nova sair não é nome: a pergunta velha foi de outra fase.
+        val swallowed = coord.process(
+            turn("Heineken gelada", eventId = "st-4", clientId = "c-st", now = baseNow + 60_500L),
+            preservePendingPrompt = true,
+        )
+        assertNull(swallowed.reply)
+        assertEquals(secondAsk.outboxId, swallowed.outboxId)
+        assertFalse(db.dao().client("c-st")!!.nameConfirmed)
+    }
+
+    @Test
     fun `after a timeout the old name question does not count for the new one`() = runBlocking<Unit> {
         seedClient(clientId = "c-new", name = "Contato", nameConfirmed = false, age18ConfirmedAt = null)
         val coord = coordinator()
