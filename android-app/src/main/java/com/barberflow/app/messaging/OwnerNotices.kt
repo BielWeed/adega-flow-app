@@ -142,10 +142,15 @@ internal object OwnerNoticeDelivery {
     /** Apagar os dados ou restaurar uma cópia: nenhum aviso de cliente ou pedido pode ficar na bandeja. Nunca lança. */
     fun cancelAll(context: Context) {
         try {
-            val manager = context.getSystemService(NotificationManager::class.java) ?: return
             StoreRequestThrottle(context).clear()
+            BlindWindowNotice(context).clear()
+            RobotWatchState(context).clearBlindWindow()
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
             for (active in manager.activeNotifications) {
-                if (active.id == StoreRequestAlerts.NOTIFICATION_ID || active.id == OrderAlerts.NOTIFICATION_ID) {
+                if (active.id == StoreRequestAlerts.NOTIFICATION_ID ||
+                    active.id == OrderAlerts.NOTIFICATION_ID ||
+                    active.id == BlindWindowNotice.NOTIFICATION_ID
+                ) {
                     manager.cancel(active.tag, active.id)
                 }
             }
