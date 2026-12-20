@@ -156,6 +156,10 @@ class ConversationBindings(
                 pausedAt = if (activePause) current.pausedAt else 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
+                // A sessão acabou de ser apagada: o aviso de "pediu uma pessoa"/"laço" só faz sentido enquanto a conversa
+                // segue parada. Se ela volta ao robô, o aviso que sobrasse faria a cópia restaurada trazê-la pausada sem prazo.
+                attentionReason = if (keepPaused) current.attentionReason else null,
+                attentionAt = if (keepPaused) current.attentionAt else null,
             ),
         )
         RelinkOutcome.CHANGED
@@ -292,6 +296,9 @@ class ConversationBindings(
                 pausedAt = 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
+                // A sessão em HANDOFF foi apagada junto: sem apagar o aviso, a cópia traria a conversa pausada sem prazo.
+                attentionReason = null,
+                attentionAt = null,
             ),
         )
         true
@@ -343,6 +350,9 @@ class ConversationBindings(
                 pausedAt = 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
+                // Mesmo motivo do desbloqueio: a sessão em HANDOFF foi apagada e o cadastro novo herda este vínculo.
+                attentionReason = null,
+                attentionAt = null,
             ),
         )
         true
