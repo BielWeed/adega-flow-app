@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.barberflow.app.BuildConfig
 import com.barberflow.app.activation.TRIAL_EXPIRED_MESSAGE
 import com.barberflow.app.activation.paidBannerText
 import com.barberflow.app.activation.paidExpiredMessage
@@ -619,12 +620,14 @@ internal fun buildTrialBanner(status: RobotStatus?, zone: ZoneId): TrialBannerMo
 internal fun buildActivationBanner(
     status: RobotStatus?,
     zone: ZoneId = DEFAULT_STORE_ZONE,
+    // Versão Play (app só de consumo): o banner não abre o "Enviar pelo WhatsApp"; leva à tela de Ativação.
+    playDistribution: Boolean = BuildConfig.PLAY_DISTRIBUTION,
 ): ActivationBannerModel? =
     if (status != null && status.androidSupported && !status.licensed) {
         when {
             status.trialExpired -> {
                 // Teste vencido: nada foi apagado, só o robô parou. O botão é o que já existe, de enviar o código do aparelho.
-                val canShare = status.deviceCode != null
+                val canShare = status.deviceCode != null && !playDistribution
                 ActivationBannerModel(
                     text = TRIAL_EXPIRED_MESSAGE,
                     actionLabel = if (canShare) "Enviar meu código" else "Ativar",
@@ -633,7 +636,7 @@ internal fun buildActivationBanner(
             }
             status.paidExpired -> {
                 // Plano pago vencido: mesma estrutura do fim do teste, com o dia em que terminou no fuso do negócio.
-                val canShare = status.deviceCode != null
+                val canShare = status.deviceCode != null && !playDistribution
                 ActivationBannerModel(
                     text = paidExpiredMessage(status.paidEndsAt, zone),
                     actionLabel = if (canShare) "Enviar meu código" else "Ativar",
