@@ -283,8 +283,11 @@ class RobotTextNeverLooksLikeMediaTest {
             ),
         )
         add(OrderReply.OrderStatusNone)
+        add(OrderReply.OrderStatusNoneClosed("todos os dias, das 15:00 às 03:00"))
         add(OrderReply.MediaNotSupported("1 para continuar"))
         add(OrderReply.MediaNotSupported("1 para continuar", mainMenu = true))
+        add(OrderReply.MediaNotSupported("", zeroThenFourReachesStore = false, openingHours = "todos os dias, das 15:00 às 03:00"))
+        add(OrderReply.LocationNoted("", openingHours = "todos os dias, das 15:00 às 03:00"))
         add(OrderReply.MediaPixReceipt(14))
         add(OrderReply.MediaPixReceipt(14, trackByNumber = false))
         add(OrderReply.LgpdConfirm)

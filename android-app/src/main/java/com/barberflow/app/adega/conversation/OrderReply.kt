@@ -370,6 +370,13 @@ sealed interface OrderReply {
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */
     data object OrderStatusNone : OrderReply
 
+    /**
+     * Resposta ao comando STATUS sem pedido em andamento com a loja FECHADA (`order_status_none_closed`): o menu de
+     * pedidos que [OrderStatusNone] oferece cairia no silêncio do aviso de loja fechada, então este só diz que não há
+     * pedido, que a loja está fechada e o horário ([openingHours], como em [StoreClosed]).
+     */
+    data class OrderStatusNoneClosed(val openingHours: String) : OrderReply
+
     /** Aviso para áudio, foto, vídeo, figurinha ou documento fora do caso Pix (`media_not_supported`). */
     data class MediaNotSupported(
         val currentOptions: String,

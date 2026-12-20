@@ -350,6 +350,11 @@ class NumbersOnlyConversationTest {
         val contexts = mapOf(
             "cadastrado, loja aberta" to AdegaTestFixture.context(customer = registered),
             "cadastrado, loja fechada" to AdegaTestFixture.context(customer = registered, storeStatus = AdegaTestFixture.closedStatus),
+            "cadastrado, loja fechada, 8 pedidos" to AdegaTestFixture.context(
+                customer = registered,
+                storeStatus = AdegaTestFixture.closedStatus,
+                openOrders = (1..8).map { AdegaTestFixture.sampleOrder(id = "ord-$it", orderNumber = it, createdAt = AdegaTestFixture.NOW - it * 60_000L) },
+            ),
             "sem nome" to AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer(), isNewCustomer = true),
             "sem idade" to AdegaTestFixture.context(customer = registered.copy(age18ConfirmedAt = null)),
             "sem bairro de cidade" to AdegaTestFixture.context(
@@ -417,6 +422,15 @@ class NumbersOnlyConversationTest {
             openOrders = openOrders,
         ).copy(closedNoticeDelivered = true)
 
+    private fun eightOpenOrders() = (1..8).map {
+        AdegaTestFixture.sampleOrder(
+            id = "ord-closed-$it",
+            orderNumber = it,
+            paymentMethod = PaymentMethod.CASH,
+            createdAt = AdegaTestFixture.NOW - it * 60_000L,
+        )
+    }
+
     @Test
     fun `media while the store is closed warns the store as before but offers no menu that would stay silent`() {
         val closed = closedContext()
@@ -475,6 +489,88 @@ class NumbersOnlyConversationTest {
         assertTrue(withEmojis.format(askAge.reply!!), withEmojis.format(askAge.reply!!).contains("*Sim, tenho 18 anos ou mais*"))
     }
 
+    @Test
+    fun `status with more than five open orders never promises zero then four where zero does not open the menu`() {
+        val orders = eightOpenOrders()
+        val closed = closedContext(orders)
+        val inCategory = closedWarned(
+            inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas", "cat:cat-destilados", "cat:cat-refris", "cat:cat-gelo")),
+        )
+        val status = handle(inCategory, "status", closed)
+        val reply = status.reply as OrderReply.OrderStatusReply
+        assertFalse(reply.menuShortcuts)
+        assertFalse("com a loja fechada o 0 não abre o menu", reply.menuHint)
+        assertEquals(3, reply.hiddenCount)
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(reply)
+            assertTrue(text, text.contains("e mais 3 em andamento — para ver os outros, fale com a loja."))
+            assertFalse(text, text.contains("*0* e depois"))
+            assertFalse(text, text.contains("responda *4*"))
+        }
+
+        // Controle: no menu principal o "4" funciona direto, mesmo com a loja fechada.
+        val menuStatus = handle(closedWarned(inState(OrderStep.MAIN_MENU)), "3", closed)
+        val menuReply = menuStatus.reply as OrderReply.OrderStatusReply
+        assertTrue(menuReply.menuShortcuts)
+        assertTrue(withEmojis.format(menuReply), withEmojis.format(menuReply).contains("fale com a loja (responda *4*)."))
+        assertEquals(OrderStep.HANDOFF, handle(menuStatus.next, "4", closed).next.step)
+    }
+
+    @Test
+    fun `the status hint about zero is true exactly when zero opens the main menu`() {
+        val orders = eightOpenOrders()
+        val registered = AdegaTestFixture.confirmedCustomer()
+        val contexts = mapOf(
+            "aberta" to AdegaTestFixture.context(customer = registered, openOrders = orders),
+            "fechada" to AdegaTestFixture.context(customer = registered, storeStatus = AdegaTestFixture.closedStatus, openOrders = orders),
+            "sem idade" to AdegaTestFixture.context(customer = registered.copy(age18ConfirmedAt = null), openOrders = orders),
+        )
+        val states = listOf(
+            inState(OrderStep.ASK_AGE_18),
+            inState(OrderStep.MAIN_MENU),
+            inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas")),
+            inState(OrderStep.CART, cart = listOf(heinekenLine())),
+        )
+        var checked = 0
+        for ((name, ctx) in contexts) {
+            for (state in states) {
+                val registering = state.step == OrderStep.ASK_AGE_18
+                if (registering != (name == "sem idade")) continue
+                val status = handle(state, "status", ctx)
+                val reply = status.reply as OrderReply.OrderStatusReply
+                val zeroOpensMenu = handle(status.next, "0", ctx).next.step == OrderStep.MAIN_MENU
+                assertEquals("$name / ${state.step}", zeroOpensMenu, reply.menuHint)
+                for (f in listOf(withEmojis, plain)) {
+                    val text = f.format(reply)
+                    val promisesZeroThenFour = text.contains("*0* e depois *4*")
+                    assertEquals("$name / ${state.step}: $text", zeroOpensMenu && !reply.menuShortcuts, promisesZeroThenFour)
+                }
+                checked++
+            }
+        }
+        // aberta e fechada em MAIN_MENU, CATEGORY e CART (6) + "sem idade" em ASK_AGE_18 (1)
+        assertEquals(7, checked)
+    }
+
+    @Test
+    fun `status without orders while the store is closed says it is closed instead of offering the order menu`() {
+        val closed = closedContext()
+        val status = handle(closedWarned(inState(OrderStep.MAIN_MENU)), "3", closed)
+        val reply = status.reply as OrderReply.OrderStatusNoneClosed
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(reply)
+            assertTrue(text, text.startsWith("Não encontrei nenhum pedido em andamento por aqui."))
+            assertTrue(text, text.contains("No momento estamos fechados."))
+            assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
+            assertFalse(text, text.contains("Fazer pedido"))
+            assertFalse(text, text.contains("*número*"))
+            assertEquals("", f.options(reply))
+        }
+        // Controle: com a loja aberta continua o texto de sempre, com o menu.
+        val open = handle(inState(OrderStep.MAIN_MENU), "3", AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer()))
+        assertEquals(OrderReply.OrderStatusNone, open.reply)
+    }
+
     /** Opções anunciadas no texto: números com keycap, `*N*` depois de "responda/mande/digite/depois/ou" e comandos em palavra. */
     private fun announcedOptions(text: String): List<String> = buildList {
         for (n in 0..10) if (text.contains(MenuCopy.numberPrefix(n))) add(n.toString())
@@ -493,6 +589,7 @@ class NumbersOnlyConversationTest {
         val closedStatus = AdegaTestFixture.closedStatus
         val warned = mapOf(
             "cadastrado, sem pedidos" to closedContext(),
+            "cadastrado, 8 pedidos" to closedContext(eightOpenOrders()),
             "cadastrado, Pix aberto" to closedContext(listOf(pixOrder)),
         )
         val warnedStates = listOf(
@@ -518,8 +615,10 @@ class NumbersOnlyConversationTest {
             OrderInput("", MediaKind.DOCUMENT),
             OrderInput("", MediaKind.LOCATION),
             OrderInput("zzz"),
+            OrderInput("status"),
             OrderInput("0"),
             OrderInput("1"),
+            OrderInput("3"),
             OrderInput("4"),
         )
         var checked = 0
