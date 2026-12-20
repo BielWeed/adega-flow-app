@@ -618,4 +618,115 @@ class ConversationBindingsTest {
         assertTrue("o pedido da loja não pode voltar sozinho para o robô", waitingAfterRelink.paused)
         assertEquals(0L, waitingAfterRelink.pausedAt)
     }
+
+    /** Aviso "HUMAN"/"LOOP" gravado no vínculo com a sessão `HANDOFF`: a cópia só segura a conversa por causa dele. */
+    private suspend fun parkedInHandoff(conversation: String, clientId: String, reason: String, at: Long) {
+        bindings.observe(conversation, "Maria", at)
+        assertTrue(bindings.link(conversation, clientId))
+        assertTrue(bindings.resume(conversation, at))
+        db.dao().saveMessagingBinding(bindings.get(conversation)!!.copy(attentionReason = reason, attentionAt = at))
+        db.dao().saveConversation(ConversationSessionEntity(conversation, clientId, "HANDOFF", at, "ord-$reason"))
+    }
+
+    private suspend fun exportAndRestore(at: Long) {
+        val exported = LocalDataTransfer(db, now = { at }).exportJson()
+        LocalDataTransfer(db, now = { at + 1_000L }).restoreJson(exported)
+    }
+
+    @Test fun `unblock clears HUMAN and LOOP attention so restoring a copy keeps the conversation answering`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        parkedInHandoff(id, "c1", "HUMAN", t0)
+        parkedInHandoff(other, "c2", "LOOP", t0)
+        for (conversation in listOf(id, other)) {
+            assertTrue(bindings.block(conversation))
+            assertTrue(bindings.unblock(conversation, t0 + 1_000L))
+            val unblocked = requireNotNull(bindings.get(conversation))
+            assertFalse(unblocked.paused)
+            assertFalse(unblocked.blocked)
+            assertNull(unblocked.attentionReason)
+            assertNull(unblocked.attentionAt)
+        }
+
+        exportAndRestore(t0 + 2_000L)
+
+        for (conversation in listOf(id, other)) {
+            val restored = requireNotNull(bindings.get(conversation))
+            assertFalse("conversa desbloqueada não pode voltar pausada sem prazo após restaurar", restored.paused)
+            assertFalse(restored.blocked)
+            assertNull(restored.attentionReason)
+        }
+    }
+
+    @Test fun `separate clears HUMAN and LOOP attention so the customer registered next stays answering after a restore`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        db.dao().saveClient(ClientEntity("c3", "Ana", ""))
+        db.dao().saveClient(ClientEntity("c4", "Bruno", ""))
+        parkedInHandoff(id, "c1", "HUMAN", t0)
+        parkedInHandoff(other, "c2", "LOOP", t0)
+        for (conversation in listOf(id, other)) {
+            assertTrue(bindings.separate(conversation, t0 + 1_000L))
+            val separated = requireNotNull(bindings.get(conversation))
+            assertNull(separated.clientId)
+            assertFalse(separated.paused)
+            assertNull(separated.attentionReason)
+            assertNull(separated.attentionAt)
+        }
+        // A próxima mensagem cria e liga um cadastro novo copiando o vínculo (OperationalMessageProcessor): o aviso, se
+        // sobrasse, iria junto.
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(clientId = "c3", paused = false))
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(clientId = "c4", paused = false))
+
+        exportAndRestore(t0 + 2_000L)
+
+        for ((conversation, clientId) in listOf(id to "c3", other to "c4")) {
+            val restored = requireNotNull(bindings.get(conversation))
+            assertEquals(clientId, restored.clientId)
+            assertFalse("conversa separada não pode voltar pausada sem prazo após restaurar", restored.paused)
+            assertNull(restored.attentionReason)
+        }
+    }
+
+    @Test fun `relink clears the attention when it does not keep the conversation paused, and keeps it for a request waiting for the store`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        val afterHour = t0 + PAUSE_AUTO_RESUME_MS + 60_000L
+        val waitingChat = "wa:" + "c".repeat(64)
+        val activeChat = "wa:" + "d".repeat(64)
+        for ((client, name) in listOf("c3" to "Ana", "c4" to "Bruno", "c5" to "Clara", "c6" to "Diego")) {
+            db.dao().saveClient(ClientEntity(client, name, ""))
+        }
+
+        // Pausa do dono já vencida, sessão em HANDOFF com aviso HUMAN: o relink devolve ao robô e tem de limpar o aviso.
+        parkedInHandoff(id, "c1", "HUMAN", t0)
+        assertTrue(bindings.pause(id, now = t0))
+        assertTrue(bindings.relink(id, "c2", afterHour))
+        val relinkedExpired = requireNotNull(bindings.get(id))
+        assertFalse(relinkedExpired.paused)
+        assertNull(relinkedExpired.attentionReason)
+        assertNull(relinkedExpired.attentionAt)
+
+        // Conversa sem espera da loja com aviso LOOP que sobrou: o relink não a deixa pausada, então limpa o aviso.
+        parkedInHandoff(activeChat, "c3", "LOOP", t0)
+        db.dao().saveConversation(ConversationSessionEntity(activeChat, "c3", "REVIEW", t0, "ord-rev"))
+        assertTrue(bindings.relink(activeChat, "c4", afterHour))
+        val relinkedActive = requireNotNull(bindings.get(activeChat))
+        assertFalse(relinkedActive.paused)
+        assertNull(relinkedActive.attentionReason)
+        assertNull(relinkedActive.attentionAt)
+
+        // Controle: pedido esperando a loja (HANDOFF/HUMAN, vínculo sem pausa) segue parado e mantém o aviso.
+        parkedInHandoff(waitingChat, "c5", "HUMAN", t0)
+        assertTrue(bindings.relink(waitingChat, "c6", afterHour))
+        val relinkedWaiting = requireNotNull(bindings.get(waitingChat))
+        assertTrue(relinkedWaiting.paused)
+        assertEquals("HUMAN", relinkedWaiting.attentionReason)
+        assertEquals(t0, relinkedWaiting.attentionAt)
+
+        exportAndRestore(afterHour + 1_000L)
+
+        assertFalse("relink de pausa vencida volta respondendo após restaurar", requireNotNull(bindings.get(id)).paused)
+        assertFalse("relink fora de HANDOFF volta respondendo após restaurar", requireNotNull(bindings.get(activeChat)).paused)
+        val restoredWaiting = requireNotNull(bindings.get(waitingChat))
+        assertTrue("relink de pedido esperando a loja segue pausado após restaurar", restoredWaiting.paused)
+        assertEquals("HUMAN", restoredWaiting.attentionReason)
+    }
 }
