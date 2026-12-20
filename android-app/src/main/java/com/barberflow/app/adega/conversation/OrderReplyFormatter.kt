@@ -339,6 +339,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             )
         }
 
+        is OrderReply.LgpdKept -> joinBlocks(
+            "Pronto, não apaguei nada: seus dados continuam guardados.",
+            storeClosedNotice(reply.openingHours),
+        )
+
         is OrderReply.HandoffHuman ->
             "Certo! Já avisei a *${safe(reply.storeName)}*. Alguém vai te responder por aqui em breve. " +
                 "Se quiser voltar ao atendimento automático, é só mandar o número 0.${suffix(" 👋")}"
@@ -588,6 +593,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.LgpdDeleted -> ""
+        is OrderReply.LgpdKept -> ""
         is OrderReply.HandoffHuman -> ""
         is OrderReply.InvalidInput -> reply.currentOptions
         is OrderReply.LoopBreakerHandoff -> ""

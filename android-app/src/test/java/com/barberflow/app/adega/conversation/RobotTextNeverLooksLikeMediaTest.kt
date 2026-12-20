@@ -291,6 +291,8 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.LgpdConfirm)
         add(OrderReply.LgpdDeleted())
         add(OrderReply.LgpdDeleted(openOrderNumber = 14))
+        add(OrderReply.LgpdKept("todos os dias, das 15:00 às 03:00"))
+        add(OrderReply.LgpdKept(""))
         add(OrderReply.HandoffHuman("Adega Teste"))
         add(OrderReply.InvalidInput("1 para continuar"))
         add(OrderReply.LoopBreakerHandoff("Adega Teste"))

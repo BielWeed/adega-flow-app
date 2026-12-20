@@ -69,12 +69,15 @@ class OrderStateMachine(
             return if (decision.next.closedNoticeUntil == null && decision.next.closedNoticeOutboxId == null) decision
             else decision.copy(next = decision.next.copy(closedNoticeUntil = null, closedNoticeOutboxId = null))
         }
-        if (decision.reply !is OrderReply.StoreClosed) {
+        if (decision.reply !is OrderReply.StoreClosed && decision.reply !is OrderReply.LgpdKept) {
             // Loja fechada e outra resposta (status, atendente, nome...): a janela do aviso segue valendo.
             return if (decision.next.closedNoticeUntil == until && decision.next.closedNoticeOutboxId == noticeId) decision
             else decision.copy(next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId))
         }
-        if (until != null && ctx.now < until && ctx.closedNoticeDelivered) {
+        // O LgpdKept (cancelar o APAGAR com a loja fechada) traz o aviso de loja fechada: abre ou renova a janela como o
+        // StoreClosed, mas NUNCA sai calado, nem com a janela ativa e o aviso anterior entregue (é resposta ao cliente que
+        // acabou de pedir para apagar os dados, não repetição do aviso).
+        if (decision.reply is OrderReply.StoreClosed && until != null && ctx.now < until && ctx.closedNoticeDelivered) {
             return decision.copy(
                 reply = null,
                 next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId),
@@ -1515,6 +1518,17 @@ class OrderStateMachine(
                     ctx.customer.age18ConfirmedAt == null && !state.minorThisSession -> OrderDecision.Reply(
                         next = OrderConversationState(step = OrderStep.ASK_AGE_18, orderKey = state.orderKey),
                         reply = OrderReply.AskAge18(ctx.customer.name),
+                    )
+
+                    // Loja fechada: os números do menu principal cairiam no aviso de loja fechada, que depois da primeira vez
+                    // sai calado (menu mudo). Diz que nada foi apagado e traz o aviso com o horário, sem opções.
+                    !ctx.storeStatus.open -> OrderDecision.Reply(
+                        next = OrderConversationState(
+                            step = OrderStep.START,
+                            orderKey = newOrderKey(),
+                            minorThisSession = state.minorThisSession,
+                        ),
+                        reply = OrderReply.LgpdKept(OrderReplyFormatter.formatOpeningHours(ctx.hours)),
                     )
 
                     else -> OrderDecision.Reply(

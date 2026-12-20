@@ -403,6 +403,13 @@ sealed interface OrderReply {
     /** Confirmação de exclusão de dados LGPD (`lgpd_deleted`). */
     data class LgpdDeleted(val openOrderNumber: Int? = null) : OrderReply
 
+    /**
+     * "Cancelar" na confirmação do APAGAR com a loja FECHADA e cadastro completo: diz que nada foi apagado e traz o aviso
+     * de loja fechada com o horário ([openingHours], como em [StoreClosed]). O menu principal não serve aqui: com a loja
+     * fechada os números dele caem no aviso de loja fechada, que depois da primeira vez sai calado.
+     */
+    data class LgpdKept(val openingHours: String) : OrderReply
+
     /** Despedida única ao encaminhar a conversa para a loja (`handoff_human`). */
     data class HandoffHuman(val storeName: String) : OrderReply
 
