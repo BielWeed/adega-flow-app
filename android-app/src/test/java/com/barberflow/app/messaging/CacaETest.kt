@@ -231,4 +231,41 @@ class CacaETest : OwnerNoticeHarness() {
         assertTrue(eventSeen("e5c-m1"))
         assertTrue(fake.sent.isEmpty())
     }
+
+    // ---------- Achado 7: a hora da pausa conta da fala da dona, não de quando o robô a viu ----------
+
+    @Test fun `caca E7 - pause counts one hour from the owner speech even when the robot sees it late`() = runBlocking {
+        t = clock
+        val speech = event("e7-own", "Pode deixar que eu atendo", own = true, time = clock - 40 * 60_000L)
+        assertNull(proc().process(batch(chat, speech, event("e7-m1", "oi", time = clock - 500L))))
+        assertEquals("a pausa conta da fala, não do momento em que o robô a viu", speech.timestamp, db.dao().messagingBinding(chat)?.pausedAt)
+        assertTrue(db.dao().messagingBinding(chat)!!.paused)
+
+        // 61 min depois da fala (21 depois de o robô vê-la): a hora acabou e o robô volta.
+        t = speech.timestamp + 61 * 60_000L
+        assertEquals(SendResult.Sent, proc().process(batch(chat, event("e7-m2", "oi", time = t - 500L))))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test fun `caca E7 - same rule for a dismissed notification handled by the service path`() = runBlocking {
+        t = clock
+        val speech = event("e7b-own", "Pode deixar que eu atendo", own = true, time = clock - 40 * 60_000L)
+        proc().recordOwnerSpeechOfStaleBatch(batch(chat, speech))
+        assertEquals(speech.timestamp, db.dao().messagingBinding(chat)?.pausedAt)
+    }
+
+    @Test fun `caca E7 - a late older speech never moves a later pause backwards`() = runBlocking {
+        t = clock
+        assertTrue(bindings.pause(chat, now = clock - 5 * 60_000L))
+        val older = event("e7c-own", "Já falo com você", own = true, time = clock - 30 * 60_000L)
+        assertNull(proc().process(batch(chat, older, event("e7c-m1", "oi", time = clock - 500L))))
+        assertEquals(clock - 5 * 60_000L, db.dao().messagingBinding(chat)?.pausedAt)
+    }
+
+    @Test fun `caca E7 - fresh owner speech pauses from its own time`() = runBlocking {
+        t = clock
+        val speech = event("e7d-own", "Pode deixar que eu atendo", own = true, time = clock - 2_000L)
+        assertNull(proc().process(batch(chat, speech)))
+        assertEquals(speech.timestamp, db.dao().messagingBinding(chat)?.pausedAt)
+    }
 }

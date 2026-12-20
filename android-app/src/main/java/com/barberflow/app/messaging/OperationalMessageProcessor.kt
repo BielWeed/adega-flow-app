@@ -357,6 +357,7 @@ class OperationalMessageProcessor(
                 if (!snapshotCurrent()) throw StaleBatchException()
                 dao.cancelPendingOutbox(batch.identityHash)
                 var ownSeen = false
+                var ownSpeechAt = 0L
                 var newInbound = false
                 for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
@@ -365,6 +366,7 @@ class OperationalMessageProcessor(
                                 isHumanOwnSpeech(batch.identityHash, event)
                             ) {
                                 ownSeen = true
+                                ownSpeechAt = maxOf(ownSpeechAt, event.timestamp)
                             }
                         } else if (routable(event)) {
                             newInbound = true
@@ -376,7 +378,10 @@ class OperationalMessageProcessor(
                         // Cliente ligado a outra conversa: nunca volta sozinho (o outro veria os pedidos deste), nem com fala
                         // do dono: vem ANTES de ownSeen para a fala não gravar hora.
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
-                        ownSeen -> bindings.pause(batch.identityHash, now = currentTime)
+                        ownSeen -> bindings.pause(
+                            batch.identityHash,
+                            now = ownPauseAt(ownSpeechAt, currentTime, initialBinding.pausedAt),
+                        )
                     }
                 }
                 // Sem vínculo ainda (robô desligado/pausado não registra contato novo) mas o dono falou: o evento acabou de ir
@@ -393,7 +398,7 @@ class OperationalMessageProcessor(
                             lastProcessedAt = 0,
                             blocked = false,
                             invalidStreak = 0,
-                            pausedAt = currentTime,
+                            pausedAt = ownPauseAt(ownSpeechAt, currentTime),
                         ),
                     )
                 }
@@ -417,11 +422,13 @@ class OperationalMessageProcessor(
             // Check the entire batch before any provisional client or booking transition, even when a confirmation precedes the own message.
             // An own event may only become visible after a newer inbound event; the inbound watermark must not hide it.
             var unseenOwn = false
+            var unseenOwnAt = 0L
             var newOwnEcho = false
             for (event in eventsAndCarried.filter { it.own && it.timestamp > initialBinding.automationSince }) {
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                     if (isHumanOwnSpeech(batch.identityHash, event)) {
                         unseenOwn = true
+                        unseenOwnAt = maxOf(unseenOwnAt, event.timestamp)
                     } else {
                         newOwnEcho = true
                     }
@@ -429,7 +436,7 @@ class OperationalMessageProcessor(
             }
             if (unseenOwn) {
                 if (!snapshotCurrent()) throw StaleBatchException()
-                bindings.pause(batch.identityHash, now = currentTime)
+                bindings.pause(batch.identityHash, now = ownPauseAt(unseenOwnAt, currentTime))
                 return@withTransaction TransactionOutcome.Silent(
                     "Você respondeu nesta conversa; o robô volta nela 1 hora depois da sua última mensagem",
                 )
@@ -1382,6 +1389,14 @@ class OperationalMessageProcessor(
         settings != null && settings.operationalEnabled && !settings.paused && !settings.listenerConnected
 
     /**
+     * A hora da pausa conta da ÚLTIMA fala da dona, não de quando o robô a viu (fila, ouvinte caído): "o robô volta nela
+     * 1 hora depois da sua última mensagem". Nunca no futuro, nunca antes de uma pausa que já conta mais tarde, e nunca 0
+     * (0 é "pausa sem prazo").
+     */
+    private fun ownPauseAt(ownSpeechAt: Long, currentTime: Long, previousPausedAt: Long = 0L): Long =
+        maxOf(previousPausedAt, ownSpeechAt).coerceIn(1L, maxOf(1L, currentTime))
+
+    /**
      * Lote que a bandeja já não confirma (notificação dispensada ou trocada antes do robô chegar): ele não pode responder,
      * mas a fala do dono nele aconteceu. Sem gravá-la, uma queda do serviço (a memória da fila é só RAM) faria o robô
      * responder por cima do dono na próxima mensagem. Só pausa conversa que já existe, ligada e sem pausa; nunca responde
@@ -1407,6 +1422,7 @@ class OperationalMessageProcessor(
                 return@withTransaction
             }
             var ownerSpoke = false
+            var ownerSpokeAt = 0L
             for (event in ownEvents) {
                 if (event.timestamp <= binding.automationSince) continue
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L &&
@@ -1414,9 +1430,12 @@ class OperationalMessageProcessor(
                     isHumanOwnSpeech(conversationId, event)
                 ) {
                     ownerSpoke = true
+                    ownerSpokeAt = maxOf(ownerSpokeAt, event.timestamp)
                 }
             }
-            if (ownerSpoke) ConversationBindings(db).pause(conversationId, now = currentTime)
+            if (ownerSpoke) {
+                ConversationBindings(db).pause(conversationId, now = ownPauseAt(ownerSpokeAt, currentTime, binding.pausedAt))
+            }
         }
     }
 

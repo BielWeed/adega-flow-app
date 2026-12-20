@@ -1201,7 +1201,8 @@ class OperationalMessageProcessorTest {
         )
         val renewed = requireNotNull(bindings.get(chat))
         assertTrue("fala nova do dono no lote das 61 min renova a pausa sem retomar", renewed.paused)
-        assertEquals(t, renewed.pausedAt)
+        // A hora da pausa conta da fala da dona (t - 1 s), não de quando o robô a viu.
+        assertEquals(t - 1_000L, renewed.pausedAt)
         assertTrue(fake.sent.isEmpty())
         assertNull(db.dao().conversation(chat))
     }
