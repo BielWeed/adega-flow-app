@@ -973,7 +973,10 @@ class LocalDataTransfer(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
                 clientId = resolvedClientId,
-                paused = true,
+                // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou esperando a loja (cliente pediu uma
+                // pessoa; a sessão `HANDOFF` não vai na cópia, então só a pausa segura o robô) continua pausada; o resto volta
+                // respondendo. Mensagem antiga não é reprocessada (`automationSince` abaixo).
+                paused = raw.blocked || raw.wasPaused || raw.attentionReason == AttentionReason.HUMAN.name,
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,

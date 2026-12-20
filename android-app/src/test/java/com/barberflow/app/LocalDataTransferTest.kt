@@ -260,7 +260,8 @@ class LocalDataTransferTest {
         assertEquals("11900000001", restoredBinding.detectedPhone)
         assertEquals("PIX_RECEIPT", restoredBinding.attentionReason)
         assertEquals(baseNow + 2_000L, restoredBinding.attentionAt)
-        assertTrue(restoredBinding.paused)
+        // Troca de celular: a conversa que não estava pausada volta respondendo (a mensagem antiga não é reprocessada).
+        assertFalse(restoredBinding.paused)
         assertEquals(restoreNow, restoredBinding.automationSince)
         assertEquals(0L, restoredBinding.lastProcessedAt)
         assertEquals(0, restoredBinding.invalidStreak)
@@ -343,7 +344,7 @@ class LocalDataTransferTest {
         val binding = requireNotNull(db.dao().messagingBinding(chatMaria))
         assertEquals("Conversa", binding.displayLabel)
         assertNull(binding.detectedPhone)
-        assertTrue(binding.paused)
+        assertFalse("conversa que não estava pausada volta respondendo", binding.paused)
 
         assertEquals(
             listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = eraseAt)),
@@ -395,7 +396,7 @@ class LocalDataTransferTest {
         val binding = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
         assertEquals("Conversa", binding.displayLabel)
         assertNull(binding.detectedPhone)
-        assertTrue(binding.paused)
+        assertFalse("conversa que não estava pausada volta respondendo", binding.paused)
 
         assertEquals(
             listOf(ErasedClientEntity(clientId = "cli-1", erasedAt = eraseAt)),
@@ -514,7 +515,7 @@ class LocalDataTransferTest {
     }
 
     @Test
-    fun restoredBindingIsPausedAndOrphanClientDropped() = withTwoDatabases { sourceDb, targetDb ->
+    fun restoredBindingKeepsSavedPauseAndOrphanClientDropped() = withTwoDatabases { sourceDb, targetDb ->
         seedRichAdega(sourceDb)
         val futureClock = baseNow + 86_400_000L
         val restoreNow = baseNow + 50_000L
@@ -599,7 +600,7 @@ class LocalDataTransferTest {
 
         val linked = requireNotNull(targetDb.dao().messagingBinding(chatMaria))
         assertEquals("cli-1", linked.clientId)
-        assertTrue(linked.paused)
+        assertFalse("conversa ligada que não estava pausada volta respondendo", linked.paused)
         assertEquals(restoreNow, linked.automationSince)
         assertEquals(restoreNow, linked.lastSeenAt)
         assertEquals(0L, linked.lastProcessedAt)
