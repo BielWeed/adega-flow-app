@@ -39,6 +39,7 @@ object ActivationRuntime {
     internal fun newController(
         app: Context,
         verifier: LicenseVerifier,
+        acceptReviewCode: Boolean = BuildConfig.PLAY_DISTRIBUTION,
         clock: () -> Instant = Instant::now,
     ): ActivationController {
         // O identificador válido não muda durante o processo, mas null/falha nunca fica guardado.
@@ -48,6 +49,7 @@ object ActivationRuntime {
             verifier = verifier,
             deviceId = { deviceIdCache.get() },
             clockStore = LazyClockStore { FileActivationClockStore(File(app.noBackupFilesDir, CLOCK_FILE_NAME)) },
+            acceptReviewCode = acceptReviewCode,
             clock = clock,
         )
     }

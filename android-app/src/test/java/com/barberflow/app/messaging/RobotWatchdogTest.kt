@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import com.barberflow.app.AppStartup
@@ -37,6 +38,7 @@ class RobotWatchdogTest {
     private val originalEnabled = KeepAlive.enabled
     private val originalStarter = KeepAlive.starter
     private val originalBackground = RobotWatchdog.background
+    private val originalClock = RobotWatchdog.clock
     private var rebinds = 0
     private val starts = mutableListOf<Intent>()
     private val listener = "${RuntimeEnvironment.getApplication().packageName}/com.barberflow.app.messaging.WhatsAppNotificationService"
@@ -49,6 +51,8 @@ class RobotWatchdogTest {
     @Before fun configuredAndDisconnected() {
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("robot_diary", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         KeepAlive.resetPendingForTest()
         MessagingSettings(context).apply { setListenerConnected(false); operationalEnabled = true; paused = false }
         robotLicenseProvider = { true }
@@ -67,6 +71,7 @@ class RobotWatchdogTest {
         KeepAlive.enabled = originalEnabled
         KeepAlive.starter = originalStarter
         RobotWatchdog.background = originalBackground
+        RobotWatchdog.clock = originalClock
         MessagingSettings(context).setListenerConnected(false)
         grantListener(false)
     }
@@ -171,6 +176,23 @@ class RobotWatchdogTest {
         repeat(5) { RobotWatchdog.run(context) }
         assertEquals("recover NUNCA com o ouvinte conectado", 0, rebinds)
         assertNull(alert())
+    }
+
+    @Test fun `a connected robot with battery optimization on gets the battery reminder, never while paused`() {
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        MessagingSettings(context).apply { setListenerConnected(true); paused = true }
+
+        RobotWatchdog.run(context)
+        assertNull("pausado: não manda lembrete de bateria", shadowOf(notifications).getNotification(BatteryReminder.NOTIFICATION_ID))
+
+        MessagingSettings(context).paused = false
+        RobotWatchdog.run(context)
+        assertNotNull("ligado e com otimização: manda lembrete de bateria", shadowOf(notifications).getNotification(BatteryReminder.NOTIFICATION_ID))
+
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
+        RobotWatchdog.run(context)
+        assertNull("bateria liberada: cancela o lembrete", shadowOf(notifications).getNotification(BatteryReminder.NOTIFICATION_ID))
     }
 
     @Test fun `disconnected with permission - first run recovers and stays quiet, second run still down raises DESCONECTADO`() {
@@ -377,6 +399,19 @@ class RobotWatchdogTest {
         RobotWatchdogReceiver().onReceive(context, Intent(RobotWatchdog.ACTION_TICK))
         assertEquals("sem ouvinte conectado e com permissão: tentou religar", 1, rebinds)
         assertEquals(1, alarms().size)
+    }
+
+    @Test fun `a late alarm is measured in the robot diary even though the receiver clears the tick time first`() {
+        val now = 1_700_000_000_000L
+        RobotWatchdog.clock = { now }
+        RobotWatchState(context).nextTickAt = now - 8 * 60_000L
+
+        RobotWatchdogReceiver().onReceive(context, Intent(RobotWatchdog.ACTION_TICK))
+
+        val late = RobotDiary(context).events().firstOrNull { it.type == RobotDiary.VIGIA_ATRASOU }
+        assertNotNull("atraso do alarme deve entrar no diário mesmo com o receptor zerando nextTickAt antes", late)
+        assertEquals(8 * 60_000L, late!!.value)
+        assertTrue(RobotDiary(context).report(null).any { it.contains("maior atraso 8 min") })
     }
 
     @Test fun `boot and package replaced arm the watchdog and start the keep-alive when the robot is configured`() {
