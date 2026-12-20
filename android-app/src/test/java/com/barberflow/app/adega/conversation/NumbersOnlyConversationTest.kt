@@ -298,6 +298,106 @@ class NumbersOnlyConversationTest {
         assertEquals(flagged.joinToString("\n"), 4, flagged.size)
     }
 
+    // --- cadastro e loja fechada: "0 e depois 4" só aparece onde o "0" abre o menu de verdade ---------------------------------
+
+    private fun audio() = OrderInput("", MediaKind.AUDIO)
+
+    @Test
+    fun `audio while the name and age are being asked promises no path to the store that does not exist`() {
+        val fresh = AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer(), isNewCustomer = true)
+        val askName = machine.handle(inState(OrderStep.ASK_NAME), audio(), fresh) as OrderDecision.Reply
+        assertEquals(OrderStep.ASK_NAME, askName.next.step)
+        val nameText = withEmojis.format(askName.reply!!)
+        assertTrue(nameText, nameText.contains("Antes de começarmos, qual é o seu *nome*?"))
+        assertFalse(nameText, nameText.contains("mande *0* e depois"))
+        assertFalse(nameText, nameText.contains("falar com alguém"))
+        assertNoTypedWord(askName.reply!!, "áudio pedindo o nome")
+
+        val nameKnown = AdegaTestFixture.context(customer = AdegaTestFixture.confirmedCustomer().copy(age18ConfirmedAt = null))
+        val askAge = machine.handle(inState(OrderStep.ASK_AGE_18), audio(), nameKnown) as OrderDecision.Reply
+        assertEquals(OrderStep.ASK_AGE_18, askAge.next.step)
+        for (f in listOf(withEmojis, plain)) {
+            val text = f.format(askAge.reply!!)
+            assertTrue(text, text.contains("*Sim, tenho 18 anos ou mais*"))
+            assertFalse(text, text.contains("mande *0* e depois"))
+            assertFalse(text, text.contains("falar com alguém"))
+        }
+        assertNoTypedWord(askAge.reply!!, "áudio pedindo a idade")
+
+        // A palavra digitada continua entendida (só não é anunciada).
+        val typed = handle(inState(OrderStep.ASK_AGE_18), "loja", nameKnown)
+        assertEquals(OrderStep.HANDOFF, typed.next.step)
+    }
+
+    @Test
+    fun `audio inside the cart keeps zero then four, which does reach the store`() {
+        val ctx = AdegaTestFixture.context()
+        val inCart = machine.handle(inState(OrderStep.CART, cart = listOf(geloLine())), audio(), ctx) as OrderDecision.Reply
+        val text = withEmojis.format(inCart.reply!!)
+        assertTrue(text, text.contains("(ou mande *0* e depois *4* para falar com alguém):"))
+        assertZeroThenFourReachesTheStore(inCart.next, ctx, "áudio no carrinho")
+    }
+
+    /**
+     * Varredura de comportamento: toda resposta do robô que anuncia "mande *0* e depois *4*" nasceu num estado em que
+     * 0 -> menu principal -> 4 -> loja funciona de verdade (cadastro incompleto e loja fechada não anunciam).
+     */
+    @Test
+    fun `every reply that announces zero then four came from a state where that path reaches the store`() {
+        val registered = AdegaTestFixture.confirmedCustomer()
+        val contexts = mapOf(
+            "cadastrado, loja aberta" to AdegaTestFixture.context(customer = registered),
+            "cadastrado, loja fechada" to AdegaTestFixture.context(customer = registered, storeStatus = AdegaTestFixture.closedStatus),
+            "sem nome" to AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer(), isNewCustomer = true),
+            "sem idade" to AdegaTestFixture.context(customer = registered.copy(age18ConfirmedAt = null)),
+            "sem bairro de cidade" to AdegaTestFixture.context(
+                settings = AdegaTestFixture.settings.copy(cityDeliveryFeeCents = null),
+                neighborhoods = AdegaTestFixture.neighborhoods,
+                customer = registered,
+                openOrders = (1..8).map { AdegaTestFixture.sampleOrder(id = "ord-$it", orderNumber = it, createdAt = AdegaTestFixture.NOW - it * 60_000L) },
+            ),
+        )
+        val states = listOf(
+            inState(OrderStep.START),
+            inState(OrderStep.ASK_NAME),
+            inState(OrderStep.ASK_AGE_18),
+            inState(OrderStep.MAIN_MENU),
+            inState(OrderStep.CATEGORY, menu = listOf("cat:cat-cervejas", "cat:cat-destilados", "cat:cat-refris", "cat:cat-gelo")),
+            inState(OrderStep.PRODUCT, menu = listOf("prod:p-heineken")),
+            inState(OrderStep.CART, cart = listOf(heinekenLine())),
+            inState(OrderStep.QUANTITY, cart = listOf(skolLine())),
+            inState(OrderStep.ADDRESS_TEXT, cart = listOf(heinekenLine())),
+            inState(OrderStep.COMPLETE),
+        )
+        val inputs = listOf(audio(), OrderInput("zzz"), OrderInput("status"), OrderInput("99"), OrderInput("1"), OrderInput("4"))
+        var announcing = 0
+        val broken = mutableListOf<String>()
+        for ((ctxName, ctx) in contexts) {
+            for (state in states) {
+                // Cliente sem cadastro só existe em START, ASK_NAME e ASK_AGE_18: carrinho e lista sem nome é estado impossível.
+                val registering = state.step in setOf(OrderStep.START, OrderStep.ASK_NAME, OrderStep.ASK_AGE_18)
+                if ((ctxName == "sem nome" || ctxName == "sem idade") && !registering) continue
+                for (input in inputs) {
+                    val decision = runCatching { machine.handle(state, input, ctx) }.getOrNull() as? OrderDecision.Reply ?: continue
+                    val reply = decision.reply ?: continue
+                    val text = withEmojis.format(reply) + "\n" + withEmojis.options(reply)
+                    if (!text.contains("mande *0* e depois *4*")) continue
+                    announcing++
+                    val where = "$ctxName / ${state.step} / ${input.text.ifEmpty { "áudio" }}"
+                    val menu = machine.handle(decision.next, OrderInput("0"), ctx) as OrderDecision.Reply
+                    val store = if (menu.next.step == OrderStep.MAIN_MENU && menu.reply is OrderReply.MainMenu) {
+                        machine.handle(menu.next, OrderInput("4"), ctx) as OrderDecision.Reply
+                    } else {
+                        null
+                    }
+                    if (store == null || store.next.step != OrderStep.HANDOFF) broken += where
+                }
+            }
+        }
+        assertTrue("a varredura precisa encontrar o anúncio em algum estado", announcing >= 4)
+        assertEquals("anunciou 0 e depois 4 onde isso não leva à loja:\n" + broken.joinToString("\n"), emptyList<String>(), broken)
+    }
+
     @Test
     fun `typed words are still understood even though they are no longer asked for`() {
         val ctx = AdegaTestFixture.context()

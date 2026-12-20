@@ -997,6 +997,8 @@ Para montar seu pedido agora, responda com o *número* da opção abaixo (ou man
 
 *(Quando a conversa está no `MAIN_MENU` (por exemplo, o primeiro contato é um áudio), as opções já trazem `4️⃣ Falar com a loja` e a frase fica sem a parte da palavra *loja*: `Para montar seu pedido agora, responda com o *número* da opção abaixo:`.)*
 
+*(Onde o `0` não abre o menu principal (cadastro: pergunta do nome e da idade; ou loja fechada), o "0 e depois 4" não leva à loja e por isso NÃO é anunciado: o aviso fica só com a primeira frase e a pergunta do passo, por exemplo `Antes de começarmos, qual é o seu *nome*?`. A palavra *loja* digitada continua funcionando, só não é pedida.)*
+
 #### `media_pix_receipt` (📷 foto ou 📄 documento após pedido Pix aberto)
 *(O texto manda responder *3* onde o 3 acompanha o pedido (menu principal, ou logo depois do pedido de quem tem cadastro completo). Quem ficou em `START` sem cadastro completo (ex.: menor, depois de a loja devolver a conversa ao robô) cai no cadastro com o 3; aí a última frase vira `Para acompanhar, escreva *STATUS*.`)*
 - **Com emojis:**

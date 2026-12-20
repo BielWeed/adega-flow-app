@@ -393,6 +393,7 @@ class OrderStateMachine(
                 reply = OrderReply.MediaNotSupported(
                     OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
                     mainMenu = refreshed.step == OrderStep.MAIN_MENU,
+                    zeroThenFourReachesStore = menuResetOpensMainMenu(refreshed, ctx),
                 ),
                 effects = extraEffects,
                 unrecognizedInput = unrecognized,
@@ -401,7 +402,11 @@ class OrderStateMachine(
         val optionsText = currentPromptOptions(targetState, ctx)
         return OrderDecision.Reply(
             next = targetState,
-            reply = OrderReply.MediaNotSupported(optionsText, mainMenu = targetState.step == OrderStep.MAIN_MENU),
+            reply = OrderReply.MediaNotSupported(
+                optionsText,
+                mainMenu = targetState.step == OrderStep.MAIN_MENU,
+                zeroThenFourReachesStore = menuResetOpensMainMenu(targetState, ctx),
+            ),
             effects = extraEffects,
             unrecognizedInput = unrecognized,
             menuRebuilt = ctx.rebuiltMenuUndelivered && targetState.hasSelectableMenu(),

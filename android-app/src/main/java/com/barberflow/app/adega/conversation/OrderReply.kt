@@ -372,6 +372,11 @@ sealed interface OrderReply {
         val currentOptions: String,
         /** `true` quando as opções abaixo são o menu principal (que já traz o "4 Falar com a loja"). */
         val mainMenu: Boolean = false,
+        /**
+         * `true` quando "0" e depois "4" levam de fato à loja neste ponto (`menuResetOpensMainMenu`). No cadastro (nome e
+         * idade) e com a loja fechada o "0" não abre o menu principal: o aviso não anuncia esse caminho.
+         */
+        val zeroThenFourReachesStore: Boolean = true,
     ) : OrderReply
 
     /** Recebimento de imagem ou documento com pedido Pix aberto (`media_pix_receipt`). */

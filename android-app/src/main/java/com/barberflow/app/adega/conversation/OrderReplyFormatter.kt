@@ -311,10 +311,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.MediaNotSupported -> joinBlocks(
             "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
             // No menu principal o "4" já fala com a loja; nos passos de lista o número é escolha de item: manda voltar com "0" antes.
-            if (reply.mainMenu) {
-                "Para montar seu pedido agora, responda com o *número* da opção abaixo:"
-            } else {
-                "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):"
+            // No cadastro e com a loja fechada o "0" não abre o menu: o aviso não promete esse caminho e só repete a pergunta do passo.
+            when {
+                reply.mainMenu -> "Para montar seu pedido agora, responda com o *número* da opção abaixo:"
+                reply.zeroThenFourReachesStore ->
+                    "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):"
+                else -> ""
             },
             reply.currentOptions,
         )
