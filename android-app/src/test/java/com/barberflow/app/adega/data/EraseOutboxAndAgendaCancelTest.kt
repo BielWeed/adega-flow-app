@@ -65,4 +65,25 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("Em envio", outbox("uncertain").body)
         assertEquals("Pedido de Joao Teste", outbox("other").body)
     }
+
+    @Test
+    fun `erase clears the attention warning of the erased client's binding and leaves the other clients alone`() = runBlocking {
+        seed()
+        db.dao().saveMessagingBinding(
+            db.dao().messagingBinding(chatMaria)!!.copy(attentionReason = "HUMAN", attentionAt = 4_000L),
+        )
+        db.dao().saveMessagingBinding(
+            db.dao().messagingBinding(chatJoao)!!.copy(attentionReason = "HUMAN", attentionAt = 4_500L),
+        )
+
+        val result = RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L)
+
+        assertTrue(result is EraseResult.Erased)
+        val maria = db.dao().messagingBinding(chatMaria)!!
+        assertEquals("o vinculo do apagado perde o aviso de atencao", null, maria.attentionReason)
+        assertEquals(null, maria.attentionAt)
+        val joao = db.dao().messagingBinding(chatJoao)!!
+        assertEquals("o aviso de outro cliente nao some", "HUMAN", joao.attentionReason)
+        assertEquals(4_500L, joao.attentionAt)
+    }
 }

@@ -820,6 +820,10 @@ class OperationalMessageProcessor(
                     clientId = provisionalId,
                     paused = false,
                     automationSince = newAutomationSince,
+                    // O aviso de atenção era do cliente anterior (apagado, ou o vínculo sem cadastro): o cliente novo não herda.
+                    // Mesmo padrão de ConversationBindings.separate().
+                    attentionReason = null,
+                    attentionAt = null,
                 ).also { dao.saveMessagingBinding(it) }
             } else initialBinding
             val clientId = requireNotNull(activeBinding.clientId)

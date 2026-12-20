@@ -295,6 +295,43 @@ class InboundConversationPortTest {
         assertFalse(bindings.get(chat)!!.paused)
     }
 
+    @Test fun `retired client does not hand the old attention warning to the new client`() = runBlocking<Unit> {
+        val engine = RetiringInboundEngine()
+        var currentTime = clock
+        val proc = processor(engine, now = { currentTime })
+        proc.process(OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(event("r1", "oi", time = clock))))
+        currentTime = clock + 1_000
+        proc.process(OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(event("r2", "APAGAR", time = clock + 1_000))))
+        // O aviso de atenção ficou no binding do cliente que acabou de ser apagado.
+        val before = bindings.get(chat)!!
+        db.dao().saveMessagingBinding(before.copy(attentionReason = "PIX_RECEIPT", attentionAt = clock + 1_500))
+        assertEquals("PIX_RECEIPT", bindings.get(chat)!!.attentionReason)
+
+        currentTime = clock + 2_000
+        proc.process(OperationalBatch(chat, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(event("r3", "oi", time = clock + 2_000))))
+
+        val after = bindings.get(chat)!!
+        assertNotEquals("client", after.clientId)
+        assertNull("o cliente novo nao herda o aviso do apagado", after.attentionReason)
+        assertNull(after.attentionAt)
+    }
+
+    @Test fun `first contact without a client does not inherit a stale attention warning`() = runBlocking<Unit> {
+        val other = "wa:" + "b".repeat(64)
+        bindings.observe(other, "Outro", clock)
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(attentionReason = "MEDIA", attentionAt = clock))
+        assertNull(bindings.get(other)!!.clientId)
+        val engine = RetiringInboundEngine()
+        val proc = processor(engine, now = { clock + 1_000 })
+
+        proc.process(OperationalBatch(other, OperationalIdentitySource.SHORTCUT, "Outro", listOf(event("n1", "oi", time = clock + 1_000))))
+
+        val after = bindings.get(other)!!
+        assertNotNull(after.clientId)
+        assertNull(after.attentionReason)
+        assertNull(after.attentionAt)
+    }
+
     @Test fun `default engine never retires the client`() = runBlocking<Unit> {
         val engine = FakeInboundEngine()
         var currentTime = clock

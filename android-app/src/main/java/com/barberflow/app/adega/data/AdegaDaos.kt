@@ -259,7 +259,7 @@ interface AdegaCustomerDao {
     suspend fun anonymizeClient(clientId: String, removedName: String, now: Long): Int
 
     @Query(
-        "UPDATE messaging_bindings SET displayLabel = :label, detectedPhone = NULL " +
+        "UPDATE messaging_bindings SET displayLabel = :label, detectedPhone = NULL, attentionReason = NULL, attentionAt = NULL " +
             "WHERE clientId = :clientId " +
             "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)",
     )
