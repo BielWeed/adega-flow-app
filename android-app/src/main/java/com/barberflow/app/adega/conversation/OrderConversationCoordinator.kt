@@ -3,6 +3,7 @@ package com.barberflow.app.adega.conversation
 import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
+import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
@@ -182,8 +183,9 @@ class OrderConversationCoordinator(
         // [PIX_RECEIPT_SWALLOW_WINDOW_MS] (comprovante preso) vale o comportamento de antes.
         if (pendingPrompt != null && stored != null &&
             pendingPrompt.deduplicationKey.startsWith(pendingPrompt.id + PIX_RECEIPT_MARKER) &&
-            turn.now - stored.updatedAt <= PIX_RECEIPT_SWALLOW_WINDOW_MS &&
-            !cutsThroughPixReceiptGuard(turn, stored.state)
+            (turn.now - stored.updatedAt) in 0L..PIX_RECEIPT_SWALLOW_WINDOW_MS &&
+            !cutsThroughPixReceiptGuard(turn, stored.state) &&
+            pixReceiptOrderStillOpen(pendingPrompt.deduplicationKey.substringAfter(PIX_RECEIPT_MARKER))
         ) {
             return@withTransaction InboundTurnResult(
                 duplicate = false,
@@ -470,6 +472,15 @@ class OrderConversationCoordinator(
      * mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei a loja".
      * A fila vem da linha mais nova para a mais antiga.
      */
+    /**
+     * O pedido do comprovante ainda está em andamento? Se o dono o cancelou (ou já entregou) enquanto o comprovante esperava
+     * para sair, a mensagem seguinte do cliente não pode ser engolida: ela segue o caminho normal, como na 0.3.4.
+     */
+    private suspend fun pixReceiptOrderStillOpen(orderId: String): Boolean {
+        val status = db.orders().order(orderId)?.status ?: return false
+        return runCatching { OrderStatus.valueOf(status) }.getOrNull()?.isOpen == true
+    }
+
     private suspend fun nameQuestionReachedClient(conversationId: String, clientId: String, orderKey: String): Boolean {
         val prefix = askNamePrefix(clientId, orderKey)
         return db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)

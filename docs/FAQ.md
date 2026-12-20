@@ -63,4 +63,4 @@ Agenda, catálogo e conversas ficam no aparelho. Não existe servidor, conta nem
 
 ## Mandaram áudio ou foto com a loja fechada
 
-Com a loja fechada, o robô não entende áudio, foto ou figurinha: ele avisa a loja (o aviso aparece no aplicativo) e responde uma vez que estamos fechados. Às vezes a resposta ainda mostra o menu de opções, e escolher uma opção com a loja fechada não faz pedido. Quando abrir a loja, veja os avisos e responda esses clientes primeiro.
+Com a loja fechada, o robô não entende áudio, foto nem figurinha. Ele responde ao cliente que não consegue ouvir áudio nem abrir foto e que já avisou a loja; às vezes mostra junto as opções do menu, e escolher uma opção com a loja fechada não faz pedido. O aplicativo não mostra um aviso separado para isso: a mensagem fica só no WhatsApp. Quando abrir a loja, olhe no WhatsApp as conversas que receberam áudio ou foto e responda esses clientes primeiro.

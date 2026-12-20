@@ -7,6 +7,7 @@ import com.barberflow.app.adega.conversation.sample.SampleCatalog
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
@@ -85,7 +86,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
 
     private suspend fun row(id: String) = db.dao().outboxMessage(id)
 
-    private suspend fun createPixOrder() {
+    private suspend fun createPixOrder(): String {
         val created = OrderStore(db).createOrder(
             draft = OrderDraft(
                 orderKey = "pix-open-1",
@@ -109,6 +110,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
             now = clock,
         )
         assertTrue(created is CreateOrderResult.Created)
+        return (created as CreateOrderResult.Created).order.order.id
     }
 
     /** Cliente cadastrado, no menu principal, com pedido Pix aberto (#14). */
@@ -287,6 +289,22 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         deliver(photo("f1", photoAt), audio("a1", t))
         assertEquals("CANCELLED", row("reply:f1")?.state)
         assertEquals(1, sent().size)
+        assertTrue(sent().single(), sent().single().contains("Por aqui eu não consigo"))
+    }
+
+    @Test fun `a receipt for an order the store cancelled meanwhile does not swallow an audio`() = runBlocking<Unit> {
+        // O dono cancela o pedido enquanto o comprovante espera: a mensagem seguinte do cliente não pode sumir.
+        val orderId = createPixOrder()
+        deliver(event("s0", "oi", t))
+        fake.sent.clear()
+        t += 5_000L
+        val photoAt = t
+        deliverDeferred(photo("f1", photoAt))
+        assertEquals("PENDING", row("reply:f1")?.state)
+        OrderStore(db).moveStatus(orderId, OrderStatus.CANCELLED, t + 500L, "teste")
+        t += 3_000L
+        deliver(photo("f1", photoAt), audio("a1", t))
+        assertEquals("o áudio teve resposta", 1, sent().size)
         assertTrue(sent().single(), sent().single().contains("Por aqui eu não consigo"))
     }
 
