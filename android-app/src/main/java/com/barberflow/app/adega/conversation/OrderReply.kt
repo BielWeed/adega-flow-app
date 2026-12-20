@@ -242,8 +242,11 @@ sealed interface OrderReply {
     /** Localização recebida em `ADDRESS_TEXT` pedindo complemento (`location_received_ask_complement`). */
     data object LocationReceivedAskComplement : OrderReply
 
-    /** Localização recebida fora dos passos de endereço (`location_noted`). */
-    data class LocationNoted(val currentOptions: String) : OrderReply
+    /**
+     * Localização recebida fora dos passos de endereço (`location_noted`). Com [openingHours] (a loja está fechada) a
+     * resposta não leva opções: nenhum número do menu serviria, e o texto avisa o horário em vez disso.
+     */
+    data class LocationNoted(val currentOptions: String, val openingHours: String? = null) : OrderReply
 
     /** Escolha da forma de pagamento (`choose_payment` e `choose_payment_new_client_pix_only`). */
     data class ChoosePayment(
@@ -377,6 +380,12 @@ sealed interface OrderReply {
          * idade) e com a loja fechada o "0" não abre o menu principal: o aviso não anuncia esse caminho.
          */
         val zeroThenFourReachesStore: Boolean = true,
+        /**
+         * Não nulo quando a loja está fechada (e o cadastro já está resolvido): o aviso à loja e o estado da conversa são
+         * os mesmos, mas a resposta não leva menu nem opções, porque o "1", o "2" e o "0" cairiam no silêncio do aviso de
+         * loja fechada. O texto traz o horário de funcionamento, formatado como em [StoreClosed].
+         */
+        val openingHours: String? = null,
     ) : OrderReply
 
     /** Recebimento de imagem ou documento com pedido Pix aberto (`media_pix_receipt`). */
