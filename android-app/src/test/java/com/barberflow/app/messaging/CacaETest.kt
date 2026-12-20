@@ -58,6 +58,8 @@ class CacaETest : OwnerNoticeHarness() {
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
     )
 
+    private val hour = 60 * 60_000L
+
     private fun sent(): List<String> = fake.sent.map { it.second }
 
     private fun eventSeen(key: String): Boolean =
@@ -124,5 +126,40 @@ class CacaETest : OwnerNoticeHarness() {
         assertTrue("o aviso da loja tem que sair: $all", all.contains("Já avisei a *Adega do Zé*"))
         assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
         assertEquals(1, allOrders().size)
+    }
+
+    // ---------- Achado 3: segunda fala da dona (notificação dispensada) renova a hora da pausa ----------
+
+    @Test fun `caca E3 - second owner speech in a dismissed notification renews the one hour pause`() = runBlocking {
+        t = clock
+        val first = event("e3-own1", "Pode deixar que eu atendo", own = true, time = t - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, first)))
+        assertTrue(db.dao().messagingBinding(chat)!!.pausedAt >= first.timestamp)
+
+        t = clock + 50 * 60_000L
+        val second = event("e3-own2", "Já estou vendo seu pedido", own = true, time = t - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, first, second)))
+        assertTrue("a pausa conta da última fala", db.dao().messagingBinding(chat)!!.pausedAt >= second.timestamp)
+
+        // 61 min depois da 1ª fala, 11 min depois da 2ª: o robô continua calado.
+        t = clock + 61 * 60_000L
+        assertNull(proc().process(batch(chat, first, second, event("e3-m1", "oi", time = t - 500L))))
+        assertTrue(fake.sent.isEmpty())
+        assertTrue(db.dao().messagingBinding(chat)!!.paused)
+    }
+
+    @Test fun `caca E3 - control - pause without deadline is not turned into a timed one by a dismissed notification`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(db.dao().messagingBinding(chat)!!.copy(paused = true, pausedAt = 0L))
+        proc(snapshotCurrent = { false }).process(batch(chat, event("e3c-own", "Já falo com você", own = true, time = t - 1_000L)))
+        assertEquals(0L, db.dao().messagingBinding(chat)?.pausedAt)
+    }
+
+    @Test fun `caca E3 - control - client linked to another chat keeps the pause without deadline`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(db.dao().messagingBinding(otherChat)!!.copy(clientId = "client", paused = true, pausedAt = 0L))
+        db.dao().saveMessagingBinding(db.dao().messagingBinding(chat)!!.copy(paused = true, pausedAt = 5_000L))
+        proc(snapshotCurrent = { false }).process(batch(chat, event("e3d-own", "Já falo com você", own = true, time = t - 1_000L)))
+        assertEquals(5_000L, db.dao().messagingBinding(chat)?.pausedAt)
     }
 }
