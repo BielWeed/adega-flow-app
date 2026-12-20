@@ -527,6 +527,16 @@ class NumbersOnlyConversationTest {
             assertFalse("$step: ${greeting.reply}", greeting.reply is OrderReply.InvalidInput)
             assertEquals("$step", 0, greeting.next.invalidCount)
         }
+        // Qualquer outro passo também volta ao START: no cadastro o "beleza" viraria nome, no endereço o "boa noite" viraria
+        // endereço, na confirmação LGPD um "1" apagaria os dados sem a pergunta na tela.
+        for (step in listOf(
+            OrderStep.ASK_NAME, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM, OrderStep.CATEGORY,
+            OrderStep.CART, OrderStep.ADDRESS_TEXT, OrderStep.PAYMENT, OrderStep.REVIEW,
+        )) {
+            val status = handle(closedWarned(inState(step)), "status", closed)
+            assertTrue("$step: ${status.reply}", status.reply is OrderReply.OrderStatusNoneClosed)
+            assertEquals("$step", OrderStep.START, status.next.step)
+        }
     }
 
     /** Opções anunciadas no texto: números com keycap, `*N*` depois de "responda/mande/digite/depois/ou" e comandos em palavra. */

@@ -29,9 +29,6 @@ private const val CLOSED_NOTICE_WINDOW_MS: Long = 60L * 60_000L
 /** Quantos pedidos em andamento a resposta ao STATUS lista; o resto vira "e mais N em andamento" (cliente conhecido não tem limite). */
 private const val STATUS_MAX_ORDERS_SHOWN = 5
 
-/** Passos que o STATUS sem pedido com a loja fechada devolve ao START, igual ao aviso de loja fechada (sem carrinho a perder). */
-private val STATUS_CLOSED_RESET_STEPS = setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)
-
 /** Token de menu da opção numerada de voltar nas etapas de produto, embalagem e temperatura. */
 private const val BACK_TOKEN = "back"
 
@@ -259,16 +256,9 @@ class OrderStateMachine(
             // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
             if (ctx.storeStatus.open) return OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
             // A resposta repete o aviso de loja fechada ("assim que abrirmos, é só mandar uma mensagem"), sem menu: o estado
-            // tem de ser o desse aviso. Em MAIN_MENU sem menu na tela, o "oi" da reabertura viraria "não consegui entender".
-            val closedNext = if (state.step in STATUS_CLOSED_RESET_STEPS) {
-                OrderConversationState(
-                    step = OrderStep.START,
-                    orderKey = if (state.step == OrderStep.COMPLETE) newOrderKey() else state.orderKey,
-                    minorThisSession = state.minorThisSession,
-                )
-            } else {
-                nextState
-            }
+            // tem de ser o desse aviso, em QUALQUER passo. Ficar no passo antigo faria o "oi" da reabertura virar "não consegui
+            // entender", nome do cliente (ASK_NAME) ou endereço (ADDRESS_TEXT). É o mesmo reset do storeClosedDecision.
+            val closedNext = storeClosedResetState(state)
             return OrderDecision.Reply(
                 next = closedNext,
                 reply = OrderReply.OrderStatusNoneClosed(OrderReplyFormatter.formatOpeningHours(ctx.hours)),
@@ -629,14 +619,19 @@ class OrderStateMachine(
     }
 
     private fun storeClosedDecision(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
-        val key = if (state.step == OrderStep.COMPLETE || state.cart.isNotEmpty()) newOrderKey() else state.orderKey
         return OrderDecision.Reply(
-            next = OrderConversationState(
-                step = OrderStep.START,
-                orderKey = key,
-                minorThisSession = state.minorThisSession,
-            ),
+            next = storeClosedResetState(state),
             reply = OrderReply.StoreClosed(OrderReplyFormatter.formatOpeningHours(ctx.hours)),
+        )
+    }
+
+    /** Estado depois do aviso de loja fechada: START, carrinho descartado, pedido novo se havia carrinho ou pedido feito. */
+    private fun storeClosedResetState(state: OrderConversationState): OrderConversationState {
+        val key = if (state.step == OrderStep.COMPLETE || state.cart.isNotEmpty()) newOrderKey() else state.orderKey
+        return OrderConversationState(
+            step = OrderStep.START,
+            orderKey = key,
+            minorThisSession = state.minorThisSession,
         )
     }
 
