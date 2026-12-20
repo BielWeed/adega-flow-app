@@ -1828,7 +1828,7 @@ class LocalDataTransfer(
         return bytes
     }
 
-    suspend fun erase(@Suppress("UNUSED_PARAMETER") context: Context? = null) = withContext(Dispatchers.IO) {
+    internal suspend fun erase(@Suppress("UNUSED_PARAMETER") context: Context? = null): RestoreCompletion = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
             db.withTransaction {
                 val writable = db.openHelper.writableDatabase
@@ -1846,6 +1846,7 @@ class LocalDataTransfer(
             val file = runCatching { db.openHelper.writableDatabase }.getOrNull()
             if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
+            RestoreCompletion.COMPLETE
         }
     }
 }
