@@ -148,8 +148,10 @@ deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
 ## Retirar uma versão do canal
 
 Retirar a versão N é publicar de novo o manifesto da versão anterior (N-1, a que a maioria ainda tem), assinado
-**agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é posterior ao do aviso da N,
+**agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é igual ou posterior ao do aviso e ao da oferta da N,
 tira o aviso da bandeja e a oferta da tela (em até 1 hora, na abertura do app ou em "Procurar atualização").
+Um manifesto MAIS VELHO que o da oferta (cache atrasado do CDN, ou uma consulta que começou antes de a versão ser
+anunciada) não retira nada: a oferta, o APK já conferido e o aviso ficam, e a consulta seguinte decide.
 Precisa do APK da N-1 (o mesmo que está na Release `v<N-1>`) e da chave de atualização, como numa publicação normal.
 
 Por que **sem `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto que está no canal e
