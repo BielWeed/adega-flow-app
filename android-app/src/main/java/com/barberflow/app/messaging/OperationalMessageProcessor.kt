@@ -229,9 +229,10 @@ class OperationalMessageProcessor(
         // bater com a notificação ao vivo), mas o robô precisa vê-las para pausar por "Você" e checar o eco como sempre.
         val batchKeys = batch.events.mapTo(HashSet()) { it.eventKey }
         // Mesma regra do lote (blindOwnKeys) para a fala carregada de uma versão anterior da notificação: com a janela ativa,
-        // vale a fala feita no escuro que ainda cobre a mensagem do cliente que o robô vai responder.
+        // vale a fala feita no escuro que ainda cobre a mensagem do cliente que o robô vai responder. Mídia (áudio, foto, documento,
+        // localização) também conta: o robô a responde (mídia não suportada), então a fala da dona a cobre como a um texto.
         val oldestAnsweredClient = if (blindActive) {
-            answerableEvents.filter { !it.own && !it.media }.minOfOrNull { it.timestamp }
+            answerableEvents.filter { !it.own && routable(it) }.minOfOrNull { it.timestamp }
         } else {
             null
         }

@@ -62,6 +62,7 @@ class CacaHTest : OwnerNoticeHarness() {
         adapter: MessagingAdapter = gated,
         pacing: ReplyPacing = ReplyPacing.None,
         snapshotCurrent: suspend () -> Boolean = { true },
+        notificationDismissed: suspend () -> Boolean = { false },
     ) = OperationalMessageProcessor(
         db = db,
         adapter = adapter,
@@ -71,6 +72,7 @@ class CacaHTest : OwnerNoticeHarness() {
         settings = settings,
         replyPacing = pacing,
         snapshotCurrent = snapshotCurrent,
+        notificationDismissed = notificationDismissed,
         conversationEngine = orderEngine(),
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
     )
@@ -192,6 +194,36 @@ class CacaHTest : OwnerNoticeHarness() {
             carriedOwnEvents = listOf(own),
         )
         assertEquals("a conversa voltou depois da pausa: ${sent()}", 1, sent().size)
+    }
+
+    @Test fun `caca H4 - blind window - an audio message is also covered by the owner speech carried from a replaced notification`() = runBlocking {
+        val t0 = clock
+        // Queda de 20 min; a dona falou no escuro (t0 + 1 min). O áudio chega ao vivo 50 min depois e espera 11 min na fila (agora = t0 + 62): a fala
+        // tem 61 min de idade na hora de responder (já não é observável sozinha) e só o cobre pela regra da janela. Mídia não ganha a prorrogação da
+        // janela, então o áudio precisa estar dentro do prazo normal (chegou em 1 min e tem 12 min de idade).
+        watch().apply { blindFrom = t0; blindUntil = t0 + 20 * minute; lastAliveAt = t0 + 62 * minute }
+        t = t0 + 62 * minute
+        val own = event("h4c-own", "Já vou aí", time = t0 + minute, own = true)
+        // Áudio, foto, documento e localização também são respondidos pelo robô (mídia não suportada): contam como mensagem do cliente.
+        val audio = event("h4c-m1", "🎤 Mensagem de voz", time = t0 + 50 * minute, mediaKind = MediaKind.AUDIO)
+        assertNull(
+            procBlind().process(
+                batch(chat, audio),
+                receivedAt = mapOf(own.eventKey to t0 + 2 * minute, audio.eventKey to t0 + 51 * minute),
+                carriedOwnEvents = listOf(own),
+            ),
+        )
+        assertTrue("a fala carregada da dona cobre o áudio: ${sent()}", sent().isEmpty())
+        assertTrue(binding().paused)
+    }
+
+    @Test fun `caca H4 control - blind window - an audio message with no owner speech is answered`() = runBlocking {
+        val t0 = clock
+        watch().apply { blindFrom = t0; blindUntil = t0 + 20 * minute; lastAliveAt = t0 + 62 * minute }
+        t = t0 + 62 * minute
+        val audio = event("h4k-m1", "🎤 Mensagem de voz", time = t0 + 50 * minute, mediaKind = MediaKind.AUDIO)
+        procBlind().process(batch(chat, audio), receivedAt = mapOf(audio.eventKey to t0 + 51 * minute))
+        assertEquals("o robô responde o áudio: ${sent()}", 1, sent().size)
     }
 
     // ---------- H6: nova tentativa na janela de cegueira descarta a 2ª mensagem e a confirmação fica PENDING ----------
