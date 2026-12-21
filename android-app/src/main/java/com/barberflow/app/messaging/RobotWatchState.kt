@@ -176,7 +176,8 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         // EXCEÇÃO: uma janela que terminou ANTES do fim de uma pausa por limite (barreira) nunca se junta a uma queda posterior. A
         // janela é um intervalo só, então juntar engoliria o tempo pausado, e o que chegou nele (sem gravar em inbound_events) seria
         // respondido. Um sinal de vida depois da pausa não prova nada: o ouvinte pode ter caído e voltado dentro dela.
-        val pauseBetween = mergeBarrierAt.let { it > 0L && existingUntil < it }
+        val barrier = mergeBarrierAt
+        val pauseBetween = barrier > 0L && existingUntil < barrier
         val existingFrom = if (existingUntil > 0L && !existingExpired && !pauseBetween) blindFrom else 0L
         if (!openWindow) {
             editor.putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
@@ -191,7 +192,11 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
             } else {
                 at
             }
-            editor.putLong(KEY_BLIND_FROM, if (existingFrom > 0L) minOf(existingFrom, previousAlive) else previousAlive)
+            // Uma queda que não junta por causa da pausa nasce do fim da pausa (a barreira) quando o relógio já a alcançou: o último sinal
+            // de vida pode ter ficado ANTES dela (relógio do aparelho acertado para trás depois da liberação), e daí a janela cobriria
+            // o tempo pausado. Com o relógio ainda aquém da barreira (adiantado e corrigido) vale o sinal de vida, como antes.
+            val newFrom = if (pauseBetween && barrier <= at) maxOf(previousAlive, barrier) else previousAlive
+            editor.putLong(KEY_BLIND_FROM, if (existingFrom > 0L) minOf(existingFrom, previousAlive) else newFrom)
                 .putLong(KEY_BLIND_UNTIL, at)
                 .putLong(KEY_BLIND_RESUME_AT, resumedAt)
                 .putLong(KEY_BLIND_LAST_DURATION_MS, durationMs)

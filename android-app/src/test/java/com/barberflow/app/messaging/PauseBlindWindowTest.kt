@@ -213,6 +213,40 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
         assertEquals(t0 + 41 * minute, watch().blindFrom)
     }
 
+    /**
+     * Caca J3 (BF 7803253): a janela nova de uma queda que NAO junta por causa da pausa nasce do FIM da pausa (a barreira) quando o
+     * relogio ja a alcancou. O sinal de vida pode ficar ANTES da barreira se o relogio do aparelho foi acertado para tras depois da
+     * liberacao (a liberacao o levou a barreira; o proximo sinal grava o relogio acertado): sem isso a janela nova nasceria desse sinal
+     * de vida antigo e cobriria o tempo pausado, e o "oi" que chegou nele (e nunca foi gravado) seria respondido.
+     */
+    @Test fun `hourly limit pause released and the clock set back before the next outage - the new window starts at the end of the pause`() = runBlocking {
+        val t0 = clock
+        firstOutage(t0)
+        // Pausa por limite das 21:10 ate 21:40, com o ouvinte conectado.
+        context.getSharedPreferences("messaging_safety", android.content.Context.MODE_PRIVATE)
+            .edit().putLong("op_hour_window", t0 - 20 * minute).commit()
+        t = t0 + 10 * minute
+        settings.pauseForGlobalHourlyLimit()
+        assertTrue(settings.paused)
+        // 21:25: um "oi" que nunca entrou em inbound_events.
+        val m1 = event("hq5-m1", "oi", time = t0 + 25 * minute)
+        // 21:42: a pausa vence (lida pelo getter): a barreira fica em 21:40 e o sinal de vida vai para 21:40.
+        t = t0 + 42 * minute
+        assertFalse("a pausa por limite venceu", settings.paused)
+        assertEquals(t0 + 40 * minute, watch().lastAliveAt)
+        // O relogio do aparelho e acertado 20 min para tras (21:22) e o proximo sinal de vida grava esse horario, antes da barreira.
+        t = t0 + 22 * minute
+        watch().recordAlive(t)
+        assertEquals(t0 + 22 * minute, watch().lastAliveAt)
+        // 21:55: o relogio ja passou da barreira; o processo morreu e o ouvinte volta.
+        t = t0 + 55 * minute
+        assertTrue(watch().onListenerConnectedHeartbeat(at = t))
+        procBlind().process(batch(chat, m1), receivedAt = mapOf(m1.eventKey to t))
+
+        assertTrue("o robo respondeu o que chegou durante a pausa por limite: ${sent()}", sent().isEmpty())
+        assertEquals("a janela nova nasce do fim da pausa, nao do sinal de vida antigo", t0 + 40 * minute, watch().blindFrom)
+    }
+
     @Test fun `clearing the blind window also clears the merge barrier`() = runBlocking {
         val t0 = clock
         // Uma barreira presa no futuro (relógio adiantado) sobreviveria ao despausar/restaurar e impediria juntar quedas de verdade.
