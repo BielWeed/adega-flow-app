@@ -468,6 +468,20 @@ class CacaHTest : OwnerNoticeHarness() {
         assertFalse("a loja precisa saber que a confirmação não saiu", settings.dismissedConfirmationWarnings.isEmpty())
     }
 
+    @Test fun `caca H8 - quota hit at the moment of sending - the saved order confirmation that is cancelled warns the owner`() = runBlocking {
+        goToReview()
+        t += 2_000L
+        val generation = binding().automationSince
+        // O limite do minuto da conversa estoura DEPOIS do portão e antes do envio: o despachante grava CANCELLED e devolve Unavailable.
+        val exhaustQuota = ReplyPacing { repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) { settings.claimOperationalReply(chat, t, generation) } }
+        proc(pacing = exhaustQuota).process(batch(chat, event("h8e-c1", "1", t)))
+        assertEquals("o pedido está gravado", 1, allOrders().size)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:h8e-c1")?.state)
+        assertFalse("a loja precisa saber que a confirmação não saiu", settings.dismissedConfirmationWarnings.isEmpty())
+        assertTrue(settings.isConfirmationWarningRecorded("reply:h8e-c1"))
+    }
+
     @Test fun `caca H8 control - the owner cancels the order during the wait - the cancelled confirmation does not warn`() = runBlocking {
         goToReview()
         t += 2_000L

@@ -1215,6 +1215,10 @@ class OperationalMessageProcessor(
                                     item.confirmationIds.any { db.dao().outboxMessage(it)?.state == "PENDING" })
                             ) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
+                            } else if (currentState == "CANCELLED") {
+                                // O despachante cancelou na hora de enviar (limite de respostas estourado): a confirmação do pedido
+                                // gravado morreu sem sair e a loja precisa saber. Só este item: os seguintes seguem PENDING.
+                                warnConfirmationsCancelledElsewhere(listOf(item), 0, expectedClient)
                             }
                         }
                         return@withLock result
