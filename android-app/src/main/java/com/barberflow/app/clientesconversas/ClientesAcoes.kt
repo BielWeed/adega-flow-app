@@ -129,7 +129,8 @@ class ClientesAcoes(
         val atual = dao.messagingBinding(antes.conversationId) ?: return false
         if (!atual.blocked || atual.automationSince != antes.automationSince || atual.clientId != antes.clientId) return false
         val clientId = antes.clientId ?: return true
-        if (dao.client(clientId) == null) return false
+        // Cliente apagado (LGPD) não volta: a foto guarda a sessão com o endereço dele, e o apagar já a tinha tirado do banco.
+        if (dao.client(clientId).let { it == null || it.anonymizedAt != null }) return false
         // Enquanto estava bloqueada, outra conversa pode ter ficado com o cliente (bloqueada não conta como dona).
         return dao.bindingsForClient(clientId).none { it.conversationId !in grupo }
     }
@@ -148,7 +149,9 @@ class ClientesAcoes(
             ),
         )
         val sessao = foto.session
-        if (sessao != null && dao.conversation(atual.conversationId) == null && dao.client(sessao.clientId) != null) dao.saveConversation(sessao)
+        // Nunca grava a sessão nem o menu de cliente apagado (anonimizado): carregam o pedido e o endereço que a LGPD mandou sumir.
+        val sessaoVale = sessao != null && dao.client(sessao.clientId).let { it != null && it.anonymizedAt == null }
+        if (sessao != null && sessaoVale && dao.conversation(atual.conversationId) == null) dao.saveConversation(sessao)
         // O menu volta com a mesma regra da sessão (só se não existir) e só junto de uma sessão: menu sem sessão não tem a que servir.
         val menu = foto.menu
         if (menu != null && db.menus().get(atual.conversationId) == null && dao.conversation(atual.conversationId) != null) db.menus().save(menu)
@@ -245,7 +248,7 @@ class ClientesAcoes(
         val rotulo = contactDisplayName(nomeWhatsApp).take(120)
         if (!isMatchableLabel(rotulo)) return false
         return db.withTransaction {
-            if (dao.client(clientId) == null) return@withTransaction false
+            if (dao.client(clientId).let { it == null || it.anonymizedAt != null }) return@withTransaction false
             val id = preBlockId("cliente:$clientId")
             val existente = dao.messagingBinding(id)
             if (existente != null && !isContactPreBlock(existente)) return@withTransaction false

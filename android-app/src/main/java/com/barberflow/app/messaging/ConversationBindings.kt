@@ -136,7 +136,8 @@ class ConversationBindings(
         db.dao().bindingsForClient(clientId).any { it.conversationId != id }
     suspend fun link(id: String, clientId: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
-        if (db.dao().client(clientId) == null || current.clientId != null && current.clientId != clientId) return@withTransaction false
+        // LGPD: o cliente apagado ("Cliente removido") continua na tabela, anonimizado, e não pode voltar a ter conversa ligada.
+        if (db.dao().client(clientId).let { it == null || it.anonymizedAt != null } || current.clientId != null && current.clientId != clientId) return@withTransaction false
         if (clientLinkedElsewhere(id, clientId)) return@withTransaction false
         db.dao().saveMessagingBinding(current.copy(clientId = clientId, paused = true, invalidStreak = 0, pausedAt = 0L))
         db.dao().cancelPendingOutbox(id)
@@ -154,7 +155,7 @@ class ConversationBindings(
     private suspend fun relinkInTransaction(id: String, clientId: String, now: Long): RelinkOutcome = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction RelinkOutcome.REJECTED
-        if (db.dao().client(clientId) == null) return@withTransaction RelinkOutcome.REJECTED
+        if (db.dao().client(clientId).let { it == null || it.anonymizedAt != null }) return@withTransaction RelinkOutcome.REJECTED
         if (clientLinkedElsewhere(id, clientId)) return@withTransaction RelinkOutcome.REJECTED
         if (current.clientId == clientId) return@withTransaction RelinkOutcome.UNCHANGED
         val session = db.dao().conversation(id)

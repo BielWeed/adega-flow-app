@@ -150,7 +150,8 @@ internal data class ClienteDetalheModelo(
 /** Os clientes que "É outro cliente" e "É um cliente que já tenho" oferecem: todos, menos o provisório do robô que tem conversa. */
 internal fun candidatosDeCliente(clients: List<ClientEntity>, bindings: List<MessagingBindingEntity>): List<ClientEntity> {
     val comConversa = bindings.mapNotNullTo(HashSet()) { it.clientId }
-    return sortClientsForDisplay(clients.filterNot { it.ehProvisorioDoRoboComConversa(comConversa) })
+    // LGPD: o cliente apagado (anonimizado) não é opção para ligar uma conversa, como `visibleClients` já o esconde da lista.
+    return sortClientsForDisplay(clients.filterNot { it.anonymizedAt != null || it.ehProvisorioDoRoboComConversa(comConversa) })
 }
 
 /**
@@ -167,7 +168,8 @@ internal fun montarDetalhe(
     zone: ZoneId,
     roboGeralLigado: Boolean,
 ): ClienteDetalheModelo {
-    val cliente = linha.clientId?.let { id -> clients.firstOrNull { it.id == id } }
+    // Cliente apagado pela LGPD (anonimizado) conta como ausente: a folha aberta não pode mais parecer a de um cliente ativo.
+    val cliente = linha.clientId?.let { id -> clients.firstOrNull { it.id == id && it.anonymizedAt == null } }
     val porId = bindings.associateBy { it.conversationId }
     val sessaoPorId = sessions.associateBy { it.conversationId }
     val compartilhados = sharedClientIds(bindings)

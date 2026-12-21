@@ -121,16 +121,18 @@ internal object ClientesTextos {
         if (hora == null) {
             "O robô não entendeu as últimas mensagens e parou. Só volta quando você devolver."
         } else {
+            // Aqui a hora existe nos DOIS casos (o anti-laço sozinho já grava a pausa de 1 h; a dona responder também grava),
+            // então o texto não diz quem causou a pausa: só diz o que é verdade nos dois.
             "O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às $hora."
         }
     const val STATUS_PEDIU_TITULO = "Pediu atendimento"
 
-    /** [hora] nula: o pedido ainda sem resposta não volta sozinho (D1). Com hora, é o texto do desenho. */
+    /** [hora] nula: o pedido ainda sem resposta não volta sozinho (D1). Com hora: a dona já respondeu no WhatsApp (a hora é a da pausa de 1 h dela). */
     fun statusPediuTexto(hora: String?): String =
         if (hora == null) {
             "O robô parou e espera você. Só volta quando você devolver."
         } else {
-            "O robô parou e espera você. Se ninguém responder, ele volta sozinho às $hora."
+            "Você respondeu no WhatsApp. O robô volta sozinho às $hora."
         }
     const val STATUS_RESPONDE_TITULO = "Respondendo"
     const val STATUS_RESPONDE_TEXTO = "O robô responde esta pessoa sozinho."

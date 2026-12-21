@@ -73,6 +73,39 @@ class ClienteDetalheModeloTest {
     private val brunoConversa = conversa("b1", "Bruno Lima", bruno.id, paused = true, pausedAt = at("08:58"))
 
     @Test
+    fun `status texts with a return hour never promise a return nobody caused`() {
+        // Na Adega a hora só existe depois que a dona respondeu no WhatsApp (pausedAt > 0 = fala dela): nunca "se ninguém responder".
+        val pediu = ClientesTextos.statusPediuTexto("09:58")
+        assertEquals("Você respondeu no WhatsApp. O robô volta sozinho às 09:58.", pediu)
+        assertFalse(pediu.contains("Se ninguém responder"))
+        // "Não entendeu": a hora existe também quando só o anti-laço pausou (sem a dona ter respondido): o texto não afirma o contrário.
+        val naoEntendeu = ClientesTextos.statusNaoEntendeuTexto("09:58")
+        assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 09:58.", naoEntendeu)
+        assertFalse(naoEntendeu.contains("Você respondeu"))
+        // Sem hora: nada de volta sozinho.
+        assertEquals("O robô parou e espera você. Só volta quando você devolver.", ClientesTextos.statusPediuTexto(null))
+        assertEquals(
+            "O robô não entendeu as últimas mensagens e parou. Só volta quando você devolver.",
+            ClientesTextos.statusNaoEntendeuTexto(null),
+        )
+    }
+
+    @Test
+    fun `a client erased by lgpd is never a candidate and the detail treats him as absent`() {
+        val apagado = ClientEntity("c-apagado", "Cliente removido", "", anonymizedAt = at("08:00"))
+        val diego = cliente("Diego Costa", "(34) 99654-7788")
+        assertEquals(listOf(diego.id), candidatosDeCliente(listOf(apagado, diego), emptyList()).map { it.id })
+
+        // A conversa ainda aponta para o cliente apagado (o apagar não a solta): a folha aberta não pode parecer a de um cliente ativo.
+        val conversaDoApagado = conversa("x1", "Fulano Zap", apagado.id)
+        val m = Mundo(listOf(apagado, diego), listOf(conversaDoApagado))
+        val d = detalhe(m, "Fulano Zap")
+        assertNull("sem cliente: nada de Editar sobre um cadastro apagado", d.clientId)
+        assertFalse(d.podeEditar)
+        assertEquals(BlocoWhatsApp.Nenhum, d.whatsapp)
+    }
+
+    @Test
     fun `com voce detail says volta sozinho at 09 58 with devolver primary and bloquear`() {
         val d = detalhe(Mundo(listOf(bruno), listOf(brunoConversa)), "Bruno Lima")
         assertEquals("Bruno Lima", d.nome)

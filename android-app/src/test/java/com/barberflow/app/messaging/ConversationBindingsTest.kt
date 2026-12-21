@@ -41,6 +41,20 @@ class ConversationBindingsTest {
         assertEquals(now, resumed.automationSince)
         assertEquals(now, resumed.lastProcessedAt)
     }
+    @Test fun `link and relink refuse a client erased by lgpd and change nothing`() = runBlocking {
+        // LGPD: o cliente apagado (anonimizado) continua na tabela, mas não é mais alguém a quem se possa ligar uma conversa.
+        db.dao().saveClient(ClientEntity("c-apagado", "Cliente removido", "", anonymizedAt = 5L))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", null, paused = false, lastSeenAt = 10))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(other, "Joana", "c1", paused = false, lastSeenAt = 10))
+
+        assertFalse("link ao apagado", bindings.link(id, "c-apagado"))
+        assertNull(bindings.get(id)!!.clientId)
+        assertFalse("relink ao apagado", bindings.relink(other, "c-apagado", 20))
+        assertEquals("c1", bindings.get(other)!!.clientId)
+        // Controle: a recusa é pelo apagamento, não pela conversa: um cliente comum continua ligando.
+        assertTrue(bindings.relink(other, "c2", 20))
+        assertEquals("c2", bindings.get(other)!!.clientId)
+    }
     @Test fun `observed names never link clients and rename preserves confirmed link`() = runBlocking {
         bindings.observe(id, "Maria", 10)
         bindings.observe(other, "Maria", 10)

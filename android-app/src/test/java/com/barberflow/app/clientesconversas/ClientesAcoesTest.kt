@@ -559,6 +559,51 @@ class ClientesAcoesTest {
         assertNotNull(dao.client("prov-1"))
     }
 
+    // ------------------------------------------------------------------ LGPD: apagar dados depois de bloquear
+
+    @Test
+    fun `undo after the client was erased by lgpd brings back no session and no menu with his address`() = runBlocking {
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344").copy(savedAddress = "Rua das Flores, 100"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
+        dao.saveConversation(sessao(brunoId, "c-bruno", "ASK_PAYMENT", at("08:50")).copy())
+        db.menus().save(ConversationMenuEntity(brunoId, "ORDER_STATE", "{\"endereco\":\"Rua das Flores, 100\"}", at("08:50")))
+
+        // Bloquear, depois "Apagar dados" (LGPD) do cliente, depois Desfazer na faixa: o endereço não pode voltar.
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertEquals(1, fotos.size)
+        assertTrue(com.barberflow.app.adega.data.RoomCustomerRepository(db).eraseClient("c-bruno", at("09:11")).let { true })
+        assertNotNull("o cliente continua na tabela, anonimizado", dao.client("c-bruno")?.anonymizedAt)
+
+        assertFalse("o desfazer é recusado", acoes.podeDesfazerBloqueios(fotos))
+        assertFalse(acoes.desfazerBloqueios(fotos, at("09:12")))
+        assertTrue("a conversa segue bloqueada", dao.messagingBinding(brunoId)!!.blocked)
+        assertNull("nenhuma sessão ressuscitou", dao.conversation(brunoId))
+        assertNull("nenhum menu ressuscitou", db.menus().get(brunoId))
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM conversation_sessions").use { it.moveToFirst(); it.getInt(0) })
+        assertEquals(0, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM conversation_menus").use { it.moveToFirst(); it.getInt(0) })
+    }
+
+    @Test
+    fun `pre block refuses a client erased by lgpd`() = runBlocking {
+        dao.saveClient(cliente("c-apagado", "Cliente removido").copy(anonymizedAt = at("08:00")))
+        dao.saveClient(cliente("c-diego", "Diego Costa"))
+        assertFalse(acoes.preBloquearCliente("c-apagado", "Diego Costa"))
+        assertNull(dao.messagingBinding(preBlockId("cliente:c-apagado")))
+        // Controle: um cliente comum com o mesmo nome do WhatsApp é bloqueado normalmente.
+        assertTrue(acoes.preBloquearCliente("c-diego", "Diego Costa"))
+    }
+
+    @Test
+    fun `relink to a client erased by lgpd is refused and deletes nothing`() = runBlocking {
+        dao.saveClient(cliente("c-apagado", "Cliente removido").copy(anonymizedAt = at("08:00")))
+        dao.saveClient(cliente("prov-1", "Contato Novo", source = "whatsapp", confirmado = false))
+        dao.saveMessagingBinding(conversa(gustavoId, "Gustavo", "prov-1"))
+        assertFalse(acoes.religarELimpar(gustavoId, "c-apagado", now))
+        assertEquals("prov-1", dao.messagingBinding(gustavoId)?.clientId)
+        assertNotNull(dao.client("prov-1"))
+        assertTrue(saiuDaEspera.isEmpty())
+    }
+
     // ------------------------------------------------------------------ T6: bloquear junto com a foto, numa transação só
 
     @Test
