@@ -128,7 +128,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H3: a notificação some DENTRO da transação e a fala da dona se perde ----------
 
-    @Ignore("caca H: H3 (a fala da dona se perde quando a notificacao some na transacao), aguardando a correcao")
     @Test fun `caca H3 - notification dismissed inside the transaction - the owner speech still pauses the chat`() = runBlocking {
         t = clock
         val client = event("h3-m1", "Oi", clock - 2_000L)
