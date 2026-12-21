@@ -74,6 +74,7 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
         conversationEngine = orderEngine(),
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
         blindWindow = { at -> watch().activeBlindWindow(at) },
+        blindResumeAt = { at -> watch().activeBlindResumeAt(at) },
     )
 
     /** 1ª queda 21:00..21:05, com o robô ligado e sem pausa: grava a janela cega. */
@@ -161,7 +162,6 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
         assertEquals("a mensagem da queda (15 min) ainda é respondida: ${sent()}", 1, sent().size)
     }
 
-    @Ignore("caca H: H5a (janelas juntadas perdem a 1a reconexao), aguardando a correcao")
     @Test fun `maintenance undone in seconds - a second outage right after still joins the windows and answers the first message`() = runBlocking {
         val t0 = clock
         t = t0

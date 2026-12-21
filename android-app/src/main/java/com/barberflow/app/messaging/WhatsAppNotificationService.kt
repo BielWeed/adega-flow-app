@@ -761,6 +761,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
             blindWindow = { at -> state.activeBlindWindow(at) },
+            blindResumeAt = { at -> state.activeBlindResumeAt(at) },
             onBlindOverdue = { conversationId, displayName, windowFrom ->
                 BlindWindowNotice(applicationContext).record(windowFrom, conversationId, displayName)
             },

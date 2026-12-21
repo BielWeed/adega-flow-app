@@ -93,6 +93,7 @@ class CacaHTest : OwnerNoticeHarness() {
         conversationEngine = orderEngine(),
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
         blindWindow = { at -> watch().activeBlindWindow(at) },
+        blindResumeAt = { at -> watch().activeBlindResumeAt(at) },
     )
 
     private fun watch() = RobotWatchState(context, now = { t })
@@ -246,7 +247,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H5: 2ª reconexão junta as janelas e a mensagem da 1ª queda, ainda na fila em RAM, é descartada ----------
 
-    @Ignore("caca H: H5a (janelas juntadas perdem a 1a reconexao), aguardando a correcao")
     @Test fun `caca H5 - merged blind windows - a message of the first outage still waiting in the queue is answered`() = runBlocking {
         val t0 = clock
         val state = watch()
@@ -291,6 +291,7 @@ class CacaHTest : OwnerNoticeHarness() {
         // Janela de uma queda só (sem juntar): "vista" no meio do escuro é impossível, e o prazo de 30 min vale como sempre.
         procBlind().process(batch(chat, m), receivedAt = mapOf(m.eventKey to t0 + 6 * minute))
         assertTrue(sent().isEmpty())
+        assertEquals(u1, watch().activeBlindResumeAt(t))
     }
 
     @Test fun `caca H5 - merged blind windows - a message refused live between the two outages is not answered again`() = runBlocking {
