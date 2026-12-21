@@ -1353,7 +1353,13 @@ class OperationalMessageProcessor(
             .filter { it.isConfirmation }
             .flatMap { item -> item.confirmationIds.ifEmpty { listOf(item.outboxId) } }
         if (confirmationIds.isEmpty()) return
-        val unwarnedIds = confirmationIds.filter { settings?.isConfirmationWarningRecorded(it) != true }
+        // Só a confirmação que ainda estava PENDING e cujo pedido segue de pé: a dona que cancelou o pedido já cancelou a confirmação
+        // (CANCELLED) e não deve receber aviso de algo que ela mesma decidiu.
+        val dao = db.dao()
+        val unwarnedIds = confirmationIds.filter { id ->
+            settings?.isConfirmationWarningRecorded(id) != true &&
+                dao.outboxMessage(id)?.let { it.state == "PENDING" && savedOrderStillStands(it.deduplicationKey) } == true
+        }
         if (unwarnedIds.isEmpty()) return
         recordUnsentConfirmationWarning(clientId, unwarnedIds)
     }

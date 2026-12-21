@@ -482,6 +482,30 @@ class CacaHTest : OwnerNoticeHarness() {
         assertTrue(settings.isConfirmationWarningRecorded("reply:h8e-c1"))
     }
 
+    @Test fun `caca H8 - owner cancels the order and the notification goes away while the notice with the confirmation waits - no warning`() = runBlocking {
+        goToReview()
+        t += 2_000L
+        var valid = true
+        proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, event("h8f-c1", "1", t)))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h8f-c1")?.state)
+        assertEquals(1, allOrders().size)
+
+        // O cliente pede a loja: o aviso leva a confirmação (um item só). Na espera a dona cancela o pedido (a confirmação é
+        // cancelada junto) e a notificação some: não há o que avisar, o pedido foi decisão dela.
+        valid = true
+        t += 2_000L
+        val cancelsAndDismisses = ReplyPacing {
+            val saved = allOrders().single()
+            assertTrue(OrderStore(db).moveStatus(saved.order.id, OrderStatus.CANCELLED, t, null) is StatusChangeResult.Moved)
+            valid = false
+        }
+        proc(pacing = cancelsAndDismisses, snapshotCurrent = { valid }, notificationDismissed = { true })
+            .process(batch(chat, event("h8f-c1", "1", t - 2_000L), event("h8f-c2", "atendente", t)))
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:h8f-c1")?.state)
+        assertTrue("pedido cancelado pela dona não avisa que a confirmação não saiu", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
     @Test fun `caca H8 control - the owner cancels the order during the wait - the cancelled confirmation does not warn`() = runBlocking {
         goToReview()
         t += 2_000L
