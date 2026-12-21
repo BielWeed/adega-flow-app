@@ -3,6 +3,7 @@ package com.barberflow.app.messaging
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -136,6 +137,61 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
         assertTrue("o robô respondeu o que chegou com ele desligado: ${sent()}", sent().isEmpty())
         assertEquals(t0 + 40 * minute, watch().blindFrom)
         nextTurnIsAnswered(m1, earlierSeenAt = t0 + 50 * minute)
+    }
+
+    // ---------- (b1) pausa pelo limite de respostas por hora que vence sozinha ----------
+
+    @Test fun `hourly limit pause that expires by itself - a message that arrived during it is not answered after the windows merge`() = runBlocking {
+        val t0 = clock
+        firstOutage(t0)
+        // A hora de respostas começou 10 min antes do 1º corte: o limite pausa às 21:10 e a pausa volta sozinha às 21:50.
+        context.getSharedPreferences("messaging_safety", android.content.Context.MODE_PRIVATE)
+            .edit().putLong("op_hour_window", t0 - 10 * minute).commit()
+        t = t0 + 10 * minute
+        settings.pauseForGlobalHourlyLimit()
+        assertTrue(settings.paused)
+        // O ouvinte cai às 21:15 (sem sinal de vida daí em diante) e o cliente escreve às 21:25, dentro da pausa por limite.
+        val m1 = event("hl-m1", "oi", time = t0 + 25 * minute)
+
+        // 21:50: a pausa vence (lida pelo getter, como o app faz) e a janela da 1ª queda não pode seguir viva por cima dela.
+        t = t0 + 50 * minute
+        assertFalse("a pausa por limite venceu", settings.paused)
+        t = t0 + 55 * minute
+        assertTrue("o ouvinte reabre a janela ao voltar", watch().onListenerConnectedHeartbeat(at = t))
+        procBlind().process(batch(chat, m1), receivedAt = mapOf(m1.eventKey to t))
+
+        assertTrue("o robô respondeu o que chegou durante a pausa por limite: ${sent()}", sent().isEmpty())
+        assertEquals("a janela nova nasce do fim da pausa, não da 1ª queda", t0 + 50 * minute, watch().blindFrom)
+        nextTurnIsAnswered(m1, earlierSeenAt = t0 + 55 * minute)
+    }
+
+    @Test fun `hourly limit pause that expires while the outage is still being answered - the messages of the outage are still answered`() = runBlocking {
+        val t0 = clock
+        t = t0
+        watch().recordAlive(t0, force = true)
+        // Queda de 29 min (21:00..21:29): ao voltar abre a janela e os chats dela ainda estão sendo respondidos.
+        val u1 = t0 + 29 * minute
+        t = u1
+        assertTrue(watch().onListenerConnectedHeartbeat(at = u1))
+        assertEquals(t0 to u1, watch().activeBlindWindow(u1))
+        // O limite de respostas por hora pausa o robô por 1 min 50 s (a hora de respostas começou 29 min antes do corte), com o
+        // ouvinte CONECTADO: o sinal de vida segue chegando.
+        context.getSharedPreferences("messaging_safety", android.content.Context.MODE_PRIVATE)
+            .edit().putLong("op_hour_window", t0 - 29 * minute - 10_000L).commit()
+        t = u1 + 10_000L
+        settings.pauseForGlobalHourlyLimit()
+        assertTrue(settings.paused)
+        t = u1 + minute
+        watch().recordAlive(t)
+        t = u1 + 2 * minute
+        assertFalse("a pausa por limite venceu", settings.paused)
+
+        // A mensagem da queda que ainda estava na fila (nunca gravada) é respondida: a janela da queda tem de estar de pé.
+        t = u1 + 3 * minute
+        val m1 = event("hq-m1", "oi", time = t0 + 15 * minute)
+        assertEquals("a janela da queda segue valendo depois da pausa por limite", t0 to u1, watch().activeBlindWindow(t))
+        procBlind().process(batch(chat, m1), receivedAt = mapOf(m1.eventKey to t))
+        assertEquals("o chat da queda ainda é respondido: ${sent()}", 1, sent().size)
     }
 
     // ---------- (b2) manutenção desfeita: NÃO é a pausa da dona, a janela da queda segue valendo ----------
