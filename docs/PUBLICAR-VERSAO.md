@@ -163,10 +163,14 @@ situação em que `--anterior` fica de fora, e a conferência do carimbo no pass
 $retirada = '0.3.9'                               # versão com defeito, a tirar do canal
 $ant   = '0.3.8'                                  # versão a voltar a oferecer (a que tem Release v$ant)
 $rel   = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
-$ret   = "$env:TEMP\adega-retirada"              # pasta vazia só para isto
+# Caminho SEM espaço: o `--args` do R3 vai numa linha só e o Gradle a parte em cada espaço. `$env:TEMP` costuma ficar dentro da
+# pasta do usuário, que pode ter espaço no nome ("C:\Users\Maria Souza\..."), e aí o caminho do APK vira dois argumentos.
+$base  = Join-Path $env:SystemDrive 'adega-tmp'
+if ($base -match '\s') { throw "Use uma pasta sem espaço no nome: $base" }
+$ret   = "$base\retirada"                          # pasta vazia só para isto
 if (Test-Path $ret) { Remove-Item -Recurse -Force $ret }
 New-Item -ItemType Directory -Force $ret | Out-Null
-$canal = "$env:TEMP\adega-canal"
+$canal = "$base\canal"
 if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
 git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
 ```
