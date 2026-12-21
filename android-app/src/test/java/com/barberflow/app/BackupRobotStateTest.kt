@@ -16,7 +16,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Ignore
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
@@ -276,7 +275,6 @@ class BackupRobotStateTest {
         }
     }
 
-    @Ignore("caca H: extra 4 (a pausa falha no meio), aguardando a correcao")
     @Test fun `restore whose pause fails halfway gives the running robot back and keeps its memory`() = runBlocking {
         val messaging = flakyMessaging()
         try {
@@ -299,7 +297,6 @@ class BackupRobotStateTest {
         } finally { messaging.clearLocalData() }
     }
 
-    @Ignore("caca H: extra 4 (a pausa falha no meio), aguardando a correcao")
     @Test fun `erase whose pause fails halfway gives the running robot back and keeps its memory`() = runBlocking {
         val messaging = flakyMessaging()
         try {
@@ -323,7 +320,6 @@ class BackupRobotStateTest {
         } finally { messaging.clearLocalData() }
     }
 
-    @Ignore("caca H: extra 4 (a pausa falha no meio), aguardando a correcao")
     @Test fun `pause that fails halfway keeps the hourly limit pause that comes back by itself`() = runBlocking {
         val messaging = flakyMessaging()
         try {
