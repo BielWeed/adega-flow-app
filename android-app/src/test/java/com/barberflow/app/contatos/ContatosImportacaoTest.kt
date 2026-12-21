@@ -349,21 +349,77 @@ class ContatosImportacaoTest {
     }
 
     @Test
-    fun `undo of a materialized pre-block unblocks the real conversation`() {
+    fun `undo never unblocks a real conversation that cannot be proven to come from the marker`() {
         val recibo = importarElenco()
-        // O robô recebeu a primeira mensagem da Mãe: o marcador virou uma conversa de verdade, já bloqueada (T8).
+        // O marcador sumiu e há uma conversa de verdade, bloqueada, com o mesmo nome. Pode ser a que nasceu do marcador (T8) ou uma
+        // que a dona bloqueou à mão: os campos são idênticos, então não há prova. Lado seguro: continua bloqueada.
         runBlocking {
             clientes.deleteMessagingBinding(preBlockId("k-mae"))
             dao.saveMessagingBinding(conversa("wa:mae-real", "Mãe", bloqueada = true))
             // Outra pessoa bloqueada com outro nome nunca é tocada.
             dao.saveMessagingBinding(conversa("wa:mae-do-paulo", "Mãe do Paulo", bloqueada = true))
         }
+        val antes = runBlocking { dao.messagingBinding("wa:mae-real") }
+
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        val efeito = desfazer(recibo)
+
+        assertFalse("Mãe" in efeito.desbloqueados)
+        assertEquals(listOf("Mãe"), efeito.seguemBloqueados)
+        assertEquals("a prévia diz o mesmo que o desfazer", efeito.seguemBloqueados, previsao.seguemBloqueados)
+        assertEquals("a conversa fica exatamente como estava", antes, runBlocking { dao.messagingBinding("wa:mae-real") })
+        assertTrue(runBlocking { dao.messagingBinding("wa:mae-real") }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding("wa:mae-do-paulo") }!!.blocked)
+    }
+
+    @Test
+    fun `undo never unblocks a conversation the owner blocked by hand with the same name as the contact`() {
+        val recibo = importarElenco()
+        // A dona bloqueou à mão uma conversa que se chama "Mãe", depois que o marcador já tinha virado outra conversa e sumido.
+        runBlocking {
+            clientes.deleteMessagingBinding(preBlockId("k-mae"))
+            dao.saveClient(cliente("c-mae-da-dona", "Mãe da Dona", "(34) 90000-1111"))
+            dao.saveMessagingBinding(conversa("wa:mae-da-dona", "Mãe", "c-mae-da-dona", bloqueada = true))
+        }
 
         val efeito = desfazer(recibo)
 
-        assertTrue("Mãe" in efeito.desbloqueados)
-        assertFalse(runBlocking { dao.messagingBinding("wa:mae-real") }!!.blocked)
-        assertTrue(runBlocking { dao.messagingBinding("wa:mae-do-paulo") }!!.blocked)
+        assertTrue("Mãe" !in efeito.desbloqueados)
+        assertTrue(runBlocking { dao.messagingBinding("wa:mae-da-dona") }!!.blocked)
+        assertEquals("c-mae-da-dona", runBlocking { dao.messagingBinding("wa:mae-da-dona") }!!.clientId)
+    }
+
+    @Test
+    fun `undo keeps a client who got a saved address after the import and only takes the imported phone`() {
+        val recibo = importarElenco()
+        val diegoId = clientePorNome("Diego Costa")!!.id
+        // A dona digitou o endereço do Diego depois da importação: é dado dela.
+        runBlocking { dao.saveClient(dao.client(diegoId)!!.copy(savedAddress = "Rua das Flores, 120", savedReference = "portão azul", savedNeighborhoodId = "centro")) }
+
+        val efeito = desfazer(recibo)
+
+        assertTrue("Diego Costa" !in efeito.saem)
+        assertTrue("Diego Costa" in efeito.continuamSemTelefone)
+        val depois = requireNotNull(clientePorNome("Diego Costa"))
+        assertEquals("", depois.phone)
+        assertEquals("Rua das Flores, 120", depois.savedAddress)
+        assertEquals("portão azul", depois.savedReference)
+        assertEquals("centro", depois.savedNeighborhoodId)
+    }
+
+    @Test
+    fun `blocking a name that already has a marker with another seed reuses it and never creates a second marker`() {
+        // O marcador do nome já existe, mas com outra semente (ex.: o de um cliente que foi removido). O contato novo não cria outro.
+        runBlocking { dao.saveMessagingBinding(marcador(preBlockId("cliente:c-removido"), "Mãe")) }
+        fonte.leitura = lidos(listOf(mae))
+
+        val recibo = recibo(gravar(daTela(listOf(mae), cliqueBloquear(mae))))
+
+        assertEquals(listOf(MotivoPulo.TEM_MARCADOR), pulados(recibo).map { it.motivo })
+        assertEquals(0, recibo.bloqueados)
+        assertEquals("continua um marcador só", listOf(preBlockId("cliente:c-removido")), runBlocking { clientes.contactPreBlocks() }.map { it.conversationId })
+        assertNull(runBlocking { dao.messagingBinding(preBlockId("k-mae")) })
+        assertTrue("nada para desfazer", recibo.marcadores.isEmpty())
     }
 
     @Test

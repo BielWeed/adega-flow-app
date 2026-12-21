@@ -495,7 +495,9 @@ internal class ContatosImportacao(
             val reais = conversasDoNome(nome)
             if (reais.isEmpty()) {
                 val id = preBlockId(contato.chave)
-                if (dao.messagingBinding(id) != null) return pular(nome, MotivoPulo.TEM_MARCADOR)
+                // Já existe um marcador com este NOME (de outra semente, por exemplo o de um cliente removido): reaproveita-o em vez de
+                // criar um segundo, que a 1ª mensagem da pessoa não saberia consumir junto e deixaria um bloqueio fantasma.
+                if (dao.messagingBinding(id) != null || marcadorDoNome(nome)) return pular(nome, MotivoPulo.TEM_MARCADOR)
                 dao.saveMessagingBinding(
                     MessagingBindingEntity(
                         conversationId = id, displayLabel = rotulo, clientId = null, paused = true, lastSeenAt = 0L,
@@ -528,13 +530,13 @@ internal class ContatosImportacao(
     /**
      * Desfaz a importação, numa transação só, olhando o banco DE AGORA:
      * - cliente criado que nunca teve pedido nem conversa: SAI, mas só se continua exatamente como foi gravado (nome, telefone,
-     *   confirmação e origem). Se a dona mexeu em qualquer um deles, fica como está (é dela);
+     *   confirmação e origem, e sem endereço salvo). Se a dona mexeu em qualquer um deles, fica como está (é dela);
      * - cliente criado (ou completado) COM pedido ou conversa: fica, e só perde o telefone que veio dos contatos, se ainda for o
      *   mesmo (nome e o resto não se tocam). Se o telefone já é outro (a dona o corrigiu), fica exatamente como está;
      * - marcador: desbloqueado (apagado) só se o NOME do marcador é o do contato; se o robô já o transformou em conversa de
-     *   verdade (T8), desbloqueia a conversa bloqueada com esse nome, mas só se for UMA (com duas, não dá para saber qual é a da
-     *   importação: nenhuma é desbloqueada e o nome vai para "seguem bloqueados"). Conversa que já estava bloqueada ao gravar nunca
-     *   vira marcador: a linha dela diz "já estava bloqueado" e o desfazer a pula;
+     *   verdade (T8), NADA é desbloqueado: não há como provar que a conversa veio do marcador e não de um bloqueio feito à mão com o
+     *   mesmo nome, então ela continua bloqueada e o nome vai para "seguem bloqueados". Conversa que já estava bloqueada ao gravar
+     *   nunca vira marcador: a linha dela diz "já estava bloqueado" e o desfazer a pula;
      * - conversas que a importação bloqueou: voltam como estavam (foto), TODAS as da mesma pessoa juntas ou nenhuma; se alguma
      *   mudou desde então (desbloqueada e bloqueada de novo, outro cliente, cliente apagado), a pessoa continua bloqueada.
      * [preverDesfazer] aplica as mesmas regras sem gravar, então o aviso de antes de desfazer é o que o desfazer faz.
@@ -596,8 +598,12 @@ internal class ContatosImportacao(
             val temConversa = clientes.bindingsOfClientAll(atual.id).isNotEmpty() || clientes.sessionCountOfClient(atual.id) > 0
             val comoFoiGravado = atual.name == criado.name && atual.phone == criado.phone &&
                 atual.nameConfirmed == criado.nameConfirmed && atual.source == criado.source
+            // A dona digitou um endereço para este cliente depois da importação: é dado dela, o cliente não sai (só perde o telefone
+            // que veio dos contatos, como quem ganhou pedido ou conversa). A importação nunca grava endereço, então qualquer um é dela.
+            val ganhouEndereco = atual.savedAddress != criado.savedAddress || atual.savedReference != criado.savedReference ||
+                atual.savedNeighborhoodId != criado.savedNeighborhoodId
             when {
-                temPedido || temConversa -> when {
+                temPedido || temConversa || ganhouEndereco -> when {
                     atual.phone == criado.phone -> {
                         perderTelefone(atual.id)
                         continuam += atual.name
@@ -662,19 +668,16 @@ internal class ContatosImportacao(
                 if (executar) check(acoes.desbloquearMarcador(marcador.id)) { "marcador não apagado" }
                 return Desfecho.VOLTOU
             }
-            // O robô já transformou o marcador em conversa de verdade, nascida bloqueada (T8): é essa que se desbloqueia. Fora as que
-            // esta importação bloqueou (têm foto). Conversa JÁ bloqueada com este nome quando se gravou não existe aqui: com ela o
-            // marcador nem nasce (bloquear acha a conversa de verdade e a linha diz "já estava bloqueado", que o desfazer pula).
-            val nascidas = clientes.allMessagingBindings().filter {
+            // O robô pode já ter transformado o marcador em conversa de verdade, nascida bloqueada (T8). Mas nada no banco prova que ESTA
+            // conversa veio do marcador: uma que a dona bloqueou à mão com o mesmo nome tem exatamente os mesmos campos (o marcador
+            // nasce sem cliente e a conversa nascida dele também). Sem prova, o desfazer não mexe: a conversa continua bloqueada
+            // e o nome vai para "seguem bloqueados". Soltar a errada devolveria o robô a quem a dona calou. Fora as que esta
+            // importação bloqueou (têm foto), que voltam pelo grupo, com a prova que a foto dá.
+            val parecidas = clientes.allMessagingBindings().any {
                 !isContactPreBlock(it) && it.blocked && it.conversationId !in idsComFoto &&
                     isMatchableLabel(it.displayLabel) && contactNameKey(it.displayLabel) in chavesDoNome
             }
-            if (nascidas.isEmpty()) return Desfecho.NADA
-            // Duas conversas bloqueadas com o mesmo nome: não há como saber qual é a do marcador. Desbloquear a errada solta o robô
-            // para quem a dona calou: com dúvida, nenhuma volta.
-            if (nascidas.size > 1) return Desfecho.SEGUE
-            if (executar) acoes.desbloquear(nascidas.map { it.conversationId }, agoraMs)
-            return Desfecho.VOLTOU
+            return if (parecidas) Desfecho.SEGUE else Desfecho.NADA
         }
 
         /**

@@ -253,6 +253,8 @@ interface AdegaCustomerDao {
             "savedNeighborhoodId = NULL, " +
             "age18ConfirmedAt = NULL, " +
             "lgpdNoticeShownAt = NULL, " +
+            // A origem guarda o nome do contato, o apelido e a chave do contato (cliente trazido dos contatos): tudo é dado pessoal.
+            "source = NULL, " +
             "anonymizedAt = :now " +
             "WHERE id = :clientId",
     )

@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import com.barberflow.app.contatos.LeituraContatos
+import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
@@ -297,11 +298,23 @@ class ConversationBindings(
         true
     }
     /** Unblocks this conversation so the next incoming message is handled again. */
-    suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean =
-        unblockInTransaction(id, now).also { if (it) onLeftWaiting(id) }
-    private suspend fun unblockInTransaction(id: String, now: Long): Boolean = db.withTransaction {
+    suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean {
+        var eraMarcador = false
+        val desbloqueou = unblockInTransaction(id, now) { eraMarcador = true }
+        // Marcador de "bloquear antes de escrever" não esperava ninguém: não há aviso do celular a tirar.
+        if (desbloqueou && !eraMarcador) onLeftWaiting(id)
+        return desbloqueou
+    }
+    private suspend fun unblockInTransaction(id: String, now: Long, aoApagarMarcador: () -> Unit): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
+        // O marcador (bloqueado e `lastSeenAt == 0`) nunca vira linha ativa: desbloqueá-lo é APAGÁ-LO. Transformá-lo numa conversa
+        // ativa sem cliente deixaria uma "conversa" fantasma (2 conversas no cliente, ou robô calado) que ninguém escreveu.
+        if (isContactPreBlock(current)) {
+            db.clientesDao().deleteMessagingBinding(id)
+            aoApagarMarcador()
+            return@withTransaction true
+        }
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
         db.menus().delete(id)
