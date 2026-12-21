@@ -125,7 +125,7 @@ class CacaJUpdateNoticeTest {
     }
 
     @Test fun `caca J1 control - failed fetch never clears`() = runBlocking {
-        // Aviso COM carimbo: so a regra de "so limpa com resposta do canal" o segura.
+        // Aviso COM carimbo, para a falha nao passar so porque o aviso nao tem carimbo. Este teste prova que a falha nao tira o aviso da bandeja; que a falha tambem preserva cache e carimbo de sucesso e travado em UpdateRuntimeTest (network failure preserves) e no teste do vigia que confere readLastBackgroundSuccessMs.
         watchdogNotifiesV35From(issuedAt = 1_000L)
         clock += 65 * 60_000L
         UpdateRuntime.manifestFetcher = { throw java.io.IOException("sem rede") }

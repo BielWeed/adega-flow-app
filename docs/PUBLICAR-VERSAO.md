@@ -138,10 +138,10 @@ deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
 - Tirar a versão do ar para quem ainda não atualizou: **publicar um manifesto NOVO, assinado agora, da versão
   anterior** (seção "Retirar uma versão do canal", logo abaixo). **Nunca** `git revert` no clone do canal: ele
   devolve o manifesto antigo com o carimbo `issuedAt` ANTIGO, e o app só tira o aviso "Nova versão" da bandeja
-  quando o manifesto lido tem carimbo igual ou posterior ao do aviso (ver `UPDATE_CHANNEL.md`). Com o carimbo
-  antigo o aviso da versão retirada fica preso na bandeja, a tela diz "você está na versão mais nova" e a dona
-  ainda pode instalar a versão retirada.
-- Apagar o APK: `gh release delete "v$v" --repo BielWeed/adega-flow --cleanup-tag --yes`.
+  quando o manifesto lido tem carimbo igual ou posterior ao do aviso (`UpdateNotification.clearIfWithdrawn`). Com o
+  carimbo antigo o aviso da versão retirada fica preso na bandeja.
+- A retirada começa SEMPRE apagando a Release da versão retirada (passo R0): enquanto o APK dela existir, um
+  aparelho que leu o manifesto dela na última hora ainda a instala pelo botão "Atualizar agora".
 - Quem **já** instalou a versão nova continua com ela: o Android não aceita instalar por cima uma versão com
   `versionCode` menor. A correção é sempre publicar uma versão com `versionCode` maior.
 
@@ -158,6 +158,7 @@ retirada o `versionCode` é, de propósito, MENOR que o do canal; só sem `--ant
 situação em que `--anterior` fica de fora, e a conferência do carimbo no passo R4 existe para compensar.
 
 ```powershell
+$retirada = '0.3.9'                               # versão com defeito, a tirar do canal
 $ant   = '0.3.8'                                  # versão a voltar a oferecer (a que tem Release v$ant)
 $rel   = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
 $ret   = "$env:TEMP\adega-retirada"              # pasta vazia só para isto
@@ -166,6 +167,14 @@ New-Item -ItemType Directory -Force $ret | Out-Null
 $canal = "$env:TEMP\adega-canal"
 if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
 git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
+```
+
+**R0. Apagar a Release da versão retirada, ANTES de tudo.** O app guarda por até 1 hora a versão que leu no
+canal e, ao toque em "Atualizar agora", baixa o APK direto, sem consultar o canal de novo. Com a Release apagada,
+esse download dá 404, o app limpa a oferta e volta a consultar o canal:
+
+```powershell
+gh release delete "v$retirada" --repo BielWeed/adega-flow --cleanup-tag --yes
 ```
 
 **R1. Baixar o APK da versão anterior** (o arquivo que os aparelhos baixariam; o manifesto amarra o SHA-256 dele,

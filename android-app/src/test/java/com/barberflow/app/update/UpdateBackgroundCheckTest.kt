@@ -321,7 +321,7 @@ class UpdateBackgroundCheckTest {
     @Test(timeout = 30_000)
     fun `caca G1 - control - failed fetch does not take the notice off the tray`() {
         val v = installedVersion + 1
-        // Aviso COM carimbo: so a regra de "so limpa com resposta do canal" o segura (sem carimbo ele ja nunca limparia).
+        // Aviso COM carimbo, para a falha nao passar so porque o aviso nao tem carimbo. Este teste prova que a falha nao tira o aviso da bandeja; que a falha tambem preserva cache e carimbo de sucesso e travado em UpdateRuntimeTest (network failure preserves) e no teste do vigia que confere readLastBackgroundSuccessMs.
         UpdateBackgroundCheck.manifestReader = { _, _, _ -> ManifestReading(verified(v), clock) }
         UpdateBackgroundCheck.runIfDue(context)
         assertNotNull(updateNotification())
