@@ -11,7 +11,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Ignore
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -135,7 +134,6 @@ class OwnerSpeechRecordFailureTest {
         }
     }
 
-    @Ignore("caca H: H2 (o ouvinte caido e lido depois da falha), aguardando a correcao")
     @Test(timeout = 30_000)
     fun `caca H extra2 - the listener drops while the write fails on the connected path - the error still rises`() {
         File(context.noBackupFilesDir, "activation.v1").delete()
@@ -178,7 +176,6 @@ class OwnerSpeechRecordFailureTest {
         }
     }
 
-    @Ignore("caca H: H2 (o ouvinte caido e lido depois da falha), aguardando a correcao")
     @Test(timeout = 30_000)
     fun `caca H extra2 - the listener comes back while the write fails on the down path - the error stays a log line`() {
         File(context.noBackupFilesDir, "activation.v1").delete()
