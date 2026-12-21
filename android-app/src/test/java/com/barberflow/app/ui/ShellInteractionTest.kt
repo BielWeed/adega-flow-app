@@ -198,9 +198,9 @@ class ShellInteractionTest : ShellHarness() {
     @Test fun `bottom bar tap moves between tabs`() {
         val activity = launch(AppNavigationState())
         activity.click("Clientes")
-        activity.shows("Novo cliente", "Buscar por nome ou telefone")
+        activity.shows("Nenhum cliente ainda", "Cadastrar à mão")
         activity.onBackPressedDispatcher.onBackPressed(); settle()
-        activity.doesNotShow("Novo cliente")
+        activity.doesNotShow("Cadastrar à mão")
     }
 
 
@@ -509,6 +509,7 @@ class ShellInteractionTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         activity.shows("Maria", "1 CADASTRADO")
         activity.click("Maria")
+        activity.click("Editar")
         activity.shows("Editar cliente", "Salvar cliente")
         activity.click("Salvar cliente")
         activity.shows("Cliente salvo.")
@@ -519,7 +520,8 @@ class ShellInteractionTest : ShellHarness() {
 
     @Test fun `a new client without a name is refused and nothing is saved`() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.click("Novo cliente")
+        // Catálogo vazio: sem botão "Novo cliente", o caminho é "Cadastrar à mão".
+        activity.click("Cadastrar à mão")
         activity.shows("Adicionar cliente")
         activity.click("Adicionar cliente")
         activity.shows("Informe o nome do cliente.")
@@ -532,6 +534,7 @@ class ShellInteractionTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         activity.shows("Maria", "(34) 99123-4567")
         activity.click("Maria")
+        activity.click("Editar")
         activity.shows("Editar cliente", "Salvar cliente")
         activity.click("Salvar cliente")
         activity.shows("Cliente salvo.")
@@ -549,6 +552,7 @@ class ShellInteractionTest : ShellHarness() {
         runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         activity.click("Maria")
+        activity.click("Editar")
         activity.click("Salvar cliente")
         activity.shows("Cliente salvo.")
         Thread.sleep(4_500)
@@ -574,7 +578,7 @@ class ShellInteractionTest : ShellHarness() {
         second.shows("Fazer cópia agora")
         second.onBackPressedDispatcher.onBackPressed(); settle()
         second.onBackPressedDispatcher.onBackPressed(); settle()
-        second.shows("Novo cliente", "Buscar por nome ou telefone")
+        second.shows("Nenhum cliente ainda", "Cadastrar à mão")
     }
 
     @Test fun `activation screen title does not claim the device is activated`() {

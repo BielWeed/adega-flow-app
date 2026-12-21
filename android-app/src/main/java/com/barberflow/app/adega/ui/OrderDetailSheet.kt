@@ -733,7 +733,7 @@ internal fun OrderDetailSheet(
                             throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
                         }
                         withContext(Dispatchers.Main) {
-                            sheetNotice = "Conversa bloqueada. Para desbloquear, abra Instalação › Conversas."
+                            sheetNotice = "Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados."
                             sheetNoticeIsWarning = false
                         }
                         ""

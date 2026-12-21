@@ -5,6 +5,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.MainTab
 import java.time.ZoneId
 
 /**
@@ -22,6 +23,8 @@ internal data class AppData(
     /** Sessões das conversas do robô; só o cartão "Esperando atendimento" da tela Clientes lê. */
     val conversations: List<ConversationSessionEntity> = emptyList(),
     val conversationsLoaded: Boolean = true,
+    /** A leitura das sessões falhou (só elas): o cartão "Esperando atendimento" não tem de onde sair e Clientes avisa, calmo. */
+    val conversationsFailed: Boolean = false,
 )
 
 /** O que a tela pode pedir ao host: gravar com aviso de resultado e ir a outro lugar. */
@@ -31,6 +34,8 @@ internal class ScreenHost(
     /** Roda a gravação, mostra o texto devolvido no topo e trata o erro. É o `execute` de sempre. */
     val execute: Execute,
     val navigate: (Destination) -> Unit,
+    /** Abre a aba Clientes já no filtro "Com você". Sem chamador na Adega hoje (nenhuma tela de pedidos tem o cartão de conversas); fica pronto. */
+    val openClientesComVoce: () -> Unit = { navigate(Destination.Tab(MainTab.CLIENTES)) },
 ) {
     fun openInstalacao() = navigate(Destination.Instalacao)
 }

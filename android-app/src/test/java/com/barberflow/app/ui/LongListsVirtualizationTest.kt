@@ -92,6 +92,7 @@ class LongListsVirtualizationTest : ShellHarness() {
         assertTrue("Cliente 800 precisa estar presente após rolar até o fim", "Cliente 800" in afterScrollComposedNames)
 
         activity.click("Cliente 800")
+        activity.click("Editar")
         activity.shows("Editar cliente", "Salvar cliente")
     }
 

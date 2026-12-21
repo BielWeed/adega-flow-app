@@ -37,7 +37,7 @@ class AdegaShellTest : ShellHarness() {
         activity.shows("Pedidos", "Cardápio", "Clientes", "Adega")
 
         activity.click("Clientes")
-        activity.shows("Novo cliente")
+        activity.shows("NENHUM CADASTRADO")
 
         activity.click("Adega")
         activity.shows("Sua adega")
@@ -58,8 +58,11 @@ class AdegaShellTest : ShellHarness() {
     @Test fun `installation lists only what the adega uses`() {
         val activity = launch(null)
         activity.click("Instalação")
-        activity.shows("Conversas", "Funcionamento", "Cópia de segurança", "Atualizações", "Ajuda")
+        activity.shows("Funcionamento", "Cópia de segurança", "Atualizações", "Ajuda")
+        // As conversas saíram da Instalação: ficou só o cartão que leva a Clientes.
+        activity.shows("Conversas agora ficam em Clientes.", "Abrir Clientes")
         activity.doesNotShow("Mensagens do robô", "Histórico e lembretes")
+        assertTrue("a linha Conversas saiu da Instalação", texts(activity).none { it == "Conversas" })
     }
 
     @Test fun `a state saved by the old barbershop app opens pedidos and back closes`() {

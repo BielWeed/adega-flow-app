@@ -174,8 +174,9 @@ class ScreenDefectsTest : ShellHarness() {
         )
 
         activity.clickByContentDescription("Voltar")
-        activity.click("Conversas")
-        activity.shows("Conversas", "Robô respondendo")
+        // O item seguinte da Instalação (Cópia de segurança) também tem de abrir no topo.
+        activity.click("Cópia de segurança")
+        activity.shows("Fazer cópia agora")
         assertEquals(
             "novo item da Instalação deve abrir no topo sem herdar rolagem do item anterior",
             0f,
@@ -233,7 +234,7 @@ class ScreenDefectsTest : ShellHarness() {
     }
 
     @Test
-    fun `rotation keeps client edit and conversation menu open`() {
+    fun `rotation keeps client edit and the client conversation sheet open`() {
         val chatId = "wa:" + "8".repeat(56) + "12345678"
         runBlocking {
             db.dao().saveClient(ClientEntity("c1", "Maria", "34991234567"))
@@ -244,17 +245,18 @@ class ScreenDefectsTest : ShellHarness() {
         val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         clientes.shows("Maria")
         clientes.click("Maria")
+        clientes.click("Editar")
         clientes.shows("Editar cliente", "Salvar cliente")
         val clientesRotated = recreateActivity()
         clientesRotated.shows("Editar cliente", "Salvar cliente")
 
-        // 2) OperationalConversationsPanel: menu ⋮ aberto sobrevive à rotação
-        val conversas = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
+        // 2) Folha de uma pessoa em Clientes (era o menu ⋮ da Conversas): aberta, sobrevive à rotação
+        val conversas = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         conversas.shows("Maria")
-        conversas.clickByContentDescription("Mais opções de Maria")
-        conversas.shows("Trocar cliente", "Separar do cliente")
+        conversas.click("Maria")
+        conversas.shows("Corrigir", "Lucas Zap")
         val conversasRotated = recreateActivity()
-        conversasRotated.shows("Trocar cliente", "Separar do cliente")
+        conversasRotated.shows("Corrigir", "Lucas Zap")
     }
 
     @Test
@@ -264,7 +266,7 @@ class ScreenDefectsTest : ShellHarness() {
         val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         clientes.click("Novo cliente")
         clientes.shows("Adicionar cliente")
-        clientes.setText("Nome do cliente", "João")
+        clientes.setText("Nome", "João")
 
         for (invalid in listOf("abc", "1", "---")) {
             clientes.setText("Telefone", invalid)
@@ -284,7 +286,7 @@ class ScreenDefectsTest : ShellHarness() {
         assertEquals("", savedEmpty.single().phone)
 
         clientes.click("Novo cliente")
-        clientes.setText("Nome do cliente", "Pedro")
+        clientes.setText("Nome", "Pedro")
         clientes.setText("Telefone", "(34) 99123-4567")
         clientes.click("Adicionar cliente")
         val allClients = awaitDb({ db.dao().clients().first() }, { it.size == 2 })

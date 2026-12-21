@@ -12,7 +12,6 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
-import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
@@ -27,8 +26,8 @@ import org.robolectric.shadows.ShadowDialog
  * (`w320dp-h640dp`, além de paisagem `w640dp-h320dp` para a folha do menu ⋮):
  * - L1: valor previsto do dia em Hoje nunca corta dígitos em silêncio.
  * - L2: nomes em UpcomingAppointmentCard, ClientRow e ServiceRow nunca ficam com largura 0.
- * - L3: menu ⋮ em Conversas tem rolagem com "Bloquear" alcançável, resumo sem corte e retorno de
- *   recusa/erro junto do cartão da conversa (liveRegion Assertive).
+ * - L3: a folha de uma pessoa em Clientes tem rolagem com "Bloquear" alcançável em paisagem baixa (a Conversas, onde isto
+ *   nasceu, saiu quando as conversas passaram para Clientes; a recusa em liveRegion Assertive está em ClienteDetalheSheetTest).
  * - L4/L5: grade de horários adapta colunas por largura/fontScale, horas e chips não cortam e
  *   botões principais crescem com heightIn(min = ...).
  */
@@ -123,9 +122,7 @@ class LargeFontNarrowScreenDefectsTest : ShellHarness() {
 
     @Config(sdk = [34], qualifiers = "w640dp-h320dp")
     @Test
-    fun `L3 Conversas menu sheet scrolls to Bloquear in landscape height 320dp at fontScale 2f`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
+    fun `L3 Clientes detail sheet scrolls to Bloquear in landscape height 320dp at fontScale 2f`() {
         val idOwner = "wa:" + "4".repeat(56) + "deadbeef"
         runBlocking {
             db.dao().saveClient(ClientEntity("c1", "Rafael", "", source = "whatsapp", nameConfirmed = true))
@@ -133,15 +130,17 @@ class LargeFontNarrowScreenDefectsTest : ShellHarness() {
         }
 
         ShellTestActivity.fontScale = 2f
-        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.CONVERSAS)))
-        activity.shows("Rafael")
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        // Em 320 dp de altura com letra 2x o robô e a busca ocupam a tela: a lista só aparece depois de rolar.
+        activity.shows("1 CADASTRADO")
+        activity.scrollUntilVisible("Rafael")
 
-        activity.clickByContentDescription("Mais opções de Rafael")
-        activity.shows("Trocar cliente", "Separar do cliente", "Bloquear")
+        activity.click("Rafael")
+        activity.shows("Devolver ao robô", "Bloquear")
 
         val overlayRoot = roots(activity).last()
         val sheetScrollable = activity.findVerticalScrollable(overlayRoot)
-        assertNotNull("a folha do menu ⋮ precisa ter verticalScroll em paisagem", sheetScrollable)
+        assertNotNull("a folha da pessoa precisa ter verticalScroll em paisagem", sheetScrollable)
         val sheetAxis = sheetScrollable!!.config[SemanticsProperties.VerticalScrollAxisRange]
         val sheetRemaining = sheetAxis.maxValue() - sheetAxis.value()
         if (sheetRemaining > 1f) {

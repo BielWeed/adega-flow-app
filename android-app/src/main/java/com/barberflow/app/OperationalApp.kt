@@ -42,6 +42,7 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackBanner
 import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
@@ -80,11 +81,11 @@ internal const val EXPORT_OUT_OF_MEMORY_MESSAGE =
 internal const val RESTORE_COMPLETE_MESSAGE =
     "Dados restaurados. Automação pausada; respostas antigas não serão reenviadas."
 internal const val RESTORE_PREFERENCES_CLEANUP_NOTICE =
-    "Dados restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
+    "Dados restaurados. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Ligar o robô antes de reativar."
 internal const val ERASE_COMPLETE_MESSAGE =
     "Dados excluídos. Automação pausada e consentimento removido."
 internal const val ERASE_PREFERENCES_CLEANUP_NOTICE =
-    "Dados excluídos. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Conversas / Ligar o robô antes de reativar."
+    "Dados excluídos. A automação permanece pausada, mas não foi possível limpar suas preferências. Confira o consentimento em Instalação › Ligar o robô antes de reativar."
 
 internal fun exportBackupFailureMessage(error: Throwable): String = when (error) {
     is OutOfMemoryError -> EXPORT_OUT_OF_MEMORY_MESSAGE
@@ -175,8 +176,10 @@ internal fun OperationalApp(
     val clientsOrNull: List<ClientEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.clients, onDbFailure) }.collectAsState(initial = null)
     val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
     // Leitura OPCIONAL (só alimenta o cartão "Esperando atendimento"): se a tabela das conversas falhar, o cartão some e o
-    // app segue, em vez de virar a tela cheia de "Não deu para abrir seus dados".
-    val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.conversations) }.collectAsState(initial = null)
+    // app segue, em vez de virar a tela cheia de "Não deu para abrir seus dados". Só esta leitura falha em silêncio de propósito,
+    // mas Clientes avisa: o estado de cada conversa vem dela, e a lista sem ele não seria confiável.
+    var conversationsFailed by remember(dataFlows, dbRetry) { mutableStateOf(false) }
+    val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.conversations, { conversationsFailed = true }) }.collectAsState(initial = null)
     val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
         mutableStateOf(initialState ?: AppNavigationState.Initial)
@@ -325,8 +328,12 @@ internal fun OperationalApp(
         messagingBindingsLoaded = messagingBindingsOrNull != null,
         conversations = conversationsOrNull.orEmpty(),
         conversationsLoaded = conversationsOrNull != null,
+        conversationsFailed = conversationsFailed,
     )
-    val host = ScreenHost(busy = busy, execute = execute, navigate = navigate)
+    val host = ScreenHost(
+        busy = busy, execute = execute, navigate = navigate,
+        openClientesComVoce = { go(nav.openClientesComVoce()) },
+    )
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = { export.launch("adega-flow-dados.json") },
@@ -379,12 +386,23 @@ internal fun OperationalApp(
     val tabStates = rememberSaveableStateHolder()
     // Exportar, restaurar ou apagar em andamento: o voltar (Android e seta) não tira o usuário da Cópia de segurança no meio.
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
+    // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
+    val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (destination) {
                 is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
-                    MainTab.CLIENTES -> ClientesScreen(db, data, host)
+                    MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) {
+                        ClientesScreen(
+                            db, data, host,
+                            abrirComVoce = nav.clientesComVoce,
+                            // Direto em `nav` (não por `go`): atender o pedido não é navegar e não pode apagar o aviso na tela.
+                            onComVoceAtendido = { nav = nav.consumeClientesComVoce() },
+                            // 02d: relê tudo, e a falha das conversas se zera junto (o estado é chaveado por dbRetry).
+                            onTentarDeNovo = { dbRetry += 1 },
+                        )
+                    }
                     MainTab.PEDIDOS -> PedidosScreen(db, data, host)
                     MainTab.CARDAPIO -> CardapioScreen(db, host)
                     MainTab.ADEGA -> AdegaScreen(db, data, host)
@@ -424,7 +442,7 @@ internal fun OperationalApp(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .imePadding()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp + feedbackBottomReserve.value),
                 )
             }
         }

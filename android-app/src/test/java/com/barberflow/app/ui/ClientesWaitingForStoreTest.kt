@@ -8,6 +8,7 @@ import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.screens.clientesNowEpochMs
@@ -29,6 +30,8 @@ import org.robolectric.annotation.Config
 /**
  * Plano 18/12: a tela Clientes mostra quem pediu a loja, em um cartão no topo e na linha de cada cliente, com o botão
  * "Devolver ao robô" que usa o mesmo caminho seguro do botão da notificação. Só nomes inventados.
+ * T17 F3: a linha de quem espera agora diz "Pediu atendimento" (o estado da conversa), no lugar da linha âmbar antiga
+ * "Pediu atendimento", que saiu junto com a tela antiga.
  */
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
@@ -99,12 +102,12 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         return value
     }
 
-    @Test fun `without anyone waiting there is no card and no amber status`() {
+    @Test fun `without anyone waiting there is no card and nobody is shown as pediu atendimento`() {
         seedConversation(chatMaria, maria, step = null, reason = null)
         val activity = clientes()
         activity.shows("Maria Teste")
         assertTrue(texts(activity).none { it.startsWith("Esperando atendimento") })
-        assertEquals(0, activity.count("Robô parado — esperando atendimento"))
+        assertEquals("sem pedido, ninguém aparece como 'Pediu atendimento'", 0, activity.count("Pediu atendimento"))
         assertTrue(activity.returnButtons().isEmpty())
     }
 
@@ -114,23 +117,23 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         val activity = clientes()
         activity.shows("Esperando atendimento (2)")
         val on = texts(activity)
-        assertTrue("Pediram para falar com a loja. Enquanto você não devolver, o robô só avisa o cliente que a loja vai responder." in on)
+        assertTrue(ClientesTextos.ESPERANDO_AJUDA in on)
         assertTrue("Pediu há 12 min" in on)
         assertTrue("Pediu há 3 h" in on)
         assertEquals(2, activity.returnButtons().size)
-        // Linha na lista: o estado de sempre dá lugar ao aviso âmbar, nos dois clientes.
-        assertEquals(2, activity.count("Robô parado — esperando atendimento"))
+        // Linha na lista: o estado da conversa de cada um é "Pediu atendimento", nos dois clientes.
+        assertEquals(2, activity.count("Pediu atendimento"))
         // Quem espera há mais tempo aparece primeiro no cartão.
         assertEquals("José Teste", on.first { it == "José Teste" || it == "Maria Teste" })
     }
 
-    @Test fun `only waiting clients get the amber status, blocked and loop handoffs do not`() {
+    @Test fun `only waiting clients are shown as pediu atendimento, blocked and loop handoffs are not`() {
         seedConversation(chatMaria, maria)
         seedConversation(chatJose, jose, blocked = true)
         seedConversation(chatPaula, paula, reason = AttentionReason.LOOP)
         val activity = clientes()
         activity.shows("Esperando atendimento (1)")
-        assertEquals(1, activity.count("Robô parado — esperando atendimento"))
+        assertEquals(1, activity.count("Pediu atendimento"))
         assertEquals(1, activity.returnButtons().size)
     }
 
@@ -177,6 +180,6 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         val density = activity.resources.displayMetrics.density
         for (button in buttons) assertTrue("botão com ${button.size.height}px (< 48dp)", button.size.height >= 48 * density - 1)
         // As linhas da lista são preguiçosas: com a letra no máximo o cartão empurra parte delas para fora da tela.
-        assertTrue(activity.count("Robô parado — esperando atendimento") >= 1)
+        assertTrue(activity.count("Pediu atendimento") >= 1)
     }
 }

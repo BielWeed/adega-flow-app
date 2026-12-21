@@ -39,7 +39,6 @@ enum class MainTab(val label: String) {
 /** Tudo que é técnico mora em Instalação; cada item abre uma tela própria. */
 enum class InstallItem(val label: String) {
     ATIVACAO("Ativação"),
-    CONVERSAS("Conversas"),
     FUNCIONAMENTO("Funcionamento"),
     ATUALIZACOES("Atualizações"),
     COPIA("Cópia de segurança"),

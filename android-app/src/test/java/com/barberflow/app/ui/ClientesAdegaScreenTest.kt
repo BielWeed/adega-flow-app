@@ -8,10 +8,11 @@ import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Neighborhood
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
-import com.barberflow.app.screens.AGE_18_CONFIRMED_LABEL
 import com.barberflow.app.screens.ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE
 import com.barberflow.app.screens.CLIENT_ERASE_CONFIRM_LABEL
 import com.barberflow.app.screens.CLIENT_ERASE_DIALOG_BODY
@@ -23,6 +24,7 @@ import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,6 +35,11 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.time.Instant
 
+/**
+ * O cadastro na tela Clientes da Adega (T17 F3): a lista nova mostra nome, telefone e "Pedido 17 dez"; endereço salvo, último pedido
+ * e o selo "18+ confirmado" moram no resumo da folha de editar (a tela só mostra, nunca grava idade nem aviso LGPD). Clicar na linha
+ * abre o detalhe, e o detalhe tem "Editar" (antes a linha abria a folha de editar direto).
+ */
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
 class ClientesAdegaScreenTest : ShellHarness() {
@@ -79,8 +86,16 @@ class ClientesAdegaScreenTest : ShellHarness() {
         settle()
     }
 
+    /** Abre a folha de editar de [nome]: a linha abre o detalhe e o detalhe tem o botão Editar. */
+    private fun ShellTestActivity.abrirEdicao(nome: String) {
+        click(nome)
+        shows("Editar")
+        click("Editar")
+        shows("Editar cliente")
+    }
+
     @Test
-    fun `list shows name phone last order saved address 18 plus badge and hides anonymized clients`() {
+    fun `list shows name phone last order and hides anonymized clients, and the saved address and 18 plus badge live in the edit sheet`() {
         runBlocking {
             RoomStoreRepository(db).saveNeighborhood(
                 Neighborhood(
@@ -127,32 +142,26 @@ class ClientesAdegaScreenTest : ShellHarness() {
         }
 
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.shows(
-            "2 CADASTRADOS",
-            "Ana Paula",
-            "(34) 99123-4567",
-            "Último pedido: 17/12",
-            "Rua das Flores, 120 — portão azul · Centro",
-            AGE_18_CONFIRMED_LABEL,
-            "Bruno Lima",
-            "Sem telefone",
-            "Ainda sem pedido",
-        )
+        activity.shows("2 CADASTRADOS", "Ana Paula", "(34) 99123-4567", "Pedido 17 dez", "Bruno Lima", "Cadastrado por você")
         activity.doesNotShow("Cliente removido", "3 CADASTRADOS")
 
         val allTexts = texts(activity)
-        assertEquals(
-            "apenas Ana Paula deve exibir o selo 18+ confirmado; textos=$allTexts",
-            1,
-            allTexts.count { it == AGE_18_CONFIRMED_LABEL },
-        )
+        assertTrue("a lista não repete o selo nem o endereço; textos=$allTexts", allTexts.none { it == ClientesTextos.SELO_18_CONFIRMADO || it.contains("Rua das Flores") })
+
+        // Ana: o resumo da folha de editar mostra o último pedido, o endereço salvo e o selo.
+        activity.abrirEdicao("Ana Paula")
+        activity.shows("Último pedido: 17/12", "Endereço salvo: Rua das Flores, 120 — portão azul · Centro", ClientesTextos.SELO_18_CONFIRMADO)
+        assertEquals("o selo aparece uma vez, na folha de Ana", 1, texts(activity).count { it == ClientesTextos.SELO_18_CONFIRMADO })
+        val folhaDeAna = texts(activity)
         assertTrue(
             "lista de clientes não deve exibir termos de agendamento/barbearia; textos=$allTexts",
-            allTexts.none {
+            (allTexts + folhaDeAna).none {
                 it.contains("Veio", ignoreCase = true) ||
                     it.contains("Volta", ignoreCase = true) ||
                     it.contains("agendamento", ignoreCase = true) ||
-                    it.contains("barbearia", ignoreCase = true)
+                    it.contains("barbearia", ignoreCase = true) ||
+                    it.contains("barbeiro", ignoreCase = true) ||
+                    it.contains("horário", ignoreCase = true)
             },
         )
     }
@@ -203,8 +212,8 @@ class ClientesAdegaScreenTest : ShellHarness() {
         activity.click("Cancelar")
 
         // Abrir folha de Ana Paula mostra "Apagar dados" e pede confirmação.
-        activity.click("Ana Paula")
-        activity.shows("Editar cliente", "Apagar dados")
+        activity.abrirEdicao("Ana Paula")
+        activity.shows("Apagar dados")
         activity.click("Apagar dados")
         activity.shows(
             "Apagar dados de Ana Paula?",
@@ -283,11 +292,11 @@ class ClientesAdegaScreenTest : ShellHarness() {
         }
 
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        activity.shows("Ana Paula", "Av. Brasil, 400 — bloco B", AGE_18_CONFIRMED_LABEL)
+        activity.shows("Ana Paula", "Pedido 17 dez")
 
-        activity.click("Ana Paula")
-        activity.shows("Editar cliente", "Salvar cliente")
-        activity.setText("Nome do cliente", "Ana Silva")
+        activity.abrirEdicao("Ana Paula")
+        activity.shows("Salvar cliente", "Endereço salvo: Av. Brasil, 400 — bloco B", ClientesTextos.SELO_18_CONFIRMADO)
+        activity.setText("Nome", "Ana Silva")
         activity.setText("Telefone", "(34) 98888-7777")
         activity.click("Salvar cliente")
 
@@ -326,12 +335,12 @@ class ClientesAdegaScreenTest : ShellHarness() {
         activity.shows("Ana Paula")
 
         // Abre a folha e, enquanto ela está aberta, o cliente envia APAGAR no WhatsApp.
-        activity.click("Ana Paula")
-        activity.shows("Editar cliente", "Salvar cliente")
+        activity.abrirEdicao("Ana Paula")
+        activity.shows("Salvar cliente")
         runBlocking { RoomCustomerRepository(db).eraseClient("cli-ana", fixedNow) }
         settle()
 
-        activity.setText("Nome do cliente", "Tentativa de Edição")
+        activity.setText("Nome", "Tentativa de Edição")
         activity.setText("Telefone", "(34) 97777-6666")
         activity.click("Salvar cliente")
 
@@ -359,5 +368,46 @@ class ClientesAdegaScreenTest : ShellHarness() {
         assertEquals("Cliente removido", afterDirectAttempt?.name)
         assertEquals("", afterDirectAttempt?.phone)
         assertEquals(fixedNow, afterDirectAttempt?.anonymizedAt)
+    }
+
+    @Test
+    fun `returning to the robot, blocking and undoing never touch the age confirmation, the lgpd notice or the name confirmation`() {
+        // Nenhuma ação da tela Clientes grava `age18ConfirmedAt` nem `lgpdNoticeShownAt` (são do robô de pedidos) nem confirma o nome.
+        val chat = "wa:" + "a".repeat(64)
+        val original = ClientEntity(
+            id = "cli-ana", name = "Ana Paula", phone = "34991234567", source = "whatsapp", nameConfirmed = false,
+            savedAddress = "Rua das Flores, 120", savedReference = "portão azul",
+            age18ConfirmedAt = fixedNow - 600_000L, lgpdNoticeShownAt = fixedNow - 600_000L,
+            createdAt = fixedNow - 900_000L, lastOrderAt = fixedNow - 300_000L,
+        )
+        runBlocking {
+            db.dao().saveClient(original)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(chat, "Ana Zap", "cli-ana", paused = false, lastSeenAt = fixedNow - 60_000L, attentionReason = "HUMAN"),
+            )
+            db.dao().saveConversation(ConversationSessionEntity(chat, "cli-ana", "HANDOFF", fixedNow - 60_000L, "k-ana"))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows("Ana Paula")
+
+        // Devolver ao robô (pelo detalhe).
+        activity.click("Ana Paula")
+        activity.shows(ClientesTextos.BOTAO_DEVOLVER)
+        activity.click(ClientesTextos.BOTAO_DEVOLVER)
+        awaitDb({ runBlocking { db.dao().conversation(chat) } }) { it == null }
+        assertEquals("devolver ao robô não toca o cadastro", original, runBlocking { db.adegaCustomers().client("cli-ana") })
+
+        // Bloquear e desfazer.
+        activity.click("Ana Paula")
+        activity.click("Bloquear")
+        activity.click("Bloquear")
+        val bloqueada = awaitDb({ runBlocking { db.dao().messagingBinding(chat) } }) { it?.blocked == true }
+        assertTrue(bloqueada?.blocked == true)
+        assertEquals("bloquear não toca o cadastro", original, runBlocking { db.adegaCustomers().client("cli-ana") })
+        activity.shows("Desfazer")
+        activity.click("Desfazer")
+        val desfeita = awaitDb({ runBlocking { db.dao().messagingBinding(chat) } }) { it?.blocked == false }
+        assertFalse(desfeita?.blocked ?: true)
+        assertEquals("desfazer não toca o cadastro", original, runBlocking { db.adegaCustomers().client("cli-ana") })
     }
 }

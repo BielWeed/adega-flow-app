@@ -29,7 +29,6 @@ class ShellScreensTest : ShellHarness() {
     @Test fun `each install item opens its existing panel under a header that goes back`() {
         val marker = mapOf(
             InstallItem.ATIVACAO to "Ativação",
-            InstallItem.CONVERSAS to "Robô respondendo",
             InstallItem.FUNCIONAMENTO to "Como está o robô",
             InstallItem.ATUALIZACOES to "Versão do app",
             InstallItem.COPIA to "Fazer cópia agora",
@@ -84,7 +83,7 @@ class ShellScreensTest : ShellHarness() {
         val expected = mapOf(
             MainTab.PEDIDOS to "Pedidos",
             MainTab.CARDAPIO to "Cardápio",
-            MainTab.CLIENTES to "Novo cliente",
+            MainTab.CLIENTES to "NENHUM CADASTRADO",
             MainTab.ADEGA to "Sua adega",
         )
         assertEquals("toda aba precisa de um teste", MainTab.entries.toSet(), expected.keys)

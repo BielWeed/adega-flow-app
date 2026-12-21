@@ -5,6 +5,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,6 +93,7 @@ class AppNavigationStateTest {
             all += base.navigate(Destination.Instalacao).navigate(Destination.RoboGuia)
             InstallItem.entries.forEach { all += base.navigate(Destination.InstalacaoItem(it)) }
         }
+        all += state().openClientesComVoce()
         for (current in all) assertEquals(current, AppNavigationState.decode(current.encode()))
     }
 
@@ -103,15 +105,62 @@ class AppNavigationStateTest {
 
     @Test fun `unknown or damaged saved data falls back to the start instead of crashing`() {
         val good = AppNavigationState().encode()
-        assertEquals(2, good.size)
+        assertEquals(3, good.size)
         val bad = listOf<List<Any?>?>(
             null, emptyList(), listOf("x"), good + "extra",
             good.toMutableList<Any?>().also { it[0] = "tab:NADA" }, good.toMutableList<Any?>().also { it[0] = "item:ANTIGA" },
             good.toMutableList<Any?>().also { it[0] = "item:SIMULADOR" },
             good.toMutableList<Any?>().also { it[0] = 3 }, good.toMutableList<Any?>().also { it[1] = "NADA" },
             good.toMutableList<Any?>().also { it[1] = null },
+            good.toMutableList<Any?>().also { it[2] = "sim" }, good.toMutableList<Any?>().also { it[2] = null },
+            // a linha Conversas da Instalação saiu: o estado que ainda apontasse para ela volta ao início
+            good.toMutableList<Any?>().also { it[0] = "item:CONVERSAS" },
         )
         for (raw in bad) assertEquals("para $raw", AppNavigationState.Initial, AppNavigationState.decode(raw))
+    }
+
+    @Test fun `a two item state saved before the Clientes update decodes to the start and the next one has three items`() {
+        // Antes desta versão o estado salvo tinha 2 itens (destino e aba de origem). Depois de atualizar ele não quebra o app:
+        // volta ao início uma vez, e o Compose já grava o de 3 itens na primeira troca de tela.
+        val legacy = listOf<Any>("tab:CLIENTES", "CLIENTES")
+        assertEquals(AppNavigationState.Initial, AppNavigationState.decode(legacy))
+        assertEquals(AppNavigationState.Initial, AppNavigationState.decode(listOf<Any>("item:COPIA", "CLIENTES")))
+        assertEquals(3, state().navigate(tab(MainTab.CLIENTES)).encode().size)
+    }
+
+    @Test fun `the Com voce request is the last saved item and survives rotation`() {
+        val plain = state().navigate(tab(MainTab.CLIENTES))
+        assertEquals(false, plain.encode()[2])
+        val comVoce = state().openClientesComVoce()
+        assertEquals(true, comVoce.encode()[2])
+        assertEquals(comVoce, AppNavigationState.decode(comVoce.encode()))
+        assertTrue(AppNavigationState.decode(comVoce.encode()).clientesComVoce)
+    }
+
+    @Test fun `openClientesComVoce lands on Clientes and any other move forgets the request`() {
+        val open = state().openClientesComVoce()
+        assertEquals(tab(MainTab.CLIENTES), open.destination)
+        assertEquals(MainTab.CLIENTES, open.origin)
+        assertTrue(open.clientesComVoce)
+        // Trocar de aba, abrir a Instalação ou voltar nunca deixa o pedido para trás (senão ele reabriria "Com você" depois).
+        assertFalse(open.navigate(tab(MainTab.CARDAPIO)).clientesComVoce)
+        assertFalse(open.navigate(tab(MainTab.CLIENTES)).clientesComVoce)
+        assertFalse(open.navigate(Destination.Instalacao).clientesComVoce)
+        assertFalse(open.navigate(Destination.Instalacao).onBack()!!.clientesComVoce)
+        assertFalse(open.onBack()!!.clientesComVoce)
+        // E o pedido nunca nasce sozinho.
+        assertFalse(AppNavigationState.Initial.clientesComVoce)
+        assertFalse(state().navigate(tab(MainTab.CLIENTES)).clientesComVoce)
+    }
+
+    @Test fun `consuming the request clears it once and is idempotent`() {
+        val open = state().openClientesComVoce()
+        val consumed = open.consumeClientesComVoce()
+        assertFalse(consumed.clientesComVoce)
+        assertEquals(open.destination, consumed.destination)
+        assertEquals(open.origin, consumed.origin)
+        assertEquals(consumed, consumed.consumeClientesComVoce())
+        assertEquals(state().navigate(tab(MainTab.CLIENTES)), state().navigate(tab(MainTab.CLIENTES)).consumeClientesComVoce())
     }
 
     @Test fun `a state saved by the old barbershop app falls back to Pedidos`() {

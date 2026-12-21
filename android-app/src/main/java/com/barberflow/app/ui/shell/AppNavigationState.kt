@@ -3,7 +3,7 @@ package com.barberflow.app.ui.shell
 import androidx.compose.runtime.saveable.Saver
 
 /**
- * Onde o usuário está e de qual aba ele veio.
+ * Onde o usuário está, de qual aba ele veio e se alguém pediu a aba Clientes já no filtro "Com você" ([clientesComVoce]).
  * Máquina de estados pura e imutável: não conhece Compose, Android nem banco. É o que sobrevive à rotação e à
  * morte do processo ([Saver], só tipos simples) e o que o teste exercita sem precisar de tela.
  *
@@ -15,6 +15,11 @@ data class AppNavigationState(
     val destination: Destination = Destination.Tab(MainTab.HOME),
     /** Aba de onde a Instalação foi aberta. Só importa enquanto o destino não é uma aba. */
     val origin: MainTab = MainTab.HOME,
+    /**
+     * Pedido de quem navegou: abrir Clientes no filtro "Com você". É um PEDIDO, não um filtro: a tela de Clientes o atende uma vez e o
+     * aplicativo o apaga ([consumeClientesComVoce]), senão girar a tela devolveria o filtro que a dona já tinha trocado.
+     */
+    val clientesComVoce: Boolean = false,
 ) {
     /** Ir para [target]; a aba de origem passa a ser a aba onde o usuário estava. */
     fun navigate(target: Destination): AppNavigationState {
@@ -24,6 +29,13 @@ data class AppNavigationState(
             else -> AppNavigationState(target, from)
         }
     }
+
+    /** Abre a aba Clientes pedindo o filtro "Com você". */
+    fun openClientesComVoce(): AppNavigationState =
+        navigate(Destination.Tab(MainTab.CLIENTES)).copy(clientesComVoce = true)
+
+    /** O pedido já foi atendido: quem estiver em Clientes fica onde a dona pôs o filtro. */
+    fun consumeClientesComVoce(): AppNavigationState = if (clientesComVoce) copy(clientesComVoce = false) else this
 
     /** O estado depois de apertar voltar, ou `null` quando não há para onde voltar dentro do app. */
     fun onBack(): AppNavigationState? = when (val current = destination) {
@@ -44,6 +56,7 @@ data class AppNavigationState(
             is Destination.InstalacaoItem -> "item:${current.item.name}"
         },
         origin.name,
+        clientesComVoce,
     )
 
     companion object {
@@ -51,9 +64,11 @@ data class AppNavigationState(
 
         /** Qualquer coisa que não seja reconhecida (versão antiga, lixo, aba ou item que não existe mais) volta ao início em vez de derrubar o app. */
         fun decode(raw: List<*>?): AppNavigationState {
-            if (raw == null || raw.size != 2) return Initial
+            // 3 itens desde a tela Clientes com conversas (o 3º é o pedido "Com você"). O estado salvo com 2 itens, de antes da atualização, volta ao início.
+            if (raw == null || raw.size != 3) return Initial
             val code = raw[0] as? String ?: return Initial
             val origin = MainTab.entries.firstOrNull { it.name == raw[1] } ?: return Initial
+            val comVoce = raw[2] as? Boolean ?: return Initial
             val destination = when {
                 code == "inst" -> Destination.Instalacao
                 code == "bateria" -> Destination.Bateria
@@ -62,7 +77,7 @@ data class AppNavigationState(
                 code.startsWith("item:") -> InstallItem.entries.firstOrNull { it.name == code.removePrefix("item:") }?.let { Destination.InstalacaoItem(it) }
                 else -> null
             } ?: return Initial
-            return AppNavigationState(destination, origin)
+            return AppNavigationState(destination, origin, comVoce)
         }
 
         val Saver: Saver<AppNavigationState, List<Any>> = Saver(save = { it.encode() }, restore = { decode(it) })

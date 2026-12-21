@@ -208,6 +208,7 @@ class ClientesSheetBusyDismissTest {
 
         activity.shows("Maria", "Novo cliente")
         activity.click("Maria")
+        activity.click("Editar")
         activity.shows("Editar cliente", "Salvar cliente", "Cancelar")
 
         // Simula início do salvamento depois da folha já aberta (valida rememberUpdatedState(host.busy)).

@@ -155,12 +155,12 @@ class AccessibilityDefectsTest : ShellHarness() {
         try {
             // 1) ClientesScreen: supportingText de nome e telefone inválidos
             val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-            clientes.click("Novo cliente")
+            clientes.click("Cadastrar à mão")
             clientes.shows("Adicionar cliente")
             clientes.click("Adicionar cliente")
             clientes.assertLiveRegion("Informe o nome do cliente.", LiveRegionMode.Assertive)
 
-            clientes.setText("Nome do cliente", "João")
+            clientes.setText("Nome", "João")
             clientes.setText("Telefone", "abc")
             clientes.click("Adicionar cliente")
             clientes.assertLiveRegion("Informe de 8 a 15 dígitos, sem letras, ou deixe em branco.", LiveRegionMode.Assertive)
