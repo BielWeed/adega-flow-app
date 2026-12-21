@@ -1,9 +1,9 @@
 package com.barberflow.app.contatos
 
 /**
- * O que a lista "Contatos do celular" entrega ao salvar (a tela é da F2; este arquivo é só o contrato, sem tela). No Barber Flow estes
- * tipos moram dentro do arquivo da lista; aqui ficam à parte porque a importação ([ContatosImportacao]) depende deles. Quando a F2
- * trouxer a lista, ela NÃO os redefine.
+ * O que a lista "Contatos do celular" ([ContatosListaTela]) entrega ao salvar; este arquivo é só o contrato, sem tela. No Barber Flow estes
+ * tipos moram dentro do arquivo da lista; aqui ficam à parte porque a importação ([ContatosImportacao]) depende deles, e a lista
+ * da Adega NÃO os redefine.
  *
  * CONTRATO com a importação (`onSalvar`): recebe um [ContatosEscolhas] e nada mais. O que a tela garante:
  * - [ContatosEscolhas.escolhas]: só contatos que existem na leitura e aceitam a escolha de hoje (Cliente: sem marcador de

@@ -164,6 +164,10 @@ internal fun resolveSavedClientNameConfirmed(existing: ClientEntity?, submittedN
  * Grava cliente novo ou atualiza um cliente existente preservando todos os campos da adega e LGPD
  * (`savedAddress`, `savedReference`, `savedNeighborhoodId`, `age18ConfirmedAt`, `lgpdNoticeShownAt`,
  * `createdAt`, `lastOrderAt`, `source`). Recusa editar cliente anonimizado ou removido.
+ *
+ * [newClientId]: o id do cliente NOVO (a folha de editar o gera uma vez, junto com a folha: tocar duas vezes em "Adicionar" grava
+ * o MESMO cliente). [initialName]: o nome de quando a folha abriu; se o robô renomeou o cliente enquanto ela estava aberta, salvar
+ * só o telefone não pode desfazer o nome novo, então nome igual ao inicial mantém o nome (e o `nameConfirmed`) que o banco tem agora.
  */
 internal suspend fun saveAdegaClient(
     db: AppDatabase,
@@ -171,6 +175,8 @@ internal suspend fun saveAdegaClient(
     name: String,
     phone: String,
     nowEpochMs: Long = clientesNowEpochMs(),
+    newClientId: String = UUID.randomUUID().toString(),
+    initialName: String? = null,
 ): ClientEntity = db.withTransaction {
     val trimmedName = name.trim()
     val trimmedPhone = phone.trim()
@@ -181,17 +187,17 @@ internal suspend fun saveAdegaClient(
         if (existing.anonymizedAt != null) {
             throw FeedbackNotice(ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE)
         }
-        val nameConfirmed = resolveSavedClientNameConfirmed(existing, trimmedName)
+        val nameUnchanged = initialName != null && trimmedName == initialName.trim()
         val updated = existing.copy(
-            name = trimmedName,
+            name = if (nameUnchanged) existing.name else trimmedName,
             phone = trimmedPhone,
-            nameConfirmed = nameConfirmed,
+            nameConfirmed = if (nameUnchanged) existing.nameConfirmed else resolveSavedClientNameConfirmed(existing, trimmedName),
         )
         dao.saveClient(updated)
         updated
     } else {
         val created = ClientEntity(
-            id = UUID.randomUUID().toString(),
+            id = newClientId,
             name = trimmedName,
             phone = trimmedPhone,
             source = null,

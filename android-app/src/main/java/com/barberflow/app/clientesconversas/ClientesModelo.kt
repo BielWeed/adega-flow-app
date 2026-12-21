@@ -390,7 +390,7 @@ private fun diaDe(epochMs: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli
 private val MESES_CURTOS = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
 /** Data curta em pt-BR sem ponto no mês ("28 nov", "3 dez"), sem depender do idioma do celular. */
-private fun formatDiaMesCurto(data: LocalDate): String = "${data.dayOfMonth} ${MESES_CURTOS[data.monthValue - 1]}"
+internal fun formatDiaMesCurto(data: LocalDate): String = "${data.dayOfMonth} ${MESES_CURTOS[data.monthValue - 1]}"
 
 /** À direita da linha de conversa: hora se foi hoje, "Ontem", ou "28 nov". Nulo sem hora válida (marcador). */
 private fun dataDaConversa(epochMs: Long, now: Long, zone: ZoneId): String? {
