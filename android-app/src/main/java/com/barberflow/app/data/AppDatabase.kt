@@ -189,6 +189,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun store(): StoreDao
     abstract fun orders(): OrderDao
     abstract fun adegaCustomers(): AdegaCustomerDao
+    abstract fun clientesDao(): ClientesDao
 
     companion object {
         internal const val DATABASE_NAME: String = "adega-flow.db"
