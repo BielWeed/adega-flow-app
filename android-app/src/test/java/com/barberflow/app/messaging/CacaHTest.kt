@@ -482,6 +482,48 @@ class CacaHTest : OwnerNoticeHarness() {
         assertTrue(settings.isConfirmationWarningRecorded("reply:h8e-c1"))
     }
 
+    @Test fun `caca H8 - quota hit at the moment of sending the first of two confirmations - the second one that dies with the pause also warns the owner`() = runBlocking {
+        goToReview()
+        t += 2_000L
+        // Dois "1" no resumo: o 2º é repetição e nunca ganha linha própria; a linha da 2ª confirmação (de outro pedido gravado
+        // na mesma conversa) é posta à mão, no mesmo formato que o motor grava (confirm:<evento>|o:<pedido>).
+        val e1 = event("h8g-c1", "1", t)
+        val e2 = event("h8g-c2", "1", t + 1_000L)
+        var valid = true
+        val defer = ReplyPacing { valid = false }
+        proc(pacing = defer, snapshotCurrent = { valid }).process(batch(chat, e1))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h8g-c1")?.state)
+        valid = true
+        t += 1_000L
+        proc(pacing = defer, snapshotCurrent = { valid }).process(batch(chat, e1, e2))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h8g-c1")?.state)
+        assertEquals(1, allOrders().size)
+        val orderId = allOrders().single().order.id
+        db.dao().enqueue(
+            com.barberflow.app.data.OutboxEntity(
+                id = "reply:h8g-c2",
+                conversationId = chat,
+                body = "Pedido confirmado (teste)",
+                deduplicationKey = "confirm:h8g-c2|o:$orderId",
+                state = "PENDING",
+                attempts = 0,
+                nextAttemptAt = 0L,
+            ),
+        )
+        assertEquals("PENDING", db.dao().outboxMessage("reply:h8g-c2")?.state)
+
+        // A cota do minuto da conversa estoura no envio da 1ª: o gancho de pausa da conversa cancela TODAS as linhas PENDING.
+        t += 1_000L
+        val generation = binding().automationSince
+        val exhaustQuota = ReplyPacing { repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) { settings.claimOperationalReply(chat, t, generation) } }
+        proc(pacing = exhaustQuota).process(batch(chat, e1, e2))
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:h8g-c1")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:h8g-c2")?.state)
+        assertTrue("a loja precisa saber da 1ª confirmação", settings.isConfirmationWarningRecorded("reply:h8g-c1"))
+        assertTrue("e da 2ª, que morreu junto com a pausa da conversa", settings.isConfirmationWarningRecorded("reply:h8g-c2"))
+    }
+
     @Test fun `caca H8 - owner cancels the order and the notification goes away while the notice with the confirmation waits - no warning`() = runBlocking {
         goToReview()
         t += 2_000L

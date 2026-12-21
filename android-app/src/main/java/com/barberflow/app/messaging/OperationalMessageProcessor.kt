@@ -1217,8 +1217,10 @@ class OperationalMessageProcessor(
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             } else if (currentState == "CANCELLED") {
                                 // O despachante cancelou na hora de enviar (limite de respostas estourado): a confirmação do pedido
-                                // gravado morreu sem sair e a loja precisa saber. Só este item: os seguintes seguem PENDING.
-                                warnConfirmationsCancelledElsewhere(listOf(item), 0, expectedClient)
+                                // gravado morreu sem sair e a loja precisa saber. Este item e os seguintes: no limite da conversa
+                                // (minuto/hora) a pausa dela cancela TODAS as linhas PENDING (ConversationBindings.pause), e no
+                                // limite global os seguintes seguem PENDING e a função os ignora (só olha linhas CANCELLED).
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                             }
                         }
                         return@withLock result
