@@ -299,11 +299,11 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
     fun `saving a client that was erased while the sheet was open is refused and nothing is rewritten`() {
         semear(listOf(bruno))
         abrir(bruno)
-        runBlocking { db.dao().saveClient(clienteNoBanco(bruno.id)!!.copy(name = "", phone = "", anonymizedAt = agora - 1)) }
+        runBlocking { db.dao().saveClient(clienteNoBanco(bruno.id)!!.copy(name = "Cliente removido", phone = "", anonymizedAt = agora - 1)) }
         digitar("Nome", "Bruno de Volta")
         clicar("Salvar cliente")
         esperar("a recusa aparece") { texts().contains("Este cliente teve os dados apagados e não pode ser editado.") }
-        assertEquals("", clienteNoBanco(bruno.id)?.name)
+        assertEquals("Cliente removido", clienteNoBanco(bruno.id)?.name)
         assertTrue(aberta)
     }
 

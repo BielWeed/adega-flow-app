@@ -354,7 +354,7 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         mostra(
             "Corrigir conversa", "ESTA CONVERSA APARECE COMO “MARCOS”", "É outro cliente", "Escolher o cliente certo",
             "Separar de Marcos Silva", "O robô pergunta o nome de novo",
-            "Marcos Silva tem 2 conversas no WhatsApp. Para ninguém ver o horário de outra pessoa, o robô parou nas duas.",
+            "Marcos Silva tem 2 conversas no WhatsApp. Para ninguém ver os pedidos de outra pessoa, o robô parou nas duas.",
         )
         naoMostra("Devolver ao robô", "NO WHATSAPP")
 

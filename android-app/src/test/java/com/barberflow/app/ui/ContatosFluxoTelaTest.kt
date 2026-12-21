@@ -426,6 +426,8 @@ class ContatosFluxoTelaTest : ClientesSheetHarness() {
         abrirTela()
         esperar("a primeira leitura") { agendaNova.leituras.get() == 1 }
         esperar("o nome novo foi aprendido") { origemDoCarlos().nomeNoWhatsApp == "Carlos Mendes Filho" }
+        // A gravação termina antes de a volta ser marcada: girar no meio disso é "corrida cortada", que a tela nova refaz de propósito.
+        esperar("a volta foi marcada como feita") { fluxoDaTela().nomesAprendidosNestaVolta }
 
         recriar()
         Thread.sleep(300)
