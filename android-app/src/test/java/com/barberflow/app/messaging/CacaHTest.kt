@@ -324,7 +324,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H7: apagar o 2º balão durante a espera trava a resposta do 1º ----------
 
-    @Ignore("caca H: H7 (apagar o 2o balao durante a espera), aguardando a correcao")
     @Test fun `caca H7 - store request - deleting the second bubble while waiting still delivers the notice of the first`() = runBlocking {
         t = clock
         var valid = true
