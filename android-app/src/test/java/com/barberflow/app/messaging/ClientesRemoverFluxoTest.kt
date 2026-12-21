@@ -10,6 +10,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.testOrderEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,7 +92,7 @@ class ClientesRemoverFluxoTest {
         assertNotNull(db.dao().client(novo.id))
     }
 
-    @Test fun `a client with one cancelled order is never removed and the robot keeps greeting him`() = runBlocking {
+    @Test fun `a client with one cancelled order is never removed and the robot keeps answering him as the same client`() = runBlocking {
         // O limite: um único pedido, CANCELADO. Remover o cliente deixaria a linha do pedido sem dono.
         db.orders().insertOrder(testOrderEntity("p-1", orderNumber = 1, clientId = "client", status = "CANCELLED", createdAt = clock))
         val acoes = ClientesAcoes(db, onLeftWaiting = { })
@@ -99,6 +100,15 @@ class ClientesRemoverFluxoTest {
         assertEquals(ResultadoRemocao.Recusado(PodeRemover.TemPedidos), acoes.removerCliente("client", clock + 1_000L))
         assertNotNull(db.dao().client("client"))
         assertEquals("client", bindings.get(chat)?.clientId)
-        assertEquals(1, db.orders().order("p-1")?.let { 1 } ?: 0)
+        assertNotNull(db.orders().order("p-1"))
+
+        // O robô de verdade, depois da recusa: segue com o MESMO cliente, não volta a perguntar o nome nem cadastra outro.
+        t = clock + 2_000L
+        send("keep-1", "oi")
+        assertEquals("client", bindings.get(chat)?.clientId)
+        assertEquals(1, fake.sent.size)
+        assertFalse("não pergunta o nome de novo", fake.sent.last().second.contains("qual é o seu *nome*"))
+        assertNotEquals("ASK_NAME", db.dao().conversation(chat)?.step)
+        assertEquals(1, db.dao().clients().first().count { it.id == "client" })
     }
 }
