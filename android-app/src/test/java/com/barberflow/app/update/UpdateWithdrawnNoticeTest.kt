@@ -11,7 +11,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Ignore
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -93,7 +92,6 @@ class UpdateWithdrawnNoticeTest {
         return store
     }
 
-    @Ignore("caca H: extra 3 (aviso da versao retirada), aguardando a correcao")
     @Test fun `manual check that finds the update withdrawn takes the notice off the tray`() {
         val store = postNoticeFor(update(installed + 1))
         clock += 65 * 60_000L
