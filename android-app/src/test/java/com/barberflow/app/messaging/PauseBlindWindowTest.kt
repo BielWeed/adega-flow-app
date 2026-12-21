@@ -165,6 +165,67 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
         nextTurnIsAnswered(m1, earlierSeenAt = t0 + 55 * minute)
     }
 
+    @Test fun `hourly limit pause with the listener connected - a message the robot never recorded is not answered after a later outage merges`() = runBlocking {
+        val t0 = clock
+        firstOutage(t0)
+        // Pausa por limite das 21:10 até 21:40, com o ouvinte CONECTADO.
+        context.getSharedPreferences("messaging_safety", android.content.Context.MODE_PRIVATE)
+            .edit().putLong("op_hour_window", t0 - 20 * minute).commit()
+        t = t0 + 10 * minute
+        settings.pauseForGlobalHourlyLimit()
+        assertTrue(settings.paused)
+        // 21:25: um "oi" que nunca entrou em inbound_events (chegou velho demais, ou a notificação foi trocada antes do worker).
+        val m1 = event("hq2-m1", "oi", time = t0 + 25 * minute)
+        // 21:45: um sinal de vida (notificação de outro app) grava lastAliveAt ANTES de alguém ler `paused`.
+        t = t0 + 45 * minute
+        watch().recordAlive(t, force = true)
+        // 21:50: a reconexão lê `paused` (a pausa vence aqui, a barreira é 21:40) e o heartbeat vê sinal de vida 21:45 > 21:40.
+        t = t0 + 50 * minute
+        assertFalse("a pausa por limite venceu", settings.paused)
+        assertTrue(watch().onListenerConnectedHeartbeat(at = t))
+        procBlind().process(batch(chat, m1), receivedAt = mapOf(m1.eventKey to t))
+
+        assertTrue("o robô respondeu o que chegou durante a pausa por limite: ${sent()}", sent().isEmpty())
+        assertEquals("a janela da 1ª queda não se junta por cima da pausa", t0 + 45 * minute, watch().blindFrom)
+        nextTurnIsAnswered(m1, earlierSeenAt = t0 + 50 * minute)
+    }
+
+    @Test fun `hourly limit pause released exactly at the reconnection - a later outage does not merge over the pause`() = runBlocking {
+        val t0 = clock
+        firstOutage(t0)
+        context.getSharedPreferences("messaging_safety", android.content.Context.MODE_PRIVATE)
+            .edit().putLong("op_hour_window", t0 - 20 * minute).commit()
+        t = t0 + 10 * minute
+        settings.pauseForGlobalHourlyLimit()
+        val m1 = event("hq3-m1", "oi", time = t0 + 25 * minute)
+        // 21:40: a reconexão cai exatamente no fim da pausa; não há queda nova a abrir (o sinal de vida ficou em 21:40).
+        t = t0 + 40 * minute
+        assertFalse(settings.paused)
+        assertFalse(watch().onListenerConnectedHeartbeat(at = t))
+        // 21:41: uma notificação grava sinal de vida; o processo morre; reconecta às 21:43.
+        t = t0 + 41 * minute
+        watch().recordAlive(t, force = true)
+        t = t0 + 43 * minute
+        assertTrue(watch().onListenerConnectedHeartbeat(at = t))
+        procBlind().process(batch(chat, m1), receivedAt = mapOf(m1.eventKey to t))
+
+        assertTrue("o robô respondeu o que chegou durante a pausa por limite: ${sent()}", sent().isEmpty())
+        assertEquals(t0 + 41 * minute, watch().blindFrom)
+    }
+
+    @Test fun `clearing the blind window also clears the merge barrier`() = runBlocking {
+        val t0 = clock
+        // Uma barreira presa no futuro (relógio adiantado) sobreviveria ao despausar/restaurar e impediria juntar quedas de verdade.
+        watch().markPauseReleased(t0 + 1_000 * minute)
+        watch().clearBlindWindow()
+        firstOutage(t0)
+        t = t0 + 10 * minute
+        watch().recordAlive(t, force = true)
+        t = t0 + 20 * minute
+        assertTrue(watch().onListenerConnectedHeartbeat(at = t))
+        assertEquals("sem barreira, as duas quedas se juntam", t0 to t, watch().activeBlindWindow(t))
+    }
+
     @Test fun `hourly limit pause that expires while the outage is still being answered - the messages of the outage are still answered`() = runBlocking {
         val t0 = clock
         t = t0

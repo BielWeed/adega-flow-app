@@ -667,7 +667,8 @@ class MessagingSettings(
             val releasedAt = if (clockWentBack) currentTime else resumeAt
             // A janela de uma queda ANTERIOR à pausa NÃO se apaga aqui (ela pode estar sendo atendida, com o ouvinte conectado: uma
             // pausa de 2 min não pode recusar por idade os chats dela, mesmo erro do desfazer da manutenção). O que se impede é uma
-            // queda que ainda cobre o fim da pausa juntar-se a ela por cima do tempo pausado (ver mergeBarrierAt).
+            // queda POSTERIOR juntar-se a ela por cima do tempo pausado: ela fica intacta até lá e, se uma queda nova vier, é
+            // substituída (ver markPauseReleased).
             watch.markPauseReleased(releasedAt)
             if (watch.lastAliveAt > 0L) watch.recordAlive(maxOf(releasedAt, watch.lastAliveAt), force = true)
         } catch (_: RuntimeException) { }
