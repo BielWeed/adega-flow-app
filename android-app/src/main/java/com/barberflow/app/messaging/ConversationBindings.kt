@@ -1,5 +1,9 @@
 package com.barberflow.app.messaging
 
+import com.barberflow.app.contatos.LeituraContatos
+import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
+import com.barberflow.app.contatos.lerAgendaParaReconhecer
+import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.data.AppDatabase
 import androidx.room.withTransaction
 import com.barberflow.app.conversation.HumanWaiting
@@ -81,12 +85,25 @@ class ConversationBindings(
     private val db: AppDatabase,
     private val onLeftWaiting: (String) -> Unit = {},
 ) {
-    suspend fun observe(id: String, label: String, now: Long) = db.withTransaction {
+    suspend fun observe(id: String, label: String, now: Long) {
+        // A agenda do celular (se o reconhecimento for precisar dela) é lida ANTES e FORA da transação: o Room não fica preso
+        // esperando o ContentResolver.
+        val agenda = lerAgendaParaReconhecer(db, id, label.take(120))
+        observeEmTransacao(id, label, now, agenda)
+    }
+    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?) = db.withTransaction {
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
         if (current != null && current.lastSeenAt > now) return@withTransaction
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
+        // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, sem passar por aqui): reconhece quem a dona já
+        // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
+        // O cliente que nasce ligado continua com `nameConfirmed = false` e sem `age18ConfirmedAt`/`lgpdNoticeShownAt`: o robô de
+        // pedidos pergunta o nome (com o aviso LGPD) e a idade como sempre. Nada aqui grava esses campos.
+        if ((current == null || ehConversaDaDonaSemCliente(current)) &&
+            reconhecerNaPrimeiraMensagem(db, id, label.take(120), now, current, agenda)
+        ) return@withTransaction
         if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction
         val incomingLabel = label.take(120)
         val preservedLabel = if (
