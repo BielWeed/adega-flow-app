@@ -135,11 +135,95 @@ deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
 
 ## Como desfazer
 
-- Tirar a versão do ar para quem ainda não atualizou: no clone do canal, `git revert HEAD` e `git push`
-  (volta ao manifesto anterior; sem manifesto anterior o canal fica sem versão para oferecer).
+- Tirar a versão do ar para quem ainda não atualizou: **publicar um manifesto NOVO, assinado agora, da versão
+  anterior** (seção "Retirar uma versão do canal", logo abaixo). **Nunca** `git revert` no clone do canal: ele
+  devolve o manifesto antigo com o carimbo `issuedAt` ANTIGO, e o app só tira o aviso "Nova versão" da bandeja
+  quando o manifesto lido tem carimbo igual ou posterior ao do aviso (ver `UPDATE_CHANNEL.md`). Com o carimbo
+  antigo o aviso da versão retirada fica preso na bandeja, a tela diz "você está na versão mais nova" e a dona
+  ainda pode instalar a versão retirada.
 - Apagar o APK: `gh release delete "v$v" --repo BielWeed/adega-flow --cleanup-tag --yes`.
 - Quem **já** instalou a versão nova continua com ela: o Android não aceita instalar por cima uma versão com
   `versionCode` menor. A correção é sempre publicar uma versão com `versionCode` maior.
+
+## Retirar uma versão do canal
+
+Retirar a versão N é publicar de novo o manifesto da versão anterior (N-1, a que a maioria ainda tem), assinado
+**agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é posterior ao do aviso da N,
+tira o aviso da bandeja e a oferta da tela (em até 1 hora, na abertura do app ou em "Procurar atualização").
+Precisa do APK da N-1 (o mesmo que está na Release `v<N-1>`) e da chave de atualização, como numa publicação normal.
+
+Por que **sem `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto que está no canal e
+recusa menor ou igual (`UpdateManifestPublisher.publish`, "precisa ser maior que a do manifesto anterior"). Na
+retirada o `versionCode` é, de propósito, MENOR que o do canal; só sem `--anterior` a ferramenta o aceita. É a única
+situação em que `--anterior` fica de fora, e a conferência do carimbo no passo R4 existe para compensar.
+
+```powershell
+$ant   = '0.3.8'                                  # versão a voltar a oferecer (a que tem Release v$ant)
+$rel   = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
+$ret   = "$env:TEMP\adega-retirada"              # pasta vazia só para isto
+if (Test-Path $ret) { Remove-Item -Recurse -Force $ret }
+New-Item -ItemType Directory -Force $ret | Out-Null
+$canal = "$env:TEMP\adega-canal"
+if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
+git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
+```
+
+**R1. Baixar o APK da versão anterior** (o arquivo que os aparelhos baixariam; o manifesto amarra o SHA-256 dele,
+então não serve recompilar: o APK sairia diferente byte a byte):
+
+```powershell
+gh release download "v$ant" --repo BielWeed/adega-flow --pattern android-app-release.apk --dir $ret
+& "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "$ret\android-app-release.apk" | Select-String '^package:'
+```
+
+Tem de aparecer `name='com.adegaflow.app'` e o `versionCode`/`versionName` da versão anterior. Anote os dois.
+
+**R2. Metadados.** A ferramenta lê `output-metadata.json` ao lado do APK. O do build antigo não fica guardado
+(a partir da próxima publicação, copie-o junto do APK no passo 1: `Copy-Item android-app\build\outputs\apk\release\output-metadata.json $out`).
+Sem ele, escreva o mínimo com os valores do `aapt2` acima (troque `20` e `0.3.8` pelos seus):
+
+```powershell
+@'
+{"applicationId":"com.adegaflow.app","elements":[{"outputFile":"android-app-release.apk","versionCode":20,"versionName":"0.3.8"}]}
+'@ | Set-Content -Encoding UTF8 "$ret\output-metadata.json"
+```
+
+**R3. Gerar e assinar** (o passo 3, mas com o APK e os metadados de `$ret` e **sem `--anterior`**):
+
+```powershell
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($ret -replace '\\','/')/android-app-release.apk --metadata $($ret -replace '\\','/')/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v$ant/android-app-release.apk --dias 120 --saida $($ret -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
+```
+
+Saída esperada: `Manifesto gerado e auto-conferido com sucesso`, com a versão anterior.
+
+**R4. Conferir o carimbo antes de subir.** O manifesto novo tem de ter `issuedAt` MAIOR que o do que está no canal
+(o da versão retirada); se não for, o aviso não sai da bandeja:
+
+```powershell
+function Get-Carimbo($arq) {
+  $b64 = (Get-Content $arq -Raw | ConvertFrom-Json).payload
+  [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
+}
+$velho = Get-Carimbo "$canal\manifest.json"
+$novo  = Get-Carimbo "$ret\manifest.json"
+"canal: versionCode $($velho.versionCode) issuedAt $($velho.issuedAt)"
+"novo : versionCode $($novo.versionCode) issuedAt $($novo.issuedAt)"
+if ($novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -lt $velho.versionCode) { 'OK: carimbo novo e versao anterior' } else { 'PARE: nao suba este manifesto' }
+```
+
+**R5. Subir e conferir** (como o passo 5b e o passo 6, com o manifesto de `$ret`):
+
+```powershell
+Copy-Item -Force "$ret\manifest.json" "$canal\manifest.json"
+git -C $canal add manifest.json
+git -C $canal commit -m "Canal: retirada da versao posterior a $ant"
+git -C $canal push origin canal-atualizacao
+```
+
+Depois do cache de uns 5 minutos do `raw.githubusercontent.com`, o conteúdo do canal tem de ser igual ao de `$ret\manifest.json`
+(passo 6). Aparelho que já tinha o aviso da versão retirada gravado por uma versão do app **anterior à 0.3.9** (sem carimbo
+guardado) não tira o aviso por retirada: ele sai quando o aparelho instalar uma versão igual ou maior que a avisada ou quando
+sair uma versão maior ainda.
 
 ## Se a chave se perder
 
