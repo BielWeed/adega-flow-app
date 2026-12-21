@@ -150,7 +150,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H4: fala da dona feita ANTES da janela de cegueira cobre a mensagem respondida depois ----------
 
-    @Ignore("caca H: H4 (fala da dona de antes da janela de cegueira), aguardando a correcao")
     @Test fun `caca H4 - blind window - an owner speech before the window still covers the client message answered after it`() = runBlocking {
         val t0 = clock
         watch().apply { blindFrom = t0; blindUntil = t0 + 65 * minute; lastAliveAt = t0 + 65 * minute }
@@ -170,7 +169,6 @@ class CacaHTest : OwnerNoticeHarness() {
         assertEquals("a conversa voltou depois da pausa: ${sent()}", 1, sent().size)
     }
 
-    @Ignore("caca H: H4 (fala da dona de antes da janela de cegueira), aguardando a correcao")
     @Test fun `caca H4 - blind window - the same owner speech carried from a replaced notification also covers the client message`() = runBlocking {
         val t0 = clock
         watch().apply { blindFrom = t0; blindUntil = t0 + 65 * minute; lastAliveAt = t0 + 65 * minute }
