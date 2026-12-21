@@ -191,7 +191,9 @@ class OwnerSpeechRecordFailureTest {
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
             val service = controller.get()
+            val writeAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
             service.databaseProvider = {
+                writeAttempted.set(true)
                 settings.setListenerConnected(true)
                 database
             }
@@ -200,8 +202,18 @@ class OwnerSpeechRecordFailureTest {
             service.activeNotificationsProvider = { arrayOf(sbn) }
 
             service.onNotificationPosted(sbn)
-            Thread.sleep(1_500)
-            assertFalse("a tentativa comecou com o ouvinte caido: a falha e so um aviso no log", service.operationalDispatcherFatalHandled)
+            // Espera ativa pelo desfecho (aviso no log OU erro fatal): sem o conserto o erro sobe e o teste falha aqui, nunca passa
+            // so porque o worker atrasou.
+            waitUntil("a gravacao falhar e o desfecho aparecer") {
+                ShadowLog.getLogsForTag("BarberFlow").any { it.msg.orEmpty().contains("Fala da dona não gravada com o ouvinte caído") } ||
+                    service.operationalDispatcherFatalHandled
+            }
+            assertTrue("a gravacao da fala da dona foi tentada", writeAttempted.get())
+            assertTrue(
+                "a tentativa comecou com o ouvinte caido: a falha e so um aviso no log",
+                ShadowLog.getLogsForTag("BarberFlow").any { it.msg.orEmpty().contains("Fala da dona não gravada com o ouvinte caído") },
+            )
+            assertFalse("e o erro nao sobe", service.operationalDispatcherFatalHandled)
             assertFalse(settings.paused)
         } finally {
             controller.destroy()
