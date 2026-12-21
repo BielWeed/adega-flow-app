@@ -196,7 +196,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H6: nova tentativa na janela de cegueira descarta a 2ª mensagem e a confirmação fica PENDING ----------
 
-    @Ignore("caca H: H6 (nova tentativa na janela de cegueira), aguardando a correcao")
     @Test fun `caca H6 - blind window retry - the confirmation of a saved order is still sent when a second message of the batch left no outbox row`() = runBlocking {
         goToReview()
         val t0 = t + minute
