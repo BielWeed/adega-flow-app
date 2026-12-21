@@ -5,10 +5,13 @@ import android.content.Context
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Ignore
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -79,6 +82,50 @@ class UpdateWithdrawnNoticeTest {
         clock += 5 * 60_000L
         UpdateRuntime.runStartupTasks(context)
         assertNull(UpdateRuntime.availableBannerUpdate.value)
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+    }
+
+    private fun postNoticeFor(v: VerifiedUpdate): SharedPrefsUpdateCheckStore {
+        shadowOf(context as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val store = SharedPrefsUpdateCheckStore(context)
+        assertTrue(UpdateNotification(context, notifier = { _, _ -> }).notifyIfNew(v, installed))
+        assertFalse("o aviso da versão ${v.versionCode} está na bandeja", store.isNotificationCleared())
+        return store
+    }
+
+    @Ignore("caca H: extra 3 (aviso da versao retirada), aguardando a correcao")
+    @Test fun `manual check that finds the update withdrawn takes the notice off the tray`() {
+        val store = postNoticeFor(update(installed + 1))
+        clock += 65 * 60_000L
+        UpdateRuntime.manifestFetcher = { null }
+        UpdateRuntime.checkForUpdates(context)
+        awaitUpToDate()
+        // O estado vira UpToDate DENTRO da trava e o aviso sai da bandeja logo depois, fora dela: espera o aviso, não só o estado.
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!store.isNotificationCleared() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertTrue("a consulta manual confirmou que a versão saiu: o aviso dela sai da bandeja", store.isNotificationCleared())
+    }
+
+    @Test fun `opening the app with no answer from the channel keeps the notice because nobody knows if the update left`() = runBlocking {
+        val store = postNoticeFor(update(installed + 1))
+        clock += 65 * 60_000L
+        UpdateRuntime.manifestFetcher = { throw java.io.IOException("sem rede") }
+        UpdateRuntime.runStartupTasks(context)
+        assertFalse("sem resposta do canal o aviso fica", store.isNotificationCleared())
+    }
+
+    @Test fun `opening the app with the notified update still on the channel keeps the notice`() = runBlocking {
+        val v35 = update(installed + 1)
+        val store = postNoticeFor(v35)
+        clock += 65 * 60_000L
+        UpdateRuntime.manifestFetcher = { v35 }
+        UpdateRuntime.runStartupTasks(context)
+        assertFalse("a versão avisada segue no canal: o aviso fica", store.isNotificationCleared())
+    }
+
+    private fun awaitUpToDate() {
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (UpdateRuntime.state.value != UpdateCheckState.UpToDate && System.currentTimeMillis() < deadline) Thread.sleep(20)
         assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
     }
 
