@@ -457,7 +457,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- Extras do Salão: restauração/apagar dados e aviso de versão retirada ----------
 
-    @Ignore("caca H: extra 1 (falha ao limpar preferencias depois do commit), aguardando a correcao")
     @Test fun `caca H extra1 - restore - an Error that is not out of memory while clearing preferences after the commit reports cleanup pending`() = runBlocking {
         val result = runCatching {
             restoreThenClearPreferences(restore = {}, clearPreferences = { throw NoClassDefFoundError("falha ao limpar as preferências") })
@@ -465,7 +464,6 @@ class CacaHTest : OwnerNoticeHarness() {
         assertEquals("o banco já gravou: nunca pode escapar como falha", RestoreCompletion.PREFERENCES_CLEANUP_PENDING, result.getOrNull())
     }
 
-    @Ignore("caca H: extra 1 (falha ao limpar preferencias depois do commit), aguardando a correcao")
     @Test fun `caca H extra1 - erase all - an Error that is not out of memory while clearing preferences after the commit reports cleanup pending`() = runBlocking {
         val result = runCatching {
             eraseAllLocalData(
