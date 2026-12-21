@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Ignore
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -106,7 +105,6 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
 
     // ---------- (a) pausa da dona ----------
 
-    @Ignore("caca H: pausa (janela de antes da pausa sobrevive ao despausar), aguardando a correcao")
     @Test fun `pause - a message that arrived while the owner had the robot paused is not answered after the windows merge`() = runBlocking {
         val t0 = clock
         firstOutage(t0)
@@ -123,7 +121,6 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
 
     // ---------- (b) desligar e ligar ----------
 
-    @Ignore("caca H: pausa (janela de antes da pausa sobrevive ao despausar), aguardando a correcao")
     @Test fun `switching the robot off and on - a message that arrived while it was off is not answered after the windows merge`() = runBlocking {
         val t0 = clock
         firstOutage(t0)
@@ -222,7 +219,6 @@ class PauseBlindWindowTest : OwnerNoticeHarness() {
 
     // ---------- (d) limite aceito ----------
 
-    @Ignore("caca H: pausa (janela de antes da pausa sobrevive ao despausar), aguardando a correcao")
     @Test fun `accepted limit - a message of the first outage still unanswered when the owner paused is not revived after the pause`() = runBlocking {
         val t0 = clock
         firstOutage(t0)
