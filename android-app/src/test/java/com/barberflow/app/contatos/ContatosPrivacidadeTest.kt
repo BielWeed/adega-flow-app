@@ -133,9 +133,9 @@ class ContatosPrivacidadeTest {
 
     private companion object {
         /**
-         * No Barber Flow a pasta tem 10 ou mais arquivos (a tela inteira). Na F1 do porte para a Adega só há a lógica pura
-         * (ConversaEstado, ClientesModelo, ClientesAcoes, ClientesTextos): o piso é 4 e a F2 o devolve a 10 quando trouxer as telas.
+         * A pasta tem 10 ou mais arquivos (a lógica pura e as peças de tela), como no Barber Flow. O piso existe para o teste não
+         * passar vazio se a pasta mudar de lugar: sem fonte lida, ele não estaria vigiando nada.
          */
-        const val PISO_CLIENTESCONVERSAS = 4
+        const val PISO_CLIENTESCONVERSAS = 10
     }
 }
