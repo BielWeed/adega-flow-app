@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import androidx.sqlite.db.SimpleSQLiteQuery
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -213,5 +214,94 @@ class CacaGTest : OwnerNoticeHarness() {
         processorWithListenerDown().recordOwnerSpeechOfStaleBatch(batch(stranger, own))
         assertNull(db.dao().messagingBinding(stranger))
         assertFalse(eventSeen("g3f-own"))
+    }
+
+    // ---------- G4: pausa sem prazo ganha a hora da dona também pela notificação dispensada ----------
+
+    @Test fun `caca G4 - dismissed notification - pause without deadline becomes a one hour pause from the owner speech`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(binding().copy(paused = true, pausedAt = 0L))
+        val own = event("g4a-own", "Já falo com você", own = true, time = clock - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, own)))
+        assertEquals(own.timestamp, binding().pausedAt)
+        assertTrue(binding().paused)
+        assertTrue(fake.sent.isEmpty())
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+
+        // Com 1 hora cheia depois da fala a pausa acaba e o robô volta; um milissegundo antes ele segue calado.
+        assertFalse(pauseExpired(binding(), own.timestamp + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue(pauseExpired(binding(), own.timestamp + PAUSE_AUTO_RESUME_MS))
+    }
+
+    @Test fun `caca G4 - service path - pause without deadline becomes a one hour pause from the owner speech`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(binding().copy(paused = true, pausedAt = 0L))
+        val own = event("g4b-own", "Já falo com você", own = true, time = clock - 40 * minute)
+        proc().recordOwnerSpeechOfStaleBatch(batch(chat, own))
+        assertEquals("a hora conta da fala, não de quando o robô a viu", own.timestamp, binding().pausedAt)
+    }
+
+    /** Cliente que pediu a loja e a conversa parou no limite, sem resposta: pausada, sem prazo, aguardando a loja. */
+    private suspend fun waitingForStoreWithoutAnswer(chatId: String) {
+        db.dao().saveConversation(ConversationSessionEntity(chatId, if (chatId == chat) "client" else "client2", "HANDOFF", clock - 10 * minute, "ord-g4-$chatId".take(40)))
+        assertTrue(bindings.pause(chatId, needsAttention = true, now = clock - 10 * minute))
+        val waiting = binding(chatId)
+        assertTrue(waiting.paused)
+        assertEquals("pedido da loja sem resposta não tem prazo", 0L, waiting.pausedAt)
+        assertTrue(waiting.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT)
+    }
+
+    @Test fun `caca G4 - store request paused by the limit with no answer gets a one hour pause when the owner answers in a dismissed notification`() = runBlocking {
+        t = clock
+        waitingForStoreWithoutAnswer(chat)
+        val own = event("g4c-own", "Oi, aqui é da loja", own = true, time = clock - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, own)))
+        val after = binding()
+        assertTrue(after.paused)
+        assertEquals("a dona respondeu: a hora conta da fala dela", own.timestamp, after.pausedAt)
+        assertTrue(pauseExpired(after, own.timestamp + PAUSE_AUTO_RESUME_MS))
+        assertTrue(fake.sent.isEmpty())
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+    }
+
+    @Test fun `caca G4 - control - normal path leaves the same state as the dismissed notification for the same case`() = runBlocking {
+        t = clock
+        waitingForStoreWithoutAnswer(chat)
+        waitingForStoreWithoutAnswer(otherChat)
+        val dismissed = event("g4d-own", "Oi, aqui é da loja", own = true, time = clock - 1_000L)
+        val normal = event("g4d-own2", "Oi, aqui é da loja", own = true, time = clock - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, dismissed)))
+        assertNull(proc().process(batch(otherChat, normal)))
+        val viaDismissed = binding(chat)
+        val viaNormal = binding(otherChat)
+        assertEquals(viaNormal.pausedAt, viaDismissed.pausedAt)
+        assertEquals(viaNormal.paused, viaDismissed.paused)
+        assertEquals("o caminho da notificação dispensada não mexe na sequência de limite além do caminho normal", viaNormal.invalidStreak, viaDismissed.invalidStreak)
+    }
+
+    @Test fun `caca G4 - dismissed notification - a robot echo does not give a deadline to a pause without one`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(binding().copy(paused = true, pausedAt = 0L))
+        val echo = robotEchoes(1, firstAt = clock - 1_000L, stepMs = 0L).single()
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, echo)))
+        assertEquals(0L, binding().pausedAt)
+    }
+
+    @Test fun `caca G4 - dismissed notification - blocked chat stays blocked without deadline`() = runBlocking {
+        t = clock
+        db.dao().saveMessagingBinding(binding().copy(paused = true, blocked = true, pausedAt = 0L))
+        val own = event("g4f-own", "Já falo com você", own = true, time = clock - 1_000L)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, own)))
+        assertEquals(0L, binding().pausedAt)
+        assertTrue(binding().blocked)
+        assertFalse(eventSeen("g4f-own"))
+    }
+
+    @Test fun `caca G4 - dismissed notification - an older speech never moves a later pause backwards`() = runBlocking {
+        t = clock
+        assertTrue(bindings.pause(chat, now = clock - 5 * minute))
+        val older = event("g4g-own", "Falei antes", own = true, time = clock - 30 * minute)
+        assertNull(proc(snapshotCurrent = { false }).process(batch(chat, older)))
+        assertEquals(clock - 5 * minute, binding().pausedAt)
     }
 }
