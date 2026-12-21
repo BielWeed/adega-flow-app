@@ -54,7 +54,9 @@ internal object OperationalEventAge {
         if (!blindWindowActive(blindFrom, blindUntil, now, extraMs)) return false
         if (timestamp < blindFrom || timestamp > blindUntil) return false
         val firstSeen = receivedAt ?: now
-        val seenFrom = if (resumedAt in 1 until blindUntil) resumedAt else blindUntil
+        // Só vale para quem nasceu até a 1ª reconexão: depois dela o robô estava vivo, e a mensagem recusada ao vivo (velha
+        // demais ao chegar) não volta a ser respondida só porque uma 2ª queda juntou as janelas.
+        val seenFrom = if (resumedAt in 1 until blindUntil && timestamp <= resumedAt) resumedAt else blindUntil
         return firstSeen >= seenFrom
     }
 
