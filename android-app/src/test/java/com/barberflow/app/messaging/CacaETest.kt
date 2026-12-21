@@ -201,13 +201,18 @@ class CacaETest : OwnerNoticeHarness() {
         assertTrue(db.dao().messagingBinding(chat)!!.paused)
     }
 
-    @Test fun `caca E4 - control - listener dropped leaves the owner speech for the tray re-read`() = runBlocking {
+    // Caça G3 (20/12/2026) INVERTEU este teste: ele travava "ouvinte caído adia a fala da dona para a releitura da bandeja",
+    // mas de uma notificação DISPENSADA a fala não volta na releitura e se perdia (o robô respondia por cima da dona na
+    // próxima mensagem). Agora grava e pausa com prazo; a releitura (notificação só ilegível) traz a mesma fala já gravada
+    // e não pausa de novo (provado em CacaGTest, caça G3).
+    @Test fun `caca E4 - listener dropped - records the owner speech of a dismissed notification (caca G3)`() = runBlocking {
         settings.setListenerConnected(false)
         val own = event("e4d-own", "Pode deixar que eu atendo", own = true, time = t - 1_000L)
         // No serviço, authorized() é falso com o ouvinte caído.
         OperationalMessageProcessor(db, gated, { false }, now = { t }, settings = settings).recordOwnerSpeechOfStaleBatch(batch(chat, own))
-        assertFalse(db.dao().messagingBinding(chat)!!.paused)
-        assertFalse(eventSeen("e4d-own"))
+        assertTrue(db.dao().messagingBinding(chat)!!.paused)
+        assertTrue(eventSeen("e4d-own"))
+        assertTrue(fake.sent.isEmpty())
     }
 
     // ---------- Achado 5: pausa vencida + queda do ouvinte no meio não queima a mensagem do cliente ----------
