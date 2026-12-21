@@ -22,7 +22,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.Ignore
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -388,7 +387,6 @@ class CacaHTest : OwnerNoticeHarness() {
 
     // ---------- H8 (38db740 do BF): confirmação de pedido já gravado cancelada sem avisar a loja ----------
 
-    @Ignore("caca H: H8 (confirmacao cancelada sem avisar a loja), aguardando a correcao")
     @Test fun `caca H8 - global hourly limit during the wait - the saved order confirmation that is cancelled warns the owner`() = runBlocking {
         goToReview()
         t += 2_000L
@@ -409,7 +407,6 @@ class CacaHTest : OwnerNoticeHarness() {
         assertTrue("confirmação enviada não avisa nada", settings.dismissedConfirmationWarnings.isEmpty())
     }
 
-    @Ignore("caca H: H8 (confirmacao cancelada sem avisar a loja), aguardando a correcao")
     @Test fun `caca H8 - owner pauses the chat during the wait - the saved order confirmation that is cancelled warns the owner`() = runBlocking {
         goToReview()
         t += 2_000L
@@ -421,7 +418,6 @@ class CacaHTest : OwnerNoticeHarness() {
         assertTrue(settings.isConfirmationWarningRecorded("reply:h8b-c1"))
     }
 
-    @Ignore("caca H: H8 (confirmacao cancelada sem avisar a loja), aguardando a correcao")
     @Test fun `caca H8 - conversation quota hit by the next batch - the saved order confirmation that is cancelled warns the owner`() = runBlocking {
         goToReview()
         t += 2_000L
