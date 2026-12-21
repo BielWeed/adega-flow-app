@@ -611,12 +611,14 @@ class CacaHTest : OwnerNoticeHarness() {
                 expiresAt = now + 30L * 86_400_000L,
             )
             val store = SharedPrefsUpdateCheckStore(context)
-            assertTrue(UpdateNotification(context, notifier = { _, _ -> }).notifyIfNew(v35, installed))
+            val noticeIssuedAt = 1_799_000_000_000L
+            assertTrue(UpdateNotification(context, notifier = { _, _ -> }).notifyIfNew(v35, installed, noticeIssuedAt))
             assertFalse("o aviso da versão 35 está na bandeja", store.isNotificationCleared())
 
             // A versão 35 sai do canal; uma hora depois a dona abre o app e a consulta de abertura da rede dá a resposta "sem versão".
             now += 65 * 60_000L
-            UpdateRuntime.manifestFetcher = { null }
+            // Retirada: o canal serve um manifesto da versao instalada, assinado DEPOIS do que gerou o aviso.
+            UpdateRuntime.manifestReader = { com.barberflow.app.update.ManifestReading(null, noticeIssuedAt + 60_000L) }
             UpdateRuntime.runStartupTasks(context)
             assertTrue("a consulta de abertura confirmou que a versão saiu: o aviso dela tem que sair da bandeja", store.isNotificationCleared())
         } finally {

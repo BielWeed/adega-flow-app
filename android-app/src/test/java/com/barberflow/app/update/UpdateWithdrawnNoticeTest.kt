@@ -84,10 +84,13 @@ class UpdateWithdrawnNoticeTest {
         assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
     }
 
+    // O aviso nasce de um manifesto assinado em NOTICE_ISSUED_AT; a retirada e um manifesto assinado depois.
+    private val noticeIssuedAt = 1_799_000_000_000L
+
     private fun postNoticeFor(v: VerifiedUpdate): SharedPrefsUpdateCheckStore {
         shadowOf(context as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         val store = SharedPrefsUpdateCheckStore(context)
-        assertTrue(UpdateNotification(context, notifier = { _, _ -> }).notifyIfNew(v, installed))
+        assertTrue(UpdateNotification(context, notifier = { _, _ -> }).notifyIfNew(v, installed, noticeIssuedAt))
         assertFalse("o aviso da versão ${v.versionCode} está na bandeja", store.isNotificationCleared())
         return store
     }
@@ -95,7 +98,8 @@ class UpdateWithdrawnNoticeTest {
     @Test fun `manual check that finds the update withdrawn takes the notice off the tray`() {
         val store = postNoticeFor(update(installed + 1))
         clock += 65 * 60_000L
-        UpdateRuntime.manifestFetcher = { null }
+        // Retirada: o canal passou a servir um manifesto da versão instalada, assinado DEPOIS do que gerou o aviso.
+        UpdateRuntime.manifestReader = { ManifestReading(null, noticeIssuedAt + 60_000L) }
         UpdateRuntime.checkForUpdates(context)
         awaitUpToDate()
         // O estado vira UpToDate DENTRO da trava e o aviso sai da bandeja logo depois, fora dela: espera o aviso, não só o estado.
@@ -119,6 +123,12 @@ class UpdateWithdrawnNoticeTest {
         UpdateRuntime.manifestFetcher = { v35 }
         UpdateRuntime.runStartupTasks(context)
         assertFalse("a versão avisada segue no canal: o aviso fica", store.isNotificationCleared())
+    }
+
+    private fun awaitNoticeCleared(store: SharedPrefsUpdateCheckStore): Boolean {
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (!store.isNotificationCleared() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        return store.isNotificationCleared()
     }
 
     private fun awaitUpToDate() {
