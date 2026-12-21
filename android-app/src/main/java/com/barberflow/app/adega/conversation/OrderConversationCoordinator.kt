@@ -467,12 +467,6 @@ class OrderConversationCoordinator(
     }
 
     /**
-     * Alguma resposta do robô desta fase da conversa já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)? Só vale o que
-     * saiu DEPOIS do último pedido da loja, e o aviso/lembrete desse pedido não conta: o cliente que pediu a loja na primeira
-     * mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei a loja".
-     * A fila vem da linha mais nova para a mais antiga.
-     */
-    /**
      * O pedido do comprovante ainda está em andamento? Se o dono o cancelou (ou já entregou) enquanto o comprovante esperava
      * para sair, a mensagem seguinte do cliente não pode ser engolida: ela segue o caminho normal, como na 0.3.4.
      */
@@ -481,6 +475,12 @@ class OrderConversationCoordinator(
         return runCatching { OrderStatus.valueOf(status) }.getOrNull()?.isOpen == true
     }
 
+    /**
+     * Alguma resposta do robô desta fase da conversa já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)? Só vale o que
+     * saiu DEPOIS do último pedido da loja, e o aviso/lembrete desse pedido não conta: o cliente que pediu a loja na primeira
+     * mensagem, ou que voltou com "0", nunca viu a pergunta do nome só porque o robô lhe disse "já avisei a loja".
+     * A fila vem da linha mais nova para a mais antiga.
+     */
     private suspend fun nameQuestionReachedClient(conversationId: String, clientId: String, orderKey: String): Boolean {
         val prefix = askNamePrefix(clientId, orderKey)
         return db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
