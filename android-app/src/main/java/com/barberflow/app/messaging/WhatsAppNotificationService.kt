@@ -478,7 +478,7 @@ internal suspend fun findOperationalPendingRetryAt(
                 HumanWaiting.isNotice(it.deduplicationKey) ||
                 (activePromptSession &&
                     !it.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX))
-            matchesBatch && it.attempts in 0..2 && it.nextAttemptAt > 0L
+            matchesBatch && it.attempts in 1..2 && it.nextAttemptAt > 0L
         }
         ?.nextAttemptAt
 }

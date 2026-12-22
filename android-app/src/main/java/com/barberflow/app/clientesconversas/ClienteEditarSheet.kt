@@ -378,7 +378,7 @@ internal fun ClienteEditarSheet(
                             withContext(Dispatchers.Main) { onFechar() }
                             return@runInsideOverlay ClientesTextos.DADOS_JA_APAGADOS
                         }
-                        when (val r = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())) {
+                        when (val r = RoomCustomerRepository(db).eraseClient(cliente.id, clientesNowEpochMs())) {
                             is EraseResult.Erased -> {
                                 withContext(Dispatchers.Main) { onFechar() }
                                 if (r.openOrdersKept > 0) ClientesTextos.DADOS_APAGADOS_PEDIDO_ABERTO else ClientesTextos.DADOS_APAGADOS
