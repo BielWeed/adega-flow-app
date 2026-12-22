@@ -378,7 +378,9 @@ tasks.withType<Test>().configureEach {
     // 16/12/2026 23h: com 779 testes, 1 GB também encheu no CI (OutOfMemoryError + estouro dos 15 min). Um JVM
     // novo a cada 50 classes devolve a memória das sandboxes antigas; 2 GB dá folga dentro de cada lote.
     maxHeapSize = "2g"
-    forkEvery = 25
+    // 19 e 21/12/2026 (vindo do Barber Flow 2044fb7): com os testes da tela Clientes, um JVM com 25 classes enchia os 2 GB e o
+    // coletor de lixo rodava sem parar (o teste parecia travado até o teto). Cada JVM de teste só devolve memória ao morrer.
+    forkEvery = 12
     // 18/12/2026 (vindo do Barber Flow 8044184): no CI (Linux, 4 núcleos, 16 GB) roda 2 processos de teste ao mesmo
     // tempo, cada um um JVM separado, sem estado estático compartilhado. Na máquina local continua 1, para não pesar o PC.
     if (System.getenv("CI") == "true") maxParallelForks = 2
