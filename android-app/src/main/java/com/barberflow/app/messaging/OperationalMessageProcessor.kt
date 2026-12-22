@@ -1132,7 +1132,10 @@ class OperationalMessageProcessor(
                     DataMaintenanceLock.isMaintenanceActive || !enabled() || !snapshotCurrent()
                 }
                 var finalResult: SendResult? = null
+                // Confirmação que a própria loja cancelou no meio do envio, quando nada mais saiu depois dela.
+                var cancelledResult: SendResult? = null
                 var anySent = false
+                var paced = false
                 for ((index, item) in outcome.items.withIndex()) {
                     val isSecondaryAfterSent = anySent && index > 0 && !item.isConfirmation
                     when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
@@ -1147,6 +1150,8 @@ class OperationalMessageProcessor(
                                 db.dao().cancelOutboxById(item.outboxId)
                                 break
                             }
+                            // Pedido cancelado pela loja: esta confirmação morreu, as outras respostas do lote seguem.
+                            if (confirmationCancelledWithItsOrder(item)) continue
                             if (gate.notificationDismissed) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             }
@@ -1154,7 +1159,8 @@ class OperationalMessageProcessor(
                             return@withLock finalResult
                         }
                     }
-                    if (replyPacing !== ReplyPacing.None && !anySent) {
+                    if (replyPacing !== ReplyPacing.None && !paced) {
+                        paced = true
                         // Wait outside any database transaction and before claiming the outbox row so cancellation or
                         // process death during the delay never leaves an UNCERTAIN send.
                         replyPacing.beforeSend()
@@ -1166,6 +1172,7 @@ class OperationalMessageProcessor(
                                 return@withLock finalResult
                             }
                             is DispatchGate.Defer -> {
+                                if (confirmationCancelledWithItsOrder(item)) continue
                                 if (gate.notificationDismissed) {
                                     recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                                 }
@@ -1219,6 +1226,10 @@ class OperationalMessageProcessor(
                             ) {
                                 recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             } else if (currentState == "CANCELLED") {
+                                if (result is SendResult.Unavailable && confirmationCancelledWithItsOrder(item)) {
+                                    cancelledResult = result
+                                    continue
+                                }
                                 // O despachante cancelou na hora de enviar (limite de respostas estourado): a confirmação do pedido
                                 // gravado morreu sem sair e a loja precisa saber. Este item e os seguintes: no limite da conversa
                                 // (minuto/hora) a pausa dela cancela TODAS as linhas PENDING (ConversationBindings.pause), e no
@@ -1231,6 +1242,7 @@ class OperationalMessageProcessor(
                         db.dao().cancelOutboxById(item.outboxId)
                         break
                     } else {
+                        if (confirmationCancelledWithItsOrder(item)) continue
                         if (!DataMaintenanceLock.isMaintenanceActive &&
                             db.dao().outboxMessage(item.outboxId)?.state == "PENDING" &&
                             enabled() &&
@@ -1243,7 +1255,7 @@ class OperationalMessageProcessor(
                         return@withLock finalResult
                     }
                 }
-                finalResult
+                finalResult ?: cancelledResult
             }
         }
     }
@@ -1578,6 +1590,16 @@ class OperationalMessageProcessor(
                     savedOrderStillStands(row.deduplicationKey)
             }
         if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
+    }
+
+    /**
+     * Confirmação em linha própria que morreu porque a LOJA cancelou o pedido (pausa, bloqueio e cota têm caminho próprio): não
+     * há o que avisar e o resto do lote segue; sem isso a resposta seguinte ficaria na fila até o cliente escrever de novo.
+     */
+    private suspend fun confirmationCancelledWithItsOrder(item: DispatchItem): Boolean {
+        if (DataMaintenanceLock.isMaintenanceActive || !item.isConfirmation || item.confirmationIds.isNotEmpty()) return false
+        val row = db.dao().outboxMessage(item.outboxId) ?: return false
+        return row.state == "CANCELLED" && !savedOrderStillStands(row.deduplicationKey)
     }
 
     /** A chave `confirm:<evento>|o:<pedido>` aponta o pedido; sem o ponteiro não há como conferir e vale avisar. */

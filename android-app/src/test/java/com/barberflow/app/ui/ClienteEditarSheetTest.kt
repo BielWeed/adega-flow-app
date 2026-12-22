@@ -10,6 +10,7 @@ import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -281,6 +282,34 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         esperar("a folha fechou") { !aberta }
         assertEquals(listOf("Dados do cliente apagados."), mensagens.toList())
         assertEquals("o pedido fica no histórico, sem dono identificado", 1, runBlocking { db.orders().ordersBetween(0L, Long.MAX_VALUE) }.size)
+    }
+
+    @Test
+    fun `apagar dados cancels what was still queued or reserved for the client and keeps none of its text`() {
+        semear(listOf(bruno, gustavo))
+        val chatBruno = conversa("b", "Bruno Lima", bruno)
+        val chatGustavo = conversa("a", "Gustavo Reis", gustavo)
+        semear(conversas = listOf(chatBruno, chatGustavo))
+        val texto = "Resumo do pedido de Bruno Lima, Rua das Palmeiras, 40"
+        runBlocking {
+            for ((id, estado) in listOf("na-fila" to "PENDING", "em-envio" to "UNCERTAIN", "enviada" to "SENT")) {
+                db.dao().enqueue(OutboxEntity(id, chatBruno.conversationId, texto, "reply:$id", state = estado))
+            }
+            db.dao().enqueue(OutboxEntity("do-outro", chatGustavo.conversationId, "Oi, Gustavo", "reply:do-outro"))
+        }
+        abrir(bruno)
+        clicar("Apagar dados")
+        clicar("Confirmar exclusão")
+        esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
+        esperar("a folha fechou") { !aberta }
+
+        val linhas = runBlocking { db.dao().outboxMessages() }.associateBy { it.id }
+        assertEquals("CANCELLED", linhas.getValue("na-fila").state)
+        assertEquals("CANCELLED", linhas.getValue("em-envio").state)
+        assertEquals("SENT", linhas.getValue("enviada").state)
+        for (id in listOf("na-fila", "em-envio", "enviada")) assertEquals(id, "", linhas.getValue(id).body)
+        assertEquals("PENDING", linhas.getValue("do-outro").state)
+        assertEquals("Oi, Gustavo", linhas.getValue("do-outro").body)
     }
 
     @Test
