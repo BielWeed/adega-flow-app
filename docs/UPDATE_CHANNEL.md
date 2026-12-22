@@ -74,6 +74,7 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta ainda NÃO confere isso (só compara o `versionCode`): em TODA publicação, confira, como no passo R4 de `PUBLICAR-VERSAO.md`, que o `issuedAt` do manifesto novo é MAIOR que o do que está no canal.
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
 - Recusa publicar se `--anterior` tiver `versionCode >= novo`.
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.

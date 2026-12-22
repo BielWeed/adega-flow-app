@@ -147,6 +147,11 @@ deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
 
 ## Retirar uma versão do canal
 
+**A partir de qual versão:** as regras de carimbo da caça K4 (um manifesto mais velho que o da oferta também não a
+TROCA por outra versão, nem menor nem maior) valem para o aparelho que já roda a **0.4.2** ou mais nova. Quem ainda
+está na 0.4.1 ou antes não as tem: numa retirada, conte com aparelhos dos dois tipos e nunca pule apagar a Release
+primeiro.
+
 Retirar a versão N é publicar de novo o manifesto da versão anterior (N-1, a que a maioria ainda tem), assinado
 **agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é igual ou posterior ao do aviso e ao da oferta da N,
 tira o aviso da bandeja e a oferta da tela (em até 1 hora, na abertura do app ou em "Procurar atualização").
