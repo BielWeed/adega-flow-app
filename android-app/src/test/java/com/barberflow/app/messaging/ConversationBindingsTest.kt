@@ -4,14 +4,17 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
+import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.contatos.ContatoCelular
 import com.barberflow.app.contatos.ContatosFonte
 import com.barberflow.app.contatos.FonteDeContatos
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.NumeroContato
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.soltaEventKey
+import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
 import com.barberflow.app.testOrderEntity
@@ -1142,5 +1145,59 @@ class ConversationBindingsTest {
             assertEquals("nenhum caso fora do escopo lê a agenda", 0, fonte.chamadas)
             assertNotNull(bindings.get(mComCliente))
         }
+    }
+
+    @Test fun `blocking a conversation via a varios marker records junto atomically on first message and label change`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        val mAna = salvarMarcador("k-ana-varios-junto", "Ana")
+        db.dao().insertEvent(InboundEventEntity(variosEventKey(mAna), t0 - 5_000L))
+
+        // 1) Primeira mensagem bloqueada pelo marcador com varios: grava junto: na mesma transação (e falha reverte o bloqueio).
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER bloqueia_insert_junto BEFORE INSERT ON inbound_events BEGIN SELECT RAISE(ABORT, 'falha junto'); END",
+        )
+        assertTrue(runCatching { bindings.observe(id, "Ana", t0) }.isFailure)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER bloqueia_insert_junto")
+        assertNull("rollback impede gravar a conversa sem junto:", bindings.get(id))
+        assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, id)))
+
+        bindings.observe(id, "Ana", t0)
+        assertTrue(bindings.get(id)!!.blocked)
+        assertNotNull("marcador com varios: continua ativo", bindings.get(mAna))
+        assertEquals(t0, db.dao().inboundEventAt(juntoEventKey(mAna, id)))
+
+        // 2) Mudança de rótulo bloqueada pelo marcador com varios: também grava junto: na mesma transação.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = other,
+                displayLabel = "+55 34 99877-2222",
+                clientId = null,
+                paused = false,
+                lastSeenAt = t0 - 1_000L,
+            ),
+        )
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER bloqueia_insert_junto_rotulo BEFORE INSERT ON inbound_events BEGIN SELECT RAISE(ABORT, 'falha junto rotulo'); END",
+        )
+        assertTrue(runCatching { bindings.observe(other, "Ana", t0 + 1_000L) }.isFailure)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER bloqueia_insert_junto_rotulo")
+        assertFalse("rollback mantém a conversa desbloqueada", bindings.get(other)!!.blocked)
+        assertEquals("+55 34 99877-2222", bindings.get(other)!!.displayLabel)
+        assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, other)))
+
+        bindings.observe(other, "Ana", t0 + 1_000L)
+        assertTrue(bindings.get(other)!!.blocked)
+        assertNotNull("marcador com varios: continua ativo", bindings.get(mAna))
+        assertEquals(t0 + 1_000L, db.dao().inboundEventAt(juntoEventKey(mAna, other)))
+
+        // 3) Desbloquear à mão as conversas ligadas por junto: solta o marcador e apaga varios: + junto:.
+        val acoes = ClientesAcoes(db)
+        assertEquals(1, acoes.desbloquear(listOf(id, mAna), t0 + 2_000L))
+        assertNotNull("ainda há outra conversa bloqueada com o mesmo nome", bindings.get(mAna))
+        assertEquals(2, acoes.desbloquear(listOf(other, mAna), t0 + 3_000L))
+        assertNull(bindings.get(mAna))
+        assertEquals(0, db.dao().inboundEventCount(variosEventKey(mAna)))
+        assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, id)))
+        assertEquals(0, db.dao().inboundEventCount(juntoEventKey(mAna, other)))
     }
 }
