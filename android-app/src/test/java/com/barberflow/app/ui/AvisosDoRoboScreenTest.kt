@@ -299,16 +299,15 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         assertTrue("recolher esconde de novo", texts(after).none { it.contains("sem avisar") })
     }
 
-    @Test fun `Pedidos hides the banner for order or blind window channels and names store request when blocked`() {
+    @Test fun `Pedidos hides the banner for the blind window channel and names orders and store request when blocked`() {
         readyRobot(paused = false)
         shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-        // Só "Pedidos da adega" desligado: nenhuma faixa fixa em Pedidos.
+        // "Pedidos da adega" desligado: a tela de Pedidos precisa dizer, senão o pedido novo chega calado.
         blockChannel(OrderAlerts.CHANNEL_ID)
         val orderBlocked = launch(AppNavigationState().navigate(Destination.Tab(com.barberflow.app.ui.shell.MainTab.PEDIDOS)))
-        orderBlocked.shows("Robô atendendo")
-        orderBlocked.doesNotShow("Ligar avisos", "Avisos desligados: se o robô parar, você não fica sabendo.")
-        assertTrue(texts(orderBlocked).none { it.contains("Pedidos da adega") })
+        orderBlocked.shows("Robô atendendo", "Um aviso está desligado no celular: Pedidos da adega", "Ligar avisos")
+        orderBlocked.doesNotShow("Avisos desligados: se o robô parar, você não fica sabendo.")
         unblockChannel(OrderAlerts.CHANNEL_ID)
 
         // Só "Clientes sem resposta" desligado: nenhuma faixa fixa em Pedidos.
