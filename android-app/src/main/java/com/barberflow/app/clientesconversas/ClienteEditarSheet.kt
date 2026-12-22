@@ -69,6 +69,7 @@ import com.barberflow.app.clientes.formatDuplicatePhoneWarning
 import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
@@ -110,6 +111,7 @@ internal fun ClienteEditarSheet(
     cliente: ClientEntity?,
     clientes: List<ClientEntity>,
     nomeNoWhatsApp: String?,
+    conversasDoCliente: List<MessagingBindingEntity>,
     remocao: PodeRemover,
     zone: ZoneId,
     nomesDosBairros: Map<String, String>,
@@ -394,7 +396,10 @@ internal fun ClienteEditarSheet(
     if (confirmandoRemocao && cliente != null) {
         ConfirmacaoPilula(
             titulo = ClientesTextos.removerTitulo(cliente.name),
-            mensagem = ClientesTextos.REMOVER_MENSAGEM,
+            mensagem = ClientesTextos.removerMensagem(
+                temBloqueada = conversasDoCliente.any { it.blocked },
+                temAtiva = conversasDoCliente.any { !it.blocked },
+            ),
             confirmar = ClientesTextos.REMOVER_CONFIRMAR,
             destrutiva = true,
             ocupado = host.busy,
