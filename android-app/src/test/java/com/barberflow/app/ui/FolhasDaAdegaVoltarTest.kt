@@ -311,7 +311,7 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
             ClienteEditarSheet(
                 cliente = bruno,
                 clientes = listOf(bruno),
-                nomeNoWhatsApp = null,
+                nomeNoWhatsApp = null, conversasDoCliente = emptyList(),
                 remocao = PodeRemover.Pode,
                 zone = zone,
                 nomesDosBairros = emptyMap(),
@@ -539,7 +539,7 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
             ClienteEditarSheet(
                 cliente = bruno,
                 clientes = listOf(bruno),
-                nomeNoWhatsApp = null,
+                nomeNoWhatsApp = null, conversasDoCliente = emptyList(),
                 remocao = PodeRemover.Pode,
                 zone = zone,
                 nomesDosBairros = emptyMap(),
@@ -634,7 +634,7 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
                     onFechar = {}, onEditar = {}, onBloqueou = { _, _ -> },
                 )
                 else -> ClienteEditarSheet(
-                    cliente = bruno, clientes = listOf(bruno), nomeNoWhatsApp = null, remocao = PodeRemover.Pode, zone = zone,
+                    cliente = bruno, clientes = listOf(bruno), nomeNoWhatsApp = null, conversasDoCliente = emptyList(), remocao = PodeRemover.Pode, zone = zone,
                     nomesDosBairros = emptyMap(), db = db, acoes = acoes, host = hostAgora(), onFechar = {}, onUsarCliente = {},
                 )
             }
