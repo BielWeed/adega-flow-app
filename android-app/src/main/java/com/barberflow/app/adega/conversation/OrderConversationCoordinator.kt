@@ -9,6 +9,7 @@ import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.OUTBOX_ACKNOWLEDGED_UNCERTAIN
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.InboundConversationCoordinator
 import com.barberflow.app.messaging.InboundConversationEngine
@@ -523,13 +524,15 @@ class OrderConversationCoordinator(
 
     /**
      * Situação da tela do passo (`screenOutboxId`), pela linha dela. Sem o dado (estado de antes dele) conta como
-     * entregue; UNCERTAIN também (pode ter chegado). Linha de outra conversa ou que sumiu não chegou.
+     * entregue; UNCERTAIN também (pode ter chegado), mesmo depois do "Já conferi". Linha de outra conversa ou que sumiu
+     * não chegou.
      */
     private suspend fun screenOf(conversationId: String, state: OrderConversationState): Screen {
         val id = state.screenOutboxId ?: return Screen.REACHED
         val row = db.dao().outboxMessage(id)?.takeIf { it.conversationId == conversationId } ?: return Screen.LOST
         return when {
             row.state == OUTBOX_STATE_SENT || row.state == OUTBOX_STATE_UNCERTAIN -> Screen.REACHED
+            row.state == OUTBOX_STATE_FAILED && row.nextAttemptAt == OUTBOX_ACKNOWLEDGED_UNCERTAIN -> Screen.REACHED
             row.state != OUTBOX_STATE_PENDING || row.attempts >= MAX_OUTBOX_ATTEMPTS -> Screen.LOST
             id in typedAheadScreens -> Screen.REACHED
             else -> Screen.QUEUED
@@ -573,6 +576,7 @@ class OrderConversationCoordinator(
         private const val OUTBOX_STATE_PENDING: String = "PENDING"
         private const val OUTBOX_STATE_SENT: String = "SENT"
         private const val OUTBOX_STATE_UNCERTAIN: String = "UNCERTAIN"
+        private const val OUTBOX_STATE_FAILED: String = "FAILED"
         private const val MAX_OUTBOX_ATTEMPTS: Int = 3
         private const val OUTBOX_HISTORY_LIMIT: Int = 100
 

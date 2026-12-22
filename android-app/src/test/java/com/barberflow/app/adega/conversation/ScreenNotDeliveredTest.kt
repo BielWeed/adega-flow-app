@@ -652,6 +652,36 @@ class ScreenNotDeliveredTest {
     }
 
     @Test
+    fun `acknowledging uncertain replies does not turn them into not delivered`() = runBlocking<Unit> {
+        val chats = List(3) { newChat() }
+        for (chat in chats) {
+            say(chat, "Oi")
+            lose(chat, "1", "UNCERTAIN")
+        }
+        // "Já conferi" nas telas de saúde: as três viram FAILED, sem eco nenhum.
+        assertEquals(3, db.dao().acknowledgeUncertainOutbox())
+        for (chat in chats) {
+            say(chat, "1")
+            assertEquals(OrderStep.PRODUCT, state(chat).step)
+        }
+    }
+
+    @Test
+    fun `a reply that really failed is still shown again after the acknowledgement`() = runBlocking<Unit> {
+        val chat = newChat()
+        say(chat, "Oi")
+        lose(chat, "1", "FAILED")
+        val other = newChat()
+        say(other, "Oi")
+        lose(other, "1", "UNCERTAIN")
+        assertEquals(1, db.dao().acknowledgeUncertainOutbox())
+
+        val again = turn(chat, "1")
+        assertEquals(OrderStep.CATEGORY, state(chat).step)
+        assertTrue(again.reply.orEmpty(), again.reply.orEmpty().contains("Escolha uma categoria"))
+    }
+
+    @Test
     fun `screen row that no longer exists - reprinted once, then the answer counts`() = runBlocking<Unit> {
         val chat = newChat()
         say(chat, "Oi")
