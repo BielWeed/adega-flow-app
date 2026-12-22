@@ -97,6 +97,8 @@ data class RobotStatus(
     val paidExpired: Boolean = false,
     /** Loja com nome na aba Adega ([storeRegistered]). Em branco o robô fica calado para todos, então nunca está ativo. */
     val storeRegistered: Boolean = true,
+    /** Estado detalhado dos avisos no celular; quando nulo (testes antigos), cai em [alertsEnabled]. */
+    val alertsState: RobotAlertsState? = null,
 ) {
     val isActive: Boolean get() =
         !paused &&
@@ -109,6 +111,8 @@ data class RobotStatus(
             storeRegistered
     val needsAttention: Boolean get() = pausedConversations > 0
     val unsupportedAndroidMessage: String? get() = if (androidSupported) null else UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+    val effectiveAlertsState: RobotAlertsState
+        get() = alertsState ?: if (alertsEnabled) RobotAlertsState.Enabled else RobotAlertsState.StopAlertsOff
 }
 
 /** Estado exibido na tela Conversas para cada conversa observada. */
@@ -233,6 +237,7 @@ suspend fun readRobotStatus(
     // Sem try de propósito: falha ao ler o cadastro deixa o estado desconhecido ("Conferindo…"), como a da ativação. Sem ter
     // lido, a tela não diz "respondendo" nem manda cadastrar quem já cadastrou.
     val lojaCadastrada = storeRegistered(db)
+    val alertsState = RobotAlerts.alertsState(context)
     RobotStatus(
         licensed = licensed,
         notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
@@ -244,7 +249,7 @@ suspend fun readRobotStatus(
         blockedConversations = counts.blocked,
         whatsappBusinessInstalled = isWhatsAppBusinessInstalled(context),
         androidSupported = isAndroidSupportedForRobot(sdkInt),
-        alertsEnabled = RobotAlerts.areAlertsEnabled(context),
+        alertsEnabled = alertsState == RobotAlertsState.Enabled,
         trialEndsAt = trialEndsAt,
         trialEndingSoon = trialEndsAt != null && isTrialEndingSoon(trialEndsAt, effectiveNow),
         trialExpired = view.trialExpired,
@@ -253,6 +258,7 @@ suspend fun readRobotStatus(
         paidEndingSoon = view.paidActive && paidEndsAt != null && isPaidEndingSoon(paidEndsAt, effectiveNow),
         paidExpired = view.paidExpired,
         storeRegistered = lojaCadastrada,
+        alertsState = alertsState,
     )
 }
 

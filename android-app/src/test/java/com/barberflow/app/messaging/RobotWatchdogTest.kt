@@ -377,6 +377,58 @@ class RobotWatchdogTest {
         assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
     }
 
+    @Test fun `activation completing during licenseRound does not cancel watchdog or post alert`() {
+        postBatteryReminder()
+        var checks = 0
+        robotLicenseProvider = { ++checks > 1 }
+
+        RobotWatchdog.run(context)
+
+        assertNull("ativação durante licenseRound não levanta aviso de falta de licença", alert())
+        assertEquals("o vigia segue armado", 1, alarms().size)
+        assertNull("o modo robô ligado não é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertEquals("com a licença válida, segue para runRobotChecks", 1, rebinds)
+        assertNotNull("lembrete de bateria não foi cancelado como se faltasse licença", batteryReminder())
+    }
+
+    @Test fun `activation completing right before alert post drops alert and keeps watchdog armed`() {
+        var checks = 0
+        robotLicenseProvider = { ++checks > 2 }
+
+        RobotWatchdog.run(context)
+
+        assertNull("ativação na hora de postar derruba o aviso", alert())
+        assertEquals("o vigia segue armado", 1, alarms().size)
+        assertNull("o modo robô ligado não é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertEquals("com a licença válida, segue para runRobotChecks", 1, rebinds)
+    }
+
+    @Test fun `activation completing during licenseRound with paused robot keeps watchdog armed and runs checks`() {
+        MessagingSettings(context).paused = true
+        var checks = 0
+        robotLicenseProvider = { ++checks > 1 }
+
+        RobotWatchdog.run(context)
+
+        assertNull(alert())
+        assertEquals("o vigia segue armado mesmo com o robô pausado", 1, alarms().size)
+        assertNull("o modo robô ligado não é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertEquals("pausado e licenciado: runRobotChecks religa o ouvinte em silêncio", 1, rebinds)
+    }
+
+    @Test fun `activation completing right before cancel keeps watchdog armed and clears alert when listener is connected`() {
+        MessagingSettings(context).setListenerConnected(true)
+        var checks = 0
+        robotLicenseProvider = { ++checks > 3 }
+
+        RobotWatchdog.run(context)
+
+        assertEquals("chegou à conferência antes de cancelar", 4, checks)
+        assertNull("com o ouvinte conectado e licenciado, runRobotChecks limpa o aviso recém-postado", alert())
+        assertEquals("o vigia segue armado", 1, alarms().size)
+        assertNull("o modo robô ligado não é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+    }
+
     @Test fun `owner pause is not the hourly-limit pause`() {
         // Controle: a pausa da dona (e a de segurança) não é a da hora; segue calando o alarme.
         val settings = MessagingSettings(context)

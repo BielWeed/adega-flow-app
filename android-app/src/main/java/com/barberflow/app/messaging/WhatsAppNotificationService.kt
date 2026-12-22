@@ -947,6 +947,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val alerts = RobotAlerts(applicationContext)
             alerts.drain(settings)
             alerts.clearIfRunning(settings)
+            if (settings.operationalEnabled) {
+                BlindWindowNotice(applicationContext).retryPending(clock())
+            }
             KeepAlive.start(applicationContext)
             RobotWatchdog.ensureArmed(applicationContext)
         } catch (error: RuntimeException) {

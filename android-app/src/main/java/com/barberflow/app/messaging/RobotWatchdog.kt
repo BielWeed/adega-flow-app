@@ -159,19 +159,28 @@ internal object RobotWatchdog {
                 // vigia e o modo ligado sem levantar alarme. A pausa do limite da hora volta sozinha: ali o robô
                 // ficaria calado sem licença e sem aviso depois que ela acabasse, então avisa.
                 val view = licenseRound(app)
-                if (!settings.paused || settings.pausedOnlyForHourlyLimit()) {
-                    val kind = when {
-                        view?.trialExpired == true -> RobotAlertKind.TESTE_VENCIDO
-                        view?.paidExpired == true -> RobotAlertKind.PLANO_VENCIDO
-                        else -> RobotAlertKind.ATIVACAO
+                // A dona pode ter ativado o aparelho durante licenseRound: confere de novo antes de avisar e desligar.
+                if (!robotLicenseProvider(app)) {
+                    if (!settings.paused || settings.pausedOnlyForHourlyLimit()) {
+                        val kind = when {
+                            view?.trialExpired == true -> RobotAlertKind.TESTE_VENCIDO
+                            view?.paidExpired == true -> RobotAlertKind.PLANO_VENCIDO
+                            else -> RobotAlertKind.ATIVACAO
+                        }
+                        RobotAlerts(app).raise(kind) {
+                            settings.alertStillApplies(kind) &&
+                                (!settings.paused || settings.pausedOnlyForHourlyLimit()) &&
+                                !robotLicenseProvider(app)
+                        }
                     }
-                    RobotAlerts(app).raise(kind)
+                    if (!robotLicenseProvider(app)) {
+                        cancel(app)
+                        KeepAlive.stop(app)
+                        // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
+                        BatteryReminder.cancel(app)
+                        return
+                    }
                 }
-                cancel(app)
-                KeepAlive.stop(app)
-                // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
-                BatteryReminder.cancel(app)
-                return
             }
             robotActive = true
             runRobotChecks(app)
