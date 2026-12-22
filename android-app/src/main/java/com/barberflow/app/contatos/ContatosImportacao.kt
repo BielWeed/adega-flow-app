@@ -8,6 +8,7 @@ import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.ResultadoRemocao
+import com.barberflow.app.clientesconversas.ehProvisorioDoRobo
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
@@ -328,18 +329,24 @@ internal class ContatosImportacao(
         private lateinit var porChave: Map<String, ContatoReconhecido>
         private lateinit var chavesRepetidas: Set<String>
 
+        /** Os contatos que têm o cadastro provisório do robô, e todos os números deles (ver [provisorioDoMesmoTelefone]). */
+        private lateinit var comProvisorio: List<ContatoReconhecido>
+        private val telefonesComProvisorio = TelefonesVistos()
+
         suspend fun executar(): ReciboImportacao {
             todosClientes = clientes.allClients()
             conversas = clientes.allMessagingBindings()
             val lista = reconhecerContatos(contatos, todosClientes, conversas)
             porChave = lista.associateBy { it.chave }
             chavesRepetidas = lista.groupingBy { it.chave }.eachCount().filterValues { it > 1 }.keys
+            comProvisorio = lista.filter { it.provisorioId != null }
+            for (item in comProvisorio) item.contato.numeros.forEach { telefonesComProvisorio.adicionar(it) }
 
             completarTelefones()
             val vistos = HashSet<String>()
-            // Quem vira Cliente é decidido ANTES de quem é bloqueado (a ordem de dentro de cada grupo não muda): o telefone de um
-            // cliente novo vence o Bloquear de outro contato com o mesmo telefone, esteja ele antes ou depois na lista (F3).
-            for (escolha in escolhas.escolhas.sortedBy { it.tipo != TipoEscolha.CLIENTE }) {
+            // Quem vira Cliente é decidido ANTES de quem é bloqueado: o telefone de um cliente novo vence o Bloquear de outro
+            // contato com o mesmo telefone, esteja ele antes ou depois na lista (F3). Entre os clientes, a ordem é a de [vez].
+            for (escolha in escolhas.escolhas.sortedBy { vez(it) }) {
                 val pedido = escolha.contato
                 if (!vistos.add(pedido.chave)) continue
                 val nome = pedido.contato.nome
@@ -361,6 +368,21 @@ internal class ContatosImportacao(
                 marcadores = marcadores,
                 bloqueios = bloqueios,
             )
+        }
+
+        /**
+         * A mesma pessoa salva duas vezes nos contatos, com o mesmo número, vira UM cliente: o primeiro a gravar, e o outro é pulado.
+         * Por isso vai antes quem tem o cadastro provisório do robô (a conversa e o que ele anotou estão nele), depois quem já
+         * conversou (a conversa é ligada a ele), e só então quem nunca escreveu. Dentro de cada grupo fica a ordem da lista.
+         */
+        private fun vez(escolha: EscolhaContato): Int {
+            val atual = porChave[escolha.contato.chave]
+            return when {
+                escolha.tipo != TipoEscolha.CLIENTE -> 3
+                atual?.provisorioId != null -> 0
+                atual?.reconhecimento is Reconhecimento.JaConversou -> 1
+                else -> 2
+            }
         }
 
         private fun pular(nome: String, motivo: MotivoPulo) {
@@ -440,6 +462,24 @@ internal class ContatosImportacao(
             }
         }
 
+        /**
+         * O provisório da mesma pessoa salva com OUTRO nome nos contatos: a dona escolheu "Amigo João", e quem escreveu foi o "João",
+         * com o mesmo número. Sem isto nascia um segundo cadastro, e a conversa e os pedidos ficavam no provisório. Cliente apagado
+         * (LGPD) nunca chega aqui: o reconhecimento não o vê, e o apagar lhe tira a origem.
+         *
+         * Na dúvida não é ninguém: dois provisórios com o número, a conversa dele bloqueada, ou o contato dele com mais de um número
+         * (o fixo da casa é também o da mãe, e o cadastro do João viraria o dela). Dois cadastros a dona percebe; o cadastro de um
+         * dado a outro, não. O índice evita varrer a lista a cada contato.
+         */
+        private suspend fun provisorioDoMesmoTelefone(numero: NumeroContato): ClientEntity? {
+            if (!telefonesComProvisorio.contem(numero)) return null
+            val dono = comProvisorio.filter { item -> item.contato.numeros.any { mesmoTelefone(it, numero) } }
+                .distinctBy { it.provisorioId }.singleOrNull() ?: return null
+            val nome = dono.contato.nome
+            if (dono.doisNumeros || dono.marcadorId != null || marcadorDoNome(nome) || conversasDoNome(nome).any { it.blocked }) return null
+            return dono.provisorioId?.let { dao.client(it) }?.takeIf { it.ehProvisorioDoRobo() }
+        }
+
         private suspend fun virarCliente(escolha: EscolhaContato, atual: ContatoReconhecido) {
             val contato = atual.contato
             val nome = contato.nome
@@ -461,9 +501,10 @@ internal class ContatosImportacao(
             // Só liga a conversa se não há dúvida de quem é: nome único na agenda, UMA conversa, e ela sem cliente (nunca se
             // tira a conversa de quem já é cliente).
             val conversaParaLigar = doNome.singleOrNull()?.takeIf { !atual.nomeRepetido && semCliente(it) }
-            val nomePendente = if (doNome.isEmpty() && !atual.nomeRepetido && isMatchableLabel(nome) && !nomePendenteDeOutro(nome)) nomeParaOrigem(nome) else null
+            val antes = atual.provisorioId?.let { dao.client(it) } ?: if (doNome.isEmpty()) provisorioDoMesmoTelefone(numero) else null
+            // Quem é confirmado no provisório já tem a conversa: não há nome a esperar.
+            val nomePendente = if (antes == null && doNome.isEmpty() && !atual.nomeRepetido && isMatchableLabel(nome) && !nomePendenteDeOutro(nome)) nomeParaOrigem(nome) else null
 
-            val antes = atual.provisorioId?.let { dao.client(it) }
             val id = antes?.id ?: novoId()
             check(antes != null || dao.client(id) == null) { "id de cliente repetido" }
             val nomeGravado = nomeDoCliente(nome, telefone)
@@ -476,9 +517,9 @@ internal class ContatosImportacao(
             telefonesGravados.adicionar(numero)
             criados += ClienteGravado(novo, antes, pedidosAntes = if (antes == null) 0 else clientes.orderRowCount(id))
             val conversa = when {
-                doNome.isEmpty() -> ConversaDoNovo.NAO_ESCREVEU
                 // Confirmado no próprio cadastro: a conversa já é dele. Pedido em andamento, espera pela loja e aviso continuam.
                 antes != null -> ConversaDoNovo.LIGADA
+                doNome.isEmpty() -> ConversaDoNovo.NAO_ESCREVEU
                 conversaParaLigar != null && acoes.religarELimpar(conversaParaLigar.conversationId, id, agoraMs) -> {
                     avisos += conversaParaLigar.conversationId
                     ConversaDoNovo.LIGADA

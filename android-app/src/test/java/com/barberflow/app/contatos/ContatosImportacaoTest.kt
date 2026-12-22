@@ -409,6 +409,251 @@ class ContatosImportacaoTest {
         assertEquals("quem pediu a loja continua esperando", pedidoAberto, runBlocking { dao.conversation("wa:joao") })
     }
 
+    /** A mesma pessoa salva duas vezes nos contatos, com o mesmo número: só "João" é o nome de quem escreveu. */
+    private val amigoJoao = contato("k-amigo", "Amigo João", "(34) 99000-1111")
+
+    @Test
+    fun `the same person saved twice stays in the provisional client in either list order and undo gives it back`() {
+        for (agenda in listOf(listOf(amigoJoao, joao), listOf(joao, amigoJoao))) {
+            val ordem = agenda.joinToString { it.nome }
+            semearJoaoProvisorio()
+            runBlocking { pedido("c-prov", "NEW") }
+            val antes = runBlocking { dao.client("c-prov") }
+
+            val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao), cliqueCliente(joao)), agenda))
+
+            val unico = runBlocking { clientes.allClients() }.singleOrNull()
+            assertEquals("um cadastro só, o que tem a conversa e o pedido ($ordem)", "c-prov", unico?.id)
+            assertFalse("o nome segue por confirmar: o robô ainda pergunta ($ordem)", unico!!.nameConfirmed)
+            assertEquals(ordem, "(34) 99000-1111", unico.phone)
+            assertEquals(ordem, 1, runBlocking { clientes.orderRowCount("c-prov") })
+            assertEquals(ordem, "c-prov", runBlocking { dao.messagingBinding("wa:joao") }!!.clientId)
+            assertEquals(ordem, listOf("Amigo João" to MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.nome to it.motivo })
+
+            assertEquals(ordem, listOf("João"), desfazer(recibo).deixamDeSerCliente)
+            assertEquals("o provisório volta e não sobra cadastro ($ordem)", listOf(antes), runBlocking { clientes.allClients() })
+            db.openHelper.writableDatabase.execSQL("DELETE FROM orders")
+        }
+    }
+
+    @Test
+    fun `choosing only the other contact of the same person confirms the provisional client and undo gives it back`() {
+        semearJoaoProvisorio()
+        runBlocking { pedido("c-prov", "NEW") }
+        val antes = runBlocking { dao.client("c-prov") }
+        val conversaAntes = runBlocking { dao.messagingBinding("wa:joao") }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        val unico = runBlocking { clientes.allClients() }.singleOrNull()
+        assertEquals("nunca um segundo cadastro da mesma pessoa", "c-prov", unico?.id)
+        assertEquals("o nome que a dona escolheu", "Amigo João", unico!!.name)
+        assertEquals("(34) 99000-1111", unico.phone)
+        assertEquals("saiu do estado de provisório pela origem", preBlockId("k-amigo"), origemDe(unico).chaveHash)
+        assertEquals(1, runBlocking { clientes.orderRowCount("c-prov") })
+        assertEquals(conversaAntes, runBlocking { dao.messagingBinding("wa:joao") })
+        assertEquals(
+            "a tela não diz que ele ainda não escreveu",
+            listOf(LinhaImportacao.ClienteNovo("Amigo João", "c-prov", ConversaDoNovo.LIGADA)), recibo.linhas,
+        )
+
+        assertEquals(listOf("Amigo João"), desfazer(recibo).deixamDeSerCliente)
+        assertEquals(listOf(antes), runBlocking { clientes.allClients() })
+    }
+
+    @Test
+    fun `two provisional clients with the number of the chosen contact are a doubt and none is confirmed`() {
+        semearJoaoProvisorio()
+        runBlocking {
+            dao.saveClient(cliente("c-prov2", "Joãozinho", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa("wa:joaozinho", "Joãozinho", "c-prov2"))
+        }
+        val agenda = listOf(amigoJoao, joao, contato("k-joaozinho", "Joãozinho", "(34) 99000-1111"))
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("whatsapp", runBlocking { dao.client("c-prov") }!!.source)
+        assertEquals("whatsapp", runBlocking { dao.client("c-prov2") }!!.source)
+    }
+
+    @Test
+    fun `choosing only the other contact never confirms a provisional client whose conversation is blocked`() {
+        semearJoaoProvisorio()
+        runBlocking { dao.saveMessagingBinding(conversa("wa:joao", "João", "c-prov", bloqueada = true)) }
+        val antes = runBlocking { dao.client("c-prov") }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("quem está bloqueado continua como estava", antes, runBlocking { dao.client("c-prov") })
+    }
+
+    @Test
+    fun `a shared number never gives the provisional client to another person when his contact has two numbers`() {
+        semearJoaoProvisorio()
+        runBlocking { pedido("c-prov", "NEW") }
+        val antes = runBlocking { dao.client("c-prov") }
+        val joaoComFixo = contato("k-joao", "João", "(34) 99000-1111", "(34) 3232-5000")
+        val maeDoJoao = contato("k-mae-joao", "Mãe do João", "(34) 3232-5000")
+        val agenda = listOf(joaoComFixo, maeDoJoao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(maeDoJoao)), agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("nada do João muda", antes, runBlocking { dao.client("c-prov") })
+        assertEquals("o pedido continua do João", 1, runBlocking { clientes.orderRowCount("c-prov") })
+        assertEquals("(34) 3232-5000", clientePorNome("Mãe do João")!!.phone)
+    }
+
+    @Test
+    fun `choosing only the other contact never confirms a provisional client with a block marker`() {
+        semearJoaoProvisorio()
+        runBlocking { dao.saveMessagingBinding(conversa(preBlockId("cliente:antigo"), "João", bloqueada = true).copy(lastSeenAt = 0L)) }
+        val antes = runBlocking { dao.client("c-prov") }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(antes, runBlocking { dao.client("c-prov") })
+    }
+
+    @Test
+    fun `the contact of the provisional client is already a client in the next import`() {
+        semearJoaoProvisorio()
+        val agenda = listOf(amigoJoao, joao)
+        val primeira = daTela(agenda, cliqueCliente(joao))
+        gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda)
+
+        assertTrue("a lista nova nem oferece o João", daTela(agenda, cliqueCliente(joao)).escolhas.isEmpty())
+        val recibo = recibo(gravar(primeira, agenda))
+
+        assertEquals("nem com a escolha feita na lista velha", listOf("João" to MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.nome to it.motivo })
+        assertEquals("c-prov", runBlocking { clientes.allClients() }.single().id)
+    }
+
+    @Test
+    fun `cliente on one contact wins over bloquear on the contact that has the provisional client`() {
+        semearJoaoProvisorio()
+        val agenda = listOf(joao, amigoJoao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueBloquear(joao), cliqueCliente(amigoJoao)), agenda))
+
+        assertEquals(listOf("João" to MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.nome to it.motivo })
+        val unico = runBlocking { clientes.allClients() }.single()
+        assertEquals("c-prov", unico.id)
+        assertEquals("saiu do estado de provisório pela origem", preBlockId("k-amigo"), origemDe(unico).chaveHash)
+        assertEquals(false, runBlocking { dao.messagingBinding("wa:joao") }!!.blocked)
+    }
+
+    /** O João já conversou, mas a conversa dele não tem cliente (a dona a separou, ou escreveu primeiro). */
+    private fun conferirConversaSemCliente(agenda: List<ContatoCelular>) {
+        runBlocking { dao.saveMessagingBinding(conversa("wa:joao", "João")) }
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao), cliqueCliente(joao)), agenda))
+
+        val unico = runBlocking { clientes.allClients() }.single()
+        assertEquals("quem fica é o contato que tem a conversa", "João", unico.name)
+        assertEquals(unico.id, runBlocking { dao.messagingBinding("wa:joao") }!!.clientId)
+        assertEquals(listOf("Amigo João" to MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.nome to it.motivo })
+    }
+
+    @Test
+    fun `the contact with a conversation wins over the same person without one when it comes last`() =
+        conferirConversaSemCliente(listOf(amigoJoao, joao))
+
+    @Test
+    fun `the contact with a conversation wins over the same person without one when it comes first`() =
+        conferirConversaSemCliente(listOf(joao, amigoJoao))
+
+    @Test
+    fun `a provisional client skipped for a bad phone does not stop the other contact of the same person`() {
+        semearJoaoProvisorio()
+        val joaoCurto = contato("k-joao", "João", "12345", "(34) 99000-1111")
+        val agenda = listOf(amigoJoao, joaoCurto)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao), cliqueCliente(joaoCurto, 0)), agenda))
+
+        assertEquals(listOf("João" to MotivoPulo.TELEFONE_INVALIDO), pulados(recibo).map { it.nome to it.motivo })
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals(setOf("Amigo João", "João"), runBlocking { clientes.allClients() }.map { it.name }.toSet())
+        assertEquals("o provisório fica como estava", "whatsapp", runBlocking { dao.client("c-prov") }!!.source)
+    }
+
+    @Test
+    fun `a provisional client skipped for a blocked conversation does not stop the other contact of the same person`() {
+        semearJoaoProvisorio()
+        runBlocking { dao.saveMessagingBinding(conversa("wa:joao", "João", "c-prov", bloqueada = true)) }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao), cliqueCliente(joao)), agenda))
+
+        assertEquals(listOf("João" to MotivoPulo.CONVERSA_BLOQUEADA), pulados(recibo).map { it.nome to it.motivo })
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("o provisório fica como estava", "whatsapp", runBlocking { dao.client("c-prov") }!!.source)
+    }
+
+    @Test
+    fun `the other contact of the same person marked bloquear is skipped as a client`() {
+        semearJoaoProvisorio()
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueBloquear(amigoJoao), cliqueCliente(joao)), agenda))
+
+        assertEquals(listOf("Amigo João" to MotivoPulo.JA_E_CLIENTE), pulados(recibo).map { it.nome to it.motivo })
+        assertEquals("c-prov", runBlocking { clientes.allClients() }.single().id)
+    }
+
+    @Test
+    fun `confirming through the other contact keeps the address, the age and the lgpd notice, and undo gives it back exactly`() {
+        semearJoaoProvisorio()
+        val anotado = runBlocking { dao.client("c-prov") }!!.copy(
+            age18ConfirmedAt = 111L, lgpdNoticeShownAt = 99L, savedAddress = "Rua das Flores, 120", savedReference = "portão azul",
+            createdAt = 7L, lastOrderAt = 2_000_000L,
+        )
+        val esperaALoja = sessao("wa:joao", "c-prov").copy(step = "HANDOFF")
+        runBlocking {
+            dao.saveClient(anotado)
+            dao.saveConversation(esperaALoja)
+            pedido("c-prov", "NEW")
+            pedido("c-prov", "DELIVERED")
+        }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        val unico = runBlocking { clientes.allClients() }.single()
+        assertEquals(anotado.copy(name = "Amigo João", phone = "(34) 99000-1111", source = unico.source), unico)
+        assertFalse(unico.nameConfirmed)
+        assertEquals(2, runBlocking { clientes.orderRowCount("c-prov") })
+        assertEquals(esperaALoja, runBlocking { dao.conversation("wa:joao") })
+
+        desfazer(recibo)
+
+        assertEquals("exatamente como era", listOf(anotado), runBlocking { clientes.allClients() })
+        assertEquals(2, runBlocking { clientes.orderRowCount("c-prov") })
+        assertEquals(esperaALoja, runBlocking { dao.conversation("wa:joao") })
+    }
+
+    @Test
+    fun `a client erased by lgpd is never taken as the owner of the number`() {
+        semearJoaoProvisorio()
+        runBlocking { apagar("c-prov") }
+        val apagado = runBlocking { dao.client("c-prov") }
+        // O apagar troca o nome da conversa; ele escreveu de novo e ela ainda aponta para o cadastro apagado.
+        runBlocking { dao.saveMessagingBinding(dao.messagingBinding("wa:joao")!!.copy(displayLabel = "João")) }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueCliente(amigoJoao)), agenda))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("a linha apagada não muda", apagado, runBlocking { dao.client("c-prov") })
+        assertNotNull(clientePorNome("Amigo João"))
+    }
+
     @Test
     fun `undo gives the provisional client back, keeps what the robot noted, and the next import does not write his phone`() {
         semearJoaoProvisorio()
