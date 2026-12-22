@@ -111,7 +111,8 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         assertTrue(activity.returnButtons().isEmpty())
     }
 
-    @Test fun `the card lists everyone waiting with the time, the help line and one button each`() {
+    // Tela alta: as linhas da lista são preguiçosas e, em 900 dp, o cartão do robô, o de quem espera, a busca e os filtros deixam só a primeira composta.
+    @Test @Config(qualifiers = "w360dp-h1800dp") fun `the card lists everyone waiting with the time, the help line and one button each`() {
         seedConversation(chatMaria, maria, askedAt = now - 12 * 60_000L)
         seedConversation(chatJose, jose, askedAt = now - 3 * 3_600_000L)
         val activity = clientes()
@@ -169,7 +170,7 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         assertTrue("botão com ${button.size.width / density}dp: ainda divide a linha com o nome", button.size.width >= 270 * density)
     }
 
-    @Test fun `with the biggest font the buttons stay at least 48dp tall`() {
+    @Test @Config(qualifiers = "w360dp-h3000dp") fun `with the biggest font the buttons stay at least 48dp tall`() {
         seedConversation(chatMaria, maria)
         seedConversation(chatJose, jose, askedAt = now - 60_000L)
         com.barberflow.app.ui.ShellTestActivity.fontScale = 2f
@@ -179,7 +180,7 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         assertEquals("botões: ${buttons.size}; textos: ${texts(activity)}", 2, buttons.size)
         val density = activity.resources.displayMetrics.density
         for (button in buttons) assertTrue("botão com ${button.size.height}px (< 48dp)", button.size.height >= 48 * density - 1)
-        // As linhas da lista são preguiçosas: com a letra no máximo o cartão empurra parte delas para fora da tela.
+        // As linhas da lista são preguiçosas: com a letra no máximo o cartão empurra parte delas para fora da tela (por isso a tela alta).
         assertTrue(activity.count("Pediu atendimento") >= 1)
     }
 }

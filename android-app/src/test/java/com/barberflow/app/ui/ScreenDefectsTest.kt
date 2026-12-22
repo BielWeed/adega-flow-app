@@ -264,7 +264,8 @@ class ScreenDefectsTest : ShellHarness() {
         val phoneErrorText = "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco."
 
         val clientes = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-        clientes.click("Novo cliente")
+        // Sem nenhum cliente, o botão flutuante some e o cadastro fica no meio da tela ("Cadastrar à mão").
+        clientes.click("Cadastrar à mão")
         clientes.shows("Adicionar cliente")
         clientes.setText("Nome", "João")
 
