@@ -62,6 +62,9 @@ internal sealed interface ConversaEstado {
     /** Cliente sem conversa ainda (trazido dos contatos ou cadastrado à mão). */
     object AindaNaoEscreveu : ConversaEstado
 
+    /** A leitura das conversas falhou (02d): há conversa, mas o que o robô faz com ela não foi lido. Nada a afirmar. */
+    object NaoConferido : ConversaEstado
+
     /** Você respondeu no WhatsApp: o robô parou e volta sozinho às [voltaEm] (1 h depois). */
     data class ComVoceRespondeu(val voltaEm: Long) : ConversaEstado
 
@@ -92,6 +95,7 @@ internal sealed interface ConversaEstado {
 
 /**
  * Estado da conversa. [binding] nulo é quem ainda não escreveu. [shared] é `sharedClientIds` (clientes em 2+ conversas).
+ * [conversasLidas] falso (02d): só o que vem dos vínculos vale (bloqueado, ainda não escreveu); o resto é [ConversaEstado.NaoConferido].
  * Não há interruptor de "pediu atendimento volta sozinho" (a tarefa T-R do Barber Flow não existe aqui): o pedido sem resposta da
  * dona nunca tem hora, e depois que ela responde vale a hora da pausa de 1 h ([pauseExpired]).
  */
@@ -101,9 +105,14 @@ internal fun estadoDaConversa(
     shared: Set<String>,
     now: Long,
     roboGeralLigado: Boolean,
+    conversasLidas: Boolean = true,
 ): ConversaEstado {
     if (binding == null) return ConversaEstado.AindaNaoEscreveu
-    val estado = estadoComRoboLigado(binding, session, shared, now)
+    val estado = if (conversasLidas || binding.blocked) {
+        estadoComRoboLigado(binding, session, shared, now)
+    } else {
+        ConversaEstado.NaoConferido
+    }
     if (roboGeralLigado) return estado
     return when (estado) {
         ConversaEstado.Bloqueado, ConversaEstado.BloqueadoSemEscrever -> estado
@@ -178,7 +187,9 @@ internal val ConversaEstado.icone: ConversaIcone?
         is ConversaEstado.NaoEntendeu -> ConversaIcone.INTERROGACAO
         ConversaEstado.DuasConversas -> ConversaIcone.BALOES
         ConversaEstado.Bloqueado, ConversaEstado.BloqueadoSemEscrever -> ConversaIcone.PROIBIDO
-        ConversaEstado.RoboResponde, ConversaEstado.AindaNaoEscreveu, is ConversaEstado.RoboDesligadoParaTodos -> null
+        ConversaEstado.RoboResponde, ConversaEstado.AindaNaoEscreveu, ConversaEstado.NaoConferido,
+        is ConversaEstado.RoboDesligadoParaTodos,
+        -> null
     }
 
 /** Entra no filtro Com você (e nas contagens): tudo que está parado esperando o dono. */
