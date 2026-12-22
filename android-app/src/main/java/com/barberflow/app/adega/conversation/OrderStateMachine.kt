@@ -167,10 +167,7 @@ class OrderStateMachine(
 
         // A tela do passo atual não chegou: nada do que o cliente mandou escolhe, grava ou conta erro. Comandos, mídia e tempo
         // esgotado já passaram acima; com a loja fechada só os passos que rodam mesmo fechada são reapresentados.
-        val runsWhenClosed = state.step == OrderStep.LGPD_CONFIRM ||
-            state.step == OrderStep.ASK_NAME ||
-            state.step == OrderStep.ASK_AGE_18
-        if (screenLost && (ctx.storeStatus.open || runsWhenClosed)) {
+        if (screenLost && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
             return representScreen(state, ctx)
         }
 
@@ -423,7 +420,7 @@ class OrderStateMachine(
                 ),
                 effects = extraEffects,
                 unrecognizedInput = unrecognized,
-            ).asRebuiltMenu()
+            ).asRepeatedOptions(ctx)
         }
         val optionsText = currentPromptOptions(targetState, ctx)
         return OrderDecision.Reply(
@@ -468,8 +465,13 @@ class OrderStateMachine(
                 page = 0,
                 afterLocation = true,
             ).let { opened ->
-                // Já havia uma lista de bairros na tela do cliente e a nova pode ser outra: segura os números até ela sair.
-                if (state.step == OrderStep.NEIGHBORHOOD && opened.next.menu != state.menu) opened.asRebuiltMenu() else opened
+                // Já havia uma lista de bairros na tela do cliente e a nova pode ser outra, ou a dele nem chegou: a tela
+                // passa a ser esta, e os números esperam ela sair.
+                if (state.step == OrderStep.NEIGHBORHOOD && (ctx.screenUndelivered || opened.next.menu != state.menu)) {
+                    opened.asRebuiltMenu()
+                } else {
+                    opened
+                }
             }
 
             else -> {
@@ -534,7 +536,7 @@ class OrderStateMachine(
                             next = stale.next,
                             reply = OrderReply.LocationNoted(OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply))),
                             effects = effects,
-                        ).asRebuiltMenu()
+                        ).asRepeatedOptions(ctx)
                     }
                 } else {
                     OrderDecision.Reply(
@@ -2412,10 +2414,19 @@ private fun OrderConversationState.hasSelectableMenu(): Boolean =
     step == OrderStep.CART || step == OrderStep.ADDRESS_CHOICE || (step.isListStep() && menu.isNotEmpty())
 
 /**
- * As opções sozinhas (sem o título) mostram o que se escolhe? Só nas listas. As do carrinho não trazem os itens e as de
- * `ADDRESS_CHOICE` não trazem o endereço: resposta lateral ali não conta como a tela.
+ * As opções sozinhas (sem o título) mostram o que se escolhe? No menu principal e nas listas, sim. As do carrinho não
+ * trazem os itens e as de `ADDRESS_CHOICE` não trazem o endereço: resposta lateral ali não conta como a tela.
  */
-private fun OrderConversationState.optionsRepeatScreen(): Boolean = step.isListStep() && menu.isNotEmpty()
+private fun OrderConversationState.optionsRepeatScreen(): Boolean =
+    step == OrderStep.MAIN_MENU || (step != OrderStep.CART && step.isListStep() && menu.isNotEmpty())
+
+/** Resposta lateral com a lista refeita: os números esperam ela sair. De um carrinho não visto, nem isso: faltam os itens. */
+private fun OrderDecision.Reply.asRepeatedOptions(ctx: OrderTurnContext): OrderDecision.Reply =
+    if (ctx.screenUndelivered && next.step == OrderStep.CART) this else asRebuiltMenu()
+
+/** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */
+internal fun OrderStep.runsWithStoreClosed(): Boolean =
+    this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18
 
 /** Passos em que a mensagem do cliente responde a uma tela: só depois de ela chegar o número (ou o texto) vale. */
 internal fun OrderStep.answersAScreen(): Boolean =

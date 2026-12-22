@@ -6,7 +6,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.messaging.InboundTurn
@@ -390,9 +393,15 @@ class ScreenNotDeliveredTest {
         }
     }
 
+    /** Um pedido inteiro, já ENTREGUE: número novo com pedido em andamento não começa o segundo. */
     private suspend fun completeOrder(chat: Chat) {
         sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1", "Rua B, 45", "1", "1")
         assertEquals(OrderStep.COMPLETE, state(chat).step)
+        val store = OrderStore(db)
+        val order = store.openOrdersForClient(chat.clientId).single()
+        for (to in listOf(OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
+            assertTrue(store.moveStatus(order.id, to, clockMs, null) is StatusChangeResult.Moved)
+        }
     }
 
     @Test
@@ -536,13 +545,79 @@ class ScreenNotDeliveredTest {
 
     @Test
     fun `a sticker over a lost cart does not let 1 close a cart the client never saw`() = runBlocking<Unit> {
+        for (kind in listOf(MediaKind.STICKER, MediaKind.LOCATION)) {
+            val chat = newChat()
+            sayEach(chat, "Oi", "1", "1", "1", "1")
+            lose(chat, "1", "FAILED")
+            say(chat, "", kind)
+            val result = turn(chat, "1")
+            assertEquals("$kind", OrderStep.CART, state(chat).step)
+            assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Seu carrinho"))
+        }
+    }
+
+    @Test
+    fun `media over a lost cart with a category gone still does not count as the cart`() = runBlocking<Unit> {
+        val catalog = RoomCatalogRepository(db)
+        val spirits = Category("cat-destilados", "Destilados e Combos", sortOrder = 2)
+        for (kind in listOf(MediaKind.STICKER, MediaKind.LOCATION)) {
+            catalog.saveCategory(spirits)
+            val chat = newChat()
+            sayEach(chat, "Oi", "1", "1", "1", "1")
+            lose(chat, "1", "FAILED")
+            assertTrue("o carrinho oferece a categoria que vai sumir", "cat:cat-destilados" in state(chat).menu)
+            catalog.saveCategory(spirits.copy(active = false))
+            say(chat, "", kind)
+            assertFalse("a resposta refez as categorias", "cat:cat-destilados" in state(chat).menu)
+            val result = turn(chat, "1")
+            assertEquals("$kind", OrderStep.CART, state(chat).step)
+            assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Seu carrinho"))
+        }
+    }
+
+    @Test
+    fun `a location over a lost neighborhood list shows the whole list, so the next number chooses`() = runBlocking<Unit> {
         val chat = newChat()
-        sayEach(chat, "Oi", "1", "1", "1", "1")
+        sayEach(chat, "Oi", "1", "1", "1", "1", "1")
         lose(chat, "1", "FAILED")
-        say(chat, "", MediaKind.STICKER)
-        val result = turn(chat, "1")
-        assertEquals(OrderStep.CART, state(chat).step)
-        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Seu carrinho"))
+        val shown = say(chat, "", MediaKind.LOCATION)
+        assertTrue(shown.reply.orEmpty(), shown.reply.orEmpty().contains("Vila Nova"))
+        say(chat, "1")
+        assertEquals("nb-centro", state(chat).neighborhoodId)
+    }
+
+    @Test
+    fun `media over a lost main menu shows the four options, so the next number chooses`() = runBlocking<Unit> {
+        for (kind in listOf(MediaKind.STICKER, MediaKind.LOCATION)) {
+            val chat = newChat()
+            lose(chat, "Oi", "FAILED")
+            val shown = say(chat, "", kind)
+            assertTrue(shown.reply.orEmpty(), shown.reply.orEmpty().contains("Fazer pedido"))
+            say(chat, "1")
+            assertEquals("$kind", OrderStep.CATEGORY, state(chat).step)
+        }
+    }
+
+    @Test
+    fun `a screen still queued when the store closes gives the closed notice, not the old screen`() = runBlocking<Unit> {
+        val store = RoomStoreRepository(db)
+        val openStore = store.settings()
+        for (answer in listOf("1", "abc")) {
+            store.saveSettings(openStore)
+            val chat = newChat()
+            say(chat, "Oi")
+            val screen = requireNotNull(turn(chat, "1").outboxId)
+            store.saveSettings(openStore.copy(isOpen = false))
+            val result = turn(chat, answer)
+            assertTrue("$answer: ${result.reply}", result.reply.orEmpty().contains("Assim que abrirmos"))
+            assertEquals("a tela velha não sai depois", "CANCELLED", db.dao().outboxMessage(screen)?.state)
+            assertEquals(OrderStep.START, state(chat).step)
+        }
+        // O APAGAR roda mesmo com a loja fechada: a pergunta presa é que sai, sem apagar.
+        val chat = newChat()
+        val question = requireNotNull(turn(chat, "APAGAR").outboxId)
+        assertEquals(question, turn(chat, "1").outboxId)
+        assertNull(db.dao().client(chat.clientId)?.anonymizedAt)
     }
 
     @Test
@@ -574,6 +649,36 @@ class ScreenNotDeliveredTest {
         lose(chat, "1", "UNCERTAIN")
         say(chat, "1")
         assertEquals(OrderStep.PRODUCT, state(chat).step)
+    }
+
+    @Test
+    fun `acknowledging uncertain replies does not turn them into not delivered`() = runBlocking<Unit> {
+        val chats = List(3) { newChat() }
+        for (chat in chats) {
+            say(chat, "Oi")
+            lose(chat, "1", "UNCERTAIN")
+        }
+        // "Já conferi" nas telas de saúde: as três viram FAILED, sem eco nenhum.
+        assertEquals(3, db.dao().acknowledgeUncertainOutbox())
+        for (chat in chats) {
+            say(chat, "1")
+            assertEquals(OrderStep.PRODUCT, state(chat).step)
+        }
+    }
+
+    @Test
+    fun `a reply that really failed is still shown again after the acknowledgement`() = runBlocking<Unit> {
+        val chat = newChat()
+        say(chat, "Oi")
+        lose(chat, "1", "FAILED")
+        val other = newChat()
+        say(other, "Oi")
+        lose(other, "1", "UNCERTAIN")
+        assertEquals(1, db.dao().acknowledgeUncertainOutbox())
+
+        val again = turn(chat, "1")
+        assertEquals(OrderStep.CATEGORY, state(chat).step)
+        assertTrue(again.reply.orEmpty(), again.reply.orEmpty().contains("Escolha uma categoria"))
     }
 
     @Test

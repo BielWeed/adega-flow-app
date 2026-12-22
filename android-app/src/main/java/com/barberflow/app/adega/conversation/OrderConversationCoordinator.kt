@@ -9,6 +9,7 @@ import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.OUTBOX_ACKNOWLEDGED_UNCERTAIN
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.InboundConversationCoordinator
 import com.barberflow.app.messaging.InboundConversationEngine
@@ -205,10 +206,16 @@ class OrderConversationCoordinator(
         }
 
         // A entrega da tela se confere ANTES de cancelar a fila (abaixo), pelo id da linha.
-        val screen = if (preservePendingPrompt && stored != null && !timedOut) {
+        var screen = if (preservePendingPrompt && stored != null && !timedOut) {
             screenOf(turn.conversationId, stored.state)
         } else {
             Screen.REACHED
+        }
+        // Loja que fechou com a tela ainda na fila: ela não sai mais (é cancelada abaixo) e quem responde é o aviso.
+        if (screen == Screen.QUEUED && stored != null && stored.state.step.answersAScreen() &&
+            !stored.state.step.runsWithStoreClosed() && !runner.storeOpen(turn.now)
+        ) {
+            screen = Screen.LOST
         }
 
         // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
@@ -380,6 +387,11 @@ class OrderConversationCoordinator(
             // Lista refeita ou tela reapresentada: só vale depois de SAIR, nem como digitação adiantada. Sem outbox, id
             // que nunca sai: segura até reenviar.
             outcome.menuRebuilt -> closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
+            // Mídia ou localização sobre um carrinho que não chegou: a resposta traz só as opções, sem os itens, mesmo
+            // quando refaz as categorias. O carrinho continua por ver.
+            screen != Screen.REACHED && turn.mediaKind != MediaKind.TEXT && stored != null &&
+                stored.state.step == OrderStep.CART && outcome.state.step == OrderStep.CART ->
+                closedTrackedState.copy(screenOutboxId = stored.state.screenOutboxId)
             // Resposta lateral (status, "não entendi", mídia) ou silêncio na mesma tela: a tela continua sendo a de antes,
             // entregue ou não.
             stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) ->
@@ -512,13 +524,15 @@ class OrderConversationCoordinator(
 
     /**
      * Situação da tela do passo (`screenOutboxId`), pela linha dela. Sem o dado (estado de antes dele) conta como
-     * entregue; UNCERTAIN também (pode ter chegado). Linha de outra conversa ou que sumiu não chegou.
+     * entregue; UNCERTAIN também (pode ter chegado), mesmo depois do "Já conferi". Linha de outra conversa ou que sumiu
+     * não chegou.
      */
     private suspend fun screenOf(conversationId: String, state: OrderConversationState): Screen {
         val id = state.screenOutboxId ?: return Screen.REACHED
         val row = db.dao().outboxMessage(id)?.takeIf { it.conversationId == conversationId } ?: return Screen.LOST
         return when {
             row.state == OUTBOX_STATE_SENT || row.state == OUTBOX_STATE_UNCERTAIN -> Screen.REACHED
+            row.state == OUTBOX_STATE_FAILED && row.nextAttemptAt == OUTBOX_ACKNOWLEDGED_UNCERTAIN -> Screen.REACHED
             row.state != OUTBOX_STATE_PENDING || row.attempts >= MAX_OUTBOX_ATTEMPTS -> Screen.LOST
             id in typedAheadScreens -> Screen.REACHED
             else -> Screen.QUEUED
@@ -562,6 +576,7 @@ class OrderConversationCoordinator(
         private const val OUTBOX_STATE_PENDING: String = "PENDING"
         private const val OUTBOX_STATE_SENT: String = "SENT"
         private const val OUTBOX_STATE_UNCERTAIN: String = "UNCERTAIN"
+        private const val OUTBOX_STATE_FAILED: String = "FAILED"
         private const val MAX_OUTBOX_ATTEMPTS: Int = 3
         private const val OUTBOX_HISTORY_LIMIT: Int = 100
 

@@ -129,7 +129,9 @@ class ClosedStoreMediaAsIn034Test {
                             if (decision == null) {
                                 case.append("erro: ").append(result.exceptionOrNull()!!::class.simpleName).append('\n')
                             } else {
-                                case.append(decision.toString()).append('\n')
+                                // Desde a 0.4.5 o campo `rebuiltOutboxId` da referência se chama `screenOutboxId`; o resto
+                                // do texto tem de ser igual.
+                                case.append(decision.toString().replace("screenOutboxId=", "rebuiltOutboxId=")).append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
                                     case.append("[emoji] ").append(withEmojis.format(reply)).append('\n')
