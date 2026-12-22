@@ -314,7 +314,9 @@ class OperationalMessageProcessor(
         suspend fun cancelAllPending() {
             val dao = db.dao()
             val conversationId = batch.identityHash
-            val unwarned = dao.pendingConfirmations(conversationId).filter { settings?.isConfirmationWarningRecorded(it.id) != true }
+            val unwarned = dao.pendingConfirmations(conversationId).filter {
+                settings?.isConfirmationWarningRecorded(it.id) != true && savedOrderStillStands(it.deduplicationKey)
+            }
             dao.cancelPendingOutbox(conversationId)
             if (unwarned.isNotEmpty()) {
                 unsentConfirmationIds += unwarned.map { it.id }
@@ -789,7 +791,11 @@ class OperationalMessageProcessor(
                         cancelAllPending()
                         TransactionOutcome.ConversationQuotaPaused(quota, effectiveBinding.automationSince)
                     }
-                    OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> TransactionOutcome.GlobalQuotaPaused
+                    // O robô para por até 1 hora e a notificação envelhece: o que esperava na fila não sai mais.
+                    OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
+                        cancelAllPending()
+                        TransactionOutcome.GlobalQuotaPaused
+                    }
                     OperationalQuotaResult.REJECTED ->
                         TransactionOutcome.Silent("Limite temporário de envio; o robô não respondeu")
                 }
@@ -833,6 +839,7 @@ class OperationalMessageProcessor(
                 }
                 OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
                     if (!snapshotCurrent()) throw StaleBatchException()
+                    cancelAllPending()
                     for (event in events) dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     return@withTransaction TransactionOutcome.GlobalQuotaPaused
                 }
@@ -1221,20 +1228,25 @@ class OperationalMessageProcessor(
                         if (item.isConfirmation) {
                             val currentState = db.dao().outboxMessage(item.outboxId)?.state
                             if (currentState == "FAILED" || currentState == "UNCERTAIN") {
+                                // O lote para aqui. A confirmação seguinte só fica na fila se a notificação foi TROCADA por
+                                // outra (ou não pôde ser lida): aí o retrato mais novo, ou a nova passada, ainda a leva.
+                                val mayStillGo = !snapshotCurrent() && !notificationDismissed()
+                                val unsent = mutableListOf<String>()
                                 for (j in (index + 1) until outcome.items.size) {
-                                    if (!outcome.items[j].isConfirmation) {
-                                        db.dao().cancelOutboxById(outcome.items[j].outboxId)
+                                    val next = outcome.items[j]
+                                    if (!next.isConfirmation) {
+                                        db.dao().cancelOutboxById(next.outboxId)
+                                    } else if (!mayStillGo) {
+                                        unsent += cancelItem(next)
                                     }
                                 }
                                 // Só FAILED avisa "não foi enviada": em UNCERTAIN o envio pode ter saído e outbox.uncertain
                                 // já exibe o alerta dedicado de conferência nas telas Funcionamento e Saúde do sistema.
-                                val confirmationFailed = currentState == "FAILED" && (
-                                    item.confirmationIds.isEmpty() ||
-                                        item.confirmationIds.any { db.dao().outboxMessage(it)?.state == "FAILED" }
-                                    )
-                                if (confirmationFailed) {
-                                    recordUnsentConfirmationWarning(expectedClient)
+                                if (currentState == "FAILED") {
+                                    unsent += item.confirmationIds.ifEmpty { listOf(item.outboxId) }
+                                        .filter { db.dao().outboxMessage(it)?.state == "FAILED" }
                                 }
+                                warnUnsentConfirmations(expectedClient, unsent)
                             } else if (
                                 currentState == "PENDING" &&
                                 !DataMaintenanceLock.isMaintenanceActive &&
@@ -1251,9 +1263,8 @@ class OperationalMessageProcessor(
                                     continue
                                 }
                                 // O despachante cancelou na hora de enviar (limite de respostas estourado): a confirmação do pedido
-                                // gravado morreu sem sair e a loja precisa saber. Este item e os seguintes: no limite da conversa
-                                // (minuto/hora) a pausa dela cancela TODAS as linhas PENDING (ConversationBindings.pause), e no
-                                // limite global os seguintes seguem PENDING e a função os ignora (só olha linhas CANCELLED).
+                                // gravado morreu sem sair e a loja precisa saber. Os seguintes do lote também não saem.
+                                for (j in (index + 1) until outcome.items.size) cancelItem(outcome.items[j])
                                 warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                             }
                         }
@@ -1418,6 +1429,40 @@ class OperationalMessageProcessor(
             "A resposta do pedido de $clientName já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
         settings?.recordDismissedConfirmationWarning(message, now(), warnedOutboxIds)
         settings?.diagnostic(message)
+    }
+
+    /** Avisa a dona, uma vez por confirmação, das que não saíram e cujo pedido segue de pé. */
+    private suspend fun warnUnsentConfirmations(clientId: String?, outboxIds: List<String>) {
+        val lost = outboxIds.filter { id ->
+            settings?.isConfirmationWarningRecorded(id) != true &&
+                db.dao().outboxMessage(id)?.let { savedOrderStillStands(it.deduplicationKey) } == true
+        }
+        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
+    }
+
+    /** Há confirmação destas linhas ainda na fila, com tentativa sobrando? */
+    internal suspend fun hasUnsentConfirmation(conversationId: String, outboxIds: Set<String>): Boolean =
+        DataMaintenanceLock.withProcessingIfIdle {
+            db.dao().pendingConfirmations(conversationId).any { it.id in outboxIds && it.attempts < 3 }
+        } == true
+
+    /**
+     * Encerra confirmações PENDING que não têm mais por onde sair e avisa a dona. [outboxIds] nulo vale para todas as da
+     * conversa. [unsendable] só é perguntado quando há linha na fila, já dentro da trava (nenhum envio anda junto).
+     */
+    internal suspend fun closeUnsentConfirmations(
+        conversationId: String,
+        outboxIds: Set<String>? = null,
+        unsendable: () -> Boolean = { true },
+    ) {
+        DataMaintenanceLock.withProcessingIfIdle {
+            val dao = db.dao()
+            val stuck = dao.pendingConfirmations(conversationId).filter { outboxIds == null || it.id in outboxIds }
+            if (stuck.isEmpty() || !unsendable()) return@withProcessingIfIdle
+            val closed = db.withTransaction { stuck.filter { dao.cancelOutboxById(it.id) == 1 }.map { it.id } }
+            val clientId = dao.messagingBinding(conversationId)?.clientId ?: dao.conversation(conversationId)?.clientId
+            warnUnsentConfirmations(clientId, closed)
+        }
     }
 
     private suspend fun cancelExpiredPendingConfirmations(
@@ -1711,6 +1756,8 @@ class OperationalMessageProcessor(
 
     private suspend fun dispatchBlocked(conversationId: String, expectedClient: String, generation: Long, outboxId: String): Boolean {
         if (settings != null && (settings.paused || !settings.operationalEnabled)) return true
+        // Licença vencida no meio do envio. Ouvinte caído não é desligamento: a reconexão relê a bandeja.
+        if (!enabled() && !listenerDroppedWhileOn()) return true
         val dao = db.dao()
         val current = dao.messagingBinding(conversationId) ?: return true
         if (current.blocked || current.paused || current.clientId != expectedClient || current.automationSince != generation ||
@@ -1774,7 +1821,11 @@ class OperationalMessageProcessor(
             return DispatchGate.Cancel("Robô desligado; não respondeu")
         }
         if (!enabled()) {
-            return DispatchGate.Defer()
+            return if (listenerDroppedWhileOn()) {
+                DispatchGate.Defer()
+            } else {
+                DispatchGate.Cancel("Robô desligado; não respondeu")
+            }
         }
         if (!snapshotCurrent()) {
             return DispatchGate.Defer(notificationDismissed = notificationDismissed())

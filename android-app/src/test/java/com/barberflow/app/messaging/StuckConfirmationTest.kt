@@ -1,0 +1,250 @@
+package com.barberflow.app.messaging
+
+import android.content.Context
+import com.barberflow.app.adega.domain.OpenOrderPolicy
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.testOrderEntity
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Pedido já gravado cuja confirmação não consegue mais sair: a linha não pode ficar PENDING para sempre em silêncio. Ela é
+ * encerrada e a dona é avisada uma vez, desde que o pedido ainda valha.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class StuckConfirmationTest : OwnerNoticeHarness() {
+    private lateinit var settings: MessagingSettings
+    private var t: Long = clock
+    private var expected: ConversationBinding? = null
+    private var notificationCurrent = true
+    private var dismissed = false
+    private var licensed = true
+
+    private val gated = object : MessagingAdapter {
+        override suspend fun send(conversationId: String, body: String): SendResult = deliverOperationalReply(
+            bindings = bindings,
+            settings = settings,
+            expected = expected,
+            conversationId = conversationId,
+            now = { t },
+            extraPermitted = { notificationCurrent && licensed },
+            effect = {
+                fake.sent += conversationId to body
+                SendResult.Sent
+            },
+        )
+    }
+
+    /** O primeiro envio faz [first] no lugar de entregar; os seguintes vão pela porta de verdade. */
+    private fun firstSend(first: suspend () -> SendResult) = object : MessagingAdapter {
+        private var calls = 0
+        override suspend fun send(conversationId: String, body: String): SendResult =
+            if (++calls == 1) first() else gated.send(conversationId, body)
+    }
+
+    private fun proc(adapter: MessagingAdapter = gated, pacing: ReplyPacing = ReplyPacing.None) = OperationalMessageProcessor(
+        db = db,
+        adapter = adapter,
+        enabled = { licensed && !settings.paused },
+        now = { t },
+        onDispatch = { expected = it },
+        settings = settings,
+        replyPacing = pacing,
+        snapshotCurrent = { notificationCurrent },
+        notificationDismissed = { dismissed },
+        conversationEngine = orderEngine(),
+        onOwnerNotice = { n -> OwnerNoticeDelivery.deliver(context, db, n) },
+    )
+
+    private suspend fun row(id: String): OutboxEntity = requireNotNull(db.dao().outboxMessage(id)) { "sem linha $id" }
+
+    private suspend fun goToReview() {
+        say(chat, *untilReview)
+        assertEquals("REVIEW", db.dao().conversation(chat)?.step)
+        fake.sent.clear()
+        t = clock + 60_000L
+    }
+
+    /** Um pedido antigo com a confirmação ainda na fila e o "1" do pedido novo: duas confirmações no mesmo lote. */
+    private suspend fun twoConfirmations(): OperationalBatch {
+        goToReview()
+        db.orders().insertOrder(
+            testOrderEntity(
+                id = "ord-old", orderNumber = 3, clientId = "client", status = "NEW",
+                createdAt = t - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS - 1000,
+            ),
+        )
+        t += 2000
+        db.dao().insertEvent(InboundEventEntity("old", t - 500))
+        db.dao().enqueue(OutboxEntity("reply:old", chat, "Pedido #3 recebido", "confirm:old|o:ord-old"))
+        return batch(chat, event("old", "1", t - 500), event("c1", "1", t))
+    }
+
+    private suspend fun assertClosedAndWarned(vararg ids: String) {
+        for (id in ids) {
+            assertEquals("$id não pode ficar na fila", "CANCELLED", row(id).state)
+            assertTrue("a dona precisa saber de $id", settings.isConfirmationWarningRecorded(id))
+        }
+        assertTrue(settings.dismissedConfirmationWarnings.any { it.message.contains("não foi enviada") })
+    }
+
+    private fun fillGlobalHour() {
+        context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit()
+            .putLong("op_hour_window", t)
+            .putInt("op_hour_count", MessagingSettings.MAX_HOURLY_REPLIES)
+            .commit()
+    }
+
+    @Before fun setupStuck() {
+        settings = MessagingSettings(context).apply { operationalEnabled = true; paused = false; setListenerConnected(true) }
+        t = clock
+        expected = null
+        notificationCurrent = true
+        dismissed = false
+        licensed = true
+    }
+
+    @After fun teardownStuck() {
+        settings.setListenerConnected(false)
+    }
+
+    // ---- A primeira confirmação do lote não sai: o que acontece com a segunda --------------------------------------
+
+    @Test fun `the second confirmation is closed and warned when the first one ends as failed`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = firstSend { SendResult.Failed("recusado pelo celular") }).process(events)
+
+        assertEquals("FAILED", row("reply:old").state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:old"))
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `the second confirmation is closed and warned when the first one ends uncertain`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = firstSend { throw IllegalStateException("o envio caiu no meio") }).process(events)
+
+        assertEquals("UNCERTAIN", row("reply:old").state)
+        assertFalse("a incerta tem alerta próprio de conferência", settings.isConfirmationWarningRecorded("reply:old"))
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `the second confirmation is closed when the notification was dismissed while the first failed`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = firstSend {
+            notificationCurrent = false
+            dismissed = true
+            SendResult.Failed("recusado pelo celular")
+        }).process(events)
+
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `control - a replaced notification keeps the second confirmation for the newer one`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = firstSend {
+            notificationCurrent = false
+            SendResult.Failed("recusado pelo celular")
+        }).process(events)
+
+        assertEquals("PENDING", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+    }
+
+    @Test fun `the second confirmation is closed and warned when the send quota refuses the first one`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = firstSend { SendResult.Unavailable(MessagingSettings.RATE_LIMIT_UNAVAILABLE_REASON) }).process(events)
+
+        assertClosedAndWarned("reply:old", "reply:c1")
+    }
+
+    @Test fun `a failed confirmation of an order the store cancelled meanwhile is not reported`() = runBlocking {
+        goToReview()
+
+        proc(adapter = firstSend {
+            val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+            db.orders().updateOrder(order.copy(status = "CANCELLED"))
+            SendResult.Failed("recusado pelo celular")
+        }).process(batch(chat, event("c1", "1", t)))
+
+        assertEquals("FAILED", row("reply:c1").state)
+        assertTrue("a loja cancelou: nada de alerta", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    // ---- Licença vence com o envio no meio --------------------------------------------------------------------------
+
+    @Test fun `a license that expires during the pacing closes the confirmation and warns`() = runBlocking {
+        goToReview()
+
+        proc(pacing = ReplyPacing { licensed = false }).process(batch(chat, event("c1", "1", t)))
+
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(OrderStatus.NEW, allOrders().single().order.status)
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `a license that expires while sending closes the confirmation and warns`() = runBlocking {
+        goToReview()
+
+        proc(adapter = firstSend {
+            licensed = false
+            gated.send(chat, "Pedido recebido")
+        }).process(batch(chat, event("c1", "1", t)))
+
+        assertTrue(fake.sent.isEmpty())
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `control - a dropped listener during the pacing keeps the confirmation queued`() = runBlocking {
+        goToReview()
+
+        proc(pacing = ReplyPacing {
+            licensed = false
+            settings.setListenerConnected(false)
+        }).process(batch(chat, event("c1", "1", t)))
+
+        assertEquals("PENDING", row("reply:c1").state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    // ---- Limite geral por hora --------------------------------------------------------------------------------------
+
+    @Test fun `the hourly limit on a resend closes the waiting confirmation and warns`() = runBlocking {
+        goToReview()
+        val events = batch(chat, event("c1", "1", t))
+        proc(adapter = firstSend { SendResult.Unavailable("Sem ação de resposta compatível") }).process(events)
+        assertEquals("PENDING", row("reply:c1").state)
+        t += 2000
+        fillGlobalHour()
+
+        proc().process(events)
+
+        assertTrue(settings.paused)
+        assertClosedAndWarned("reply:c1")
+    }
+
+    @Test fun `the hourly limit on a new message closes the confirmation that was waiting`() = runBlocking {
+        val events = twoConfirmations()
+        fillGlobalHour()
+
+        proc().process(events)
+
+        assertTrue(settings.paused)
+        assertClosedAndWarned("reply:old")
+    }
+}
