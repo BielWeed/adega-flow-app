@@ -1,7 +1,6 @@
 package com.barberflow.app.conversas
 
 import androidx.compose.ui.graphics.Color
-import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -185,7 +184,6 @@ internal fun robotHeaderStatus(
     statusRead: Boolean = true,
     whatsappBusinessInstalled: Boolean = true,
     androidSupported: Boolean = true,
-    storeRegistered: Boolean = true,
 ): RobotHeaderStatus {
     if (!statusRead) {
         return RobotHeaderStatus(
@@ -201,15 +199,14 @@ internal fun robotHeaderStatus(
             showSetupButton = false,
         )
     }
-    val prerequisitesMet = consent && permission && licensed && whatsappBusinessInstalled && storeRegistered
+    val prerequisitesMet = consent && permission && licensed && whatsappBusinessInstalled
     if (!prerequisitesMet) {
         val reason = when {
             !consent && !permission -> "Termine o passo a passo “Ligar o robô”."
             !permission -> "Falta liberar as notificações no passo a passo."
             !consent -> "Falta aceitar o termo no passo a passo “Ligar o robô”."
             !licensed -> "Falta ativar este aparelho na Instalação."
-            !whatsappBusinessInstalled -> "Instale o WhatsApp Business para o robô responder."
-            else -> UNREGISTERED_STORE_WARNING
+            else -> "Instale o WhatsApp Business para o robô responder."
         }
         return RobotHeaderStatus(
             statusText = reason,

@@ -124,7 +124,8 @@ internal suspend fun readEtapasPendentes(context: Context): List<EtapaInstalacao
         val licensed = activation.view().automationAllowed
         val notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context)
             .contains(context.packageName)
-        val roboPronto = settings.operationalEnabled &&
+        val roboPronto = isAndroidSupportedForRobot() &&
+            settings.operationalEnabled &&
             notificationPermission &&
             settings.listenerConnected &&
             isWhatsAppBusinessInstalled(context)
@@ -138,7 +139,6 @@ internal suspend fun readEtapasPendentes(context: Context): List<EtapaInstalacao
             licensed = licensed,
             roboPronto = roboPronto,
             bateriaLivre = bateriaLivre,
-            androidSuportado = isAndroidSupportedForRobot(),
         )
     }
 

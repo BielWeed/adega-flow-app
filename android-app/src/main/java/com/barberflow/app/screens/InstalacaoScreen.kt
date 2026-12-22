@@ -173,12 +173,12 @@ internal fun InstalacaoScreen(
         } else {
             etapasPendentes(
                 licensed = robot.licensed,
-                roboPronto = robot.operationalConsent &&
+                roboPronto = robot.androidSupported &&
+                    robot.operationalConsent &&
                     robot.notificationPermission &&
                     robot.listenerConnected &&
                     robot.whatsappBusinessInstalled,
                 bateriaLivre = health.batteryRestricted?.not(),
-                androidSuportado = robot.androidSupported,
             )
         }
     }

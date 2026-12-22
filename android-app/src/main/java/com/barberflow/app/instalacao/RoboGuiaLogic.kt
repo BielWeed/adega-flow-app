@@ -63,7 +63,6 @@ enum class EstadoFinalRoboGuia {
     PRECISA_ATIVACAO,
     /** Os 3 passos e a ativação estão prontos, mas falta instalar o WhatsApp Business. */
     PRECISA_WHATSAPP_BUSINESS,
-    /** Falta o nome da loja (aba Adega): sem ele o robô fica calado para todos. */
     PRECISA_CADASTRAR_LOJA,
     /** Os 3 passos, a ativação e o WhatsApp Business estão prontos, mas o robô segue pausado (`paused == true`). */
     PRONTO_PARA_LIGAR,
@@ -80,7 +79,6 @@ data class EstadoRoboGuia(
     val licencaAtiva: Boolean? = true,
     val whatsappBusinessInstalado: Boolean = true,
     val androidSuportado: Boolean = true,
-    /** `null` = ainda não lido ou a leitura falhou. */
     val lojaCadastrada: Boolean? = true,
 )
 
@@ -142,9 +140,6 @@ fun calcularProgressoRoboGuia(estado: EstadoRoboGuia): ProgressoRoboGuia {
         estado.licencaAtiva == null -> EstadoFinalRoboGuia.CONFERINDO_ATIVACAO
         !estado.licencaAtiva -> EstadoFinalRoboGuia.PRECISA_ATIVACAO
         !estado.whatsappBusinessInstalado -> EstadoFinalRoboGuia.PRECISA_WHATSAPP_BUSINESS
-        // Sem ter lido o cadastro não se afirma "respondendo" nem se manda cadastrar: segue conferindo.
-        estado.lojaCadastrada == null -> EstadoFinalRoboGuia.CONFERINDO_ATIVACAO
-        !estado.lojaCadastrada -> EstadoFinalRoboGuia.PRECISA_CADASTRAR_LOJA
         estado.pausado -> EstadoFinalRoboGuia.PRONTO_PARA_LIGAR
         else -> EstadoFinalRoboGuia.RESPONDENDO
     }
