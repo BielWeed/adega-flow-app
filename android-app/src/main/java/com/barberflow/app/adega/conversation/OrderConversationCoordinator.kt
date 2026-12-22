@@ -89,6 +89,15 @@ class OrderConversationCoordinator(
     private val isBlocked: suspend (String) -> Boolean,
 ) : InboundConversationCoordinator {
 
+    /**
+     * Telas que nasceram neste lote de uma escolha do cliente (o processador abre um coordenador por lote): a mensagem
+     * seguinte do MESMO lote é digitação adiantada e vale, mesmo com a tela ainda na fila.
+     */
+    private val typedAheadScreens = mutableSetOf<String>()
+
+    /** A tela do passo atual: chegou (ou é a digitação adiantada), está presa na fila, ou não vai sair mais. */
+    private enum class Screen { REACHED, QUEUED, LOST }
+
     override suspend fun process(
         turn: InboundTurn,
         preservePendingPrompt: Boolean,
@@ -195,8 +204,16 @@ class OrderConversationCoordinator(
             )
         }
 
-        // f. Prompt pendente preservado durante rajadas antes do envio.
-        if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT) {
+        // A entrega da tela se confere ANTES de cancelar a fila (abaixo), pelo id da linha.
+        val screen = if (preservePendingPrompt && stored != null && !timedOut) {
+            screenOf(turn.conversationId, stored.state)
+        } else {
+            Screen.REACHED
+        }
+
+        // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
+        // que a reapresenta.
+        if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
             val state = stored.state
             val normalized = normalizeCommand(turn.body)
 
@@ -241,11 +258,20 @@ class OrderConversationCoordinator(
                 )
             }
 
+            // (2-bis) A tela deste passo ainda está na fila, de um lote anterior (ou foi reapresentada): o que o cliente
+            // mandou responde a tela velha. Não escolhe nem grava nada, e a MESMA linha é entregue agora.
+            if (screen == Screen.QUEUED && state.step.answersAScreen() && !isGlobalCommand(normalized)) {
+                return@withTransaction InboundTurnResult(
+                    duplicate = false,
+                    reply = null,
+                    outboxId = state.screenOutboxId,
+                    unrecognizedInput = false,
+                )
+            }
+
             // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
             // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
-            // Lista refeita ainda na fila: número NÃO escolhe item (vem da tela velha), então também é engolido aqui.
-            val rebuiltReached = rebuiltMenuReachedClient(turn.conversationId, state)
-            if (!isEffectiveInputForStep(state, turn.body, normalized, rebuiltReached)) {
+            if (!isEffectiveInputForStep(state, turn.body, normalized)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,
@@ -274,9 +300,6 @@ class OrderConversationCoordinator(
                 id != null && dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
                     .any { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
             }
-        // Lista refeita (item mostrado deixou de valer) só libera os números quando a mensagem dela SAIU.
-        val rebuiltMenuUndelivered = stored != null && !timedOut &&
-            !rebuiltMenuReachedClient(turn.conversationId, stored.state)
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
         val outcome = runner.executeWithSession(
@@ -289,7 +312,7 @@ class OrderConversationCoordinator(
             timeoutMinutes = timeoutMinutes,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
-            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
+            screenUndelivered = screen != Screen.REACHED,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }
@@ -352,17 +375,20 @@ class OrderConversationCoordinator(
         } else {
             reviewTrackedState
         }
-        // Lista refeita neste turno: guarda a outbox que a carrega (sem outbox, id que nunca sai: segura até reenviar).
-        // Lista refeita antes que ainda não saiu e a conversa segue no mesmo passo e na mesma lista (mídia, status,
-        // comando global): o cliente continua com a tela velha, o gate segue valendo.
-        val previousRebuiltId = stored?.state?.rebuiltOutboxId
+        // Qual mensagem leva a tela do passo que ficou gravado.
         val finalState = when {
-            outcome.menuRebuilt -> closedTrackedState.copy(rebuiltOutboxId = outboxId ?: REBUILT_UNSENT)
-            previousRebuiltId != null && stored != null && rebuiltMenuUndelivered &&
-                outcome.state.step == stored.state.step && outcome.state.menu == stored.state.menu ->
-                closedTrackedState.copy(rebuiltOutboxId = previousRebuiltId)
-
-            else -> closedTrackedState.copy(rebuiltOutboxId = null)
+            // Lista refeita ou tela reapresentada: só vale depois de SAIR, nem como digitação adiantada. Sem outbox, id
+            // que nunca sai: segura até reenviar.
+            outcome.menuRebuilt -> closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
+            // Resposta lateral (status, "não entendi", mídia) ou silêncio na mesma tela: a tela continua sendo a de antes,
+            // entregue ou não.
+            stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) ->
+                closedTrackedState.copy(screenOutboxId = stored.state.screenOutboxId)
+            // Tela nova, nascida da mensagem do cliente.
+            else -> {
+                outboxId?.let { typedAheadScreens += it }
+                closedTrackedState.copy(screenOutboxId = outboxId)
+            }
         }
         runner.saveSession(
             conversationId = turn.conversationId,
@@ -415,13 +441,9 @@ class OrderConversationCoordinator(
         state: OrderConversationState,
         text: String,
         normalized: String,
-        rebuiltReached: Boolean,
     ): Boolean {
         if (isGlobalCommand(normalized)) return true
         val choice = parseMenuNumber(text)
-        // Lista refeita que ainda não saiu: número de lista não é entrada efetiva (a tela do cliente é a velha).
-        // Mesma regra que a máquina usa para reenviar a lista (uma definição só).
-        if (!rebuiltReached && isListDependentChoice(state, text, normalized)) return false
         return when (state.step) {
             OrderStep.ASK_NAME,
             OrderStep.QUANTITY,
@@ -489,17 +511,32 @@ class OrderConversationCoordinator(
     }
 
     /**
-     * A lista refeita guardada no estado (`rebuiltOutboxId`) já chegou ao cliente (SENT, ou UNCERTAIN: pode ter chegado)?
-     * Sem lista refeita pendente, vale `true`. A linha precisa ser desta conversa; id que não existe mais ou cancelado
-     * não conta (a tela do cliente segue sendo a velha).
+     * Situação da tela do passo (`screenOutboxId`), pela linha dela. Sem o dado (estado de antes dele) conta como
+     * entregue; UNCERTAIN também (pode ter chegado). Linha de outra conversa ou que sumiu não chegou.
      */
-    private suspend fun rebuiltMenuReachedClient(conversationId: String, state: OrderConversationState): Boolean {
-        val id = state.rebuiltOutboxId ?: return true
-        return db.dao().outboxMessage(id)?.let {
-            it.conversationId == conversationId && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN)
-        } == true
+    private suspend fun screenOf(conversationId: String, state: OrderConversationState): Screen {
+        val id = state.screenOutboxId ?: return Screen.REACHED
+        val row = db.dao().outboxMessage(id)?.takeIf { it.conversationId == conversationId } ?: return Screen.LOST
+        return when {
+            row.state == OUTBOX_STATE_SENT || row.state == OUTBOX_STATE_UNCERTAIN -> Screen.REACHED
+            row.state != OUTBOX_STATE_PENDING || row.attempts >= MAX_OUTBOX_ATTEMPTS -> Screen.LOST
+            id in typedAheadScreens -> Screen.REACHED
+            else -> Screen.QUEUED
+        }
     }
 
+    /** O que faz uma tela ser outra: passo, pedido, itens e lista. Contadores e marcas não contam. */
+    private fun screenIdentity(state: OrderConversationState): List<Any?> = listOf(
+        state.step,
+        state.orderKey,
+        state.cart,
+        state.menu,
+        state.page,
+        state.categoryId,
+        state.selectedProductId,
+        state.selectedVariantId,
+        state.selectedTemperature,
+    )
 
     companion object {
         internal const val REPLY_ID_PREFIX: String = "reply:"
@@ -528,7 +565,7 @@ class OrderConversationCoordinator(
         private const val MAX_OUTBOX_ATTEMPTS: Int = 3
         private const val OUTBOX_HISTORY_LIMIT: Int = 100
 
-        /** Marca "lista refeita sem outbox": nunca existe na fila, então o gate só cai quando uma lista nova sair. */
-        private const val REBUILT_UNSENT: String = "rebuilt:unsent"
+        /** Marca "tela refeita sem outbox": nunca existe na fila, então o gate só cai quando uma tela nova sair. */
+        private const val SCREEN_UNSENT: String = "screen:unsent"
     }
 }

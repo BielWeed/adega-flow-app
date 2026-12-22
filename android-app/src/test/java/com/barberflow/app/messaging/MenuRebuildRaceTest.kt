@@ -446,7 +446,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         )
         assertEquals(1, state().page)
         assertEquals("PENDING", db.dao().outboxMessage("reply:pn3")?.state)
-        assertNotNull("a página 2 ficou marcada como lista refeita que ainda não saiu", state().rebuiltOutboxId)
+        assertEquals("a página 2 é a tela que ainda não saiu", "reply:pn3", state().screenOutboxId)
         // A notificação sumiu e a resposta nunca vai sair: a linha é cancelada.
         db.dao().cancelOutboxById("reply:pn3")
 
@@ -461,7 +461,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("pn5", "1")
         assertEquals("depois de ver a lista, o 1 escolhe", OrderStep.PRODUCT, state().step)
         assertEquals("cat-10", state().categoryId)
-        assertNull("a marca de lista refeita foi solta", state().rebuiltOutboxId)
+        assertEquals("a tela do passo agora é a que acabou de sair", "reply:pn5", state().screenOutboxId)
     }
 
     @Test
@@ -471,7 +471,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("lp2", "1")
         clientSays("lp3", "10")
         assertEquals(1, state().page)
-        assertEquals("a página 2 já saiu: a marca de lista refeita só aponta para uma linha enviada", "SENT", db.dao().outboxMessage(requireNotNull(state().rebuiltOutboxId))?.state)
+        assertEquals("a página 2 já saiu: a marca de lista refeita só aponta para uma linha enviada", "SENT", db.dao().outboxMessage(requireNotNull(state().screenOutboxId))?.state)
 
         val before = sent().size
         clientSays("lp4", "10")
@@ -479,7 +479,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().page)
         assertNull(state().categoryId)
         assertEquals("o 10 não existe na última página: a lista é repetida", before + 1, sent().size)
-        assertNull("um número inválido numa lista que não mudou não marca lista refeita", state().rebuiltOutboxId)
+        assertEquals("um número inválido numa lista que não mudou não troca a tela", "reply:lp3", state().screenOutboxId)
 
         clientSays("lp5", "1")
         assertEquals("o número seguinte NÃO é engolido", OrderStep.PRODUCT, state().step)
@@ -497,7 +497,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("vb4", "voltar")
         assertEquals(OrderStep.CATEGORY, state().step)
         assertEquals(0, state().page)
-        assertNull("voltar não deixa número preso", state().rebuiltOutboxId)
+        assertEquals("voltar não deixa número preso: a tela do passo saiu", "SENT", db.dao().outboxMessage(requireNotNull(state().screenOutboxId))?.state)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
 
         clientSays("vb5", "1")

@@ -69,7 +69,7 @@ data class OrderTurnOutcome(
     val state: OrderConversationState,
     /** true quando a resposta é um aviso "loja fechada" novo (o coordenador grava o id da outbox no estado). */
     val closedNoticeIssued: Boolean = false,
-    /** A resposta traz uma lista refeita do catálogo de agora (o coordenador grava o id da outbox em `rebuiltOutboxId`). */
+    /** A resposta traz uma lista refeita do catálogo de agora (o coordenador grava o id da outbox em `screenOutboxId`). */
     val menuRebuilt: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
@@ -139,7 +139,7 @@ class OrderTurnRunner(
         timeoutMinutes: Int,
         reviewUndelivered: Boolean = false,
         closedNoticeDelivered: Boolean = false,
-        rebuiltMenuUndelivered: Boolean = false,
+        screenUndelivered: Boolean = false,
     ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
@@ -152,7 +152,7 @@ class OrderTurnRunner(
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
-            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
+            screenUndelivered = screenUndelivered,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -270,7 +270,7 @@ class OrderTurnRunner(
         timedOut: Boolean,
         reviewUndelivered: Boolean,
         closedNoticeDelivered: Boolean = false,
-        rebuiltMenuUndelivered: Boolean = false,
+        screenUndelivered: Boolean = false,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -299,7 +299,7 @@ class OrderTurnRunner(
             timedOut = timedOut,
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
-            rebuiltMenuUndelivered = rebuiltMenuUndelivered,
+            screenUndelivered = screenUndelivered,
             withEmojis = withEmojis,
         )
     }
