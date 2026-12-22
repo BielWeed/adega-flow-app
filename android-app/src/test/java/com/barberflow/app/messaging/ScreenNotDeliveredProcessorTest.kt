@@ -160,6 +160,7 @@ class ScreenNotDeliveredProcessorTest : OwnerNoticeHarness() {
         val rows = db.dao().outboxMessages().size
         deliver("b2", "2", failing)
         assertEquals(rows + 1, db.dao().outboxMessages().size)
+        assertEquals("o 2 sobre a lista que não saiu não escolhe", "CATEGORY", step())
         deliver("b3", "2", failing)
         assertEquals(rows + 2, db.dao().outboxMessages().size)
         assertEquals("CATEGORY", step())

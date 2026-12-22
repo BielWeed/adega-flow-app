@@ -7,7 +7,9 @@ import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.messaging.InboundTurn
@@ -391,9 +393,15 @@ class ScreenNotDeliveredTest {
         }
     }
 
+    /** Um pedido inteiro, já ENTREGUE: número novo com pedido em andamento não começa o segundo. */
     private suspend fun completeOrder(chat: Chat) {
         sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1", "Rua B, 45", "1", "1")
         assertEquals(OrderStep.COMPLETE, state(chat).step)
+        val store = OrderStore(db)
+        val order = store.openOrdersForClient(chat.clientId).single()
+        for (to in listOf(OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
+            assertTrue(store.moveStatus(order.id, to, clockMs, null) is StatusChangeResult.Moved)
+        }
     }
 
     @Test
