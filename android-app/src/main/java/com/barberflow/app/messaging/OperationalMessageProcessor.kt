@@ -289,7 +289,9 @@ class OperationalMessageProcessor(
             }
             return@withLock null
         }
-        val bindings = ConversationBindings(db)
+        // O `observe` pode bloquear a conversa pelo nome novo (a dona bloqueou o contato): o aviso "pediu atendimento" dela sai.
+        var bloqueadaPeloNome = false
+        val bindings = ConversationBindings(db, onLeftWaiting = { bloqueadaPeloNome = true })
         val wasEnabled = enabled()
         // Ouvinte caiu entre a checagem do serviço e aqui: a bandeja não está legível, então "robô desligado" seria falso e
         // queimaria a mensagem em inbound_events. Nada é gravado; a releitura da bandeja na reconexão traz a mensagem de volta.
@@ -300,6 +302,7 @@ class OperationalMessageProcessor(
         if (wasEnabled && (events.any { !it.own && routable(it) } || bindings.get(batch.identityHash) != null)) {
             bindings.observe(batch.identityHash, batch.displayLabel, currentTime)
         }
+        if (bloqueadaPeloNome) deliverOwnerNotices(listOf(OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)))
         // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
         val ownerNotices = mutableListOf<OwnerNotice>()
         var expiredConfirmationClientId: String? = null

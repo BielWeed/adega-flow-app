@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.contatos.bloquearAoMudarRotulo
 import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
@@ -83,7 +84,8 @@ internal fun isWaitingForStore(binding: ConversationBinding, session: com.barber
  * Tracks WhatsApp Business conversations, operator overrides (pause/relink) and block list.
  *
  * [onLeftWaiting] é chamado (fora da transação) quando uma conversa deixa de esperar a loja por uma ação do dono
- * (devolver, bloquear, separar, trocar ou desligar o cliente): quem monta a tela usa isso para tirar o aviso do celular.
+ * (devolver, bloquear, separar, trocar ou desligar o cliente, ou o bloqueio pelo nome novo em [observe]): quem monta usa isso para
+ * tirar o aviso do celular.
  */
 class ConversationBindings(
     private val db: AppDatabase,
@@ -93,13 +95,15 @@ class ConversationBindings(
         // A agenda do celular (se o reconhecimento for precisar dela) é lida ANTES e FORA da transação: o Room não fica preso
         // esperando o ContentResolver.
         val agenda = lerAgendaParaReconhecer(db, id, label.take(120))
-        observeEmTransacao(id, label, now, agenda)
+        // Nome novo que a dona já tinha bloqueado: a conversa nasce bloqueada aqui e deixa de esperar a loja.
+        if (observeEmTransacao(id, label, now, agenda)) onLeftWaiting(id)
     }
-    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?) = db.withTransaction {
+    /** Verdadeiro só quando o nome novo da conversa a bloqueou agora ([bloquearAoMudarRotulo]). */
+    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?): Boolean = db.withTransaction {
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
-        if (current != null && current.lastSeenAt > now) return@withTransaction
+        if (current != null && current.lastSeenAt > now) return@withTransaction false
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
         // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, mesmo depois de voltar ao robô): reconhece quem a dona já
         // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
@@ -107,8 +111,8 @@ class ConversationBindings(
         // pedidos pergunta o nome (com o aviso LGPD) e a idade como sempre. Nada aqui grava esses campos.
         if ((current == null || ehConversaReconhecivel(db, current)) &&
             reconhecerNaPrimeiraMensagem(db, id, label.take(120), now, current, agenda)
-        ) return@withTransaction
-        if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction
+        ) return@withTransaction false
+        if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction false
         val incomingLabel = label.take(120)
         val preservedLabel = if (
             current != null &&
@@ -119,6 +123,9 @@ class ConversationBindings(
             current.displayLabel
         } else {
             incomingLabel
+        }
+        if (current != null && !current.blocked && bloquearAoMudarRotulo(db, current, preservedLabel, now)) {
+            return@withTransaction true
         }
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
             ?: ConversationBinding(
@@ -133,6 +140,7 @@ class ConversationBindings(
                 invalidStreak = 0,
             )
         dao.saveMessagingBinding(updated)
+        false
     }
     suspend fun get(id: String): ConversationBinding? = db.dao().messagingBinding(id)
     /**
