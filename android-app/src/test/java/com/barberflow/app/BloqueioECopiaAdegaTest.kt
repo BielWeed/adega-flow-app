@@ -7,6 +7,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.clientesconversas.ClientesAcoes
+import com.barberflow.app.clientesconversas.FiltroClientes
+import com.barberflow.app.clientesconversas.RoboAgora
+import com.barberflow.app.clientesconversas.montarClientes
+import com.barberflow.app.clientesconversas.montarDetalhe
 import com.barberflow.app.contatos.ContatoCelular
 import com.barberflow.app.contatos.ContatosEscolhas
 import com.barberflow.app.contatos.ContatosFonte
@@ -59,6 +63,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * O pacote de bloqueio e de cópia de segurança (porte do Barber Flow 0.5.43) pelas regras que só a Adega tem: cliente apagado
@@ -353,13 +358,29 @@ class BloqueioECopiaAdegaTest {
     private fun contatoCom(chave: String, nome: String, vararg numeros: String) =
         ContatoCelular(chave.hashCode().toLong(), chave, nome, numeros.map { NumeroContato(it, null, 2, null) })
 
-    private suspend fun bloquearNosContatos(contato: ContatoCelular): Pair<ContatosImportacao, ResultadoGravacao.Gravado> {
-        val importacao = ContatosImportacao(db, Agenda(contato), agora = { t0 })
-        val reconhecido = reconhecerContatos(listOf(contato), emptyList(), emptyList()).single()
-        val gravado = importacao.gravar(
-            ContatosEscolhas(listOf(EscolhaContato(reconhecido, TipoEscolha.BLOQUEAR, numero = null)), emptyList()),
-        ) as ResultadoGravacao.Gravado
+    private suspend fun bloquearNosContatos(vararg contatos: ContatoCelular): Pair<ContatosImportacao, ResultadoGravacao.Gravado> {
+        val importacao = ContatosImportacao(db, Agenda(*contatos), agora = { t0 })
+        val escolhas = reconhecerContatos(contatos.toList(), emptyList(), emptyList())
+            .map { EscolhaContato(it, TipoEscolha.BLOQUEAR, numero = null) }
+        val gravado = importacao.gravar(ContatosEscolhas(escolhas, emptyList())) as ResultadoGravacao.Gravado
         return importacao to gravado
+    }
+
+    /** O toque em Desbloquear na linha de Bloqueados que tem [id]: quantas soltou e se a tela avisa que sobrou bloqueio. */
+    private suspend fun tocarDesbloquear(id: String): Pair<Int, Boolean> {
+        val clientes = db.clientesDao().allClients()
+        val bindings = db.clientesDao().allMessagingBindings()
+        val zona = ZoneId.of("America/Sao_Paulo")
+        val linha = montarClientes(
+            clients = clientes, bindings = bindings, sessions = emptyList(), now = t0, zone = zona, filtro = FiltroClientes.BLOQUEADOS,
+        ).linhas.single { id in it.conversationIds }
+        val ids = montarDetalhe(
+            linha = linha, clients = clientes, bindings = bindings, sessions = emptyList(), now = t0, zone = zona, robo = RoboAgora.RESPONDE,
+        ).desbloquearConversaIds
+        val acoes = ClientesAcoes(db)
+        var ligado = false
+        val soltas = acoes.desbloquear(ids, t0 + 2_000L) { ligado = true }
+        return soltas to (ligado || acoes.marcadorQueFicou(ids))
     }
 
     private suspend fun conversaPeloTelefone(id: String, rotulo: String, bloqueada: Boolean = false) = db.dao().saveMessagingBinding(
@@ -391,26 +412,74 @@ class BloqueioECopiaAdegaTest {
         assertNotNull("o bloqueio do outro Carlos não é gasto", binding(preBlockId(bloqueado.chave)))
     }
 
-    @Test fun `unblocking either row of one person releases the number shown apart`() = runBlocking {
-        val gustavo = contatoCom("k-gustavo", "Gustavo Reis", "(34) 99111-1111", "(34) 99222-2222")
-        val diego = contatoCom("k-diego", "Diego Costa", "(34) 99444-1111", "(34) 99444-2222")
-        conversaPeloTelefone(chat, "+55 34 99111-1111")
-        conversaPeloTelefone(chat2, "+55 34 99444-1111")
-        bloquearNosContatos(gustavo)
-        bloquearNosContatos(diego)
+    @Test fun `a homonym born blocked is freed alone and the really blocked person stays without an answer`() = runBlocking {
+        val carlos = contatoCom("k-carlos-dois", "Carlos Mendes", "(34) 99111-1111", "(34) 99111-2222")
+        bloquearNosContatos(carlos)
+        escreve(chat, "Carlos Mendes", "homonimo", t0 + 1_000L)
         assertTrue(requireNotNull(binding(chat)).blocked)
-        assertTrue(requireNotNull(binding(chat2)).blocked)
 
-        // Pela linha do nome (o marcador): solta também a conversa que aparece pelo telefone.
-        assertEquals(2, ClientesAcoes(db).desbloquear(listOf(preBlockId(gustavo.chave)), t0 + 1_000L))
+        assertEquals(1 to true, tocarDesbloquear(chat))
+
         assertFalse(requireNotNull(binding(chat)).blocked)
-        assertNull(binding(preBlockId(gustavo.chave)))
-        assertTrue("a outra pessoa não é tocada", requireNotNull(binding(chat2)).blocked)
+        assertNotNull("o marcador fica", binding(preBlockId(carlos.chave)))
+        escreve(chat2, "Carlos Mendes", "bloqueado-de-verdade", t0 + 3_000L)
+        assertTrue(requireNotNull(binding(chat2)).blocked)
+        assertTrue("sem resposta para o bloqueado", fake.sent.isEmpty())
+    }
 
-        // Pela linha do telefone (a conversa): solta também o marcador.
-        assertEquals(2, ClientesAcoes(db).desbloquear(listOf(chat2), t0 + 2_000L))
-        assertFalse(requireNotNull(binding(chat2)).blocked)
-        assertNull(binding(preBlockId(diego.chave)))
+    @Test fun `a landline shared by two blocked contacts never frees one along with the other`() = runBlocking {
+        val um = contatoCom("k-forn-um", "Fornecedor Um", "(34) 3212-0000", "(34) 99111-1111")
+        val dois = contatoCom("k-forn-dois", "Fornecedor Dois", "(34) 3212-0000", "(34) 99222-2222")
+        conversaPeloTelefone(chat, "+55 34 3212-0000")
+        bloquearNosContatos(um, dois)
+        assertTrue(requireNotNull(binding(chat)).blocked)
+
+        assertEquals(1 to true, tocarDesbloquear(preBlockId(dois.chave)))
+        assertNotNull(binding(preBlockId(um.chave)))
+        assertTrue(requireNotNull(binding(chat)).blocked)
+
+        assertEquals(1 to true, tocarDesbloquear(chat))
+        assertNotNull("soltar o fixo não solta o outro contato", binding(preBlockId(um.chave)))
+    }
+
+    @Test fun `with three numbers the name row says something stayed and the phone row is still blocked`() = runBlocking {
+        val gustavo = contatoCom("k-gustavo-linhas", "Gustavo Reis", "(34) 99111-1111", "(34) 99222-2222", "(34) 99333-3333")
+        conversaPeloTelefone(chat, "Gustavo Reis")
+        conversaPeloTelefone(chat2, "+55 34 99111-1111")
+        bloquearNosContatos(gustavo)
+
+        assertEquals(2 to true, tocarDesbloquear(chat))
+
+        assertTrue(requireNotNull(binding(chat2)).blocked)
+        escreve(chat2, "Gustavo Reis", "pelo-telefone", t0 + 3_000L)
+        assertTrue(requireNotNull(binding(chat2)).blocked)
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `one person with two numbers takes a second tap and then both are answered`() = runBlocking {
+        val gustavo = contatoCom("k-gustavo-dois", "Gustavo Reis", "(34) 99111-1111", "(34) 99222-2222")
+        conversaPeloTelefone(chat, "+55 34 99111-1111")
+        bloquearNosContatos(gustavo)
+
+        assertEquals(1 to true, tocarDesbloquear(preBlockId(gustavo.chave)))
+        assertTrue(requireNotNull(binding(chat)).blocked)
+        assertEquals(1 to false, tocarDesbloquear(chat))
+
+        escreve(chat, "Gustavo Reis", "numero-um", t0 + 10_000L)
+        val depoisDoPrimeiro = fake.sent.size
+        assertTrue("o primeiro número é respondido", depoisDoPrimeiro > 0)
+        escreve(chat2, "Gustavo Reis", "numero-dois", t0 + 11_000L)
+        assertTrue("o segundo número é respondido", fake.sent.size > depoisDoPrimeiro)
+    }
+
+    @Test fun `a contact with a single number is unblocked with no warning`() = runBlocking {
+        val diego = contatoCom("k-diego-um", "Diego Costa", "(34) 99444-1111")
+        val bruno = contatoCom("k-bruno-um", "Bruno Lima", "(34) 99555-1111")
+        conversaPeloTelefone(chat, "+55 34 99444-1111")
+        bloquearNosContatos(diego, bruno)
+
+        assertEquals(1 to false, tocarDesbloquear(chat))
+        assertEquals(1 to false, tocarDesbloquear(preBlockId(bruno.chave)))
     }
 
     @Test fun `a conversation the owner had blocked before the import is not released along with the contact`() = runBlocking {

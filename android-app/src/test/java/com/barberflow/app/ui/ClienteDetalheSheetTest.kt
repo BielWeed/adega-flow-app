@@ -261,7 +261,27 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         esperar("a folha fechou") { !aberta }
         assertNotNull("o outro bloqueio continua", binding(marcador.conversationId))
         assertEquals(
-            listOf("Conversa desbloqueada. Ainda há um bloqueio com este nome em Bloqueados. Se for outro número desta pessoa, desbloqueie lá também."),
+            listOf("Conversa desbloqueada. Ainda há um bloqueio ligado a ela em Bloqueados. Se for da mesma pessoa, desbloqueie lá também."),
+            mensagens.toList(),
+        )
+    }
+
+    @Test
+    fun `desbloquear of a marker says so when a linked conversation stays blocked in another row`() {
+        val conv = conversa("c1", "+55 34 99111-2233", null, paused = true, blocked = true)
+        val marcador = MessagingBindingEntity(
+            conversationId = preBlockId("k-caio-fixo"), displayLabel = "Caio", clientId = null, paused = true,
+            lastSeenAt = 0L, blocked = true, pausedAt = 0L,
+        )
+        semear(conversas = listOf(conv, marcador))
+        runBlocking { db.dao().insertEvent(InboundEventEntity(juntoEventKey(marcador.conversationId, conv.conversationId), at("08:00"))) }
+        abrir("Caio")
+        clicar("Desbloquear")
+        esperar("o marcador foi apagado") { binding(marcador.conversationId) == null }
+        esperar("a folha fechou") { !aberta }
+        assertTrue("a conversa da outra linha continua bloqueada", binding(conv.conversationId)!!.blocked)
+        assertEquals(
+            listOf("Conversa desbloqueada. Ainda há um bloqueio ligado a ela em Bloqueados. Se for da mesma pessoa, desbloqueie lá também."),
             mensagens.toList(),
         )
     }

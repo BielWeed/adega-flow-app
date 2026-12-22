@@ -77,10 +77,9 @@ internal fun marcadoEventKey(marcadorId: String): String =
     "$MARCADO_EVENT_PREFIX$marcadorId"
 
 /**
- * Prova que esta conversa e o marcador são da mesma pessoa: gravada na importação (quando o marcador nasce junto das
- * conversas bloqueadas) e quando um marcador com [variosEventKey] bloqueia uma conversa e continua ativo. Sem esta marca, o
- * marcador pode ser de um homônimo e fica ao desbloquear a conversa à mão. É apagada com o marcador, acompanha a troca de id
- * em `ContatosRenomeSync` e vai na cópia de segurança junto do marcador.
+ * A importação bloqueou esta conversa e o marcador para o MESMO contato, que a agenda prova. Só a importação grava: conversa
+ * bloqueada depois por um marcador casa só pelo nome. Sem esta marca, o marcador pode ser de um homônimo e fica ao desbloquear a
+ * conversa à mão. É apagada com o marcador, acompanha a troca de id em `ContatosRenomeSync` e vai na cópia junto do marcador.
  */
 internal fun juntoEventKey(marcadorId: String, conversationId: String): String =
     "${juntoPrefixo(marcadorId)}$conversationId"
@@ -89,6 +88,18 @@ private fun juntoPrefixo(marcadorId: String): String = "$JUNTO_EVENT_PREFIX$marc
 
 private suspend fun chavesJunto(dao: AppDao, marcadorId: String): List<String> =
     juntoPrefixo(marcadorId).let { dao.chavesDeEventos(it, it.dropLast(1) + ";") }
+
+/** A outra ponta de cada ligação `junto:` que toca alguma das linhas [ids]: a conversa de um marcador, ou o marcador de uma conversa. */
+internal suspend fun outrasPontasJunto(dao: AppDao, ids: List<String>): List<String> =
+    dao.chavesDeEventos(JUNTO_EVENT_PREFIX, JUNTO_EVENT_PREFIX.dropLast(1) + ";").flatMap { chave ->
+        ids.mapNotNull { id ->
+            when {
+                chave.startsWith(juntoPrefixo(id)) -> chave.removePrefix(juntoPrefixo(id))
+                chave.endsWith(":$id") -> chave.removePrefix(JUNTO_EVENT_PREFIX).removeSuffix(":$id")
+                else -> null
+            }
+        }
+    }
 
 /** Grava a marca com esta hora mesmo se ela já existir (`insertEvent` sozinho manteria a hora velha). */
 internal suspend fun gravarMarcaComHora(dao: AppDao, eventKey: String, hora: Long) {
@@ -229,9 +240,6 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
                 if (dao.inboundEventCount(variosEventKey(marcador.conversationId)) == 0) {
                     clientes.deleteMessagingBinding(marcador.conversationId)
                     apagarMarcasDoMarcador(dao, marcador.conversationId)
-                } else {
-                    // O marcador continua para outros números: registra que esta conversa foi bloqueada por ele.
-                    dao.insertEvent(InboundEventEntity(juntoEventKey(marcador.conversationId, id), now))
                 }
             }
             if (atual != null) {
@@ -337,8 +345,6 @@ internal suspend fun bloquearAoMudarRotulo(
         if (dao.inboundEventCount(variosEventKey(consumido.conversationId)) == 0) {
             clientes.deleteMessagingBinding(consumido.conversationId)
             apagarMarcasDoMarcador(dao, consumido.conversationId)
-        } else {
-            dao.insertEvent(InboundEventEntity(juntoEventKey(consumido.conversationId, atual.conversationId), now))
         }
     } else {
         // Cliente apagado (LGPD) não é cadastro de ninguém: a conversa dele é bloqueada como a de quem não tem cliente.
