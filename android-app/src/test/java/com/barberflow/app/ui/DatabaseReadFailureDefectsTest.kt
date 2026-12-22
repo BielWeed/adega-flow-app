@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +20,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.safeDatabaseFlow
@@ -156,14 +156,6 @@ class DatabaseReadFailureDefectsTest {
         }
     }
 
-    /** O nó com este texto anuncia mudanças em liveRegion Polite (aviso calmo, sem interromper o leitor de tela)? */
-    private fun DatabaseFailureTestActivity.assertPolite(text: String) {
-        val node = roots(this).flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
-        } ?: error("nenhum nó com o texto '$text'; tem: ${texts(this)}")
-        assertEquals(LiveRegionMode.Polite, node.config.getOrNull(SemanticsProperties.LiveRegion))
-    }
-
     private fun DatabaseFailureTestActivity.doesNotShow(vararg unexpected: String) {
         val on = texts(this)
         for (text in unexpected) {
@@ -234,15 +226,15 @@ class DatabaseReadFailureDefectsTest {
         activity.shows("Instalação", "Para o robô funcionar", "Conversas agora ficam em Clientes.")
         activity.doesNotShow("Não foi possível conferir as conversas", "Nenhuma conversa ainda")
 
-        // Em Clientes, a falha só das conversas vira um aviso calmo (Polite) e a lista de clientes continua inteira.
+        // Em Clientes, a falha só das conversas mostra a tela de erro 02d (nada foi apagado, "Tentar de novo"): o estado de cada
+        // pessoa vem das conversas, então a lista não seria confiável.
         controller?.let { runCatching { it.pause().stop().destroy() } }
         runBlocking { db.dao().saveClient(ClientEntity("c-lista", "André Souza", "(34) 99811-2020")) }
         val clientes = launch {
             OperationalApp(db = db, initialState = AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         }
-        clientes.shows("Não foi possível conferir as conversas agora. Nada foi apagado.", "Clientes", "André Souza", "Novo cliente")
-        clientes.doesNotShow("Não deu para carregar agora")
-        clientes.assertPolite("Não foi possível conferir as conversas agora. Nada foi apagado.")
+        clientes.shows(ClientesTextos.ERRO_TITULO, ClientesTextos.ERRO_TEXTO, ClientesTextos.ERRO_TENTAR_DE_NOVO, "Clientes")
+        clientes.doesNotShow("André Souza", "Não deu para abrir seus dados")
     }
 
     @Test
