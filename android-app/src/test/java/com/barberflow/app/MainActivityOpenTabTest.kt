@@ -54,7 +54,7 @@ class MainActivityOpenTabTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
         try {
             val on = screenTexts(controller.get())
-            assertTrue("esperava a aba Clientes; tem: $on", on.any { it == "Buscar por nome ou telefone" } && on.any { it.startsWith("Nenhum cliente cadastrado") })
+            assertTrue("esperava a aba Clientes; tem: $on", on.any { it == "Nenhum cliente ainda" } && on.any { it == "Trazer dos contatos" })
             assertFalse("o extra sai da intenção (não reabre a aba na rotação)", controller.get().intent.hasExtra(MainActivity.EXTRA_OPEN_TAB))
         } finally {
             controller.destroy()

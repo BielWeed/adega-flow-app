@@ -178,7 +178,8 @@ class RobotAlertNavigationTest {
         ).setup()
         controller = warmClientes
         val clientesActivity = warmClientes.get()
-        shows(clientesActivity, "Buscar por nome ou telefone")
+        // Banco sem clientes: a tela Clientes não tem busca, mostra o estado vazio.
+        shows(clientesActivity, "Nenhum cliente ainda")
 
         warmClientes.newIntent(tapPermission)
         settle(clientesActivity)
