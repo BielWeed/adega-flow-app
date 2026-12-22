@@ -409,4 +409,37 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         assertEquals("CANCELLED", row("reply:a1")?.state)
         assertNotNull(row("reply:f1"))
     }
+
+    @Test fun `photo and decorated 3 cut through the pix receipt guard and answer status`() = runBlocking<Unit> {
+        inMainMenuWithOpenPix()
+        deliver(photo("f1", t - 1), event("n3", "3)", t))
+        assertEquals("só a resposta do status: ${sent()}", 1, sent().size)
+        assertTrue(sent().single(), sent().single().contains("#14"))
+        assertFalse(sent().single(), sent().single().contains("Recebi sua imagem"))
+        assertEquals("CANCELLED", row("reply:f1")?.state)
+    }
+
+    @Test fun `photo and decorated 4 right after an order cut through the pix receipt guard and warn the store`() = runBlocking<Unit> {
+        inCompleteWithOpenPix()
+        deliver(photo("f1", t - 1), event("n4", "*4*", t))
+        assertFalse(sent().toString(), sent().any { it.contains("Recebi sua imagem") })
+        assertTrue(sent().toString(), sent().any { it.contains("Já avisei") })
+        assertEquals("CANCELLED", row("reply:f1")?.state)
+        assertEquals(OrderStep.HANDOFF, state().step)
+    }
+
+    @Test fun `text and photo in one batch accepts decorated 3 via suggestedSinceScreen`() = runBlocking<Unit> {
+        textAndPhotoRightAfterTheOrder()
+        deliver(event("n3", "*3*", t))
+        assertOnlyTheStatusWentOut()
+        deliver(event("n3b", "opção 3", t))
+        assertOnlyTheStatusWentOut()
+    }
+
+    @Test fun `photo and decorated 1 or 0 stay swallowed by the pix receipt guard`() = runBlocking<Unit> {
+        inMainMenuWithOpenPix()
+        deliver(photo("f1", t - 2), event("n1", "1)", t - 1), event("z0", "0)", t))
+        assertOnlyTheReceiptWentOut("foto + 1) + 0)")
+        assertEquals(OrderStep.MAIN_MENU, state().step)
+    }
 }

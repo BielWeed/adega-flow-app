@@ -224,7 +224,7 @@ class OrderConversationCoordinator(
         // Menu que o cliente não viu, mas uma resposta que saiu depois dele mandou "responda N": esse número, e só ele, vale.
         if (screen == Screen.LOST && stored != null && stored.state.step == OrderStep.MAIN_MENU &&
             turn.mediaKind == MediaKind.TEXT &&
-            suggestedSinceScreen(turn.conversationId, stored.state, normalizeCommand(turn.body))
+            parseMenuNumber(turn.body)?.let { suggestedSinceScreen(turn.conversationId, stored.state, it) } == true
         ) {
             screen = Screen.REACHED
         }
@@ -238,7 +238,7 @@ class OrderConversationCoordinator(
             // (1) ASK_NAME: engole enquanto a pergunta do nome DESTA fase ainda não chegou ao cliente, ou enquanto há um
             // "não entendi" na fila e o balão seguinte também não é nome: o nome válido continua passando.
             if (state.step == OrderStep.ASK_NAME &&
-                !isGlobalCommand(normalized) &&
+                !isGlobalCommand(normalized, turn.body) &&
                 (!nameQuestionReachedClient(turn.conversationId, turn.clientId, state.orderKey) ||
                     parseOrderClientName(turn.body) == null)
             ) {
@@ -278,7 +278,7 @@ class OrderConversationCoordinator(
 
             // (2-bis) A tela deste passo ainda está na fila, de um lote anterior (ou foi reapresentada): o que o cliente
             // mandou responde a tela velha. Não escolhe nem grava nada, e a MESMA linha é entregue agora.
-            if (screen == Screen.QUEUED && state.step.answersAScreen() && !isGlobalCommand(normalized)) {
+            if (screen == Screen.QUEUED && state.step.answersAScreen() && !isGlobalCommand(normalized, turn.body)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,
@@ -450,24 +450,25 @@ class OrderConversationCoordinator(
         if (turn.mediaKind != MediaKind.TEXT) return false
         val normalized = normalizeCommand(turn.body)
         if (isApagarCommand(normalized)) return true
-        val menuNumbers = (normalized == "3" || normalized == "4") &&
+        val number = parseMenuNumber(turn.body)
+        val menuNumbers = (number == 3 || number == 4) &&
             runner.shortcutsActiveFor(turn.clientId, state, turn.now)
-        return isStatusRequest(normalized, menuNumbers) || isHumanRequest(normalized, menuNumbers)
+        return isStatusRequest(normalized, menuNumbers, turn.body) || isHumanRequest(normalized, menuNumbers, turn.body)
     }
 
-    private fun isGlobalCommand(normalized: String): Boolean =
+    private fun isGlobalCommand(normalized: String, text: String): Boolean =
         isApagarCommand(normalized) ||
             isStatusCommand(normalized) ||
             isHumanCommand(normalized) ||
-            isMenuCommand(normalized)
+            isMenuCommand(normalized, text)
 
     private fun isValidOptionForPayment(
         state: OrderConversationState,
         text: String,
         normalized: String,
     ): Boolean {
-        if (isGlobalCommand(normalized) || isBackCommand(normalized)) return true
-        val choice = parseMenuNumber(text)
+        if (isGlobalCommand(normalized, text) || isBackCommand(normalized)) return true
+        val choice = parsePlainMenuNumber(text)
         return choice != null && state.menu.getOrNull(choice - 1) != null
     }
 
@@ -476,7 +477,7 @@ class OrderConversationCoordinator(
         text: String,
         normalized: String,
     ): Boolean {
-        if (isGlobalCommand(normalized)) return true
+        if (isGlobalCommand(normalized, text)) return true
         val choice = parseMenuNumber(text)
         return when (state.step) {
             OrderStep.ASK_NAME,
@@ -561,13 +562,13 @@ class OrderConversationCoordinator(
     }
 
     /** Depois da tela de [state] saiu uma resposta que manda responder [number]? (O comprovante Pix pede "3"; o STATUS, "4".) */
-    private suspend fun suggestedSinceScreen(conversationId: String, state: OrderConversationState, number: String): Boolean =
+    private suspend fun suggestedSinceScreen(conversationId: String, state: OrderConversationState, number: Int): Boolean =
         db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
             .takeWhile { it.id != state.screenOutboxId }
             .any { row ->
                 val suggested = when {
-                    row.deduplicationKey.startsWith(row.id + PIX_RECEIPT_MARKER) -> "3"
-                    row.deduplicationKey == row.id + STORE_NUMBER_MARKER -> "4"
+                    row.deduplicationKey.startsWith(row.id + PIX_RECEIPT_MARKER) -> 3
+                    row.deduplicationKey == row.id + STORE_NUMBER_MARKER -> 4
                     else -> null
                 }
                 suggested == number && screenOf(conversationId, state.copy(screenOutboxId = row.id)) == Screen.REACHED

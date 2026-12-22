@@ -379,6 +379,25 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertEquals("MAIN_MENU", step())
     }
 
+    @Test fun `decorated zero returns from human waiting while phrases with zero stay waiting`() = runBlocking {
+        clientSays("ask-keep", "atendente", 0)
+        clientSays("bloco", "bloco 0", 11)
+        assertEquals("HANDOFF", step())
+        clientSays("space-nums", "0 12", 22)
+        assertEquals("HANDOFF", step())
+        clientSays("two-dots", "0..", 23)
+        assertEquals("HANDOFF", step())
+
+        for ((idx, zero) in listOf("0.", "0)", "0-", "*0*", "opção 0", "0️⃣", "0\u20E3").withIndex()) {
+            val min = 30L + idx * 2L
+            if (step() != "HANDOFF") clientSays("ask-$idx", "atendente", min)
+            assertEquals("HANDOFF", step())
+            clientSays("zero-$idx", zero, min + 1)
+            assertEquals("'$zero' devolve ao robô", "MAIN_MENU", step())
+            assertNull("'$zero' limpa o aviso", posted())
+        }
+    }
+
     @Test fun `zero is accepted even when the 10 minute window is still open, and it is not a reminder`() = runBlocking {
         clientSays("ask", "atendente", 0)
         clientSays("zero", "0", 1)

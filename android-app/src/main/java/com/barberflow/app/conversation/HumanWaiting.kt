@@ -1,5 +1,6 @@
 package com.barberflow.app.conversation
 
+import com.barberflow.app.adega.conversation.parseMenuNumber
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.data.mayHaveArrived
 
@@ -50,8 +51,8 @@ object HumanWaiting {
     fun withOrderConfirmations(confirmationTexts: List<String>, noticeText: String): String =
         (confirmationTexts + noticeText).joinToString("\n\n")
 
-    /** Só o "0" sozinho (sem outras letras; espaços em volta não contam) devolve ao robô. */
-    fun isReturnCommand(body: String): Boolean = body.trim() == "0"
+    /** Só o "0" sozinho (inclusive decorado, como `0.`, `0)`, `*0*`, `opção 0` ou `0️⃣`) devolve ao robô. */
+    fun isReturnCommand(body: String): Boolean = parseMenuNumber(body) == 0
 
     private fun noticeTime(conversationId: String, key: String): Long? {
         val rest = when {

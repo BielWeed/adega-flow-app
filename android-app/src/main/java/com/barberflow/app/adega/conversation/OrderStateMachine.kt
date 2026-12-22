@@ -141,12 +141,12 @@ class OrderStateMachine(
         // Tela do passo que não chegou: "3" e "4" também são número de uma tela que o cliente não leu.
         val screenLost = ctx.screenUndelivered && state.step.answersAScreen()
         val menuNumbers = !screenLost && menuNumberShortcutsActive(state, ctx)
-        if (isText && isStatusRequest(normalized, menuNumbers)) {
+        if (isText && isStatusRequest(normalized, menuNumbers, input.text)) {
             return handleStatus(state, ctx)
         }
 
         // 4. Pedido de atendimento humano — funciona em qualquer passo e com a loja fechada.
-        if (isText && isHumanRequest(normalized, menuNumbers)) {
+        if (isText && isHumanRequest(normalized, menuNumbers, input.text)) {
             return handoffHuman(state, ctx)
         }
 
@@ -156,7 +156,7 @@ class OrderStateMachine(
         }
 
         // 6. 0 / menu / reiniciar.
-        if (isMenuCommand(normalized)) {
+        if (isMenuCommand(normalized, input.text)) {
             return handleMenuReset(state, ctx)
         }
 
@@ -1687,12 +1687,12 @@ internal fun menuNumberShortcutsActive(state: OrderConversationState, customer: 
     state.step == OrderStep.MAIN_MENU || (state.step == OrderStep.COMPLETE && isRegistrationComplete(state, customer))
 
 /** "status"/"meu pedido", ou "3" onde [menuNumbers] (atalho do menu) vale: o pedido de status da máquina e do coordenador. */
-internal fun isStatusRequest(normalized: String, menuNumbers: Boolean): Boolean =
-    isStatusCommand(normalized) || (menuNumbers && normalized == "3")
+internal fun isStatusRequest(normalized: String, menuNumbers: Boolean, rawText: String = normalized): Boolean =
+    isStatusCommand(normalized) || (menuNumbers && parseMenuNumber(rawText) == 3)
 
 /** "loja"/"atendente", ou "4" onde [menuNumbers] (atalho do menu) vale: o pedido de uma pessoa da máquina e do coordenador. */
-internal fun isHumanRequest(normalized: String, menuNumbers: Boolean): Boolean =
-    isHumanCommand(normalized) || (menuNumbers && normalized == "4")
+internal fun isHumanRequest(normalized: String, menuNumbers: Boolean, rawText: String = normalized): Boolean =
+    isHumanCommand(normalized) || (menuNumbers && parseMenuNumber(rawText) == 4)
 
 /** Início de conversa de cliente cadastrado já é o menu principal: é onde "3" e "4" passam a valer. */
 internal fun idleToMainMenu(state: OrderConversationState, ctx: OrderTurnContext): OrderConversationState =
