@@ -79,6 +79,8 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 - Recusa publicar se `--anterior` tiver `versionCode >= novo`.
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
 
+**A partir da 0.4.3** o aparelho guarda o MAIOR `issuedAt` de manifesto válido que já leu (`max_manifest_issued_at`), que sobrevive à retirada e ao fim do processo. Todo manifesto mais velho que essa marca é ignorado por inteiro: não oferece versão, não retira, não conta como consulta feita (a próxima abertura lê de novo) e, em "Procurar atualização", a tela fica com a oferta que o canal ainda tem ou diz para tentar mais tarde; a recusa só acaba quando sai um manifesto de carimbo igual ou maior que a marca. Por isso o `issuedAt` publicado no canal só pode crescer. Então: assine na hora de publicar, com o relógio do computador certo, e, se sair um carimbo menor por engano, assine outro agora, maior que **todos** os já publicados.
+
 ## O que acontece se a chave do manifesto se perder
 
 A chave pública (`ADEGA_FLOW_UPDATE_PUBLIC_KEY`) fica embutida dentro de cada APK instalado. Se o arquivo privado `chave-atualizacao.pk8` for perdido:
