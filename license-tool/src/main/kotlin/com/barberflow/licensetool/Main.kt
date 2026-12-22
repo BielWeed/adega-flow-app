@@ -11,6 +11,11 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.system.exitProcess
 
+// O cofre padrao e' o de VENDAS: uma chave de atualizacao criada ou usada ali assina manifesto que nenhum
+// aparelho aceita. Por isso os dois comandos de atualizacao nao tem pasta padrao.
+private const val UPDATE_DIR_REQUIRED_MESSAGE =
+    "Informe --pasta <diretorio> com a pasta da chave de atualização (Documents\\AdegaFlow-Release)."
+
 private const val INVALID_DEVICE_CODE_MESSAGE =
     "Código do aparelho inválido. Peça para o cliente copiar de novo em Instalação > Ativação."
 
@@ -312,7 +317,11 @@ internal fun runCli(
                     return 1
                 }
                 if (positional.size != 1 || cliente != null || hasManifestOptions) {
-                    err.println("Uso: atualizacao-chaves [--pasta <diretorio>]")
+                    err.println("Uso: atualizacao-chaves --pasta <diretorio>")
+                    return 1
+                }
+                if (customDir == null) {
+                    err.println(UPDATE_DIR_REQUIRED_MESSAGE)
                     return 1
                 }
                 handleUpdateKeys(vaultDir, out)
@@ -331,7 +340,11 @@ internal fun runCli(
                     return 1
                 }
                 if (positional.size != 1 || cliente != null) {
-                    err.println("Uso: atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> (--anterior <manifest.json> [--canal <manifest.json>] | --canal <manifest.json> | --primeira) [--dias 120] [--chave-publica <base64>] --saida <manifest.json> [--pasta <diretorio>]")
+                    err.println("Uso: atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> (--anterior <manifest.json> [--canal <manifest.json>] | --canal <manifest.json> | --primeira) [--dias 120] [--chave-publica <base64>] --saida <manifest.json> --pasta <diretorio>")
+                    return 1
+                }
+                if (customDir == null) {
+                    err.println(UPDATE_DIR_REQUIRED_MESSAGE)
                     return 1
                 }
                 handleUpdateManifest(
@@ -687,6 +700,6 @@ private fun printUsage(err: PrintStream) {
     err.println("  nova-chave <identificador> [--pasta <diretorio>]")
     err.println("  gerar [--teste [--dias <1 a 30>] | --meses <1|3|6> [--do-zero | --consultar]] <codigo-do-aparelho> [--cliente <nome>] [--pasta <diretorio>]")
     err.println("  gerar --revisor [--pasta <diretorio>]")
-    err.println("  atualizacao-chaves [--pasta <diretorio>]")
-    err.println("  atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> (--anterior <manifest.json> [--canal <manifest.json>] | --canal <manifest.json> | --primeira) [--dias 120] [--chave-publica <base64>] --saida <manifest.json> [--pasta <diretorio>]")
+    err.println("  atualizacao-chaves --pasta <diretorio>")
+    err.println("  atualizacao-manifesto --apk <arquivo> --metadata <output-metadata.json> --url <downloadUrl> (--anterior <manifest.json> [--canal <manifest.json>] | --canal <manifest.json> | --primeira) [--dias 120] [--chave-publica <base64>] --saida <manifest.json> --pasta <diretorio>")
 }

@@ -779,14 +779,18 @@ class UpdateManifestToolTest {
             ),
         )
         assertTrue(errEmptyCanal.toString(Charsets.UTF_8).contains("--canal="))
+        val pastaVazia = File(tempFolder.root, "cofre-sem-chave")
+        val errChaves = ByteArrayOutputStream()
         assertEquals(
             1,
             runCli(
-                args = arrayOf("atualizacao-chaves", "--primeira", "--pasta", dir.absolutePath),
+                args = arrayOf("atualizacao-chaves", "--primeira", "--pasta", pastaVazia.absolutePath),
                 out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
-                err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                err = PrintStream(errChaves, true, Charsets.UTF_8),
             ),
         )
+        assertTrue(errChaves.toString(Charsets.UTF_8), errChaves.toString(Charsets.UTF_8).contains("Uso: atualizacao-chaves"))
+        assertFalse(File(pastaVazia, UpdateKeyVault.PRIVATE_KEY_FILE).exists())
         assertEquals(
             1,
             runCli(
@@ -1011,6 +1015,30 @@ class UpdateManifestToolTest {
         val olderMsg = errOlder.toString(Charsets.UTF_8)
         assertTrue(olderMsg.contains("2026-12-15T14:59:30Z"))
         assertTrue(olderMsg.contains("2026-12-15T15:00:00Z"))
+        assertArrayEquals(originalBytes, channelFile.readBytes())
+
+        // Recusa ANTES de abrir a chave: com cofre vazio, falha pelo carimbo, nao pela chave ausente.
+        val errBeforeKey = ByteArrayOutputStream()
+        assertEquals(
+            1,
+            runCli(
+                args = arrayOf(
+                    "atualizacao-manifesto",
+                    "--apk", apk.absolutePath,
+                    "--metadata", meta5.absolutePath,
+                    "--url", releaseUrl,
+                    "--canal", channelFile.absolutePath,
+                    "--saida", channelFile.absolutePath,
+                    "--pasta", File(tempFolder.root, "cofre-vazio-canal").absolutePath,
+                ),
+                out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                err = PrintStream(errBeforeKey, true, Charsets.UTF_8),
+                clock = { fixedNow },
+            ),
+        )
+        val beforeKeyMsg = errBeforeKey.toString(Charsets.UTF_8)
+        assertTrue("recusa deve vir do carimbo: $beforeKeyMsg", beforeKeyMsg.contains("issuedAt"))
+        assertFalse("nao deve chegar a pedir a chave: $beforeKeyMsg", beforeKeyMsg.contains("chave-atualizacao.pk8"))
         assertArrayEquals(originalBytes, channelFile.readBytes())
 
         // Retirada: versionCode menor (5 < 6) com carimbo maior usando --canal=<arquivo> passa.
@@ -1305,6 +1333,75 @@ class UpdateManifestToolTest {
             assertEquals("esperava recusa com --canal ${referencia.name}", 1, code)
             assertFalse(saida.exists())
         }
+    }
+
+    @Test
+    fun cli_atualizacao_exigePasta_semCairNoCofreDeVendas() {
+        // O cofre padrao da ferramenta e' o de VENDAS. Aqui ele ja tem uma chave de atualizacao (errada):
+        // sem a exigencia de --pasta, o manifesto sairia assinado por ela e nenhum aparelho o aceitaria.
+        val cofreDeVendas = File(tempFolder.root, "AdegaFlow-Licencas")
+        UpdateKeyVault(cofreDeVendas).create()
+        val cofreLimpo = File(tempFolder.root, "vendas-sem-chave")
+        val apk = writeFakeApk(File(tempFolder.root, "android-app-release.apk"))
+        val meta6 = writeAgpMetadata(File(tempFolder.root, "meta-6.json"), applicationId = "com.adegaflow.app", versionCode = 6, versionName = "0.5.0")
+        val saida = File(tempFolder.root, "manifest.json")
+
+        val errManifesto = ByteArrayOutputStream()
+        val codigoManifesto = runCli(
+            args = arrayOf(
+                "atualizacao-manifesto",
+                "--apk", apk.absolutePath,
+                "--metadata", meta6.absolutePath,
+                "--url", releaseUrl,
+                "--primeira",
+                "--saida", saida.absolutePath,
+            ),
+            out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+            err = PrintStream(errManifesto, true, Charsets.UTF_8),
+            defaultDirProvider = { cofreDeVendas },
+            clock = { fixedNow },
+        )
+        assertEquals(1, codigoManifesto)
+        assertFalse(saida.exists())
+
+        val errChaves = ByteArrayOutputStream()
+        val codigoChaves = runCli(
+            args = arrayOf("atualizacao-chaves"),
+            out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+            err = PrintStream(errChaves, true, Charsets.UTF_8),
+            defaultDirProvider = { cofreLimpo },
+        )
+        assertEquals(1, codigoChaves)
+        assertFalse(File(cofreLimpo, UpdateKeyVault.PRIVATE_KEY_FILE).exists())
+
+        for (erro in listOf(errManifesto, errChaves)) {
+            val msg = erro.toString(Charsets.UTF_8)
+            assertTrue(msg, msg.contains("--pasta"))
+            assertTrue(msg, msg.contains("AdegaFlow-Release"))
+        }
+
+        // Chave ausente: a mensagem aponta a pasta de publicacao e nao manda procurar no cofre de vendas.
+        val errSemChave = ByteArrayOutputStream()
+        assertEquals(
+            1,
+            runCli(
+                args = arrayOf(
+                    "atualizacao-manifesto",
+                    "--apk", apk.absolutePath,
+                    "--metadata", meta6.absolutePath,
+                    "--url", releaseUrl,
+                    "--primeira",
+                    "--saida", saida.absolutePath,
+                    "--pasta", File(tempFolder.root, "pasta-errada").absolutePath,
+                ),
+                out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                err = PrintStream(errSemChave, true, Charsets.UTF_8),
+                clock = { fixedNow },
+            ),
+        )
+        val semChave = errSemChave.toString(Charsets.UTF_8)
+        assertTrue(semChave, semChave.contains("AdegaFlow-Release"))
+        assertFalse(semChave, semChave.contains("AdegaFlow-Licencas"))
     }
 
     private fun writeRawManifest(file: File, payloadJson: String): File {

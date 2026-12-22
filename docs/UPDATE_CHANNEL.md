@@ -55,9 +55,9 @@ Payload UTF-8 (datas em Unix milissegundos):
 
 ## Ferramenta de publicação (`license-tool`)
 
-As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, usando uma pasta de chaves passada em `--pasta <diretorio>` (a de publicação é `%USERPROFILE%\Documents\AdegaFlow-Release`; sem `--pasta` a ferramenta cai no cofre de venda `AdegaFlow-Licencas`, que não é o lugar da chave de atualização):
+As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, usando uma pasta de chaves passada em `--pasta <diretorio>` (a de publicação é `%USERPROFILE%\Documents\AdegaFlow-Release`; o cofre de venda `AdegaFlow-Licencas` não é o lugar da chave de atualização):
 
-A ferramenta roda com a pasta atual em `license-tool/`: todo caminho passado a ela tem de ser **absoluto** e **sem espaço** (o Gradle parte o `--args` em cada espaço). Os comandos abaixo rodam na raiz do repositório.
+A ferramenta roda com a pasta atual em `license-tool/`: todo caminho passado a ela tem de ser **absoluto** e **sem espaço** (o Gradle parte o `--args` em cada espaço). `atualizacao-chaves` e `atualizacao-manifesto` exigem `--pasta` e recusam rodar sem ela. Os comandos abaixo rodam na raiz do repositório.
 
 1. **Criar o par de chaves de atualização (uma única vez; o do Adega Flow já existe):**
 
@@ -68,21 +68,16 @@ A ferramenta roda com a pasta atual em `license-tool/`: todo caminho passado a e
 - Grava a chave privada EC P-256 em `chave-atualizacao.pk8` dentro da pasta de `--pasta` (recusa sobrescrever se já existir).
 - Imprime **apenas** a chave pública X.509 SPKI em base64 (o valor exato para `ADEGA_FLOW_UPDATE_PUBLIC_KEY`).
 
-2. **Gerar e assinar `manifest.json` a partir do APK release e do `output-metadata.json` do Gradle.** O `--anterior` é o manifesto que está no ar, lido de um clone novo da branch `canal-atualizacao`. O passo a passo completo da publicação (Release do APK, conferência do carimbo e push) é o de `PUBLICAR-VERSAO.md`, passos 3 a 5:
+2. **Gerar e assinar `manifest.json` a partir do APK release e do `output-metadata.json` do Gradle.** O script `scripts\canal-atualizacao.ps1` baixa o canal (o `--anterior` é o manifesto que está no ar), assina com `--pasta` na pasta de publicação e não envia nada. A pasta passada em `-Pasta` é a que recebeu o APK e o `output-metadata.json` no passo 1 de `PUBLICAR-VERSAO.md`, que tem o passo a passo completo (Release do APK, conferência e envio):
 
 ```powershell
-$raiz = $PWD.Path -replace '\\','/'
-if (Test-Path C:\wt\af12-publicar\canal) { Remove-Item -Recurse -Force C:\wt\af12-publicar\canal }
-New-Item -ItemType Directory -Force C:\wt\af12-publicar | Out-Null
-git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git C:\wt\af12-publicar\canal
-if (Test-Path C:\wt\af12-publicar\manifest.json) { Remove-Item -Force C:\wt\af12-publicar\manifest.json }
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $raiz/android-app/build/outputs/apk/release/android-app-release.apk --metadata $raiz/android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v0.5.0/android-app-release.apk --dias 120 --anterior C:/wt/af12-publicar/canal/manifest.json --saida C:/wt/af12-publicar/manifest.json --pasta C:/Users/Gabriel/Documents/AdegaFlow-Release"
+.\scripts\canal-atualizacao.ps1 -Passo assinar -Modo publicar -Versao 0.5.0 -Pasta C:\wt\af12-publicar
 ```
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
-- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta confere o carimbo antes de assinar e de gravar, mas só contra o arquivo que você passou e só naquele momento: uma retirada feita depois ela não vê. Por isso, em TODA publicação, confira o carimbo de novo imediatamente antes do push, com o canal atualizado (passo 5b de `PUBLICAR-VERSAO.md`). Ela exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere o pacote e exige `issuedAt` maior sem comparar `versionCode`: para retirada ou para reassinar a MESMA versão, por exemplo com a validade vencendo) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
-- Retirar uma versão e reassinar a mesma versão têm seção própria em `PUBLICAR-VERSAO.md`, cada uma com a sua conferência (a do passo 5b exige `versionCode` maior e responde `PARE` nesses dois casos).
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta confere o carimbo antes de assinar e de gravar, mas só contra o arquivo que você passou e só naquele momento: uma retirada feita depois ela não vê. Por isso, em TODA publicação, confira o carimbo de novo imediatamente antes do push, com o canal atualizado (é o que o `-Passo enviar` do script faz). Ela exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere o pacote e exige `issuedAt` maior sem comparar `versionCode`: para retirada ou para reassinar a MESMA versão, por exemplo com a validade vencendo) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
+- Retirar uma versão e reassinar a mesma versão têm seção própria em `PUBLICAR-VERSAO.md`: é o mesmo script, com `-Modo retirar` ou `-Modo reassinar`.
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
 - Recusa publicar se `--anterior` tiver `versionCode >= novo` ou `issuedAt >= novo`.
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
