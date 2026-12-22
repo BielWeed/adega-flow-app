@@ -6,6 +6,7 @@ import android.content.pm.PackageInfo
 import android.provider.Settings
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.activation.ActivationController
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.MemoryActivationStore
@@ -65,6 +66,7 @@ class RobotStatusFailureTest {
         }
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         db.openHelper.writableDatabase
+        runBlocking { db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste")) }
     }
 
     @After
@@ -101,6 +103,23 @@ class RobotStatusFailureTest {
         assertFalse(paused.isActive)
         assertEquals(0, paused.pausedConversations)
         assertEquals(0, paused.blockedConversations)
+    }
+
+    @Test
+    fun `readRobotStatus treats disabled WhatsApp Business package as not installed`() = runBlocking {
+        val disabled = PackageInfo().apply {
+            packageName = WHATSAPP_BUSINESS_PACKAGE
+            applicationInfo = ApplicationInfo().apply {
+                packageName = WHATSAPP_BUSINESS_PACKAGE
+                enabled = false
+            }
+        }
+        shadowOf(context.packageManager).installPackage(disabled)
+
+        assertFalse(isWhatsAppBusinessInstalled(context))
+        val status = readRobotStatus(context, db)
+        assertFalse(status.whatsappBusinessInstalled)
+        assertFalse(status.isActive)
     }
 
     @Test

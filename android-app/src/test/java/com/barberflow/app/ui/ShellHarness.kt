@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Density
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.OperationalApp
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import kotlinx.coroutines.runBlocking
@@ -109,6 +110,10 @@ abstract class ShellHarness {
         ShellTestActivity.fontScale = null
         db.close()
     }
+
+    /** Loja com nome na aba Adega: sem ele o robô fica calado para todos, e as telas dizem isso. */
+    protected fun cadastrarLoja(nome: String = "Adega Teste") =
+        runBlocking { db.store().upsertSettings(StoreSettingsEntity(storeName = nome)) }
 
     /** `null` = abre como o app abre de verdade (na aba Pedidos). */
     protected fun launch(state: AppNavigationState?): ShellTestActivity {
