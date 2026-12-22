@@ -357,7 +357,14 @@ class ConversationBindings(
     }
     /** Serializes the final effect with operator rebind/pause/block transactions. Claim is committed separately. */
     suspend fun deliverIfCurrent(expected: ConversationBinding, permitted: () -> Boolean, effect: () -> SendResult): SendResult = db.withTransaction {
-        val outboxId = currentCoroutineContext()[OutboxSend]?.outboxId
+        // Conferido NESTA transação, a mesma da entrega: a linha reservada (e as confirmações embutidas no texto) ainda têm de
+        // estar reservadas. A loja que cancelou o pedido, ou a dona que apagou os dados, deixa a linha CANCELLED: nada sai, e a
+        // recusa vem antes de [permitted], para não gastar cota.
+        val outboxSend = currentCoroutineContext()[OutboxSend]
+        val outboxRow = outboxSend?.let { db.dao().outboxMessage(it.outboxId) }
+        val stillClaimed = outboxSend == null ||
+            (listOf(outboxRow) + outboxSend.partnerIds.map { db.dao().outboxMessage(it) })
+                .all { it != null && it.conversationId == expected.conversationId && it.state == "UNCERTAIN" }
         val current = get(expected.conversationId)
         val session = db.dao().conversation(expected.conversationId)
         // Esperando a loja só deixa passar o aviso/lembrete que está sendo enviado AGORA: a linha que o despachante reivindicou
@@ -365,11 +372,8 @@ class ConversationBindings(
         // reivindicada (UNCERTAIN). Uma linha velha esquecida em UNCERTAIN por uma queda, ou qualquer outra resposta, não abre.
         val waiting = current != null && isWaitingForStore(current, session)
         val legacyHuman = isLegacyHumanStep(session)
-        val noticeInFlight = waiting && outboxId != null &&
-            db.dao().outboxMessage(outboxId)?.let {
-                it.conversationId == expected.conversationId && it.state == "UNCERTAIN" && HumanWaiting.isNotice(it.deduplicationKey)
-            } == true
-        if (current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
+        val noticeInFlight = waiting && stillClaimed && outboxRow != null && HumanWaiting.isNotice(outboxRow.deduplicationKey)
+        if (!stillClaimed || current == null || current.blocked || current.paused || current.clientId == null || current.clientId != expected.clientId ||
             current.automationSince != expected.automationSince || (waiting && !noticeInFlight) || legacyHuman ||
             clientLinkedElsewhere(expected.conversationId, current.clientId) || !permitted()) {
             SendResult.Unavailable("Vínculo ou autorização alterados")

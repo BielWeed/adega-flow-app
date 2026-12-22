@@ -225,6 +225,16 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
     override suspend fun clearAttention(conversationId: String): Boolean =
         db.adegaCustomers().clearAttention(conversationId) > 0
 
+    /**
+     * "Apagar dados" tocado pela dona (tela Clientes): além do apagamento de sempre, nenhuma resposta na fila ou reservada
+     * deste cliente sai depois, e o texto dela não fica guardado. O APAGAR pedido pelo cliente no WhatsApp usa [eraseClient]:
+     * a resposta que confirma o apagamento é dele e precisa sair.
+     */
+    suspend fun eraseClientByOwner(clientId: String, now: Long): EraseResult = db.withTransaction {
+        db.adegaCustomers().cancelUnsentOutboxForClient(clientId)
+        eraseClient(clientId, now)
+    }
+
     override suspend fun eraseClient(clientId: String, now: Long): EraseResult = db.withTransaction {
         val customers = db.adegaCustomers()
         if (customers.client(clientId) == null) return@withTransaction EraseResult.NotFound

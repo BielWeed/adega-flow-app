@@ -84,7 +84,8 @@ object HumanWaiting {
      * A linha saiu, ou pode ter saído: SENT, ou UNCERTAIN (reivindicada e em voo, sem resultado conhecido).
      *
      * CANCELLED com tentativa NÃO conta, e é seguro: nenhuma consulta da fila cancela uma linha `handoff:`/`wait:` que está em
-     * voo (as de cancelar só tocam PENDING). Uma dessas linhas só chega a CANCELLED com tentativa gravada pelo próprio
+     * voo (as de cancelar só tocam PENDING; a exceção é o "Apagar dados" da dona, que apaga a sessão junto e não deixa espera
+     * para contar). Uma dessas linhas só chega a CANCELLED com tentativa gravada pelo próprio
      * despachante, ou ANTES de chamar o adaptador (a trava voltou a fechar depois da reivindicação), ou com `Unavailable`,
      * que por contrato garante nenhum efeito externo (cota, notificação indisponível). Se o envio estourou NO MEIO a linha
      * fica UNCERTAIN, e essa continua contando. Contar a recusada gastava um dos 3 lembretes e calava 10 min por uma
