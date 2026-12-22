@@ -82,13 +82,27 @@ class LojaSemCadastroTest : ShellHarness() {
         }
     }
 
-    /** Dá tempo de várias releituras (o estado é relido a cada 1,5 s) antes de afirmar que algo NÃO apareceu. */
-    private fun esperaLeituras() {
-        repeat(20) {
+    /**
+     * O estado do robô é relido com `delay(1500)`, e esse atraso conta no relógio REAL: o despachante do Compose não
+     * implementa `Delay`, então adiantar o relógio do looper ([settle]) não antecipa a releitura. Uma espera em número
+     * fixo de voltas, como a de [shows], pode acabar antes dela.
+     */
+    private fun esperaReal(prazoMs: Long, pronto: () -> Boolean) {
+        val fim = System.nanoTime() + prazoMs * 1_000_000
+        while (!pronto() && System.nanoTime() < fim) {
             Thread.sleep(25)
             settle()
         }
     }
+
+    /** [shows] depois de uma mudança que só aparece na releitura seguinte. */
+    private fun ShellTestActivity.mostraNaReleitura(vararg esperado: String) {
+        esperaReal(10_000) { texts(this).let { naTela -> esperado.all { e -> naTela.any { it.contains(e) } } } }
+        shows(*esperado)
+    }
+
+    /** Passa mais de um período de releitura antes de afirmar que algo NÃO mudou ou NÃO apareceu. */
+    private fun esperaLeituras() = esperaReal(2_000) { false }
 
     private fun ShellTestActivity.chaves(): List<SemanticsNode> =
         roots(this).flatMap { it.walk().toList() }.filter { it.config.contains(SemanticsProperties.ToggleableState) }
@@ -118,7 +132,7 @@ class LojaSemCadastroTest : ShellHarness() {
         var tentativas = 0
         while (!MessagingSettings(context).paused && tentativas++ < 80) { Thread.sleep(25); settle() }
         assertTrue("a dona consegue desligar mesmo sem cadastro", MessagingSettings(context).paused)
-        esperaLeituras()
+        esperaReal(10_000) { "Desligar o robô" !in texts(activity) }
         activity.shows(UNREGISTERED_STORE_WARNING)
         activity.doesNotShow("Desligar o robô")
 
@@ -132,7 +146,7 @@ class LojaSemCadastroTest : ShellHarness() {
         activity.shows(UNREGISTERED_STORE_WARNING)
 
         cadastrarLoja()
-        activity.shows("Robô ligado")
+        activity.mostraNaReleitura("Robô ligado")
         activity.doesNotShow(UNREGISTERED_STORE_WARNING, "Resolver", "Desligar o robô")
         assertEquals(ToggleableState.On, activity.chaves().single().config.getOrNull(SemanticsProperties.ToggleableState))
     }
@@ -147,7 +161,7 @@ class LojaSemCadastroTest : ShellHarness() {
         activity.naoAfirmaQueResponde()
 
         cadastrarLoja()
-        activity.shows("Robô atendendo")
+        activity.mostraNaReleitura("Robô atendendo")
     }
 
     // ---------- Instalação ----------
