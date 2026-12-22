@@ -1668,4 +1668,53 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertEquals("não grava junto: quando marcador foi descartado", 0, db.dao().inboundEventCount(juntoEventKey(mElisa, c5)))
         assertEquals(1, fonte.chamadas)
     }
+
+    // ---- Prova da agenda sobre um nome: a resposta guardada leva a hora do pedido provado --------------------------
+
+    private suspend fun conversaComTelefoneNoRotulo() {
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chat,
+                displayLabel = "+55 34 99877-2222",
+                clientId = null,
+                paused = false,
+                lastSeenAt = clock - 5_000L,
+                automationSince = clock - 10_000L,
+                lastProcessedAt = clock - 5_000L,
+            ),
+        )
+    }
+
+    @Test fun `label change proved to be another person records the answer so the phone leaving the label does not re-block`() = runBlocking {
+        val outra = ContatoCelular(1L, "k-rot-outra", "Maria", listOf(NumeroContato("(34) 99111-1111", null, 2, null)))
+        val dela = ContatoCelular(2L, "k-rot-dela", "Maria", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+        val pedido = marcador(outra.chave, "Maria")
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(pedido), clock - 20_000L)
+        conversaComTelefoneNoRotulo()
+        agenda(outra, dela)
+
+        bindings.observe(chat, "Maria", clock)
+        bindings.observe(chat, "Maria Silva", clock + 1_000L)
+        bindings.observe(chat, "Maria", clock + 2_000L)
+
+        assertFalse("sem telefone no rótulo, o pedido da outra Maria não volta a bloquear", bindings.get(chat)!!.blocked)
+        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat)))
+        assertNotNull("o marcador da outra Maria segue intacto", bindings.get(pedido))
+    }
+
+    @Test fun `proof about one name keeps a newer block asked under another name of the same person`() = runBlocking {
+        val outra = ContatoCelular(1L, "k-dn-outra", "Maria", listOf(NumeroContato("(34) 99111-1111", null, 2, null)))
+        val dela = ContatoCelular(2L, "k-dn-dela", "Maria", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+        val trabalho = ContatoCelular(3L, "k-dn-trabalho", "Maria Trabalho", listOf(NumeroContato("(34) 99877-2222", null, 2, null)))
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(marcador(outra.chave, "Maria")), clock - 30_000L)
+        gravarEscolhaDoDono(db.dao(), marcadoEventKey(marcador(trabalho.chave, "Maria Trabalho")), clock - 20_000L)
+        conversaComTelefoneNoRotulo()
+        agenda(outra, dela, trabalho)
+
+        bindings.observe(chat, "Maria", clock)
+        assertFalse("o pedido da outra Maria não é dela", bindings.get(chat)!!.blocked)
+
+        bindings.observe(chat, "Maria Trabalho", clock + 1_000L)
+        assertTrue("o dono bloqueou esta pessoa pelo outro nome", bindings.get(chat)!!.blocked)
+    }
 }

@@ -106,7 +106,10 @@ class ConversationBindings(
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
-        if (current != null && current.lastSeenAt > now) return@withTransaction false
+        // Hora um pouco atrás é retrato velho; muito atrás é o relógio que foi corrigido, e aí a conversa segue.
+        if (current != null && current.lastSeenAt > now && current.lastSeenAt - now <= FUTURE_GENERATION_TOLERANCE_MS) {
+            return@withTransaction false
+        }
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
         // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, mesmo depois de voltar ao robô): reconhece quem a dona já
         // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
@@ -203,6 +206,35 @@ class ConversationBindings(
         RelinkOutcome.CHANGED
     }
     /**
+     * Puxa de volta `automationSince`, `lastProcessedAt` e `pausedAt` gravados no futuro além de
+     * [FUTURE_GENERATION_TOLERANCE_MS] (relógio adiantado e depois corrigido). A pausa não vence na hora: passa a contar de
+     * [now], e dura no máximo 1 h a partir da primeira mensagem com o relógio certo (`pausedAt = 0`, sem prazo, não muda).
+     * Devolve `null` se nada mudou.
+     */
+    internal suspend fun pullBackFutureMarksIfNeeded(binding: ConversationBinding, now: Long): ConversationBinding? {
+        if (binding.blocked || now < 0L) return null
+        val futureAutomation = binding.automationSince - now > FUTURE_GENERATION_TOLERANCE_MS
+        val futureProcessed = binding.lastProcessedAt - now > FUTURE_GENERATION_TOLERANCE_MS
+        val futurePausedAt = binding.paused && binding.pausedAt > 0L && binding.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS
+        if (!futureAutomation && !futureProcessed && !futurePausedAt) return null
+        return db.withTransaction {
+            val pulled = pulledBackClockMark(now)
+            val preserveRecognition = futureAutomation && ehConversaReconhecivel(db, binding)
+            val updated = binding.copy(
+                automationSince = if (futureAutomation) pulled else binding.automationSince,
+                lastProcessedAt = if (futureProcessed) pulled else binding.lastProcessedAt,
+                pausedAt = if (futurePausedAt) now.coerceAtLeast(1L) else binding.pausedAt,
+            )
+            db.dao().saveMessagingBinding(updated)
+            // A marca de "devolvida ao robô" é amarrada à geração: acompanha a hora nova.
+            if (preserveRecognition && updated.automationSince > 0L) {
+                db.dao().insertEvent(InboundEventEntity(devolvidaEventKey(binding.conversationId, updated.automationSince), now))
+            }
+            updated
+        }
+    }
+
+    /**
      * Pauses automation for a single conversation. When [needsAttention] is true (e.g., per-conversation rate limit),
      * raises invalidStreak to LOOP_BREAKER_LIMIT so the existing UI surfaces it under "Precisa de você".
      *
@@ -221,7 +253,7 @@ class ConversationBindings(
         val waitingUnanswered = needsAttention && !current.paused && stepNeedsOwner(db.dao().conversation(id)?.step)
         val pausedAt = when {
             waitingUnanswered -> 0L
-            needsAttention && current.paused -> current.pausedAt
+            needsAttention && current.paused && current.pausedAt - now <= FUTURE_GENERATION_TOLERANCE_MS -> current.pausedAt
             else -> now
         }
         db.dao().saveMessagingBinding(current.copy(paused = true, invalidStreak = nextStreak, pausedAt = pausedAt))
@@ -433,3 +465,18 @@ internal fun nextGeneration(current: Long, now: Long): Long =
 
 // Small backward clock steps keep the generation increasing; only a generation far in the future is pulled back.
 internal const val FUTURE_GENERATION_TOLERANCE_MS = 10 * 60_000L
+
+// Marca puxada quando o relógio volta: 1 ms abaixo da janela de chegada, responde o que é novo sem reabrir o antigo.
+internal fun pulledBackClockMark(now: Long): Long =
+    (now - OperationalEventAge.ARRIVAL_LIMIT_MS - 1L).coerceAtLeast(if (now > 1L) 1L else 0L)
+
+internal fun effectiveClockMark(mark: Long, now: Long): Long =
+    if (mark - now > FUTURE_GENERATION_TOLERANCE_MS) pulledBackClockMark(now) else mark
+
+// Para a fala do dono quando a marca veio do futuro: a janela dela é de 60 min; o corte de 5 min do cliente não muda.
+internal fun effectiveOwnClockMark(mark: Long, now: Long): Long =
+    if (mark - now > FUTURE_GENERATION_TOLERANCE_MS) {
+        (now - OperationalEventAge.OWN_OBSERVABLE_MS - 1L).coerceAtLeast(0L)
+    } else {
+        mark
+    }

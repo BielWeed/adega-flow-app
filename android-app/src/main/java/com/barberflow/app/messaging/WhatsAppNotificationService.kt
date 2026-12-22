@@ -99,6 +99,17 @@ internal class OperationalEventDispatcher(
     /** Events whose first sighting is remembered (tests only look at it). */
     internal val trackedReceipts: Int get() = synchronized(lock) { firstSeenAt.size }
 
+    /** Há um retrato mais novo desta conversa esperando a vez: o que está pendente ainda pode sair por ele. */
+    internal fun hasNewerSnapshot(conversationId: String): Boolean = synchronized(lock) {
+        waiting.containsKey(conversationId) || (inFlightSuperseded && inFlight?.batch?.identityHash == conversationId)
+    }
+
+    /** A fila ainda vai (ou está) atendendo esta conversa. */
+    internal fun holds(conversationId: String): Boolean = synchronized(lock) {
+        waiting.containsKey(conversationId) || inFlight?.batch?.identityHash == conversationId ||
+            pendingRetries.containsKey(conversationId)
+    }
+
     private class RememberedOwn(
         val events: List<OperationalEvent>,
         val receivedAt: Map<String, Long>,
@@ -224,23 +235,35 @@ internal class OperationalEventDispatcher(
     }
 
     private fun rememberOwn(work: QueuedOperationalWork) {
-        val own = (work.carriedOwnEvents + work.batch.events.filter { it.own }).distinctBy { it.eventKey }
+        val rememberedAt = now()
+        // Fala com hora no futuro (relógio corrigido no meio) não é lembrada: ela recusaria todo lote da conversa.
+        val own = (work.carriedOwnEvents + work.batch.events.filter { it.own })
+            .filter { it.timestamp - rememberedAt <= FUTURE_GENERATION_TOLERANCE_MS }
+            .distinctBy { it.eventKey }
         if (own.isEmpty()) return
         val id = work.batch.identityHash
-        val rememberedAt = now()
         ownMemory.remove(id)
         ownMemory[id] = RememberedOwn(own, work.receivedAt, rememberedAt)
         val iterator = ownMemory.entries.iterator()
         while (iterator.hasNext()) {
             val oldest = iterator.next().value
             val expired = rememberedAt - oldest.rememberedAt > OperationalEventAge.OWN_OBSERVABLE_MS
-            if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired) iterator.remove() else break
+            val farInFuture = oldest.rememberedAt - rememberedAt > FUTURE_GENERATION_TOLERANCE_MS
+            if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired || farInFuture) {
+                iterator.remove()
+            } else if (oldest.rememberedAt <= rememberedAt) {
+                break
+            }
+            // Um pouco adiantada (dentro da tolerância): fica, sem travar a poda do que vem atrás.
         }
     }
 
     private fun forgetOwn(conversationId: String, arrivedAt: Long): RememberedOwn? {
         val remembered = ownMemory.remove(conversationId) ?: return null
-        return remembered.takeIf { arrivedAt - it.rememberedAt <= OperationalEventAge.OWN_OBSERVABLE_MS }
+        return remembered.takeIf {
+            arrivedAt - it.rememberedAt <= OperationalEventAge.OWN_OBSERVABLE_MS &&
+                it.rememberedAt - arrivedAt <= FUTURE_GENERATION_TOLERANCE_MS
+        }
     }
 
     private fun carryOwnEvents(
@@ -262,7 +285,8 @@ internal class OperationalEventDispatcher(
             // Folga da janela de cegueira: fala de até 60 min mais 60 min ainda pode valer; o processador filtra de novo.
             .filter {
                 it.eventKey !in live &&
-                    arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS
+                    arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS &&
+                    it.timestamp - arrivedAt <= FUTURE_GENERATION_TOLERANCE_MS
             }
             .distinctBy { it.eventKey }
             .sortedBy { it.timestamp }
@@ -630,16 +654,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // Lido ANTES de gravar: reler dentro do catch acusa o estado de depois da falha, e o ouvinte pode ter mudado no meio.
         val wasConnected = settings.listenerConnected
         try {
-            OperationalMessageProcessor(
-                db = db,
-                adapter = object : MessagingAdapter {
-                    override suspend fun send(conversationId: String, body: String): SendResult =
-                        SendResult.Unavailable("Notificação indisponível")
-                },
-                enabled = { authorized() },
-                now = { clock() },
-                settings = settings,
-            ).recordOwnerSpeechOfStaleBatch(work.batch, work.carriedOwnEvents)
+            offlineProcessor().recordOwnerSpeechOfStaleBatch(work.batch, work.carriedOwnEvents)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: RuntimeException) {
@@ -649,8 +664,72 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
+    /** Processador que só mexe no banco: nunca responde. */
+    private fun offlineProcessor() = OperationalMessageProcessor(
+        db = db,
+        adapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult =
+                SendResult.Unavailable("Notificação indisponível")
+        },
+        enabled = { authorized() },
+        now = { clock() },
+        settings = settings,
+    )
+
+    private fun replyOutboxIds(batch: OperationalBatch): Set<String> =
+        batch.events.filter { !it.own }.mapTo(HashSet()) { "reply:${it.eventKey}" }
+
+    /** Conversa de uma notificação da bandeja que o robô atenderia; nulo para as demais. */
+    private fun conversationOf(sbn: StatusBarNotification): String? {
+        if (sbn.packageName != "com.whatsapp.w4b" || sbn.user != Process.myUserHandle() ||
+            sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        ) {
+            return null
+        }
+        return try {
+            OperationalNotificationParser.parse(sbn.packageName, serial(sbn.user), sbn.notification)?.identityHash
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /**
+     * Processo morto com a notificação já sumida: a confirmação gravada ficaria PENDING para sempre. Ao reconectar, encerra e
+     * avisa a das conversas sem notificação na bandeja ([atReconnect] e de novo 1 s depois) e que a fila não está atendendo.
+     * Bandeja ilegível não encerra nada.
+     */
+    private fun closeOrphanConfirmations(atReconnect: Array<StatusBarNotification>) {
+        scope.launch {
+            try {
+                val pending = DataMaintenanceLock.withProcessingIfIdle { db.dao().conversationsWithPendingConfirmations() }
+                    .orEmpty()
+                if (pending.isEmpty()) return@launch
+                val seen = atReconnect.mapNotNullTo(HashSet()) { conversationOf(it) }
+                delay(TRAY_UNREADABLE_RETRY_MS)
+                val processor = offlineProcessor()
+                for (conversationId in pending.filter { it !in seen }) {
+                    processor.closeUnsentConfirmations(conversationId) {
+                        val active = readActiveNotificationsOrNull()
+                        settings.listenerConnected && operationalDispatcher?.holds(conversationId) != true &&
+                            active != null && active.none { conversationOf(it) == conversationId }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: RuntimeException) {
+                Log.w("BarberFlow", "Não consegui conferir confirmações paradas: ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
     private suspend fun processOperationalAttemptCore(work: QueuedOperationalWork): RetryDirective? {
-        if (!settings.operationalEnabled) return null
+        if (!settings.operationalEnabled) {
+            // Robô desligado com a resposta na fila: nada mais vai tentar enviá-la.
+            offlineProcessor().closeUnsentConfirmations(work.batch.identityHash, replyOutboxIds(work.batch))
+            return null
+        }
         // Android unbound the listener (rebind, service teardown): the tray is not readable, so recording the message as
         // "robô desligado" in inbound_events would burn it for good. Leave the database alone; onListenerConnected re-reads
         // the active notifications and they come back through the queue.
@@ -695,6 +774,32 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings.diagnostic("Não foi possível ler a notificação no momento.")
             false
         }
+        // Sumiu de verdade: a chave não está mais na bandeja e nenhuma outra notificação desta conversa está.
+        fun notificationGone(): Boolean {
+            if (lookupCurrentNotification() !== TrayNotificationLookup.Missing) return false
+            val active = readActiveNotificationsOrNull() ?: return false
+            return active.none { conversationOf(it) == batch.identityHash }
+        }
+        // Sem nova passada, a confirmação que ficou na fila e não tem mais por onde sair é encerrada e avisada. Retrato mais
+        // novo na fila ainda a leva; com o ouvinte caído, quem decide é a varredura da reconexão. Devolve a nova passada
+        // quando a notificação acabou de sumir num lote novo: só encerra depois de reler a bandeja.
+        suspend fun closeLostConfirmations(): RetryDirective? {
+            if (!settings.listenerConnected) return null
+            val closer = offlineProcessor()
+            fun newerQueued() = operationalDispatcher?.hasNewerSnapshot(batch.identityHash) == true
+            // O WhatsApp pode ter tirado a notificação só para pôr a seguinte.
+            if (work.attempt == 0 && !trayUnreadableSeen.get() && !newerQueued() &&
+                closer.hasUnsentConfirmation(batch.identityHash, null) && notificationGone()
+            ) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            }
+            // Bandeja ilegível: só as linhas deste lote. Conversa sem notificação nenhuma: todas as dela.
+            val ids = if (trayUnreadableSeen.get()) replyOutboxIds(batch) else null
+            closer.closeUnsentConfirmations(batch.identityHash, ids) {
+                !newerQueued() && (trayUnreadableSeen.get() || notificationGone())
+            }
+            return null
+        }
         if (!currentMatches()) {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
@@ -705,7 +810,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
-            return null
+            return closeLostConfirmations()
         }
         val bindings = ConversationBindings(db)
         val state = watchState()
@@ -756,7 +861,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
-            notificationDismissed = { lookupCurrentNotification() === TrayNotificationLookup.Missing },
+            notificationDismissed = { notificationGone() },
             resetBackoffOnEmpty = work.attempt == 0,
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
@@ -776,10 +881,15 @@ class WhatsAppNotificationService : NotificationListenerService() {
             futureSkewRetryAt = processor.futureSkewRetryAt,
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
         )
-        // A espera terminou, a bandeja falhou na leitura e o envio foi adiado (resposta PENDING gravada): tenta de novo em
-        // vez de esperar uma notificação nova que pode não vir. Reprocessar é seguro: o que já saiu não está mais PENDING.
-        if (directive == null && result == null && processor.futureSkewRetryAt == null && trayUnreadableSeen.get() && authorized()) {
-            return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+        // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou resposta PENDING gravada: tenta
+        // de novo em vez de esperar uma notificação nova que pode não vir. Reprocessar é seguro: o que saiu não está PENDING.
+        if (directive == null && processor.futureSkewRetryAt == null) {
+            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized() &&
+                (result == null || processor.hasUnsentConfirmation(batch.identityHash, replyOutboxIds(batch)))
+            ) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+            }
+            return closeLostConfirmations()
         }
         return directive
     }
@@ -886,6 +996,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val active = readActiveNotificationsOrNull()
         if (active != null) {
             active.sortedBy { it.postTime }.forEach { handlePosted(it) }
+            closeOrphanConfirmations(active)
             return
         }
         // A bandeja falhou ou veio nula logo na reconexão: o que chegou com o robô fora ainda está lá. Relê após atrasos
@@ -897,6 +1008,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                 val retry = readActiveNotificationsOrNull() ?: continue
                 retry.sortedBy { it.postTime }.forEach { handlePosted(it) }
+                closeOrphanConfirmations(retry)
                 return@launch
             }
         }
