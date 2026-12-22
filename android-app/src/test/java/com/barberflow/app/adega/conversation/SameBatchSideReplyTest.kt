@@ -328,6 +328,18 @@ class SameBatchSideReplyTest {
     }
 
     @Test
+    fun `greeting plus status with hidden orders accepts decorated 4 via suggestedSinceScreen`() = runBlocking<Unit> {
+        for (answer in listOf("4.", "4)", "*4*", "opção 4", "4️⃣")) {
+            val chat = newChat()
+            withOpenOrders(chat, 6)
+            val side = together(chat, "Oi", "status")
+            assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("(responda *4*)"))
+            say(chat, answer)
+            assertEquals("'$answer' chama a loja", OrderStep.HANDOFF, state(chat).step)
+        }
+    }
+
+    @Test
     fun `the 4 of a status reply that was lost does not call the store`() = runBlocking<Unit> {
         val chat = newChat()
         withOpenOrders(chat, 6)

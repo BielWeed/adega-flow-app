@@ -15,6 +15,10 @@ sealed interface CashAnswer {
 private val DIACRITICS_REGEX = Regex("\\p{M}+")
 private val WHITESPACE_REGEX = Regex("\\s+")
 
+private const val KEYCAP_TEN = "\uD83D\uDD1F"
+private val ASCII_DIGITS_REGEX = Regex("^[0-9]+$")
+private val KEYCAP_DIGITS_REGEX = Regex("^(?:[0-9]\\uFE0F?\\u20E3)+$")
+
 private val CASH_WRAPPER_REGEX = Regex(
     "^(?:(?:troco\\s+)?(?:para|pra|pro)\\s+|(?:uma\\s+)?nota\\s+de\\s+)?(?:r\\$\\s*)?([0-9][0-9.,]*)(?:\\s*reais?)?$",
 )
@@ -118,31 +122,78 @@ internal fun isStatusCommand(normalized: String): Boolean =
 internal fun isHumanCommand(normalized: String): Boolean =
     normalized.trim { !it.isLetterOrDigit() } in HUMAN_COMMANDS
 
-internal fun isMenuCommand(normalized: String): Boolean =
-    stripCommandPunctuation(normalized) in MENU_COMMANDS
+internal fun isMenuCommand(normalized: String, rawText: String = normalized): Boolean =
+    stripCommandPunctuation(normalized) in MENU_COMMANDS || parseMenuNumber(rawText) == 0
 
 internal fun isBackCommand(normalized: String): Boolean =
     stripCommandPunctuation(normalized) == "voltar"
 
-/** Interpreta número puro de opção de menu (`0`, `1`, `2`…), recusando texto misto ou sinais. */
+private fun unwrapBalancedAsterisks(text: String): String {
+    val trimmed = text.trim()
+    return if (trimmed.length >= 2 && trimmed.startsWith('*') && trimmed.endsWith('*')) {
+        trimmed.substring(1, trimmed.length - 1).trim()
+    } else {
+        trimmed
+    }
+}
+
+private fun parseDigitToken(token: String): String? = when {
+    token == KEYCAP_TEN -> "10"
+    ASCII_DIGITS_REGEX.matches(token) -> token
+    KEYCAP_DIGITS_REGEX.matches(token) -> token.filter { it in '0'..'9' }
+    else -> null
+}
+
+/**
+ * Interpreta a mensagem inteira como número de opção de menu: dígitos (`0`, `1`, `10`…), pontuação simples no fim
+ * (`1.`, `1)`, `1-`), negrito balanceado (`*1*`, `*1.*`), prefixo `opção`/`opcao` (`opção 1`, `*opção 1*`) e
+ * emojis de tecla (`1️⃣`, `1️⃣0️⃣`, `🔟`). Recusa números dentro de frases, decimais e intervalos.
+ */
 internal fun parseMenuNumber(text: String): Int? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
+    val hasOuterStars = trimmed.length >= 2 && trimmed.startsWith('*') && trimmed.endsWith('*')
+    var body = if (hasOuterStars) trimmed.substring(1, trimmed.length - 1).trim() else trimmed
+    if (body.isEmpty()) return null
+
+    val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it == '\u00A0' }
+    if (firstSpace > 0) {
+        if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
+        body = body.substring(firstSpace).trimStart { it == ' ' || it == '\t' || it == '\u00A0' }
+        if (body.isEmpty()) return null
+        if (!hasOuterStars && body.length >= 2 && body.startsWith('*') && body.endsWith('*')) {
+            body = body.substring(1, body.length - 1).trim()
+            if (body.isEmpty()) return null
+        }
+    }
+
+    val numberPart = if (body.length >= 2 && body.last() in ".)-") body.dropLast(1) else body
+    val digits = parseDigitToken(numberPart) ?: return null
+    // "00" não é o "0" que volta ao menu; "01" continua valendo 1.
+    if (digits.length > 1 && digits.all { it == '0' }) return null
+    return digits.toIntOrNull()
+}
+
+/** Só dígitos ASCII puros (`0`, `1`, `2`…), sem pontuação nem enfeite: usado na rajada de endereço. */
+internal fun parsePlainMenuNumber(text: String): Int? {
     val trimmed = text.trim()
     if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' }) return null
     return trimmed.toIntOrNull()
 }
 
-/** Interpreta a quantidade digitada em `QUANTITY`: apenas dígitos ASCII, inteiro `>= 1`. */
+/** Interpreta a quantidade digitada em `QUANTITY`: inteiro `>= 1` em dígitos puros, `*N*` ou emoji de tecla/`🔟`. */
 internal fun parseQuantity(text: String): Int? {
-    val value = parseMenuNumber(text) ?: return null
-    return value.takeIf { it >= 1 }
+    val digits = parseDigitToken(unwrapBalancedAsterisks(text)) ?: return null
+    return digits.toIntOrNull()?.takeIf { it >= 1 }
 }
 
 /**
  * Interpreta a resposta do passo de troco (`CHANGE`), sem usar ponto flutuante.
- * Aceita respostas de "sem troco" (`1`, `nao`, `sem troco`, `exato`) ou valores positivos
- * válidos dentro do teto [Cents.MAX] (`100`, `100,00`, `R$ 100`, `nota de 50`, `troco pra 100`).
+ * Aceita respostas de "sem troco" (`1`, `1)`, `*1*`, `opção 1`, `1️⃣`, `nao`, `sem troco`, `exato`) ou valores
+ * positivos válidos dentro do teto [Cents.MAX] (`100`, `100,00`, `R$ 100`, `nota de 50`, `troco pra 100`).
  */
 internal fun parseCashChange(text: String): CashAnswer {
+    if (parseMenuNumber(text) == 1) return CashAnswer.NoChange
     val stripped = stripCommandPunctuation(normalizeCommand(text))
     if (stripped.isEmpty()) return CashAnswer.Invalid
     if (stripped in NO_CHANGE_ANSWERS) return CashAnswer.NoChange
