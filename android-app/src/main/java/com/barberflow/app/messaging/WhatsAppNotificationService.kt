@@ -235,23 +235,35 @@ internal class OperationalEventDispatcher(
     }
 
     private fun rememberOwn(work: QueuedOperationalWork) {
-        val own = (work.carriedOwnEvents + work.batch.events.filter { it.own }).distinctBy { it.eventKey }
+        val rememberedAt = now()
+        // Fala com hora no futuro (relógio corrigido no meio) não é lembrada: ela recusaria todo lote da conversa.
+        val own = (work.carriedOwnEvents + work.batch.events.filter { it.own })
+            .filter { it.timestamp - rememberedAt <= FUTURE_GENERATION_TOLERANCE_MS }
+            .distinctBy { it.eventKey }
         if (own.isEmpty()) return
         val id = work.batch.identityHash
-        val rememberedAt = now()
         ownMemory.remove(id)
         ownMemory[id] = RememberedOwn(own, work.receivedAt, rememberedAt)
         val iterator = ownMemory.entries.iterator()
         while (iterator.hasNext()) {
             val oldest = iterator.next().value
             val expired = rememberedAt - oldest.rememberedAt > OperationalEventAge.OWN_OBSERVABLE_MS
-            if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired) iterator.remove() else break
+            val farInFuture = oldest.rememberedAt - rememberedAt > FUTURE_GENERATION_TOLERANCE_MS
+            if (ownMemory.size > MAX_REMEMBERED_CONVERSATIONS || expired || farInFuture) {
+                iterator.remove()
+            } else if (oldest.rememberedAt <= rememberedAt) {
+                break
+            }
+            // Um pouco adiantada (dentro da tolerância): fica, sem travar a poda do que vem atrás.
         }
     }
 
     private fun forgetOwn(conversationId: String, arrivedAt: Long): RememberedOwn? {
         val remembered = ownMemory.remove(conversationId) ?: return null
-        return remembered.takeIf { arrivedAt - it.rememberedAt <= OperationalEventAge.OWN_OBSERVABLE_MS }
+        return remembered.takeIf {
+            arrivedAt - it.rememberedAt <= OperationalEventAge.OWN_OBSERVABLE_MS &&
+                it.rememberedAt - arrivedAt <= FUTURE_GENERATION_TOLERANCE_MS
+        }
     }
 
     private fun carryOwnEvents(
@@ -273,7 +285,8 @@ internal class OperationalEventDispatcher(
             // Folga da janela de cegueira: fala de até 60 min mais 60 min ainda pode valer; o processador filtra de novo.
             .filter {
                 it.eventKey !in live &&
-                    arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS
+                    arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS &&
+                    it.timestamp - arrivedAt <= FUTURE_GENERATION_TOLERANCE_MS
             }
             .distinctBy { it.eventKey }
             .sortedBy { it.timestamp }

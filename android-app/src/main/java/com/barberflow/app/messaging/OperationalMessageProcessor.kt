@@ -367,9 +367,12 @@ class OperationalMessageProcessor(
             // aqui (vínculo não pausado, pausedAt = 0); quando a loja responde, a fala dela grava a hora.
             val expiredPause = loadedBinding != null && pauseExpired(loadedBinding, currentTime)
             val canAutoResume = expiredPause && wasEnabled && enabled()
-            val initialBinding = if (canAutoResume) {
+            val resumedBinding = if (canAutoResume) {
                 // Mesmo corte do `ownSeen` abaixo: fala anterior à geração (troca de cliente no meio da pausa) não conta.
-                val ownSpeechAfter = maxOf(loadedBinding!!.pausedAt, loadedBinding.automationSince)
+                val ownSpeechAfter = maxOf(
+                    effectiveOwnClockMark(loadedBinding!!.pausedAt, currentTime),
+                    effectiveOwnClockMark(loadedBinding.automationSince, currentTime),
+                )
                 val hasNewOwnerSpeech = eventsAndCarried.any { event ->
                     event.own &&
                         event.timestamp > ownSpeechAfter &&
@@ -385,13 +388,17 @@ class OperationalMessageProcessor(
             } else {
                 loadedBinding
             }
-            val initialClientId = initialBinding?.clientId
+            val initialClientId = resumedBinding?.clientId
             val missingLinkedClient = initialClientId != null && dao.client(initialClientId) == null
             val duplicateLinkedClient = initialClientId != null && bindings.clientLinkedElsewhere(batch.identityHash, initialClientId)
-            val disabled = !(initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient) && !enabled()
+            val disabled = !(resumedBinding == null || resumedBinding.paused || missingLinkedClient || duplicateLinkedClient) && !enabled()
             // Queda do ouvinte dentro da transação não é desligamento: desfaz o lote sem queimar a mensagem nem cancelar a fila.
             // Pausa já vencida que não pôde voltar porque o ouvinte caiu agora há pouco: também não é desligamento.
             if ((disabled || (expiredPause && !canAutoResume)) && listenerDroppedWhileOn()) throw StaleBatchException()
+            // Relógio que foi adiantado e corrigido: as marcas no futuro não podem calar a conversa.
+            val initialBinding = resumedBinding?.let { bindings.pullBackFutureMarksIfNeeded(it, currentTime) ?: it }
+            // Mesmo no lote que puxou a geração para 5 min atrás, a fala do dono dos últimos 60 min continua valendo.
+            val ownAutomationSince = resumedBinding?.let { effectiveOwnClockMark(it.automationSince, currentTime) } ?: 0L
             if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || disabled) {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 cancelAllPending()
@@ -401,7 +408,7 @@ class OperationalMessageProcessor(
                 for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                         if (event.own) {
-                            if ((initialBinding == null || event.timestamp > initialBinding.automationSince) &&
+                            if ((initialBinding == null || event.timestamp > ownAutomationSince) &&
                                 isHumanOwnSpeech(batch.identityHash, event)
                             ) {
                                 ownSeen = true
@@ -419,7 +426,8 @@ class OperationalMessageProcessor(
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
                         ownSeen -> bindings.pause(
                             batch.identityHash,
-                            now = ownPauseAt(ownSpeechAt, currentTime, initialBinding.pausedAt),
+                            // A pausa de ANTES de puxar as marcas: a fala nova conta da hora dela, não de agora.
+                            now = ownPauseAt(ownSpeechAt, currentTime, resumedBinding?.pausedAt ?: 0L),
                         )
                     }
                 }
@@ -463,7 +471,7 @@ class OperationalMessageProcessor(
             var unseenOwn = false
             var unseenOwnAt = 0L
             var newOwnEcho = false
-            for (event in eventsAndCarried.filter { it.own && it.timestamp > initialBinding.automationSince }) {
+            for (event in eventsAndCarried.filter { it.own && it.timestamp > ownAutomationSince }) {
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                     if (isHumanOwnSpeech(batch.identityHash, event)) {
                         unseenOwn = true
@@ -1347,7 +1355,10 @@ class OperationalMessageProcessor(
             ) {
                 return false
             }
-            val minRelevantTimestamp = maxOf(binding.automationSince, binding.lastProcessedAt)
+            val minRelevantTimestamp = maxOf(
+                effectiveClockMark(binding.automationSince, currentTime),
+                effectiveClockMark(binding.lastProcessedAt, currentTime),
+            )
             if (blindOverdueEvents.none { it.timestamp > minRelevantTimestamp }) return false
         }
         if (session != null && stepNeedsOwner(session.step) && !pauseExpiredBeforeOverdue) return false
@@ -1547,8 +1558,11 @@ class OperationalMessageProcessor(
      * 1 hora depois da sua última mensagem". Nunca no futuro, nunca antes de uma pausa que já conta mais tarde, e nunca 0
      * (0 é "pausa sem prazo").
      */
-    private fun ownPauseAt(ownSpeechAt: Long, currentTime: Long, previousPausedAt: Long = 0L): Long =
-        maxOf(previousPausedAt, ownSpeechAt).coerceIn(1L, maxOf(1L, currentTime))
+    private fun ownPauseAt(ownSpeechAt: Long, currentTime: Long, previousPausedAt: Long = 0L): Long {
+        // Pausa "do futuro" é relógio que estava adiantado: não conta como pausa mais nova que a fala.
+        val previous = if (previousPausedAt - currentTime > FUTURE_GENERATION_TOLERANCE_MS) 0L else previousPausedAt
+        return maxOf(previous, ownSpeechAt).coerceIn(1L, maxOf(1L, currentTime))
+    }
 
     /**
      * Lote que a bandeja já não confirma (notificação dispensada ou trocada antes do robô chegar): ele não pode responder,
@@ -1582,12 +1596,14 @@ class OperationalMessageProcessor(
             ) {
                 return@withTransaction
             }
+            val automationSince = effectiveOwnClockMark(binding.automationSince, currentTime)
+            val pausedAt = effectiveOwnClockMark(binding.pausedAt, currentTime)
             var ownerSpoke = false
             var ownerSpokeAt = 0L
             for (event in ownEvents) {
-                if (event.timestamp <= binding.automationSince) continue
+                if (event.timestamp <= automationSince) continue
                 if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L &&
-                    (!binding.paused || event.timestamp > binding.pausedAt) &&
+                    (!binding.paused || event.timestamp > pausedAt) &&
                     isHumanOwnSpeech(conversationId, event)
                 ) {
                     ownerSpoke = true
