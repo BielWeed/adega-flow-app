@@ -23,12 +23,6 @@ import kotlinx.coroutines.flow.Flow
 @Entity(tableName = "inbound_events")
 data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: Long)
 
-/**
- * `nextAttemptAt` da linha que era UNCERTAIN quando a dona tocou "Já conferi" e virou FAILED: o envio pode ter chegado, e
- * o toque não muda isso. Falha de envio de verdade nunca tem valor negativo. Sem coluna nova (banco segue na versão 4).
- */
-const val OUTBOX_ACKNOWLEDGED_UNCERTAIN: Long = -1L
-
 @Entity(tableName = "outbox", indices = [Index(value = ["deduplicationKey"], unique = true)])
 data class OutboxEntity(
     @PrimaryKey val id: String,
@@ -163,8 +157,7 @@ interface AppDao {
     @Query("UPDATE outbox SET deduplicationKey=:key WHERE id=:id AND state='UNCERTAIN'") suspend fun rekeyClaimedOutbox(id: String, key: String): Int
     @Query("UPDATE outbox SET state='PENDING', nextAttemptAt=:next WHERE id=:id AND state='UNCERTAIN' AND attempts<3") suspend fun retryOutbox(id: String, next: Long): Int
     @Query("UPDATE outbox SET state=:state WHERE id=:id AND state='UNCERTAIN'") suspend fun finishOutbox(id: String, state: String)
-    @Query("UPDATE outbox SET state='FAILED', nextAttemptAt=$OUTBOX_ACKNOWLEDGED_UNCERTAIN WHERE state='UNCERTAIN'")
-    suspend fun acknowledgeUncertainOutbox(): Int
+    @Query("UPDATE outbox SET state='FAILED' WHERE state='UNCERTAIN'") suspend fun acknowledgeUncertainOutbox(): Int
 }
 
 @Database(
