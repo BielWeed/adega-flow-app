@@ -404,7 +404,7 @@ class ActivationController internal constructor(
     }
 
     private fun confirmed(wallMs: Long, knownMs: Long): Boolean {
-        val up = uptime?.invoke() ?: return true
+        val up = uptime?.invoke()?.takeIf { it < 0L } ?: return true
         if (wallMs - knownMs <= JUMP_LIMIT_MS) {
             jump = null
             return true
