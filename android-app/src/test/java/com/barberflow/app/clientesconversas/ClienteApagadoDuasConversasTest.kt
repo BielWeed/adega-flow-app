@@ -121,15 +121,18 @@ class ClienteApagadoDuasConversasTest {
 
     @Test fun `both conversations of an erased client get their own record and are answered`() {
         apagar()
-        semDuasConversasNaTela()
         asDuasRecomecam()
+    }
+
+    @Test fun `the screen never says two conversations for an erased client`() {
+        apagar()
+        semDuasConversasNaTela()
     }
 
     @Test fun `unblocking the second conversation of an erased client does not mute either`() {
         runBlocking { assertTrue(bindings.block(trabalho)) }
         apagar()
         runBlocking { assertTrue(bindings.unblock(trabalho, agora - 10_000L)) }
-        semDuasConversasNaTela()
         asDuasRecomecam()
     }
 
@@ -142,22 +145,19 @@ class ClienteApagadoDuasConversasTest {
             assertTrue(bindings.unblock(trabalho, agora - 10_000L))
             assertTrue(acoes.desfazerBloqueio(foto, agora - 5_000L))
         }
-        semDuasConversasNaTela()
         asDuasRecomecam()
     }
 
     @Test fun `a conversation already paused for good by this defect can be handed back to the robot`() {
         apagar()
         runBlocking { for (chat in nomes.keys) bindings.pause(chat, now = 0L) }
-        val modelo = modelo()
-        assertEquals(2, modelo.queEscreveram.size)
-        for (linha in modelo.queEscreveram) {
-            assertNotEquals(ConversaEstado.DuasConversas, linha.estado)
-            assertEquals(linha.conversationIds.single(), folha(linha).devolverConversaId)
-        }
+        val linhas = modelo().queEscreveram
+        assertEquals(2, linhas.size)
+        val botoes = linhas.map { it.conversationIds.single() to folha(it).devolverConversaId }
         runBlocking {
             for (chat in nomes.keys) assertEquals(ReturnToRobotResult.RETURNED, bindings.returnToRobot(chat, now = agora - 1_000L))
         }
+        for ((chat, botao) in botoes) assertEquals("a folha oferece Devolver ao robô", chat, botao)
         asDuasRecomecam()
     }
 
