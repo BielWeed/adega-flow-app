@@ -73,8 +73,6 @@ data class OrderTurnOutcome(
     val menuRebuilt: Boolean = false,
     /** A resposta traz o que o cliente precisa para responder o passo que ficou (ver `showsWhatToAnswer`). */
     val showsWhatToAnswer: Boolean = false,
-    /** O STATUS com pedidos escondidos manda responder "4" para falar com a loja. */
-    val suggestsStoreNumber: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
     /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
@@ -226,7 +224,6 @@ class OrderTurnRunner(
             closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
             menuRebuilt = replyDecision.menuRebuilt && !erased,
             showsWhatToAnswer = finalReply?.showsWhatToAnswer(finalState.step) == true,
-            suggestsStoreNumber = (finalReply as? OrderReply.OrderStatusReply)?.let { it.hiddenCount > 0 && it.menuShortcuts } == true,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
             createdOrderId = createdOrderId,
             pixReceiptOrderId = (finalReply as? OrderReply.MediaPixReceipt)?.let { receipt ->
