@@ -32,7 +32,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
@@ -71,6 +70,8 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.mensagens.describePixKey
 import com.barberflow.app.mensagens.normalizePixKey
+import com.barberflow.app.ui.FolhaSemVoltarProprio
+import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
 
@@ -115,6 +116,8 @@ private fun SettingsModalSheet(
     title: String,
     busy: Boolean,
     onDismiss: () -> Unit,
+    /** Formulário interno aberto: o voltar do celular retorna à lista em vez de fechar a folha. */
+    passoAnterior: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val busyNow by rememberUpdatedState(busy)
@@ -125,10 +128,11 @@ private fun SettingsModalSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!busyNow) onDismiss() },
         sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !busy),
+        properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
+        VoltarDaFolha(sheetState, podeFechar = !busy, onFechar = { if (!busyNow) onDismiss() }, passoAnterior = passoAnterior)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -283,7 +287,20 @@ internal fun AdegaNeighborhoodsSheet(
         else -> "Editar bairro"
     }
 
-    SettingsModalSheet(title = sheetTitle, busy = busy, onDismiss = onDismiss) {
+    val voltarParaBairros = {
+        editingOpen = false
+        editingId = null
+        nameError = null
+        feeError = null
+        sheetError = null
+    }
+
+    SettingsModalSheet(
+        title = sheetTitle,
+        busy = busy,
+        onDismiss = onDismiss,
+        passoAnterior = if (editingOpen) voltarParaBairros else null,
+    ) {
         if (!editingOpen) {
             Text(
                 text = "Defina a taxa de cada bairro. Para retirada, cadastre \"Retirar na loja\" com taxa R$ 0,00.",
@@ -564,13 +581,7 @@ internal fun AdegaNeighborhoodsSheet(
             SheetSecondaryButton(
                 label = "Voltar",
                 enabled = !busy,
-                onClick = {
-                    editingOpen = false
-                    editingId = null
-                    nameError = null
-                    feeError = null
-                    sheetError = null
-                },
+                onClick = voltarParaBairros,
             )
         }
     }
@@ -950,7 +961,19 @@ internal fun AdegaStoreHoursSheet(
         else -> "Editar turno"
     }
 
-    SettingsModalSheet(title = sheetTitle, busy = busy, onDismiss = onDismiss) {
+    val voltarParaTurnos = {
+        editingOpen = false
+        editingId = null
+        activeTile = 0
+        sheetError = null
+    }
+
+    SettingsModalSheet(
+        title = sheetTitle,
+        busy = busy,
+        onDismiss = onDismiss,
+        passoAnterior = if (editingOpen) voltarParaTurnos else null,
+    ) {
         if (!editingOpen) {
             SheetSwitchRow(
                 title = "Seguir horário",
@@ -1235,12 +1258,7 @@ internal fun AdegaStoreHoursSheet(
             SheetSecondaryButton(
                 label = "Voltar",
                 enabled = !busy,
-                onClick = {
-                    editingOpen = false
-                    editingId = null
-                    activeTile = 0
-                    sheetError = null
-                },
+                onClick = voltarParaTurnos,
             )
         }
     }
