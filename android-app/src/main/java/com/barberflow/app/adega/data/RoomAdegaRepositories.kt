@@ -231,6 +231,15 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
      * a resposta que confirma o apagamento é dele e precisa sair.
      */
     suspend fun eraseClientByOwner(clientId: String, now: Long): EraseResult = db.withTransaction {
+        // Conferido NESTA transação: o cliente pode ter pedido APAGAR depois de a tela ler o cadastro, e a confirmação que ele
+        // está para receber não pode ser cancelada.
+        val client = db.adegaCustomers().client(clientId) ?: return@withTransaction EraseResult.NotFound
+        if (client.anonymizedAt != null) {
+            return@withTransaction EraseResult.Erased(
+                anonymizedOrders = 0,
+                openOrdersKept = db.orders().openOrdersForClient(clientId).size,
+            )
+        }
         db.adegaCustomers().cancelUnsentOutboxForClient(clientId)
         eraseClient(clientId, now)
     }

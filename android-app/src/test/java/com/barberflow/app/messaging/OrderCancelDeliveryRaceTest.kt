@@ -15,6 +15,7 @@ import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -409,12 +410,12 @@ class OrderCancelDeliveryRaceTest : OwnerNoticeHarness() {
     // ---- Pausa ou conversa assumida entre duas confirmações (porte do Barber Flow eab29b6) ----------------------------
 
     /** Um pedido antigo com a confirmação ainda na fila e o "1" do pedido novo: duas confirmações no mesmo lote. */
-    private suspend fun twoConfirmations(): OperationalBatch {
+    private suspend fun twoConfirmations(oldAttempts: Int = 0): OperationalBatch {
         goToReview()
         db.orders().insertOrder(testOrderEntity(id = "ord-old", orderNumber = 3, clientId = "client", status = "NEW", createdAt = t - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS - 1000))
         t += 2000
         db.dao().insertEvent(InboundEventEntity("old", t - 500))
-        db.dao().enqueue(OutboxEntity("reply:old", chat, "Pedido #3 recebido", "confirm:old|o:ord-old"))
+        db.dao().enqueue(OutboxEntity("reply:old", chat, "Pedido #3 recebido", "confirm:old|o:ord-old", attempts = oldAttempts))
         return batch(chat, event("old", "1", t - 500), event("c1", "1", t))
     }
 
@@ -502,6 +503,51 @@ class OrderCancelDeliveryRaceTest : OwnerNoticeHarness() {
         assertTrue("não é pausa: nada de cancelar nem avisar", settings.dismissedConfirmationWarnings.isEmpty())
     }
 
+    @Test fun `a pause on the second confirmation after the first went out does not count as a failure`() = runBlocking {
+        repeat(2) { settings.recordOperationalResult(SendResult.Failed("falha anterior $it")) }
+        assertEquals(2, failures())
+        val events = twoConfirmations()
+
+        val result = proc(adapter = racingAt(2) { assertTrue(bindings.pause(chat, now = t)) }).process(events)
+
+        assertEquals("a primeira saiu: o lote entregou", SendResult.Sent, result)
+        finalizeOperationalAttempt(
+            result = result,
+            work = QueuedOperationalWork(events, "key-pause", attempt = 0),
+            settings = settings,
+            canRetry = { true },
+            findPendingRetryAt = { findOperationalPendingRetryAt(db, events, orderEngine()) },
+        )
+        assertEquals(0, failures())
+        assertFalse(settings.lastDiagnostic.startsWith("Resposta não concluída"))
+        assertTrue("o alerta da confirmação não enviada fica", settings.dismissedConfirmationWarnings.any { it.message.contains("não foi enviada") })
+    }
+
+    @Test fun `a paused last attempt of a cancelled order is not reported as unsent`() = runBlocking {
+        val events = twoConfirmations(oldAttempts = 2)
+
+        proc(adapter = racingAt(1) {
+            settings.paused = true
+            // O pedido é cancelado depois de a linha já ter virado FAILED: a fila não muda mais, só o pedido.
+            val old = requireNotNull(db.orders().order("ord-old"))
+            db.orders().updateOrder(old.copy(status = "CANCELLED"))
+        }).process(events)
+
+        assertEquals(emptyList<String>(), sent())
+        assertEquals("FAILED", row("reply:old").state)
+        assertFalse("a loja cancelou: nada de alerta deste pedido", settings.isConfirmationWarningRecorded("reply:old"))
+        assertTrue("o pedido que vale continua avisado", settings.isConfirmationWarningRecorded("reply:c1"))
+    }
+
+    @Test fun `control - a paused last attempt of an order that stands is reported as unsent`() = runBlocking {
+        val events = twoConfirmations(oldAttempts = 2)
+
+        proc(adapter = racingAt(1) { settings.paused = true }).process(events)
+
+        assertEquals("FAILED", row("reply:old").state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:old"))
+    }
+
     // ---- "Apagar dados" pela dona ------------------------------------------------------------------------------------
 
     /** Deixa a conversa a um passo do resumo do pedido (o texto do resumo leva o endereço). */
@@ -581,6 +627,25 @@ class OrderCancelDeliveryRaceTest : OwnerNoticeHarness() {
         assertEquals("", row("reply:mine").body)
         assertEquals("PENDING", row("reply:other").state)
         assertEquals("Oi, Marina", row("reply:other").body)
+    }
+
+    @Test fun `the owner erasing right after the client asked to erase does not cancel the client's confirmation`() = runBlocking {
+        t = clock + 60_000L
+        proc().process(batch(chat, event("e1", "APAGAR", t)))
+        fake.sent.clear()
+        t += 2000
+        var owner: EraseResult? = null
+
+        // A tela da dona leu o cadastro antes de o cliente confirmar; o toque dela chega com a resposta dele já na fila.
+        val result = proc(pacing = ReplyPacing {
+            assertNotNull(db.dao().client("client")?.anonymizedAt)
+            owner = RoomCustomerRepository(db).eraseClientByOwner("client", t)
+        }).process(batch(chat, event("e2", "1", t)))
+
+        assertTrue(owner is EraseResult.Erased)
+        assertEquals(SendResult.Sent, result)
+        assertTrue("a resposta saiu: ${sent()}", sent().single().contains("Seus dados foram apagados"))
+        assertEquals("SENT", row("reply:e2").state)
     }
 
     @Test fun `control - the client asking to erase on WhatsApp still receives the confirmation of the erasure`() = runBlocking {

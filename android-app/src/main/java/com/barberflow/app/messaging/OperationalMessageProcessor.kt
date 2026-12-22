@@ -1209,11 +1209,14 @@ class OperationalMessageProcessor(
                             // Era a última tentativa: a linha ficou FAILED, e as duas chamadas acima só olham as canceladas.
                             if (item.isConfirmation) {
                                 val failed = item.confirmationIds.ifEmpty { listOf(item.outboxId) }.filter {
-                                    db.dao().outboxMessage(it)?.state == "FAILED" && settings?.isConfirmationWarningRecorded(it) != true
+                                    val row = db.dao().outboxMessage(it)
+                                    row != null && row.state == "FAILED" && settings?.isConfirmationWarningRecorded(it) != true &&
+                                        savedOrderStillStands(row.deduplicationKey)
                                 }
                                 if (failed.isNotEmpty()) recordUnsentConfirmationWarning(expectedClient, failed)
                             }
-                            return@withLock result
+                            // O que já saiu neste lote vale: a pausa na resposta seguinte não é falha do aparelho.
+                            return@withLock finalResult ?: result
                         }
                         if (item.isConfirmation) {
                             val currentState = db.dao().outboxMessage(item.outboxId)?.state
