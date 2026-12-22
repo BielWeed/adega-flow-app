@@ -59,18 +59,34 @@ Anote o hash do arquivo: o manifesto vai amarrar exatamente este APK.
 
 ## 3. Gerar e assinar o manifesto
 
+**Assine na hora de publicar:** faça os passos 3, 4 e 5 de uma sentada só. O manifesto leva um carimbo de quando
+foi assinado (`issuedAt`), e um manifesto assinado ANTES de uma retirada (ou de outra publicação) e publicado
+DEPOIS sai com o carimbo mais velho que o do canal: o aparelho com a 0.4.2 ou mais nova que já leu o mais novo o
+recusa sem avisar ninguém. Se parou no meio, volte a este passo.
+
+Primeiro baixe o manifesto que está no ar (clone novo, é ele o `--anterior`) e apague o manifesto que tenha
+sobrado de uma tentativa antiga; depois assine:
+
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($PWD.Path -replace '\\','/')/android-app/build/outputs/apk/release/android-app-release.apk --metadata $($PWD.Path -replace '\\','/')/android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v$v/android-app-release.apk --dias 120 --saida $($out -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
+$canal = "$out\canal"
+if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
+git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
+if (Test-Path "$out\manifest.json") { Remove-Item -Force "$out\manifest.json" }
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($PWD.Path -replace '\\','/')/android-app/build/outputs/apk/release/android-app-release.apk --metadata $($PWD.Path -replace '\\','/')/android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v$v/android-app-release.apk --dias 120 --anterior $($canal -replace '\\','/')/manifest.json --saida $($out -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
 ```
 
-- Os caminhos precisam ser **absolutos** (o Gradle roda a ferramenta de dentro de `license-tool`).
-- Da segunda versão em diante, acrescente `--anterior <caminho do manifest.json que está no canal>` (passo 5
-  mostra como pegá-lo): a ferramenta recusa publicar `versionCode` menor ou igual ao já publicado.
+- Os caminhos precisam ser **absolutos** (o Gradle roda a ferramenta de dentro de `license-tool`) e **sem
+  espaço** (o Gradle parte o `--args` em cada espaço).
+- A ferramenta só assina se souber com o que comparar. Com `--anterior` ela recusa `versionCode` menor ou igual e
+  carimbo `issuedAt` menor ou igual ao do canal, antes de abrir a chave e sem tocar no arquivo de saída. Sem
+  `--anterior`, `--canal` ou `--primeira` ela recusa. `--primeira` é só para um canal que nunca teve manifesto
+  (não é o caso do canal da Adega, que já tem versões publicadas).
+- A recusa por carimbo mostra os dois horários. A causa costuma ser o relógio do computador atrasado.
 - A ferramenta lê `chave-atualizacao.pk8` sozinha, nunca imprime a chave e **reabre o arquivo gravado**
   conferindo assinatura e validade com a mesma regra do app. Saída esperada: `Manifesto gerado e
   auto-conferido com sucesso`, com a versão `0.2.4 (6)` e o SHA-256 do APK.
-- Validade: 120 dias. Passando disso o app deixa de enxergar a versão: republicar antes (novo manifesto, mesma
-  versão ou nova).
+- Validade: 120 dias. Passando disso o app deixa de enxergar a versão: publicar antes uma versão nova ou
+  reassinar a mesma (seção "Reassinar a mesma versão").
 
 ## 4. Conferir o manifesto (antes de subir)
 
@@ -86,7 +102,8 @@ $p = (Get-Content "$out\manifest.json" -Raw | ConvertFrom-Json).payload
 ```
 
 Confira `packageName` = `com.adegaflow.app`, `versionCode`, `versionName`, `downloadUrl` (termina em
-`v$v/android-app-release.apk`) e `sha256` = hash do passo 2.
+`v$v/android-app-release.apk`) e `sha256` = hash do passo 2. O carimbo contra o canal se confere no passo 5b,
+imediatamente antes do push.
 
 ## 5. Publicar (só depois de tudo acima conferido, e com a autorização do dono)
 
@@ -107,18 +124,34 @@ Confira que o endereço baixa (resposta 302 para o CDN do GitHub é normal):
 
 **5b. Manifesto no canal**
 
+Assine na hora de publicar: se passou tempo desde o passo 3, ou se houve uma retirada ou outra publicação no
+meio, volte ao passo 3. Cole o bloco inteiro de uma vez: ele atualiza o clone do passo 3, confere o carimbo contra
+o canal **de agora** e só copia e sobe se o `issuedAt` e o `versionCode` novos forem maiores.
+
 ```powershell
-$canal = "$env:TEMP\adega-canal"
-if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
-git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
-Copy-Item -Force "$out\manifest.json" "$canal\manifest.json"
-git -C $canal add manifest.json
-git -C $canal commit -m "Canal: versao $v"
-git -C $canal push origin canal-atualizacao
+git -C $canal pull --ff-only
+function Get-Carimbo($arq) {
+  $b64 = (Get-Content $arq -Raw | ConvertFrom-Json).payload
+  [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
+}
+$velho = $null
+$novo  = $null
+$velho = Get-Carimbo "$canal\manifest.json"
+$novo  = Get-Carimbo "$out\manifest.json"
+"canal: versionCode $($velho.versionCode) issuedAt $($velho.issuedAt)"
+"novo : versionCode $($novo.versionCode) issuedAt $($novo.issuedAt)"
+if ($velho.issuedAt -and $novo.versionName -eq $v -and $novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -gt $velho.versionCode) {
+  Copy-Item -Force "$out\manifest.json" "$canal\manifest.json"
+  git -C $canal add manifest.json
+  git -C $canal commit -m "Canal: versao $v"
+  git -C $canal push origin canal-atualizacao
+} else {
+  'PARE: nada foi enviado. Assine de novo (passo 3).'
+}
 ```
 
-(Para a segunda versão em diante, o `--anterior` do passo 3 é `$canal\manifest.json` clonado **antes** de gerar o
-novo; clone primeiro, gere depois, copie por cima.)
+Se o push for recusado (`rejected`), o canal mudou enquanto isso: volte ao passo 3. **Nunca** use `--force` nem
+faça `git pull` seguido de `push` do mesmo manifesto.
 
 ## 6. Conferir no ar
 
@@ -132,6 +165,61 @@ if ($no_ar.Trim() -eq $local.Trim()) { 'IGUAL: o canal esta com o manifesto dest
 
 Depois, num celular com o app anterior e o canal ligado: **Instalação → Atualizações → Procurar atualização**
 deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
+
+## Reassinar a mesma versão (validade vencendo)
+
+Publica de novo a versão que já está no canal, só com carimbo e validade novos. O APK tem de ser o **mesmo da
+Release** (compilar de novo sai diferente byte a byte), e a ferramenta compara com `--canal`, não com
+`--anterior`, que recusa `versionCode` igual. Precisa da chave de atualização, como numa publicação normal, e da
+autorização do dono para o push. Cole um bloco de cada vez.
+
+```powershell
+$rel  = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
+$base = Join-Path $env:SystemDrive 'adega-tmp'
+if ($base -match '\s') { throw "Use uma pasta sem espaço no nome: $base" }
+$re    = "$base\reassinar"
+$canal = "$base\canal"
+if (Test-Path $re) { Remove-Item -Recurse -Force $re }
+if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
+New-Item -ItemType Directory -Force $re | Out-Null
+git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
+function Get-Carimbo($arq) {
+  $b64 = (Get-Content $arq -Raw | ConvertFrom-Json).payload
+  [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
+}
+$velho = $null
+$velho = Get-Carimbo "$canal\manifest.json"
+gh release download "v$($velho.versionName)" --repo BielWeed/adega-flow --pattern android-app-release.apk --dir $re
+(Get-FileHash "$re\android-app-release.apk" -Algorithm SHA256).Hash -eq $velho.sha256
+```
+
+A última linha tem de responder `True` (o APK baixado é o que o canal amarra). Se não, pare. Depois, os metadados
+e a assinatura:
+
+```powershell
+@{ applicationId = 'com.adegaflow.app'; elements = @(@{ outputFile = 'android-app-release.apk'; versionCode = $velho.versionCode; versionName = $velho.versionName }) } | ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 "$re\output-metadata.json"
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($re -replace '\\','/')/android-app-release.apk --metadata $($re -replace '\\','/')/output-metadata.json --url $($velho.downloadUrl) --dias 120 --canal $($canal -replace '\\','/')/manifest.json --saida $($re -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
+```
+
+E, na hora, a conferência e o push (o bloco inteiro de uma vez):
+
+```powershell
+git -C $canal pull --ff-only
+$velho = $null
+$novo  = $null
+$velho = Get-Carimbo "$canal\manifest.json"
+$novo  = Get-Carimbo "$re\manifest.json"
+"canal: versionCode $($velho.versionCode) issuedAt $($velho.issuedAt)"
+"novo : versionCode $($novo.versionCode) issuedAt $($novo.issuedAt)"
+if ($velho.issuedAt -and $novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -eq $velho.versionCode -and $novo.sha256 -eq $velho.sha256) {
+  Copy-Item -Force "$re\manifest.json" "$canal\manifest.json"
+  git -C $canal add manifest.json
+  git -C $canal commit -m "Canal: reassina a versao $($novo.versionName)"
+  git -C $canal push origin canal-atualizacao
+} else {
+  'PARE: nada foi enviado.'
+}
+```
 
 ## Como desfazer
 
@@ -159,10 +247,11 @@ Um manifesto MAIS VELHO que o da oferta (cache atrasado do CDN, ou uma consulta 
 anunciada) não retira nada: a oferta, o APK já conferido e o aviso ficam, e a consulta seguinte decide.
 Precisa do APK da N-1 (o mesmo que está na Release `v<N-1>`) e da chave de atualização, como numa publicação normal.
 
-Por que **sem `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto que está no canal e
-recusa menor ou igual (`UpdateManifestPublisher.publish`, "precisa ser maior que a do manifesto anterior"). Na
-retirada o `versionCode` é, de propósito, MENOR que o do canal; só sem `--anterior` a ferramenta o aceita. É a única
-situação em que `--anterior` fica de fora, e a conferência do carimbo no passo R4 existe para compensar.
+Por que **`--canal` em vez de `--anterior`**: com `--anterior` a ferramenta compara o `versionCode` do APK com o do
+manifesto e recusa menor ou igual (`UpdateManifestPublisher.publish`, "precisa ser maior que a do manifesto
+anterior"). Na retirada o `versionCode` é, de propósito, MENOR que o do canal. Com `--canal` (o manifesto que está
+no ar) ela não compara `versionCode`: confere o pacote e exige o carimbo `issuedAt` novo maior que o do canal, antes
+de assinar. O passo R4 confere de novo, porque o canal pode ter mudado depois da assinatura.
 
 ```powershell
 $retirada = '0.3.9'                               # versão com defeito, a tirar do canal
@@ -208,10 +297,11 @@ Sem ele, escreva o mínimo com os valores do `aapt2` acima (troque `20` e `0.3.8
 '@ | Set-Content -Encoding UTF8 "$ret\output-metadata.json"
 ```
 
-**R3. Gerar e assinar** (o passo 3, mas com o APK e os metadados de `$ret` e **sem `--anterior`**):
+**R3. Gerar e assinar, na hora de publicar** (o passo 3, mas com o APK e os metadados de `$ret` e **`--canal`** no
+lugar de `--anterior`):
 
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($ret -replace '\\','/')/android-app-release.apk --metadata $($ret -replace '\\','/')/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v$ant/android-app-release.apk --dias 120 --saida $($ret -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $($ret -replace '\\','/')/android-app-release.apk --metadata $($ret -replace '\\','/')/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v$ant/android-app-release.apk --dias 120 --canal $($canal -replace '\\','/')/manifest.json --saida $($ret -replace '\\','/')/manifest.json --pasta $($rel -replace '\\','/')"
 ```
 
 Saída esperada: `Manifesto gerado e auto-conferido com sucesso`, com a versão anterior.
@@ -220,10 +310,13 @@ Saída esperada: `Manifesto gerado e auto-conferido com sucesso`, com a versão 
 (o da versão retirada); se não for, o aviso não sai da bandeja:
 
 ```powershell
+git -C $canal pull --ff-only
 function Get-Carimbo($arq) {
   $b64 = (Get-Content $arq -Raw | ConvertFrom-Json).payload
   [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64)) | ConvertFrom-Json
 }
+$velho = $null
+$novo  = $null
 $velho = Get-Carimbo "$canal\manifest.json"
 $novo  = Get-Carimbo "$ret\manifest.json"
 "canal: versionCode $($velho.versionCode) issuedAt $($velho.issuedAt)"
@@ -231,7 +324,8 @@ $novo  = Get-Carimbo "$ret\manifest.json"
 if ($novo.issuedAt -gt $velho.issuedAt -and $novo.versionCode -lt $velho.versionCode) { 'OK: carimbo novo e versao anterior' } else { 'PARE: nao suba este manifesto' }
 ```
 
-**R5. Subir e conferir** (como o passo 5b e o passo 6, com o manifesto de `$ret`):
+**R5. Subir e conferir**, logo em seguida e só com o `OK` do R4 (como o passo 5b e o passo 6, com o manifesto de
+`$ret`). Se o push for recusado, o canal mudou: recomece a retirada, sem `--force`.
 
 ```powershell
 Copy-Item -Force "$ret\manifest.json" "$canal\manifest.json"

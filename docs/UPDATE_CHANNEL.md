@@ -57,26 +57,34 @@ Payload UTF-8 (datas em Unix milissegundos):
 
 As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, usando uma pasta de chaves passada em `--pasta <diretorio>` (a de publicação é `%USERPROFILE%\Documents\AdegaFlow-Release`; sem `--pasta` a ferramenta cai no cofre de venda `AdegaFlow-Licencas`, que não é o lugar da chave de atualização):
 
-1. **Criar o par de chaves de atualização (uma única vez):**
+A ferramenta roda com a pasta atual em `license-tool/`: todo caminho passado a ela tem de ser **absoluto** e **sem espaço** (o Gradle parte o `--args` em cada espaço). Os comandos abaixo rodam na raiz do repositório.
+
+1. **Criar o par de chaves de atualização (uma única vez; o do Adega Flow já existe):**
 
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-chaves"
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-chaves --pasta C:/Users/Gabriel/Documents/AdegaFlow-Release"
 ```
 
-- Grava a chave privada EC P-256 em `chave-atualizacao.pk8` dentro do cofre (recusa sobrescrever se já existir).
+- Grava a chave privada EC P-256 em `chave-atualizacao.pk8` dentro da pasta de `--pasta` (recusa sobrescrever se já existir).
 - Imprime **apenas** a chave pública X.509 SPKI em base64 (o valor exato para `ADEGA_FLOW_UPDATE_PUBLIC_KEY`).
 
-2. **Gerar e assinar `manifest.json` a partir do APK release e do `output-metadata.json` do Gradle:**
+2. **Gerar e assinar `manifest.json` a partir do APK release e do `output-metadata.json` do Gradle.** O `--anterior` é o manifesto que está no ar, lido de um clone novo da branch `canal-atualizacao`. O passo a passo completo da publicação (Release do APK, conferência do carimbo e push) é o de `PUBLICAR-VERSAO.md`, passos 3 a 5:
 
 ```powershell
-.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk android-app/build/outputs/apk/release/android-app-release.apk --metadata android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v0.5.0/android-app-release.apk --dias 120 --anterior atualizacao/manifest.json --saida atualizacao/manifest.json"
+$raiz = $PWD.Path -replace '\\','/'
+if (Test-Path C:\wt\af12-publicar\canal) { Remove-Item -Recurse -Force C:\wt\af12-publicar\canal }
+New-Item -ItemType Directory -Force C:\wt\af12-publicar | Out-Null
+git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git C:\wt\af12-publicar\canal
+if (Test-Path C:\wt\af12-publicar\manifest.json) { Remove-Item -Force C:\wt\af12-publicar\manifest.json }
+.\gradlew.bat --no-daemon :license-tool:run --args="atualizacao-manifesto --apk $raiz/android-app/build/outputs/apk/release/android-app-release.apk --metadata $raiz/android-app/build/outputs/apk/release/output-metadata.json --url https://github.com/BielWeed/adega-flow/releases/download/v0.5.0/android-app-release.apk --dias 120 --anterior C:/wt/af12-publicar/canal/manifest.json --saida C:/wt/af12-publicar/manifest.json --pasta C:/Users/Gabriel/Documents/AdegaFlow-Release"
 ```
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
-- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta ainda NÃO confere isso (só compara o `versionCode`): em TODA publicação, confira, como no passo R4 de `PUBLICAR-VERSAO.md`, que o `issuedAt` do manifesto novo é MAIOR que o do que está no canal.
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta confere o carimbo antes de assinar e de gravar, mas só contra o arquivo que você passou e só naquele momento: uma retirada feita depois ela não vê. Por isso, em TODA publicação, confira o carimbo de novo imediatamente antes do push, com o canal atualizado (passo 5b de `PUBLICAR-VERSAO.md`). Ela exige `--anterior <manifest.json>` (`versionCode` e `issuedAt` maiores), `--canal <manifest.json>` (confere o pacote e exige `issuedAt` maior sem comparar `versionCode`: para retirada ou para reassinar a MESMA versão, por exemplo com a validade vencendo) ou ambos; sem nenhum dos dois recusa, salvo com `--primeira` (apenas na primeira publicação de um canal).
+- Retirar uma versão e reassinar a mesma versão têm seção própria em `PUBLICAR-VERSAO.md`, cada uma com a sua conferência (a do passo 5b exige `versionCode` maior e responde `PARE` nesses dois casos).
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
-- Recusa publicar se `--anterior` tiver `versionCode >= novo`.
+- Recusa publicar se `--anterior` tiver `versionCode >= novo` ou `issuedAt >= novo`.
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
 
 ## O que acontece se a chave do manifesto se perder
@@ -85,6 +93,6 @@ A chave pública (`ADEGA_FLOW_UPDATE_PUBLIC_KEY`) fica embutida dentro de cada A
 
 - Os aparelhos já instalados **não aceitarão** manifestos assinados por uma chave nova — a atualização dentro do app deixará de funcionar nesses aparelhos.
 - A única maneira de recuperar o canal nos aparelhos já instalados é **reinstalação/atualização manual** enviando um novo APK compilado com a nova chave pública (desde que assinado com a mesma `release.keystore` do Android, os dados locais são preservados na atualização manual; se a `release.keystore` também se perder, o Android exigirá desinstalar antes de instalar).
-- Por isso, faça cópia de segurança da pasta inteira `Documents\AdegaFlow-Licencas` (`release.keystore`, `keystore.properties`, `chave-venda.pk8`, `chave-venda.kid` e `chave-atualizacao.pk8`) em mídia externa guardada fora do computador.
+- Por isso, faça cópia de segurança das **duas** pastas inteiras em mídia externa guardada fora do computador: `Documents\AdegaFlow-Release` (`release.keystore`, `keystore.properties`, `chave-atualizacao.pk8` e `chave-atualizacao.pub`) e `Documents\AdegaFlow-Licencas` (`chave-venda.pk8`, `chave-venda.kid` e `registro.csv`).
 
 Debug e release assinados com chaves Android diferentes não se atualizam mutuamente. Hospedagem/IP e metadados de acesso precisam constar da política de privacidade.
