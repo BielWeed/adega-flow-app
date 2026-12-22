@@ -138,6 +138,7 @@ import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.shell.TabHeader
@@ -572,7 +573,11 @@ internal fun ClientesTela(
                             modifier = lateral.padding(top = 12.dp),
                         )
                         // As outras leituras que falham derrubam o app numa tela própria (OperationalApp); esta (as conversas) fica aqui.
-                        VazioClientes.ERRO -> ClientesErro(onTentarDeNovo = onTentarDeNovo, modifier = lateral.padding(top = 12.dp))
+                        VazioClientes.ERRO -> ClientesErro(
+                            onTentarDeNovo = onTentarDeNovo,
+                            tentando = data.conversationsRetrying,
+                            modifier = lateral.padding(top = 12.dp),
+                        )
                     }
                 }
             }
@@ -763,6 +768,7 @@ internal fun ClientesTela(
                 ContatosImportacao(db, fonteDeContatos, onLeftWaiting = aviso)
             }
         },
+        bancoCarregado = data.clientsLoaded && data.messagingBindingsLoaded,
     )
 }
 
@@ -883,13 +889,7 @@ private fun ClientSearchBar(
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (query.isEmpty()) {
-                            Text(
-                                text = placeholder,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            DicaDaBusca(placeholder, curta = ClientesTextos.BUSCA_CURTA)
                         }
                         innerTextField()
                     }

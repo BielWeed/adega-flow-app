@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.CONVERSATIONS_RETRY_MIN_MS
 import com.barberflow.app.OperationalApp
 import com.barberflow.app.OperationalDataFlows
 import com.barberflow.app.activation.ActivationController
@@ -436,8 +437,16 @@ class DatabaseReadFailureDefectsTest {
             awaitCondition { attempts.get() >= 2 && secondReadStarted.isCompleted }
             settle()
 
-            activity.shows("Não deu para carregar agora", "Tentar de novo")
-            activity.doesNotShow("Devolver ao robô", "Ninguém esperando você")
+            // Bem depois do mínimo de 600 ms: enquanto a leitura não responde, o botão continua dizendo que está tentando.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CONVERSATIONS_RETRY_MIN_MS * 3))
+            settle()
+            activity.shows("Não deu para carregar agora", "Tentando…")
+            activity.doesNotShow("Tentar de novo", "Devolver ao robô", "Ninguém esperando você")
+            activity.assertPolite("Tentando…")
+            val tentandoNode = roots(activity).flatMap { it.walk().toList() }.first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Tentando…" }
+            }
+            assertTrue("o botão Tentando… fica desligado", tentandoNode.config.contains(SemanticsProperties.Disabled))
             assertTrue(
                 "o filtro escolhido não pode se perder enquanto a nova leitura não responde",
                 roots(activity).flatMap { it.walk().toList() }.any { node ->
@@ -448,9 +457,86 @@ class DatabaseReadFailureDefectsTest {
 
             releaseSecondRead.complete(Unit)
             awaitCondition { texts(activity).none { it == "Não deu para carregar agora" } }
-            activity.doesNotShow("Não deu para carregar agora", "Tentar de novo", "Devolver ao robô")
+            activity.doesNotShow("Não deu para carregar agora", "Tentar de novo", "Tentando…", "Devolver ao robô")
         } finally {
             releaseSecondRead.complete(Unit)
         }
+    }
+
+    @Test
+    fun `conversations retry failing immediately holds Tentando for at least 600ms without hiding card or losing filter`() {
+        val chatId = "wa:" + "5".repeat(56) + "cafebabe"
+        val now = System.currentTimeMillis()
+        runBlocking {
+            db.dao().saveMessagingBinding(MessagingBindingEntity(chatId, "Carlos Zap", null, paused = false, lastSeenAt = now - 60_000L))
+        }
+
+        val attempts = AtomicInteger(0)
+        val flows = OperationalDataFlows(
+            clients = { db.dao().clients() },
+            messagingBindings = { db.dao().messagingBindings() },
+            settings = { db.dao().settings() },
+            conversations = {
+                attempts.incrementAndGet()
+                flow { throw SQLiteException("database disk image is malformed") }
+            },
+        )
+
+        val activity = launch {
+            OperationalApp(
+                db = db,
+                initialState = AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)),
+                dataFlows = flows,
+            )
+        }
+
+        activity.shows("Não deu para carregar agora", "Tentar de novo")
+        assertEquals(1, attempts.get())
+
+        activity.click("Com você")
+        awaitCondition {
+            roots(activity).flatMap { it.walk().toList() }.any { node ->
+                node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("Com você") }
+            }
+        }
+
+        val clickedAtMs = System.nanoTime() / 1_000_000L
+        activity.click("Tentar de novo")
+        awaitCondition { attempts.get() >= 2 }
+
+        // A segunda leitura já falhou imediatamente, mas "Tentando…" segue visível, desligado e anunciado com liveRegion.
+        activity.shows("Não deu para carregar agora", "Tentando…")
+        activity.doesNotShow("Tentar de novo")
+        activity.assertPolite("Tentando…")
+        val tentandoNode = roots(activity).flatMap { it.walk().toList() }.first { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Tentando…" }
+        }
+        assertTrue("o botão Tentando… fica desligado", tentandoNode.config.contains(SemanticsProperties.Disabled))
+        tentandoNode.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+        settle()
+        assertEquals("segundo toque durante Tentando… é ignorado", 2, attempts.get())
+
+        // Depois do piso de 600 ms, volta para "Tentar de novo" sem esconder o cartão nem trocar o filtro.
+        var tries = 0
+        while (texts(activity).none { it == "Tentar de novo" } && tries++ < 120) {
+            Thread.sleep(25)
+            settle()
+        }
+        val elapsedMs = System.nanoTime() / 1_000_000L - clickedAtMs
+        assertTrue("esperava ao menos 550 ms segurando Tentando…; durou ${elapsedMs}ms", elapsedMs >= 550L)
+        activity.shows("Não deu para carregar agora", "Tentar de novo")
+        activity.doesNotShow("Tentando…")
+        val retryNode = roots(activity).flatMap { it.walk().toList() }.first { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Tentar de novo" }
+        }
+        assertFalse("o botão Tentar de novo volta ligado", retryNode.config.contains(SemanticsProperties.Disabled))
+        assertTrue(
+            "o filtro Com você continua selecionado após a falha",
+            roots(activity).flatMap { it.walk().toList() }.any { node ->
+                node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("Com você") }
+            },
+        )
     }
 }

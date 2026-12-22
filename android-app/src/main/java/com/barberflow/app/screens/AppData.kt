@@ -25,6 +25,8 @@ internal data class AppData(
     val conversationsLoaded: Boolean = true,
     /** A leitura das sessões falhou (só elas): o cartão "Esperando atendimento" não tem de onde sair e Clientes avisa, calmo. */
     val conversationsFailed: Boolean = false,
+    /** Nova tentativa de leitura das conversas (botão "Tentar de novo" do cartão 02d) em andamento. */
+    val conversationsRetrying: Boolean = false,
 )
 
 /** O que a tela pode pedir ao host: gravar com aviso de resultado e ir a outro lugar. */

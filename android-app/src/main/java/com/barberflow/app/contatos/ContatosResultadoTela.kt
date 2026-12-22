@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +82,8 @@ internal fun ContatosResultadoTela(
     val cores = MaterialTheme.colorScheme
     val escopo = rememberCoroutineScope()
     var ocupado by remember { mutableStateOf(false) }
-    var desfeito by remember(recibo) { mutableStateOf(recibo.desfeito) }
+    var desfeitoAqui by remember(recibo) { mutableStateOf<ResultadoDesfazer.Desfeito?>(null) }
+    val desfeito = recibo.desfeito ?: desfeitoAqui
     var pergunta by remember { mutableStateOf<EfeitoDesfazer?>(null) }
     var falhou by remember { mutableStateOf(false) }
 
@@ -96,6 +98,7 @@ internal fun ContatosResultadoTela(
         escopo.launch {
             try {
                 pergunta = previsao()
+                recibo.perguntaAberta = true
             } catch (cancelado: CancellationException) {
                 throw cancelado
             } catch (_: RuntimeException) {
@@ -106,14 +109,19 @@ internal fun ContatosResultadoTela(
         }
     }
 
+    fun fecharPergunta() {
+        pergunta = null
+        recibo.perguntaAberta = false
+    }
+
     fun confirmar() {
         if (ocupado) return
-        pergunta = null
+        fecharPergunta()
         ocupado = true
         escopo.launch {
             try {
                 when (val r = desfazer()) {
-                    is ResultadoDesfazer.Desfeito -> desfeito = r
+                    is ResultadoDesfazer.Desfeito -> desfeitoAqui = r
                     ResultadoDesfazer.Falhou -> falhou = true
                     ResultadoDesfazer.EmAndamento -> Unit
                 }
@@ -127,9 +135,13 @@ internal fun ContatosResultadoTela(
         }
     }
 
+    // Girar não fecha a pergunta: o recibo lembra que ela estava aberta, e a previsão é lida de novo (o banco pode ter mudado).
+    LaunchedEffect(recibo) { if (recibo.perguntaAberta && recibo.desfeito == null) perguntar() }
+
     // Lambda, nunca `::sair`: o Compose guardaria a primeira referência (ver ContatosListaTela).
     BackHandler { sair() }
 
+    // O Desfazer que um giro deixou rodando pode acabar com a pergunta aberta de novo: não há mais o que perguntar.
     val feito = desfeito
     Column(modifier.fillMaxSize().background(cores.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().ladosLivres().padding(start = 12.dp, end = 24.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -166,7 +178,7 @@ internal fun ContatosResultadoTela(
     }
 
     val efeito = pergunta
-    if (efeito != null) {
+    if (efeito != null && feito == null) {
         ConfirmacaoDialogo(
             titulo = ContatosTextos.DESFAZER_TITULO,
             texto = ContatosTextos.desfazerTexto(efeito),
@@ -175,7 +187,7 @@ internal fun ContatosResultadoTela(
             confirmar = ContatosTextos.DESFAZER,
             perigoso = false,
             sempreEmpilhado = false,
-            onCancelar = { pergunta = null },
+            onCancelar = { fecharPergunta() },
             onConfirmar = { confirmar() },
         )
     }
