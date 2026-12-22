@@ -444,7 +444,9 @@ internal fun OperationalApp(
                 Destination.RoboGuia -> {
                     val etapasPendentes = rememberEtapasPendentes()
                     RoboGuiaScreen(
+                        db = db,
                         onBack = { nav.onBack()?.let(go) },
+                        onCadastrarLoja = { navigate(Destination.Tab(MainTab.ADEGA)) },
                         etapasPendentes = etapasPendentes,
                         onProximo = openEtapaInstalacao,
                     )

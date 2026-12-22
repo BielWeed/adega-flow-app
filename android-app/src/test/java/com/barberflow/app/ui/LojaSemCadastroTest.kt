@@ -1,0 +1,268 @@
+package com.barberflow.app.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.activation.ActivationController
+import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.MemoryActivationStore
+import com.barberflow.app.activation.MemoryClockStore
+import com.barberflow.app.activation.TestKeys
+import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
+import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
+import com.barberflow.app.ui.shell.AppNavigationState
+import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.MainTab
+import com.barberflow.licensing.DeviceCode
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/**
+ * Loja sem nome cadastrado: o robô fica calado para todos (`acceptsTurns`), então nenhuma tela pode dizer que ele responde.
+ * Cada tela aparece aqui nos dois estados. O aparelho está com TUDO o mais pronto (ativado, notificações, serviço,
+ * WhatsApp Business, termo, bateria e robô ligado): a única diferença entre os pares é o nome da loja.
+ */
+@RunWith(FreshSandboxRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h1600dp")
+class LojaSemCadastroTest : ShellHarness() {
+
+    private var keysDir: File? = null
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val pronto = "Pronto! O robô está respondendo seus clientes."
+
+    @After fun limpa() {
+        ActivationRuntime.resetForTest()
+        MessagingSettings(context).setListenerConnected(false)
+        keysDir?.deleteRecursively()
+    }
+
+    private fun aparelhoPronto(pausado: Boolean = false) {
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+        keysDir = File(context.cacheDir, "test-keys-${System.nanoTime()}").apply { mkdirs() }
+        val keys = TestKeys(keysDir!!)
+        val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+        ActivationRuntime.setForTest(
+            ActivationController(MemoryActivationStore(keys.issuer().issue(deviceId)), keys.verifier, { deviceId }, MemoryClockStore()),
+        )
+        Settings.Secure.putString(
+            context.contentResolver,
+            "enabled_notification_listeners",
+            "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService",
+        )
+        shadowOf(context.packageManager).installPackage(
+            PackageInfo().apply {
+                packageName = WHATSAPP_BUSINESS_PACKAGE
+                applicationInfo = ApplicationInfo().apply { packageName = WHATSAPP_BUSINESS_PACKAGE }
+            },
+        )
+        shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(context.getSystemService(PowerManager::class.java))
+            .setIgnoringBatteryOptimizations(context.packageName, true)
+        MessagingSettings(context).apply {
+            operationalEnabled = true
+            setListenerConnected(true)
+            paused = pausado
+        }
+    }
+
+    /** Dá tempo de várias releituras (o estado é relido a cada 1,5 s) antes de afirmar que algo NÃO apareceu. */
+    private fun esperaLeituras() {
+        repeat(20) {
+            Thread.sleep(25)
+            settle()
+        }
+    }
+
+    private fun ShellTestActivity.chaves(): List<SemanticsNode> =
+        roots(this).flatMap { it.walk().toList() }.filter { it.config.contains(SemanticsProperties.ToggleableState) }
+
+    private fun ShellTestActivity.naoAfirmaQueResponde() {
+        val naTela = texts(this)
+        val afirmacoes = naTela.filter {
+            it == "Robô atendendo" || it.startsWith("Robô ligado ·") || it == "Respondendo" || it == "Respondendo quem escrever" ||
+                it.startsWith("Robô atendendo no WhatsApp") || it == pronto || it == "Tudo certo" ||
+                it == "Recebendo mensagens do WhatsApp" || it == "Tudo pronto para atender"
+        }
+        assertTrue("sem cadastro nenhuma tela pode dizer que o robô responde: $afirmacoes em $naTela", afirmacoes.isEmpty())
+    }
+
+    // ---------- Clientes ----------
+
+    @Test fun `Clientes sem cadastro mostra o passo que falta com Resolver para a aba Adega e deixa desligar`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows(UNREGISTERED_STORE_WARNING, "Resolver", "Desligar o robô")
+        activity.naoAfirmaQueResponde()
+        activity.doesNotShow("Robô ligado")
+        assertTrue("sem cadastro não há chave para ligar", activity.chaves().isEmpty())
+
+        activity.click("Desligar o robô")
+        activity.click("Desligar")
+        var tentativas = 0
+        while (!MessagingSettings(context).paused && tentativas++ < 80) { Thread.sleep(25); settle() }
+        assertTrue("a dona consegue desligar mesmo sem cadastro", MessagingSettings(context).paused)
+        esperaLeituras()
+        activity.shows(UNREGISTERED_STORE_WARNING)
+        activity.doesNotShow("Desligar o robô")
+
+        activity.click("Resolver")
+        activity.shows("Bairros e taxas", UNREGISTERED_STORE_WARNING)
+    }
+
+    @Test fun `Clientes com cadastro mostra Robo ligado e o nome preenchido tira o aviso sozinho`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows(UNREGISTERED_STORE_WARNING)
+
+        cadastrarLoja()
+        activity.shows("Robô ligado")
+        activity.doesNotShow(UNREGISTERED_STORE_WARNING, "Resolver", "Desligar o robô")
+        assertEquals(ToggleableState.On, activity.chaves().single().config.getOrNull(SemanticsProperties.ToggleableState))
+    }
+
+    // ---------- Pedidos ----------
+
+    @Test fun `Pedidos sem cadastro diz robo parado e passa a atendendo quando o nome e preenchido`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.PEDIDOS)))
+        esperaLeituras()
+        activity.shows("Robô parado")
+        activity.naoAfirmaQueResponde()
+
+        cadastrarLoja()
+        activity.shows("Robô atendendo")
+    }
+
+    // ---------- Instalação ----------
+
+    @Test fun `Instalacao sem cadastro pede o cadastro com a chave apagada e deixa pausar`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Atenção", UNREGISTERED_STORE_WARNING, "Cadastrar a loja", "Pausar robô agora")
+        activity.naoAfirmaQueResponde()
+        val chave = activity.chaves().single()
+        assertEquals(ToggleableState.Off, chave.config[SemanticsProperties.ToggleableState])
+        assertTrue("sem cadastro a chave não liga", chave.config.contains(SemanticsProperties.Disabled))
+
+        activity.click("Pausar robô agora")
+        var tentativas = 0
+        while (!MessagingSettings(context).paused && tentativas++ < 80) { Thread.sleep(25); settle() }
+        assertTrue(MessagingSettings(context).paused)
+        esperaLeituras()
+        val depois = activity.chaves().single()
+        assertEquals(ToggleableState.Off, depois.config[SemanticsProperties.ToggleableState])
+        assertTrue("pausado e sem cadastro, a chave continua sem ligar", depois.config.contains(SemanticsProperties.Disabled))
+
+        activity.click("Cadastrar a loja")
+        activity.shows("Bairros e taxas")
+    }
+
+    @Test fun `Instalacao com cadastro mostra Tudo certo e a chave ligada`() {
+        aparelhoPronto()
+        cadastrarLoja()
+        val activity = launch(AppNavigationState().navigate(Destination.Instalacao))
+        activity.shows("Tudo certo")
+        activity.doesNotShow(UNREGISTERED_STORE_WARNING, "Cadastrar a loja", "Pausar robô agora")
+        val chave = activity.chaves().single()
+        assertEquals(ToggleableState.On, chave.config[SemanticsProperties.ToggleableState])
+        assertFalse(chave.config.contains(SemanticsProperties.Disabled))
+    }
+
+    // ---------- Funcionamento ----------
+
+    @Test fun `Funcionamento sem cadastro nao diz ligado nem recebendo`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        activity.shows(UNREGISTERED_STORE_WARNING, "Não está respondendo — cadastre a loja na aba Adega")
+        activity.naoAfirmaQueResponde()
+        activity.doesNotShow("Robô ligado", "Robô pausado")
+    }
+
+    @Test fun `Funcionamento com cadastro continua dizendo ligado e recebendo`() {
+        aparelhoPronto()
+        cadastrarLoja()
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        activity.shows("Robô ligado", "Recebendo mensagens do WhatsApp")
+        activity.doesNotShow(UNREGISTERED_STORE_WARNING)
+    }
+
+    // ---------- Ajuda ----------
+
+    @Test fun `Ajuda sem cadastro nao marca o passo do robo e diz o que falta`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
+        activity.shows("Primeiros passos da adega", UNREGISTERED_STORE_WARNING)
+        activity.naoAfirmaQueResponde()
+        activity.click(UNREGISTERED_STORE_WARNING)
+        activity.shows("Bairros e taxas")
+        activity.doesNotShow("Primeiros passos da adega")
+    }
+
+    @Test fun `Ajuda com cadastro marca o passo do robo como atendendo`() {
+        aparelhoPronto()
+        cadastrarLoja()
+        val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
+        activity.shows("Robô atendendo no WhatsApp")
+        activity.doesNotShow(UNREGISTERED_STORE_WARNING)
+    }
+
+    // ---------- guia "Ligar o robô" ----------
+
+    @Test fun `guia sem cadastro pede o cadastro no lugar do Pronto e leva a aba Adega`() {
+        aparelhoPronto()
+        val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+        activity.shows(UNREGISTERED_STORE_WARNING, "Cadastrar a loja")
+        activity.naoAfirmaQueResponde()
+        activity.doesNotShow("Ligar o robô agora", "Falta só ligar o robô.", "Próximo passo: liberar a bateria")
+
+        activity.click("Cadastrar a loja")
+        activity.shows("Bairros e taxas", UNREGISTERED_STORE_WARNING)
+    }
+
+    @Test fun `guia sem cadastro e com o robo pausado nao oferece ligar`() {
+        aparelhoPronto(pausado = true)
+        val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+        activity.shows(UNREGISTERED_STORE_WARNING)
+        activity.doesNotShow("Ligar o robô agora", "Falta só ligar o robô.")
+        assertTrue(MessagingSettings(context).paused)
+    }
+
+    @Test fun `guia com cadastro diz que o robo esta respondendo`() {
+        aparelhoPronto()
+        cadastrarLoja()
+        val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+        activity.shows(pronto)
+        activity.doesNotShow(UNREGISTERED_STORE_WARNING, "Cadastrar a loja")
+    }
+
+    @Test fun `Ligar o robo agora nao liga se o nome da loja foi apagado depois da ultima leitura`() {
+        aparelhoPronto(pausado = true)
+        cadastrarLoja()
+        val activity = launch(AppNavigationState().navigate(Destination.RoboGuia))
+        activity.shows("Falta só ligar o robô.", "Ligar o robô agora")
+
+        cadastrarLoja(nome = "  ")
+        activity.click("Ligar o robô agora")
+        esperaLeituras()
+        assertTrue("não pode ligar sem nome de loja", MessagingSettings(context).paused)
+        activity.shows(UNREGISTERED_STORE_WARNING)
+        activity.doesNotShow(pronto)
+    }
+}

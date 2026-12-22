@@ -1,5 +1,6 @@
 package com.barberflow.app.instalacao
 
+import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
@@ -8,6 +9,7 @@ import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 import com.barberflow.app.messaging.conversationAttention
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import com.barberflow.app.ui.shell.MainTab
 
 /** Estado geral exibido no cartão-resumo do topo da Instalação e na linha Funcionamento. */
 enum class InstallStatus { CHECKING, OK, ATTENTION }
@@ -136,6 +138,15 @@ fun summarizeInstallation(
             title = "Atenção",
             detail = "Instale o WhatsApp Business para o robô responder. Toque para ver o passo a passo.",
             actionDestination = Destination.RoboGuia,
+        )
+    }
+
+    if (!robot.storeRegistered) {
+        return InstallSummary(
+            status = InstallStatus.ATTENTION,
+            title = "Atenção",
+            detail = UNREGISTERED_STORE_WARNING,
+            actionDestination = Destination.Tab(MainTab.ADEGA),
         )
     }
 
@@ -326,6 +337,15 @@ private fun buildRobotChecklistItem(robot: RobotStatus?): ChecklistItem {
         robot.listenerConnected &&
         robot.operationalConsent &&
         robot.whatsappBusinessInstalled
+    if (allOk && !robot.storeRegistered) {
+        return ChecklistItem(
+            id = CHECKLIST_ROBOT_ID,
+            title = "Cadastrar a loja",
+            subtitle = UNREGISTERED_STORE_WARNING,
+            state = CheckState.PENDING,
+            target = Destination.Tab(MainTab.ADEGA),
+        )
+    }
     if (allOk) {
         return ChecklistItem(
             id = CHECKLIST_ROBOT_ID,
@@ -437,6 +457,13 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
                 subtitle = "Instale o WhatsApp Business para o robô responder",
                 fixDestination = Destination.RoboGuia,
             )
+            !robot.storeRegistered -> RobotSwitchState(
+                checked = false,
+                switchEnabled = false,
+                canForcePause = true,
+                subtitle = UNREGISTERED_STORE_WARNING,
+                fixDestination = Destination.Tab(MainTab.ADEGA),
+            )
             else -> RobotSwitchState(
                 checked = false,
                 switchEnabled = false,
@@ -454,7 +481,7 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
         whatsappBusinessInstalado = robot.whatsappBusinessInstalled,
         androidSuportado = robot.androidSupported,
     )
-    if (prerequisitesMet) {
+    if (prerequisitesMet && robot.storeRegistered) {
         return if (robot.listenerConnected) {
             RobotSwitchState(
                 checked = false,
@@ -496,12 +523,19 @@ fun evaluateRobotSwitch(robot: RobotStatus?): RobotSwitchState {
             subtitle = "Aceite o termo do robô · toque para ver o passo a passo",
             fixDestination = Destination.RoboGuia,
         )
-        else -> RobotSwitchState(
+        !robot.whatsappBusinessInstalled -> RobotSwitchState(
             checked = false,
             switchEnabled = false,
             canForcePause = false,
             subtitle = "Instale o WhatsApp Business para o robô responder",
             fixDestination = Destination.RoboGuia,
+        )
+        else -> RobotSwitchState(
+            checked = false,
+            switchEnabled = false,
+            canForcePause = false,
+            subtitle = UNREGISTERED_STORE_WARNING,
+            fixDestination = Destination.Tab(MainTab.ADEGA),
         )
     }
 }

@@ -113,6 +113,8 @@ internal fun evaluateAdegaOnboarding(
 ): AdegaOnboardingState {
     val activated = robot?.licensed == true
     val robotOn = robot?.isActive == true
+    // Tudo do aparelho pronto e só o nome da loja em branco: o passo diz isso e leva aonde se escreve o nome.
+    val faltaSoALoja = robot != null && !robot.storeRegistered && robot.copy(storeRegistered = true, paused = false).isActive
     val hasActiveProduct = products.any { it.active }
     val hasActiveNeighborhood = neighborhoods.any { it.active }
     // Loja que só atende "o resto da cidade" (taxa preenchida, 0 = grátis) também está pronta para entregar.
@@ -137,13 +139,13 @@ internal fun evaluateAdegaOnboarding(
             id = AdegaOnboardingStepId.ENABLE_ROBOT,
             number = 2,
             title = "Ligar o robô",
-            subtitle = if (robotOn) {
-                "Robô atendendo no WhatsApp"
-            } else {
-                "Libere o acesso e ligue o robô do WhatsApp"
+            subtitle = when {
+                robotOn -> "Robô atendendo no WhatsApp"
+                faltaSoALoja -> UNREGISTERED_STORE_WARNING
+                else -> "Libere o acesso e ligue o robô do WhatsApp"
             },
             done = robotOn,
-            target = Destination.RoboGuia,
+            target = if (faltaSoALoja) Destination.Tab(MainTab.ADEGA) else Destination.RoboGuia,
         ),
         AdegaOnboardingStep(
             id = AdegaOnboardingStepId.REGISTER_CATALOG,

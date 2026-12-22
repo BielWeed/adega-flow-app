@@ -1,5 +1,6 @@
 package com.barberflow.app.instalacao
 
+import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
 import com.barberflow.app.diagnostics.DiagnosticOutboxCounts
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.StoppedWithoutWarningCounts
@@ -109,6 +110,11 @@ fun buildFuncionamentoStatusLines(
             text = "Robô desligado — falta o WhatsApp Business",
             tone = FuncionamentoStatusTone.ERROR,
         )
+        !robot.storeRegistered -> FuncionamentoStatusLine(
+            id = "robot",
+            text = UNREGISTERED_STORE_WARNING,
+            tone = FuncionamentoStatusTone.ERROR,
+        )
         else -> FuncionamentoStatusLine(
             id = "robot",
             text = "Robô pausado",
@@ -140,6 +146,11 @@ fun buildFuncionamentoStatusLines(
         !robot.licensed -> FuncionamentoStatusLine(
             id = "whatsapp",
             text = "Não está respondendo — ative o aparelho",
+            tone = FuncionamentoStatusTone.ERROR,
+        )
+        !robot.storeRegistered -> FuncionamentoStatusLine(
+            id = "whatsapp",
+            text = "Não está respondendo — cadastre a loja na aba Adega",
             tone = FuncionamentoStatusTone.ERROR,
         )
         else -> FuncionamentoStatusLine(
