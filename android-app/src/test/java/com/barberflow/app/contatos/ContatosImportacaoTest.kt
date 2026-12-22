@@ -2823,4 +2823,167 @@ class ContatosImportacaoTest {
         assertTrue(runBlocking { importacao.desfazer(recibo) } is ResultadoDesfazer.Desfeito)
         assertEquals("a linha apagada não muda", apagado, runBlocking { dao.client("c-gustavo") })
     }
+
+    // ------------------------------------------------------------------ DDD diferente, ramal e aviso no ramo da conversa
+
+    @Test
+    fun `import does not skip a contact from another area code when typed without area code and normalized with its own`() {
+        val mariaSp = contato("k-maria-sp", "Maria SP", "(11) 99877-1203")
+        val mariaMg = ContatoCelular(2L, "k-maria-mg", "Maria MG", listOf(NumeroContato("99877-1203", "+5534998771203", Phone.TYPE_MOBILE, null)))
+
+        for (agenda in listOf(listOf(mariaSp, mariaMg), listOf(mariaMg, mariaSp))) {
+            val ordem = agenda.joinToString { it.nome }
+            val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+            try {
+                val fonteLocal = FonteFalsa(lidos(agenda))
+                val imp = ContatosImportacao(outroBanco, fonteLocal, agora = { agora }, novoId = { "ddd-imp-${++sequencia}" })
+                val lista = runBlocking {
+                    reconhecerContatos(agenda, outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings())
+                }
+                val escolhas = ContatosEscolhas(
+                    escolhas = escolhasValidas(
+                        lista,
+                        mapOf(mariaSp.chave to MarcaContato(TipoEscolha.CLIENTE), mariaMg.chave to MarcaContato(TipoEscolha.CLIENTE)),
+                    ),
+                    completarTelefone = emptyList(),
+                )
+
+                val recibo = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
+
+                assertEquals("os dois DDDs viram clientes ($ordem)", 2, recibo.clientesNovos)
+                assertEquals(ordem, 0, recibo.pulados)
+                assertEquals(ordem, setOf("Maria SP", "Maria MG"), runBlocking { outroBanco.clientesDao().allClients() }.map { it.name }.toSet())
+            } finally {
+                outroBanco.close()
+            }
+        }
+
+        // Mesmo DDD (um pelo normalizado) continua pulando o segundo como JA_E_CLIENTE.
+        val mariaMgExplicit = contato("k-maria-mg-2", "Maria MG 2", "(34) 99877-1203")
+        val agendaMesmoDdd = listOf(mariaMgExplicit, mariaMg)
+        val reciboMesmoDdd = recibo(gravar(daTela(agendaMesmoDdd, cliqueCliente(mariaMgExplicit), cliqueCliente(mariaMg)), agendaMesmoDdd))
+        assertEquals(1, reciboMesmoDdd.clientesNovos)
+        assertEquals(listOf("Maria MG" to MotivoPulo.JA_E_CLIENTE), pulados(reciboMesmoDdd).map { it.nome to it.motivo })
+
+        // Ramal após vírgula: deduplica na importação mas grava o texto original com ramal sem cortar.
+        val escRamal = contato("k-esc-1", "Escritório Ramal", "011 3245-6789,12")
+        val escSemRamal = contato("k-esc-2", "Escritório Direto", "(11) 3245-6789")
+        val agendaRamal = listOf(escRamal, escSemRamal)
+        val reciboRamal = recibo(gravar(daTela(agendaRamal, cliqueCliente(escRamal), cliqueCliente(escSemRamal)), agendaRamal))
+        assertEquals(1, reciboRamal.clientesNovos)
+        assertEquals(listOf("Escritório Direto" to MotivoPulo.JA_E_CLIENTE), pulados(reciboRamal).map { it.nome to it.motivo })
+        assertEquals("011 3245-6789,12", requireNotNull(clientePorNome("Escritório Ramal")).phone)
+    }
+
+    @Test
+    fun `blocking a contact with its own open conversation warns when another contact with the same phone already wrote`() {
+        runBlocking {
+            dao.saveMessagingBinding(conversa("wa:amigo", "Amigo João"))
+            dao.saveMessagingBinding(conversa("wa:joao", "João"))
+        }
+        val agenda = listOf(amigoJoao, joao)
+
+        val recibo = recibo(gravar(daTela(agenda, cliqueBloquear(amigoJoao)), agenda))
+
+        assertEquals(1, recibo.bloqueados)
+        assertEquals(
+            listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = listOf("João"))),
+            recibo.linhas,
+        )
+        assertTrue("a conversa própria foi bloqueada", runBlocking { dao.messagingBinding("wa:amigo") }!!.blocked)
+        assertFalse("a conversa do outro contato continua aberta", runBlocking { dao.messagingBinding("wa:joao") }!!.blocked)
+        assertTrue("ramo da conversa não cria marcador", runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(listOf("wa:amigo"), avisos)
+
+        val efeito = desfazer(recibo)
+        assertEquals(listOf("Amigo João"), efeito.desbloqueados)
+        assertFalse(runBlocking { dao.messagingBinding("wa:amigo") }!!.blocked)
+        assertFalse(runBlocking { dao.messagingBinding("wa:joao") }!!.blocked)
+    }
+
+    @Test
+    fun `blocking a contact with its own conversation does not warn about itself, blocked, homonym, already-blocked or another area code`() {
+        val amigoNorm34 = ContatoCelular(1L, "k-amigo", "Amigo João", listOf(NumeroContato("99000-1111", "+5534990001111", Phone.TYPE_MOBILE, null)))
+        val joaoDdd11 = contato("k-joao", "João", "(11) 99000-1111")
+        val joaoHomonimo = contato("k-joao-2", "João", "(34) 98888-2222")
+
+        class CasoNegativo(
+            val nome: String,
+            val agenda: List<ContatoCelular>,
+            val conversasIniciais: List<MessagingBindingEntity>,
+            val keysParaBloquear: Set<String>,
+            val esperado: List<LinhaImportacao.Bloqueado>,
+        )
+
+        val casos = listOf(
+            CasoNegativo(
+                nome = "a própria conversa bloqueada não conta como outro",
+                agenda = listOf(amigoJoao, joao),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João")),
+                keysParaBloquear = setOf(amigoJoao.chave),
+                esperado = listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = emptyList())),
+            ),
+            CasoNegativo(
+                nome = "outro contato já bloqueado não avisa",
+                agenda = listOf(amigoJoao, joao),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João"), conversa("wa:joao", "João", bloqueada = true)),
+                keysParaBloquear = setOf(amigoJoao.chave),
+                esperado = listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = emptyList())),
+            ),
+            CasoNegativo(
+                nome = "outro contato homônimo não avisa",
+                agenda = listOf(amigoJoao, joao, joaoHomonimo),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João"), conversa("wa:joao", "João")),
+                keysParaBloquear = setOf(amigoJoao.chave),
+                esperado = listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = emptyList())),
+            ),
+            CasoNegativo(
+                nome = "ambos bloqueados na mesma importação não avisam",
+                agenda = listOf(amigoJoao, joao),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João"), conversa("wa:joao", "João")),
+                keysParaBloquear = setOf(amigoJoao.chave, joao.chave),
+                esperado = listOf(
+                    LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = emptyList()),
+                    LinhaImportacao.Bloqueado("João", jaEstava = false, outrosQueEscreveram = emptyList()),
+                ),
+            ),
+            CasoNegativo(
+                nome = "conversa própria já bloqueada não avisa",
+                agenda = listOf(amigoJoao, joao),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João", bloqueada = true), conversa("wa:joao", "João")),
+                keysParaBloquear = setOf(amigoJoao.chave),
+                esperado = listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = true, outrosQueEscreveram = emptyList())),
+            ),
+            CasoNegativo(
+                nome = "outro contato de DDD diferente via normalizado não avisa",
+                agenda = listOf(amigoNorm34, joaoDdd11),
+                conversasIniciais = listOf(conversa("wa:amigo", "Amigo João"), conversa("wa:joao", "João")),
+                keysParaBloquear = setOf(amigoNorm34.chave),
+                esperado = listOf(LinhaImportacao.Bloqueado("Amigo João", jaEstava = false, outrosQueEscreveram = emptyList())),
+            ),
+        )
+
+        for (caso in casos) {
+            val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
+            try {
+                runBlocking { caso.conversasIniciais.forEach { outroBanco.dao().saveMessagingBinding(it) } }
+                val fonteLocal = FonteFalsa(lidos(caso.agenda))
+                val imp = ContatosImportacao(outroBanco, fonteLocal, agora = { agora }, novoId = { "neg-${++sequencia}" })
+                val lista = runBlocking {
+                    reconhecerContatos(caso.agenda, outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings())
+                }
+                val escolhas = ContatosEscolhas(
+                    escolhas = escolhasValidas(lista, caso.keysParaBloquear.associateWith { MarcaContato(TipoEscolha.BLOQUEAR) }),
+                    completarTelefone = emptyList(),
+                )
+
+                val recibo = (runBlocking { imp.gravar(escolhas) } as ResultadoGravacao.Gravado).recibo
+
+                assertEquals(caso.nome, caso.esperado, recibo.linhas)
+                assertTrue(caso.nome, runBlocking { outroBanco.clientesDao().contactPreBlocks() }.isEmpty())
+            } finally {
+                outroBanco.close()
+            }
+        }
+    }
 }

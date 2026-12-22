@@ -69,7 +69,7 @@ internal sealed interface LinhaImportacao {
 
     /**
      * [jaEstava]: já estava bloqueado antes desta importação (o desfazer não o desbloqueia).
-     * [outrosQueEscreveram]: outros contatos da agenda com número em comum que já têm conversa real aberta (o marcador pelo nome não a alcança).
+     * [outrosQueEscreveram]: outros contatos da agenda com número em comum que já têm conversa real aberta (o bloqueio pelo nome não a alcança).
      */
     data class Bloqueado(
         override val nome: String,
@@ -331,8 +331,8 @@ internal class ContatosImportacao(
         private val completados = ArrayList<TelefoneGravado>()
         private val marcadores = ArrayList<MarcadorGravado>()
         private val bloqueios = ArrayList<BloqueioGravado>()
-        /** Bloqueios que caíram no marcador (posição em [linhasBloqueios] e o contato): conferidos no fim de [executar]. */
-        private val bloqueiosComMarcador = ArrayList<Pair<Int, ContatoCelular>>()
+        /** Bloqueios feitos nesta importação (posição em [linhasBloqueios] e o contato): conferidos no fim de [executar]. */
+        private val bloqueiosFeitos = ArrayList<Pair<Int, ContatoCelular>>()
         /** Nomes (chave) já bloqueados nesta importação: dois contatos da mesma pessoa (mesmo nome e número) bloqueiam uma vez só. */
         private val nomesBloqueados = HashSet<String>()
 
@@ -651,7 +651,7 @@ internal class ContatosImportacao(
                     ),
                 )
                 marcadores += MarcadorGravado(id, nome)
-                bloqueiosComMarcador += linhasBloqueios.size to contato
+                bloqueiosFeitos += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = false)
                 nomesBloqueados += chaveDoNome
             } else {
@@ -661,6 +661,7 @@ internal class ContatosImportacao(
                     bloqueios += BloqueioGravado(nome, foto)
                     avisos += foto.binding.conversationId
                 }
+                if (fotos.isNotEmpty()) bloqueiosFeitos += linhasBloqueios.size to contato
                 linhasBloqueios += LinhaImportacao.Bloqueado(nome, jaEstava = fotos.isEmpty())
                 nomesBloqueados += chaveDoNome
             }
@@ -685,11 +686,11 @@ internal class ContatosImportacao(
         }
 
         /**
-         * Quando um bloqueio caiu no marcador (sem conversa própria), avisa se outro contato da agenda tem número em comum e
-         * conversa de verdade ainda aberta depois de toda a importação: o marcador pelo nome não alcança essa conversa.
+         * Depois de toda a importação, avisa cada bloqueio feito (marcador ou conversa própria) se outro contato da agenda tem
+         * número em comum e conversa de verdade ainda aberta: o bloqueio pelo nome não alcança essa conversa.
          */
         private suspend fun anotarOutrosQueEscreveram() {
-            if (bloqueiosComMarcador.isEmpty()) return
+            if (bloqueiosFeitos.isEmpty()) return
             // Relê as conversas do banco dentro da mesma transação para enxergar bloqueios feitos nesta importação.
             conversas = clientes.allMessagingBindings()
             val chavesAbertas = conversas
@@ -702,12 +703,17 @@ internal class ContatosImportacao(
             if (comConversaAberta.isEmpty()) return
             val telefonesAbertos = TelefonesVistos()
             for (outro in comConversaAberta) outro.numeros.forEach { telefonesAbertos.adicionar(it) }
-            for ((indice, bloqueado) in bloqueiosComMarcador) {
+            for ((indice, bloqueado) in bloqueiosFeitos) {
                 if (bloqueado.numeros.none { telefonesAbertos.contem(it) }) continue
                 val vistosDoBloqueado = TelefonesVistos()
                 bloqueado.numeros.forEach { vistosDoBloqueado.adicionar(it) }
+                val keyDoBloqueado = contactNameKey(bloqueado.nome)
                 val outros = comConversaAberta
-                    .filter { outro -> outro.chave != bloqueado.chave && outro.numeros.any { vistosDoBloqueado.contem(it) } }
+                    .filter { outro ->
+                        outro.chave != bloqueado.chave &&
+                            contactNameKey(outro.nome) != keyDoBloqueado &&
+                            outro.numeros.any { vistosDoBloqueado.contem(it) }
+                    }
                     .distinctBy { contactNameKey(it.nome) }
                     .map { it.nome }
                 if (outros.isNotEmpty()) {

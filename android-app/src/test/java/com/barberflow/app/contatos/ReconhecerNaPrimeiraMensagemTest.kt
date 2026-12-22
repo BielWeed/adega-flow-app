@@ -742,4 +742,47 @@ class ReconhecerNaPrimeiraMensagemTest {
         bindings.observe(chat3, "Diego Costa", clock)
         assertNull(bindings.get(chat3)!!.clientId)
     }
+
+    // ---- DDD diferente via normalizado e ramal ----------------------------------------------------------------------
+
+    @Test fun `recognition never links when agenda contact normalized area code differs from client area code`() = runBlocking {
+        contato("maria", "Maria", OrigemCliente.Contatos("Maria"), phone = "(11) 99877-1203")
+        agenda(ContatoCelular(1L, "k-maria", "Maria", listOf(NumeroContato("99877-1203", "+5534998771203", 2, null))))
+
+        bindings.observe(chat, "Maria", clock)
+
+        assertNull("DDD 34 (normalizado) não pode ligar ao cliente de DDD 11", bindings.get(chat)!!.clientId)
+        assertEquals(OrigemCliente.Contatos("Maria"), decodeOrigem(db.dao().client("maria")!!.source))
+    }
+
+    @Test fun `recognition links when agenda contact normalized area code matches client area code`() = runBlocking {
+        contato("maria", "Maria", OrigemCliente.Contatos("Maria"), phone = "(34) 99877-1203")
+        agenda(ContatoCelular(1L, "k-maria", "Maria", listOf(NumeroContato("99877-1203", "+5534998771203", 2, null))))
+
+        bindings.observe(chat, "Maria", clock)
+
+        assertEquals("maria", bindings.get(chat)!!.clientId)
+        assertEquals("contatos", db.dao().client("maria")!!.source)
+    }
+
+    @Test fun `recognition still links when only one side has an area code`() = runBlocking {
+        contato("maria-sp", "Maria SP", OrigemCliente.Contatos("Maria SP"), phone = "(11) 99877-1203")
+        agenda(ContatoCelular(1L, "k-sp", "Maria SP", listOf(NumeroContato("99877-1203", null, 2, null))))
+        bindings.observe(chat, "Maria SP", clock)
+        assertEquals("maria-sp", bindings.get(chat)!!.clientId)
+
+        contato("maria-local", "Maria Local", OrigemCliente.Contatos("Maria Local"), phone = "99877-1203")
+        agenda(ContatoCelular(2L, "k-local", "Maria Local", listOf(NumeroContato("99877-1203", "+5534998771203", 2, null))))
+        bindings.observe(chat2, "Maria Local", clock)
+        assertEquals("maria-local", bindings.get(chat2)!!.clientId)
+    }
+
+    @Test fun `recognition links when agenda phone has dial extension after comma`() = runBlocking {
+        contato("escritorio", "Escritório", OrigemCliente.Contatos("Escritório"), phone = "(11) 3245-6789")
+        agenda(ContatoCelular(3L, "k-esc", "Escritório", listOf(NumeroContato("011 3245-6789,12", null, 3, null))))
+
+        bindings.observe(chat, "Escritório", clock)
+
+        assertEquals("escritorio", bindings.get(chat)!!.clientId)
+    }
 }

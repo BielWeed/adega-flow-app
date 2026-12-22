@@ -1,6 +1,5 @@
 package com.barberflow.app.contatos
 
-import com.barberflow.app.clientes.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -205,7 +204,7 @@ private fun contatoTemOTelefone(contato: ContatoCelular, telefoneCliente: String
     contato.numeros.any { numeroConfirmaCliente(it, telefoneCliente) }
 
 private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String): Boolean =
-    numero.formasParaComparar().any { phonesMatchForComparison(telefoneCliente, it) }
+    mesmoTelefone(numero, NumeroContato(telefoneCliente, null, 0, null))
 
 /**
  * Lê a agenda do celular para o reconhecimento, ANTES e FORA da transação do Room (a leitura da agenda pode demorar e ninguém
