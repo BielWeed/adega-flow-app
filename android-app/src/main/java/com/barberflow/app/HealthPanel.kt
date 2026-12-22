@@ -175,11 +175,10 @@ fun HealthPanel(
                                         // Sob a mesma trava do envio: não marca como falha uma mensagem no meio
                                         // do adapter.send nem limpa avisos durante restauração ou exclusão.
                                         val acknowledged = withContext(Dispatchers.IO) {
-                                            val ackUncertain = DataMaintenanceLock.withProcessingIfIdle {
-                                                db.dao().acknowledgeUncertainOutbox()
-                                            } ?: return@withContext null
-                                            val cleared = MessagingSettings(context).clearDismissedConfirmationWarnings()
-                                            ackUncertain to cleared
+                                            DataMaintenanceLock.withProcessingIfIdle {
+                                                db.dao().acknowledgeUncertainOutbox() to
+                                                    MessagingSettings(context).clearDismissedConfirmationWarnings()
+                                            }
                                         }
                                         if (acknowledged == null) {
                                             feedback = "Não foi possível marcar como conferido agora. Tente novamente."
