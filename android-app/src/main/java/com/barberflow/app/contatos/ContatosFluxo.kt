@@ -266,11 +266,13 @@ internal fun ContatosFluxoTela(
     val importacao = remember(db, fluxo) { fluxo.importacaoPara(db, criarImportacao) }
     when (fluxo.etapa) {
         EtapaContatos.FECHADO -> Unit
-        EtapaContatos.PERMISSAO -> ContatosPermissaoDialogo(
-            caminho = fluxo.caminho,
-            onLiberada = { fluxo.permissaoLiberada() },
-            onFechar = { fluxo.fechar() },
-        )
+        EtapaContatos.PERMISSAO -> key(fluxo.abertura) {
+            ContatosPermissaoDialogo(
+                caminho = fluxo.caminho,
+                onLiberada = { fluxo.permissaoLiberada() },
+                onFechar = { fluxo.fechar() },
+            )
+        }
         EtapaContatos.LISTA -> {
             key(fluxo.abertura) {
                 ContatosListaDialogo(

@@ -43,6 +43,11 @@ internal data class ContatoReconhecido(
     val nomeRepetido: Boolean,
     /** "2 números": o contato tem mais de um número diferente. */
     val doisNumeros: Boolean,
+    /**
+     * O cadastro PROVISÓRIO que o robô criou para esta pessoa na primeira mensagem, quando não há dúvida de que é dela. Escolher Cliente
+     * confirma ESTE cadastro em vez de criar outro: pedidos, conversa e sessão ficam onde estão.
+     */
+    val provisorioId: String? = null,
 ) {
     val chave: String get() = contato.chave
 
@@ -74,14 +79,15 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
 
     private val todos: List<ClientEntity> = (porSufixo.values.flatten() + curtos).sortedBy { it.id }
 
-    fun cliente(contato: ContatoCelular): ClientEntity? {
+    /** [exceto]: o provisório desta mesma pessoa, que não conta como "já é cliente". */
+    fun cliente(contato: ContatoCelular, exceto: String? = null): ClientEntity? {
         var melhor: ClientEntity? = null
         for (forma in contato.numeros.flatMap { it.formasParaComparar() }) {
             val chave = phoneComparisonKey(forma)
             if (chave.isEmpty()) continue
             val candidatos = if (chave.length < SUFIXO) todos else (porSufixo[sufixoDaChave(chave)].orEmpty() + curtos)
             for (cliente in candidatos) {
-                if (melhor != null && melhor.id <= cliente.id) continue
+                if (cliente.id == exceto || (melhor != null && melhor.id <= cliente.id)) continue
                 if (phonesMatchForComparison(cliente.phone, forma)) melhor = cliente
             }
         }
@@ -121,13 +127,18 @@ internal fun reconhecerContatos(
         .groupBy { contactNameKey(it.displayLabel) }
         .mapValues { (_, lista) -> lista.sortedBy { it.conversationId } }
     val marcadores: Set<String> = conversas.filter { isContactPreBlock(it) }.map { it.conversationId }.toSet()
+    val conversasPorCliente: Map<String?, Int> = conversas.groupingBy { it.clientId }.eachCount()
     val contatosPorNome: Map<String, Int> = contatos.groupingBy { contactNameKey(it.nome) }.eachCount()
 
     return contatos.map { contato ->
         val chaveDoNome = contactNameKey(contato.nome)
         val repetido = (contatosPorNome[chaveDoNome] ?: 0) > 1
         val conversasDoNome = if (isMatchableLabel(contato.nome)) conversasPorNome[chaveDoNome].orEmpty() else emptyList()
-        val porTelefoneCliente = porTelefone.cliente(contato)
+        val provisorio = if (repetido) null else {
+            conversasDoNome.singleOrNull()?.clientId?.let { clientesPorId[it] }
+                ?.takeIf { it.ehProvisorioDoRobo() && conversasPorCliente[it.id] == 1 && (it.phone.isBlank() || contato.temOTelefone(it.phone)) }
+        }
+        val porTelefoneCliente = porTelefone.cliente(contato, exceto = provisorio?.id)
         val reconhecimento: Reconhecimento = when {
             porTelefoneCliente != null -> Reconhecimento.JaECliente(porTelefoneCliente.id)
             conversasDoNome.isEmpty() -> Reconhecimento.Livre
@@ -157,9 +168,13 @@ internal fun reconhecerContatos(
             marcadorId = marcadorId,
             nomeRepetido = repetido,
             doisNumeros = numerosDiferentes(contato) > 1,
+            provisorioId = provisorio?.id.takeIf { reconhecimento is Reconhecimento.JaConversou },
         )
     }
 }
+
+private fun ContatoCelular.temOTelefone(telefone: String): Boolean =
+    numeros.any { numero -> numero.formasParaComparar().any { phonesMatchForComparison(telefone, it) } }
 
 /** Quantos telefones diferentes o contato tem (o mesmo telefone com e sem DDD, +55 ou operadora conta uma vez). */
 private fun numerosDiferentes(contato: ContatoCelular): Int {

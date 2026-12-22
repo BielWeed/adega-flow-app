@@ -304,6 +304,19 @@ class ContatosResultadoTelaTest : ClientesHarness() {
         naoMostra("Desfazer esta importação")
     }
 
+    /** A pergunta que não pôde ser montada também fica no recibo: a tela que nasce de um giro conta a mesma falha. */
+    @Test
+    fun `a failed preview of the undo is still told after the phone turns`() {
+        mostrar {
+            ContatosResultadoTela(recibo = elenco, previsao = { error("banco fora") }, desfazer = { resposta }, onVerClientes = {}, onFechar = {})
+        }
+        clicar("Desfazer esta importação")
+        mostra(ContatosTextos.DESFAZER_FALHOU)
+        assertTrue(elenco.desfazerFalhou)
+        girar()
+        mostra(ContatosTextos.DESFAZER_FALHOU)
+    }
+
     @Test
     fun `an undo that fails says so and can be tried again`() {
         abrir()

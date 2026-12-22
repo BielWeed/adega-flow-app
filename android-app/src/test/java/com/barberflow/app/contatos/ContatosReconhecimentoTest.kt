@@ -6,6 +6,7 @@ import com.barberflow.app.data.MessagingBindingEntity
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,6 +152,31 @@ class ContatosReconhecimentoTest {
         val provisorio = clientes.map { if (it.id == "c-gustavo") it.copy(nameConfirmed = false) else it }
         val resultado = reconhecer(contato("k-gustavo", "Gustavo Reis", "(34) 99555-0001"), clientes = provisorio).single()
         assertEquals(Reconhecimento.JaConversou("wa:gustavo"), resultado.reconhecimento)
+        assertEquals("escolher Cliente confirma o cadastro dele", "c-gustavo", resultado.provisorioId)
+    }
+
+    @Test
+    fun `a provisional client is only his own when nothing is in doubt`() {
+        val eu = contato("k-gustavo", "Gustavo Reis", "(34) 99555-0001")
+        fun com(telefone: String) = clientes.map { if (it.id == "c-gustavo") it.copy(nameConfirmed = false, phone = telefone) else it }
+
+        val mesmoTelefone = reconhecer(eu, clientes = com("34 99555-0001")).single()
+        assertEquals("o telefone dele no provisório não o faz cliente", Reconhecimento.JaConversou("wa:gustavo"), mesmoTelefone.reconhecimento)
+        assertEquals("c-gustavo", mesmoTelefone.provisorioId)
+
+        val outroTelefone = reconhecer(eu, clientes = com("(34) 98888-7777")).single()
+        assertNull("outro telefone: pode ser outra pessoa", outroTelefone.provisorioId)
+
+        val donoDoTelefone = com("") + ClientEntity("a-real", "Outro Nome", "(34) 99555-0001")
+        val jaTem = reconhecer(eu, clientes = donoDoTelefone).single()
+        assertEquals(Reconhecimento.JaECliente("a-real"), jaTem.reconhecimento)
+        assertNull(jaTem.provisorioId)
+
+        val apagado = com("").map { if (it.id == "c-gustavo") it.copy(anonymizedAt = 1L) else it }
+        assertNull("cliente apagado (LGPD) não é cadastro de ninguém", reconhecer(eu, clientes = apagado).single().provisorioId)
+
+        val homonimos = reconhecer(eu, contato("k-outro", "Gustavo Reis", "(34) 97777-0002"), clientes = com(""))
+        assertTrue(homonimos.all { it.provisorioId == null })
     }
 
     @Test

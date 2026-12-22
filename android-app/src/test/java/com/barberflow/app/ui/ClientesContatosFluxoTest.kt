@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -375,5 +376,23 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         esperar("a lista abriu de novo") { texts().contains("Carlos Mendes") }
         mostra("Nada escolhido ainda", "Diego Costa")
         naoMostra("1 cliente")
+    }
+
+    /** Girar na tela "Sem acesso aos contatos" não volta à explicação: o app lembra que acabou de ouvir um não. */
+    @Test
+    fun `turning after a denial keeps tentar de novo on screen`() {
+        semearElenco()
+        abrirTela()
+        clicar("Trazer dos contatos")
+        clicar("Continuar")
+        val pedido = checkNotNull(shadowOf(activity).lastRequestedPermission) { "o Android foi perguntado" }
+        activity.onRequestPermissionsResult(pedido.requestCode, pedido.requestedPermissions, intArrayOf(PackageManager.PERMISSION_DENIED))
+        settle()
+        mostra(ContatosTextos.NEGOU_TITULO, ContatosTextos.TENTAR_DE_NOVO)
+
+        recriar()
+
+        mostra(ContatosTextos.NEGOU_TITULO, ContatosTextos.TENTAR_DE_NOVO)
+        naoMostra(ContatosTextos.TRAZER_TITULO)
     }
 }

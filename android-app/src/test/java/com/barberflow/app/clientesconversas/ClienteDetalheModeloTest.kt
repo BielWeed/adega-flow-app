@@ -112,11 +112,19 @@ class ClienteDetalheModeloTest {
         assertEquals(ClientesTextos.STATUS_RESPONDE_TITULO, detalhe(livre, "Bruno Lima").status.titulo)
         val parado = detalhe(livre, "Bruno Lima", robo = RoboAgora.FALTA_PASSO).status
         assertEquals("O robô não está respondendo", parado.titulo)
-        assertEquals("Falta um passo. Veja o aviso no topo de Clientes.", parado.texto)
+        assertEquals("Veja o motivo no topo de Clientes.", parado.texto)
         assertEquals(PontoStatus.ESCURO, parado.ponto)
         assertEquals("Conferindo o robô…", detalhe(livre, "Bruno Lima", robo = RoboAgora.CONFERINDO).status.titulo)
-        // Quem está com você continua com você: isso é verdade com o robô parado ou não.
-        assertEquals(ClientesTextos.STATUS_COM_VOCE_TITULO, detalhe(Mundo(listOf(bruno), listOf(brunoConversa)), "Bruno Lima", robo = RoboAgora.FALTA_PASSO).status.titulo)
+        // Quem está com você: nada de "volta sozinho às 09:58" com o robô mudo, mas o Devolver continua lá.
+        val comVoce = detalhe(Mundo(listOf(bruno), listOf(brunoConversa)), "Bruno Lima", robo = RoboAgora.FALTA_PASSO)
+        assertEquals("O robô não está respondendo", comVoce.status.titulo)
+        assertEquals("Quando o robô voltar, Bruno continua com você até 09:58", comVoce.status.quandoLigar)
+        assertEquals(brunoConversa.conversationId, comVoce.devolverConversaId)
+        // Quem nunca escreveu: com o robô parado ou desligado, a ficha não promete resposta.
+        val semConversa = Mundo(listOf(bruno), emptyList())
+        for (robo in listOf(RoboAgora.FALTA_PASSO, RoboAgora.DESLIGADO)) {
+            assertEquals("$robo", "Com o robô parado, ninguém recebe resposta dele.", detalhe(semConversa, "Bruno Lima", robo = robo).status.texto)
+        }
     }
 
     /** Os três defeitos vistos na Adega: sem ativação, sem a permissão de notificação e com o ouvinte desconectado a ficha dizia que respondia. */

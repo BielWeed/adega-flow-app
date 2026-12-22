@@ -178,7 +178,8 @@ internal fun montarDetalhe(
     robo: RoboAgora,
     conversasLidas: Boolean = true,
 ): ClienteDetalheModelo {
-    val roboGeralLigado = robo != RoboAgora.DESLIGADO
+    // Com um passo faltando ele também não responde nem volta sozinho para ninguém: o mesmo desenho do desligado (04e), com outro título.
+    val roboGeralLigado = robo == RoboAgora.RESPONDE || robo == RoboAgora.CONFERINDO
     // Cliente apagado pela LGPD (anonimizado) conta como ausente: a folha aberta não pode mais parecer a de um cliente ativo.
     val cliente = linha.clientId?.let { id -> clients.firstOrNull { it.id == id && it.anonymizedAt == null } }
     val porId = bindings.associateBy { it.conversationId }
@@ -301,13 +302,14 @@ private fun subtitulos(
 }
 
 private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId, robo: RoboAgora, bloqueadasReais: Int): StatusDetalhe {
+    val faltaPasso = robo == RoboAgora.FALTA_PASSO
     if (estado is ConversaEstado.RoboDesligadoParaTodos) {
         return StatusDetalhe(
             icone = null,
             ponto = PontoStatus.ESCURO,
-            titulo = ClientesTextos.ROBO_DESLIGADO,
-            texto = ClientesTextos.STATUS_DESLIGADO_TEXTO,
-            quandoLigar = estado.linhaQuandoLigar(primeiroNome, zone),
+            titulo = if (faltaPasso) ClientesTextos.STATUS_PARADO_TITULO else ClientesTextos.ROBO_DESLIGADO,
+            texto = if (faltaPasso) ClientesTextos.STATUS_PARADO_TEXTO else ClientesTextos.STATUS_DESLIGADO_TEXTO,
+            quandoLigar = estado.linhaQuandoLigar(primeiroNome, zone, if (faltaPasso) ClientesTextos.QUANDO_VOLTAR else ClientesTextos.QUANDO_LIGAR),
         )
     }
     return when (estado) {
@@ -333,20 +335,22 @@ private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: S
         ConversaEstado.Bloqueado, ConversaEstado.BloqueadoSemEscrever ->
             StatusDetalhe(ConversaIcone.PROIBIDO, null, ClientesTextos.STATUS_BLOQUEADO_TITULO, ClientesTextos.statusBloqueadoTexto(bloqueadasReais), null)
         ConversaEstado.AindaNaoEscreveu ->
-            StatusDetalhe(null, PontoStatus.CLARO, ClientesTextos.STATUS_AINDA_NAO_TITULO, ClientesTextos.STATUS_AINDA_NAO_TEXTO, null)
+            StatusDetalhe(
+                null, PontoStatus.CLARO, ClientesTextos.STATUS_AINDA_NAO_TITULO,
+                if (faltaPasso || robo == RoboAgora.DESLIGADO) ClientesTextos.STATUS_AINDA_NAO_PARADO_TEXTO else ClientesTextos.STATUS_AINDA_NAO_TEXTO,
+                null,
+            )
         ConversaEstado.NaoConferido -> StatusDetalhe(
             null, PontoStatus.CLARO, ClientesTextos.STATUS_NAO_CONFERIDO_TITULO, ClientesTextos.STATUS_NAO_CONFERIDO_TEXTO, null,
         )
-        // "Respondendo" só com o robô de fato respondendo: sem ativação, permissão ou conexão ele não foi desligado, mas está mudo.
-        ConversaEstado.RoboResponde -> when (robo) {
-            RoboAgora.RESPONDE, RoboAgora.DESLIGADO -> StatusDetalhe(
+        // Parado ou desligado já saiu acima. Aqui ele responde, ou o app ainda não sabe.
+        ConversaEstado.RoboResponde -> if (robo == RoboAgora.CONFERINDO) {
+            StatusDetalhe(null, PontoStatus.CLARO, ClientesTextos.STATUS_CONFERINDO_TITULO, ClientesTextos.STATUS_CONFERINDO_TEXTO, null)
+        } else {
+            StatusDetalhe(
                 null, PontoStatus.VERDE, ClientesTextos.STATUS_RESPONDE_TITULO,
                 if (naoECliente) ClientesTextos.STATUS_RESPONDE_NOVO_TEXTO else ClientesTextos.STATUS_RESPONDE_TEXTO, null,
             )
-            RoboAgora.FALTA_PASSO ->
-                StatusDetalhe(null, PontoStatus.ESCURO, ClientesTextos.STATUS_PARADO_TITULO, ClientesTextos.STATUS_PARADO_TEXTO, null)
-            RoboAgora.CONFERINDO ->
-                StatusDetalhe(null, PontoStatus.CLARO, ClientesTextos.STATUS_CONFERINDO_TITULO, ClientesTextos.STATUS_CONFERINDO_TEXTO, null)
         }
         is ConversaEstado.RoboDesligadoParaTodos -> error("tratado acima")
     }
