@@ -1198,6 +1198,23 @@ class OperationalMessageProcessor(
                             // Primary confirmation already succeeded; do not fail or retry a secondary message if the notification closed.
                             break
                         }
+                        if (result is SendResult.Unavailable &&
+                            !DataMaintenanceLock.isMaintenanceActive &&
+                            dispatchBlocked(batch.identityHash, expectedClient, generation, item.outboxId)
+                        ) {
+                            // Robô pausado ou conversa assumida no meio do envio: o despachante pode ter devolvido a linha à
+                            // fila para uma nova tentativa que não vai acontecer. Cancela o que sobrou do lote e avisa.
+                            cancelRemainingItems(outcome.items, index, expectedClient)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            // Era a última tentativa: a linha ficou FAILED, e as duas chamadas acima só olham as canceladas.
+                            if (item.isConfirmation) {
+                                val failed = item.confirmationIds.ifEmpty { listOf(item.outboxId) }.filter {
+                                    db.dao().outboxMessage(it)?.state == "FAILED" && settings?.isConfirmationWarningRecorded(it) != true
+                                }
+                                if (failed.isNotEmpty()) recordUnsentConfirmationWarning(expectedClient, failed)
+                            }
+                            return@withLock result
+                        }
                         if (item.isConfirmation) {
                             val currentState = db.dao().outboxMessage(item.outboxId)?.state
                             if (currentState == "FAILED" || currentState == "UNCERTAIN") {
@@ -1243,6 +1260,14 @@ class OperationalMessageProcessor(
                         break
                     } else {
                         if (confirmationCancelledWithItsOrder(item)) continue
+                        if (!DataMaintenanceLock.isMaintenanceActive &&
+                            dispatchBlocked(batch.identityHash, expectedClient, generation, item.outboxId)
+                        ) {
+                            // Pausa entre o portão e a reivindicação: o despachante nem chega a reservar a linha.
+                            cancelRemainingItems(outcome.items, index, expectedClient)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            return@withLock finalResult
+                        }
                         if (!DataMaintenanceLock.isMaintenanceActive &&
                             db.dao().outboxMessage(item.outboxId)?.state == "PENDING" &&
                             enabled() &&

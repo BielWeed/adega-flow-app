@@ -406,6 +406,102 @@ class OrderCancelDeliveryRaceTest : OwnerNoticeHarness() {
         assertEquals(clock + 5_000L, findOperationalPendingRetryAt(db, batch(chat, event("z", "oi")), orderEngine()))
     }
 
+    // ---- Pausa ou conversa assumida entre duas confirmações (porte do Barber Flow eab29b6) ----------------------------
+
+    /** Um pedido antigo com a confirmação ainda na fila e o "1" do pedido novo: duas confirmações no mesmo lote. */
+    private suspend fun twoConfirmations(): OperationalBatch {
+        goToReview()
+        db.orders().insertOrder(testOrderEntity(id = "ord-old", orderNumber = 3, clientId = "client", status = "NEW", createdAt = t - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS - 1000))
+        t += 2000
+        db.dao().insertEvent(InboundEventEntity("old", t - 500))
+        db.dao().enqueue(OutboxEntity("reply:old", chat, "Pedido #3 recebido", "confirm:old|o:ord-old"))
+        return batch(chat, event("old", "1", t - 500), event("c1", "1", t))
+    }
+
+    /** Faz [midFlight] com a linha do envio número [call] já reservada. */
+    private fun racingAt(call: Int, midFlight: suspend () -> Unit) = object : MessagingAdapter {
+        override suspend fun send(conversationId: String, body: String): SendResult {
+            sendCalls++
+            if (sendCalls == call) midFlight()
+            return gated.send(conversationId, body)
+        }
+    }
+
+    private suspend fun assertLeftoverCancelledAndWarned(events: OperationalBatch, vararg lost: String) {
+        assertTrue("o \"1\" tem de ter gravado o pedido novo", row("reply:c1").deduplicationKey.startsWith("confirm:c1|o:"))
+        for (id in lost) {
+            assertEquals("$id não pode ficar na fila", "CANCELLED", row(id).state)
+            assertTrue("a dona precisa saber de $id", settings.isConfirmationWarningRecorded(id))
+        }
+        assertTrue(db.dao().pendingOutboxForConversation(chat).isEmpty())
+        assertNull(findOperationalPendingRetryAt(db, events, orderEngine()))
+        assertTrue(settings.dismissedConfirmationWarnings.any { it.message.contains("não foi enviada") })
+        assertEquals("o pedido segue gravado", 2, allOrders().count { it.order.status == OrderStatus.NEW })
+        assertEquals(0, failures())
+    }
+
+    @Test fun `the robot paused during the second confirmation cancels it and warns the owner`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = racingAt(2) {
+            assertEquals("UNCERTAIN", row("reply:c1").state)
+            settings.paused = true
+        }).process(events)
+
+        assertEquals("só a primeira saiu: ${sent()}", 1, sent().size)
+        assertEquals("SENT", row("reply:old").state)
+        assertLeftoverCancelledAndWarned(events, "reply:c1")
+    }
+
+    @Test fun `the owner taking over during the second confirmation cancels it and warns`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = racingAt(2) { assertTrue(bindings.pause(chat, now = t)) }).process(events)
+
+        assertEquals(1, sent().size)
+        assertEquals("SENT", row("reply:old").state)
+        assertLeftoverCancelledAndWarned(events, "reply:c1")
+    }
+
+    @Test fun `the robot paused between the gate and the claim of the second confirmation cancels it and warns`() = runBlocking {
+        val events = twoConfirmations()
+        var paused = false
+
+        val result = proc(snapshotCurrent = {
+            // Depois de a primeira sair, o portão da segunda já passou pela conferência da pausa quando olha a notificação.
+            if (fake.sent.size == 1 && !paused) {
+                paused = true
+                settings.paused = true
+            }
+            true
+        }).process(events)
+
+        assertTrue(paused)
+        assertEquals(SendResult.Sent, result)
+        assertEquals(1, sent().size)
+        assertLeftoverCancelledAndWarned(events, "reply:c1")
+    }
+
+    @Test fun `the owner taking over during the first confirmation warns about both unsent ones`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = racingAt(1) { assertTrue(bindings.pause(chat, now = t)) }).process(events)
+
+        assertEquals(emptyList<String>(), sent())
+        assertLeftoverCancelledAndWarned(events, "reply:old", "reply:c1")
+    }
+
+    @Test fun `control - a notification that changes during the second confirmation keeps it queued for the next try`() = runBlocking {
+        val events = twoConfirmations()
+
+        proc(adapter = racingAt(2) { notificationCurrent = false }).process(events)
+
+        assertEquals(1, sent().size)
+        assertTrue(row("reply:c1").deduplicationKey.startsWith("confirm:c1|o:"))
+        assertEquals("PENDING", row("reply:c1").state)
+        assertTrue("não é pausa: nada de cancelar nem avisar", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
     // ---- "Apagar dados" pela dona ------------------------------------------------------------------------------------
 
     /** Deixa a conversa a um passo do resumo do pedido (o texto do resumo leva o endereço). */
