@@ -398,7 +398,7 @@ class ContatosImportacaoTest {
         runBlocking {
             dao.saveClient(anotado)
             dao.saveConversation(pedidoAberto)
-            pedido("c-prov", "PENDING")
+            pedido("c-prov", "NEW")
         }
 
         recibo(gravar(daTela(listOf(joao), cliqueCliente(joao)), listOf(joao)))
