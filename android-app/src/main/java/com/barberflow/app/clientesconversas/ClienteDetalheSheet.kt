@@ -421,8 +421,10 @@ internal fun ClienteDetalheSheet(
     }
 
     suspend fun desbloquear(ids: List<String>): String {
-        if (acoes.desbloquear(ids, clientesNowEpochMs()) == 0) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
-        val sobrou = acoes.marcadorQueFicou(ids)
+        var ligado = false
+        val feitos = acoes.desbloquear(ids, clientesNowEpochMs()) { ligado = true }
+        if (feitos == 0) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
+        val sobrou = ligado || acoes.marcadorQueFicou(ids)
         withContext(Dispatchers.Main) { onFechar() }
         return if (sobrou) ClientesTextos.DESBLOQUEADA_COM_MARCADOR else ClientesTextos.DESBLOQUEADA
     }

@@ -991,7 +991,7 @@ class ClientesAcoesTest {
         assertEquals(1, dao.inboundEventCount(marcadoEventKey(marcadorAnaA)))
         assertTrue("a tela mostra o aviso de marcador que ficou", acoes.marcadorQueFicou(listOf(anaB, marcadorAnaA)))
 
-        // Quando junto: prova que a conversa foi bloqueada por aquele marcador com varios:, desbloquear solta os dois e limpa tudo.
+        // Com junto: (a importação provou que são do mesmo contato), desbloquear a linha solta os dois e limpa tudo.
         val anaA1 = felipeId
         dao.saveMessagingBinding(conversa(anaA1, "Ana", null, paused = true, blocked = true))
         dao.insertEvent(InboundEventEntity(juntoEventKey(marcadorAnaA, anaA1), at("09:13")))

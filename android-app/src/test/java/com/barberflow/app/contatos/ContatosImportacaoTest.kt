@@ -3930,10 +3930,9 @@ class ContatosImportacaoTest {
         assertEquals(listOf(idMarcador), runBlocking { clientes.contactPreBlocks() }.map { it.conversationId })
         assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(idMarcador)) })
 
-        // 2. Só a conversa do telefone é solta. Pela tela Clientes o marcador do 2º número sairia junto (junto:); aqui o que se
-        //    prova é a marca solta: com o marcador no banco, então solta-se só a conversa.
+        // 2. Dono desbloqueia à mão só a conversa do telefone.
         relogio += 5_000L
-        assertTrue(runBlocking { ConversationBindings(db).unblock(chat1, relogio) })
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(chat1), relogio) })
         assertEquals(1, runBlocking { dao.inboundEventCount(soltaEventKey(chat1)) })
 
         // 3. João escreve em chat1, o rótulo muda para "João": não bloqueia de novo, robô responde e marcador fica para N2.
@@ -4055,12 +4054,17 @@ class ContatosImportacaoTest {
         assertNotNull(runBlocking { dao.messagingBinding(mMarcos) })
         assertEquals(1, runBlocking { dao.inboundEventCount(variosEventKey(mMarcos)) })
 
-        // Desbloquear a 2ª linha solta chat2 e apaga marcador + varios:.
+        // Desbloquear a 2ª linha solta só chat2: ela nasceu pelo nome, sem prova de ser do contato, então o marcador fica.
         relogio += 5_000L
         val detalhe2 = runBlocking {
             montarDetalhe(linhasMarcos[1], clientes.allClients(), clientes.allMessagingBindings(), emptyList(), relogio, zona, RoboAgora.RESPONDE)
         }
-        assertEquals(2, runBlocking { ClientesAcoes(db).desbloquear(detalhe2.desbloquearConversaIds, relogio) })
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(detalhe2.desbloquearConversaIds, relogio) })
+        assertTrue(runBlocking { ClientesAcoes(db).marcadorQueFicou(detalhe2.desbloquearConversaIds) })
+        assertNotNull(runBlocking { dao.messagingBinding(mMarcos) })
+        // O segundo toque, na linha do próprio marcador, apaga marcador + varios:.
+        relogio += 5_000L
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(mMarcos), relogio) })
         assertNull(runBlocking { dao.messagingBinding(mMarcos) })
         assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mMarcos)) })
 
@@ -4270,8 +4274,7 @@ class ContatosImportacaoTest {
         val horaAntes = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mRui)) })
 
         relogio += 5_000L
-        // Só a conversa: pela tela Clientes o marcador do outro número sairia junto, e aqui ele precisa continuar para ser renovado.
-        assertTrue(runBlocking { ConversationBindings(db).unblock(chatRui, relogio) })
+        assertEquals(1, runBlocking { ClientesAcoes(db).desbloquear(listOf(chatRui), relogio) })
         val soltaAntes = requireNotNull(runBlocking { dao.inboundEventAt(soltaEventKey(chatRui)) })
         assertTrue(soltaAntes > horaAntes)
 
@@ -4478,7 +4481,7 @@ class ContatosImportacaoTest {
     }
 
     @Test
-    fun `unblocking a manually blocked homonym keeps a multi-number contact pre-block while unblocking a number blocked by it releases both`() {
+    fun `unblocking a homonym or a number blocked by a multi-number pre-block keeps the pre-block until its own row is unblocked`() {
         configurarRobo()
         val chatAnaB = "wa:" + "f1".repeat(32)
         val chatAnaA1 = "wa:" + "f2".repeat(32)
@@ -4524,7 +4527,7 @@ class ContatosImportacaoTest {
         assertEquals(1, runBlocking { dao.inboundEventCount(variosEventKey(mAnaA)) })
         assertTrue(runBlocking { acoes.marcadorQueFicou(detalheAnaB.desbloquearConversaIds) })
 
-        // 3. Ana A escreve pelo 1º número: nasce bloqueada pelo marcador com varios: e grava junto:.
+        // 3. Ana A escreve pelo 1º número: nasce bloqueada pelo marcador com varios:, sem junto: (só o nome casou).
         relogio += 5_000L
         assertNull(
             runBlocking {
@@ -4533,13 +4536,16 @@ class ContatosImportacaoTest {
         )
         assertTrue(runBlocking { dao.messagingBinding(chatAnaA1) }!!.blocked)
         assertNotNull(runBlocking { dao.messagingBinding(mAnaA) })
-        assertEquals(1, runBlocking { dao.inboundEventCount(juntoEventKey(mAnaA, chatAnaA1)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAnaA, chatAnaA1)) })
         assertTrue("robô ficou calado para Ana A bloqueada", mensagensLocais.sent.isEmpty())
 
-        // 4. Desbloquear à mão a conversa bloqueada pelo marcador solta também o outro número da Ana A.
+        // 4. Desbloquear a conversa bloqueada pelo marcador solta só ela, com aviso; o marcador sai pela linha dele.
         relogio += 5_000L
-        assertEquals(2, runBlocking { acoes.desbloquear(listOf(chatAnaA1, mAnaA), relogio) })
+        assertEquals(1, runBlocking { acoes.desbloquear(listOf(chatAnaA1, mAnaA), relogio) })
         assertFalse(runBlocking { dao.messagingBinding(chatAnaA1) }!!.blocked)
+        assertTrue(runBlocking { acoes.marcadorQueFicou(listOf(chatAnaA1, mAnaA)) })
+        relogio += 5_000L
+        assertEquals(1, runBlocking { acoes.desbloquear(listOf(mAnaA), relogio) })
         assertNull(runBlocking { dao.messagingBinding(mAnaA) })
         assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mAnaA)) })
         assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAnaA, chatAnaA1)) })
