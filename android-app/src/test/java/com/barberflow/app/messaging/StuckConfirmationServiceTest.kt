@@ -160,11 +160,14 @@ class StuckConfirmationServiceTest {
     }
 
     /** Pedido gravado com a confirmação ainda na fila, como ficou antes de o processo morrer. */
-    private suspend fun queuedConfirmation(lineId: String) {
+    private suspend fun queuedConfirmation(
+        lineId: String,
+        orderedAt: Long = now - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS - 1000,
+    ) {
         db.orders().insertOrder(
             testOrderEntity(
                 id = "ord-old", orderNumber = 900, clientId = "client", status = "NEW",
-                createdAt = now - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS - 1000,
+                createdAt = orderedAt,
             ),
         )
         val eventKey = lineId.removePrefix("reply:")
@@ -360,6 +363,35 @@ class StuckConfirmationServiceTest {
         reconnect()
 
         assertClosedAndWarned("reply:orfa")
+    }
+
+    @Test(timeout = 30_000)
+    fun `reconnecting closes the confirmation of an order from days ago without a warning`() = runBlocking<Unit> {
+        queuedConfirmation("reply:velha", orderedAt = now - 3 * 86_400_000L)
+
+        reconnect()
+
+        awaitState("reply:velha", "CANCELLED")
+        delay(300)
+        assertTrue("aviso velho não ajuda", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test(timeout = 60_000)
+    fun `a notification replaced during a retry is answered by the new one instead of reported as unsent`() = runBlocking<Unit> {
+        goToReview()
+        connect()
+        val value = sbn("1" to now - 2_000L)
+        val newer = sbn("1" to now - 2_000L, "oi" to now - 500L)
+        val gone = AtomicBoolean(true)
+
+        val failed = postWithTrayFailing(value, failures = 2) { if (gone.get()) emptyArray() else arrayOf(newer) }
+        withTimeoutOrNull(10_000) { while (failed.get() < 2) delay(20) }
+        delay(1_400) // a 2ª tentativa (1 s depois) já viu a bandeja vazia
+        gone.set(false)
+        service.onNotificationPosted(newer)
+
+        awaitState(lineIds(value).single(), "SENT")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
     }
 
     @Test(timeout = 30_000)

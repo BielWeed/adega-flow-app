@@ -1471,10 +1471,17 @@ class OperationalMessageProcessor(
             val dao = db.dao()
             val stuck = dao.pendingConfirmations(conversationId).filter { outboxIds == null || it.id in outboxIds }
             if (stuck.isEmpty() || !unsendable()) return@withProcessingIfIdle
-            val closed = db.withTransaction { stuck.filter { dao.cancelOutboxById(it.id) == 1 }.map { it.id } }
+            val closed = db.withTransaction { stuck.filter { dao.cancelOutboxById(it.id) == 1 } }
             val clientId = dao.messagingBinding(conversationId)?.clientId ?: dao.conversation(conversationId)?.clientId
-            warnUnsentConfirmations(clientId, closed)
+            warnUnsentConfirmations(clientId, closed.filterNot { isOfOldOrder(it.deduplicationKey) }.map { it.id })
         }
+    }
+
+    /** Pedido de mais de um dia: o aviso já não ajuda, e vários velhos juntos tirariam um recente da tela. */
+    private suspend fun isOfOldOrder(deduplicationKey: String): Boolean {
+        val orderId = deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "")
+        val createdAt = orderId.takeIf { it.isNotEmpty() }?.let { db.orders().order(it)?.createdAt } ?: return false
+        return now() - createdAt > UNSENT_WARNING_MAX_ORDER_AGE_MS
     }
 
     private suspend fun cancelExpiredPendingConfirmations(
@@ -1897,6 +1904,7 @@ class OperationalMessageProcessor(
         internal const val FUTURE_TIMESTAMP_SILENCE_REASON =
             "Mensagem com horário adiantado em relação ao relógio; o robô não respondeu"
         private const val ROBOT_ECHO_LOOKBACK = 30
+        private const val UNSENT_WARNING_MAX_ORDER_AGE_MS = 24 * 60 * 60_000L
         private val IDENTITY_HASH_REGEX = Regex("wa:[0-9a-f]{64}")
         private val HORIZONTAL_SPACES = Regex("[ \t]+")
         private val REPEATED_BLANK_LINES = Regex("\n{3,}")

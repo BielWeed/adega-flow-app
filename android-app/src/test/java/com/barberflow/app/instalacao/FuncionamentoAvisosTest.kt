@@ -127,7 +127,6 @@ class FuncionamentoAvisosTest {
                 alertsEnabled = false,
                 alertsState = RobotAlertsState.ChannelsOff(
                     listOf("Cliente pediu a loja", "Pedidos da adega"),
-                    includesStoreRequest = true,
                 ),
             ),
             null,
@@ -140,7 +139,6 @@ class FuncionamentoAvisosTest {
                 alertsEnabled = false,
                 alertsState = RobotAlertsState.ChannelsOff(
                     listOf("Cliente pediu a loja", "Clientes sem resposta", "Pedidos da adega"),
-                    includesStoreRequest = true,
                 ),
             ),
             null,
@@ -159,32 +157,29 @@ class FuncionamentoAvisosTest {
         assertEquals(ALERTS_OFF_TEXT, stopOff.text)
     }
 
-    @Test fun `Pedidos banner hides optional channels and shows store request or stop alerts`() {
-        assertNull(
-            buildAlertsOffLine(
-                ok.copy(alertsEnabled = false, alertsState = RobotAlertsState.ChannelsOff(listOf("Pedidos da adega"))),
-            ),
-        )
+    @Test fun `Pedidos banner names the order and store request channels, and hides only the unanswered list`() {
+        val ordersOnly = buildAlertsOffLine(
+            ok.copy(alertsEnabled = false, alertsState = RobotAlertsState.ChannelsOff(listOf("Pedidos da adega"))),
+        )!!
+        assertEquals("Um aviso está desligado no celular: Pedidos da adega", ordersOnly.text)
         assertNull(
             buildAlertsOffLine(
                 ok.copy(alertsEnabled = false, alertsState = RobotAlertsState.ChannelsOff(listOf("Clientes sem resposta"))),
             ),
         )
-        assertNull(
-            buildAlertsOffLine(
-                ok.copy(
-                    alertsEnabled = false,
-                    alertsState = RobotAlertsState.ChannelsOff(listOf("Clientes sem resposta", "Pedidos da adega")),
-                ),
+        val blindAndOrder = buildAlertsOffLine(
+            ok.copy(
+                alertsEnabled = false,
+                alertsState = RobotAlertsState.ChannelsOff(listOf("Clientes sem resposta", "Pedidos da adega")),
             ),
-        )
+        )!!
+        assertEquals("Um aviso está desligado no celular: Pedidos da adega", blindAndOrder.text)
 
         val storeOnly = buildAlertsOffLine(
             ok.copy(
                 alertsEnabled = false,
                 alertsState = RobotAlertsState.ChannelsOff(
                     listOf(StoreRequestAlerts.CHANNEL_NAME),
-                    includesStoreRequest = true,
                 ),
             ),
         )!!
@@ -196,11 +191,10 @@ class FuncionamentoAvisosTest {
                 alertsEnabled = false,
                 alertsState = RobotAlertsState.ChannelsOff(
                     listOf(StoreRequestAlerts.CHANNEL_NAME, "Pedidos da adega"),
-                    includesStoreRequest = true,
                 ),
             ),
         )!!
-        assertEquals("Um aviso está desligado no celular: Cliente pediu a loja", storeAndOrder.text)
+        assertEquals("Avisos desligados no celular: Cliente pediu a loja e Pedidos da adega", storeAndOrder.text)
         assertEquals("Ligar avisos", storeAndOrder.actionLabel)
 
         val stopOff = buildAlertsOffLine(
@@ -216,7 +210,6 @@ class FuncionamentoAvisosTest {
                     alertsEnabled = false,
                     alertsState = RobotAlertsState.ChannelsOff(
                         listOf(StoreRequestAlerts.CHANNEL_NAME),
-                        includesStoreRequest = true,
                     ),
                 ),
             ),
