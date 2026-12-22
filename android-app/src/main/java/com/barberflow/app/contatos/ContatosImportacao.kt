@@ -358,6 +358,8 @@ internal class ContatosImportacao(
         private val chavesParaBloquear = HashSet<String>()
         /** Conversas ligadas a um cliente novo nesta importação: não entram na exceção de bloqueio por conversa própria. */
         private val conversasLigadas = HashSet<String>()
+        /** Nomes que viraram cliente nesta importação: Bloquear no outro contato da mesma pessoa não vence o Cliente. */
+        private val nomesQueViraramCliente = HashSet<String>()
 
         suspend fun executar(): ReciboImportacao {
             todosClientes = clientes.allClients()
@@ -585,6 +587,7 @@ internal class ContatosImportacao(
             val novo = antes?.copy(name = nomeGravado, phone = telefone, source = origem, nameConfirmed = NOME_CONFIRMADO_AO_IMPORTAR)
                 ?: ClientEntity(id = id, name = nomeGravado, phone = telefone, source = origem, nameConfirmed = NOME_CONFIRMADO_AO_IMPORTAR)
             dao.saveClient(novo)
+            nomesQueViraramCliente += contactNameKey(nome)
             telefonesGravados.adicionar(numero)
             criados += ClienteGravado(novo, antes, pedidosAntes = if (antes == null) emptySet() else clientes.orderIds(id).toSet())
             val conversa = when {
@@ -666,9 +669,10 @@ internal class ContatosImportacao(
         /**
          * Este contato tem conversa real aberta (não marcador) que não foi ligada a um cliente nesta importação nem pertence a
          * um cliente confirmado? Com nome repetido não há conversa própria.
+         * Se a mesma pessoa (mesmo nome) virou cliente nesta importação, a conversa é dela: Cliente vence Bloquear.
          */
         private suspend fun temConversaPropriaAberta(atual: ContatoReconhecido): Boolean {
-            if (atual.nomeRepetido) return false
+            if (atual.nomeRepetido || contactNameKey(atual.contato.nome) in nomesQueViraramCliente) return false
             val abertas = conversasDoNome(atual.contato.nome)
                 .mapNotNull { dao.messagingBinding(it.conversationId) }
                 .filter { !isContactPreBlock(it) && !it.blocked }

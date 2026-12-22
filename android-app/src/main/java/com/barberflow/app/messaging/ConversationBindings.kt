@@ -2,9 +2,12 @@ package com.barberflow.app.messaging
 
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.isContactPreBlock
-import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
+import com.barberflow.app.contatos.devolvidaEventKey
+import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
+import com.barberflow.app.contatos.separadaEventKey
+import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.AppDatabase
 import androidx.room.withTransaction
 import com.barberflow.app.conversation.HumanWaiting
@@ -98,11 +101,11 @@ class ConversationBindings(
         val current = dao.messagingBinding(id)
         if (current != null && current.lastSeenAt > now) return@withTransaction
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
-        // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, sem passar por aqui): reconhece quem a dona já
+        // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, mesmo depois de voltar ao robô): reconhece quem a dona já
         // trouxe ou bloqueou pelo nome. Antes da cota, porque quem nasce ligado ou bloqueado não é um desconhecido e não ocupa vaga.
         // O cliente que nasce ligado continua com `nameConfirmed = false` e sem `age18ConfirmedAt`/`lgpdNoticeShownAt`: o robô de
         // pedidos pergunta o nome (com o aviso LGPD) e a idade como sempre. Nada aqui grava esses campos.
-        if ((current == null || ehConversaDaDonaSemCliente(current)) &&
+        if ((current == null || ehConversaReconhecivel(db, current)) &&
             reconhecerNaPrimeiraMensagem(db, id, label.take(120), now, current, agenda)
         ) return@withTransaction
         if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction
@@ -185,6 +188,7 @@ class ConversationBindings(
                 attentionAt = if (keepPaused) current.attentionAt else null,
             ),
         )
+        db.dao().deleteInboundEvent(separadaEventKey(id))
         RelinkOutcome.CHANGED
     }
     /**
@@ -275,6 +279,8 @@ class ConversationBindings(
         if (current.clientId != null && db.dao().client(current.clientId) == null) return false
         // Never hand a shared customer record back to the robot: the other conversation would see this one's orders.
         if (current.clientId != null && clientLinkedElsewhere(id, current.clientId)) return false
+        val preserveRecognition = ehConversaReconhecivel(db, current)
+        val nextGen = nextGeneration(current.automationSince, generationNow)
         db.dao().cancelPendingOutbox(id)
         // A deliberate operator restart cannot resurrect a previous customer's selections.
         db.dao().deleteConversation(id)
@@ -284,12 +290,15 @@ class ConversationBindings(
                 paused = false,
                 invalidStreak = 0,
                 pausedAt = 0L,
-                automationSince = nextGeneration(current.automationSince, generationNow),
+                automationSince = nextGen,
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(generationNow),
                 attentionReason = null,
                 attentionAt = null,
             ),
         )
+        if (preserveRecognition && nextGen > 0L) {
+            db.dao().insertEvent(InboundEventEntity(devolvidaEventKey(id, nextGen), generationNow))
+        }
         return true
     }
     /** Blocks this conversation without deleting the customer record or existing orders. */
@@ -390,6 +399,7 @@ class ConversationBindings(
                 attentionAt = null,
             ),
         )
+        db.dao().insertEvent(InboundEventEntity(separadaEventKey(id), now))
         true
     }
 }
