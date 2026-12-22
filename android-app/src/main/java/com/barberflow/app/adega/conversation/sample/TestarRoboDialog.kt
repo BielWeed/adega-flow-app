@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.mensagens.parseWhatsAppMarkdown
 import com.barberflow.app.ui.TelaCheiaDialog
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.safeBottomBarPadding
 import kotlinx.coroutines.launch
 
@@ -144,6 +145,7 @@ fun TestarRoboDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
+                            .ladosLivres()
                             .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -225,6 +227,7 @@ fun TestarRoboDialog(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .ladosLivres()
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     )
                 }
@@ -235,6 +238,7 @@ fun TestarRoboDialog(
                         .weight(1f)
                         .fillMaxWidth()
                         .background(SimulatorChatWallpaper)
+                        .ladosLivres()
                         .verticalScroll(scrollState)
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -276,6 +280,7 @@ fun TestarRoboDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .ladosLivres()
                             .safeBottomBarPadding()
                             .imePadding(),
                     ) {
