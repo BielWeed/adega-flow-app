@@ -787,13 +787,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (!settings.listenerConnected) return null
             val closer = offlineProcessor()
             fun newerQueued() = operationalDispatcher?.hasNewerSnapshot(batch.identityHash) == true
-            // O WhatsApp pode ter tirado a notificação só para pôr a seguinte. Nas novas tentativas espera aqui mesmo: elas são
-            // contadas, e a última não ganha outra passada.
-            if (!trayUnreadableSeen.get() && !newerQueued() &&
+            // O WhatsApp pode ter tirado a notificação só para pôr a seguinte.
+            if (work.attempt == 0 && !trayUnreadableSeen.get() && !newerQueued() &&
                 closer.hasUnsentConfirmation(batch.identityHash, null) && notificationGone()
             ) {
-                if (work.attempt == 0) return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
-                delay(TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
             // Bandeja ilegível: só as linhas deste lote. Conversa sem notificação nenhuma: todas as dela.
             val ids = if (trayUnreadableSeen.get()) replyOutboxIds(batch) else null

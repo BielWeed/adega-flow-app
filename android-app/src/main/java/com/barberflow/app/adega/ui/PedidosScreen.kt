@@ -712,7 +712,7 @@ internal fun buildAlertsOffLine(status: RobotStatus?): AlertsOffLine? {
         RobotAlertsState.Enabled -> null
         RobotAlertsState.StopAlertsOff -> AlertsOffLine(ALERTS_OFF_TEXT, "Ligar avisos")
         is RobotAlertsState.ChannelsOff ->
-            alerts.channelNames.filter { it != BlindWindowNotice.CHANNEL_NAME }.takeIf { it.isNotEmpty() }
+            alerts.channelNames.filter { it != BlindWindowNotice.CHANNEL_NAME }.filter { it == "Cliente pediu a loja" }.takeIf { it.isNotEmpty() }
                 ?.let { AlertsOffLine(blockedAlertsText(it), "Ligar avisos") }
     }
 }
