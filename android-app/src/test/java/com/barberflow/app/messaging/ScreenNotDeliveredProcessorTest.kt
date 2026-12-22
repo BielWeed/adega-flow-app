@@ -167,6 +167,30 @@ class ScreenNotDeliveredProcessorTest : OwnerNoticeHarness() {
         assertNull(state().categoryId)
     }
 
+    private suspend fun greetingAndAudioTogether(adapter: MessagingAdapter) {
+        val at = next()
+        processor(now = { at + 1L }, adapter = adapter).process(
+            batch(chat, event("g1", "oi", at), event("g2", "Mensagem de voz", at + 1L, mediaKind = MediaKind.AUDIO)),
+        )
+    }
+
+    @Test fun `greeting and audio in one batch - the next number chooses`() = runBlocking<Unit> {
+        fake.sent.clear()
+        greetingAndAudioTogether(fake)
+        assertEquals("só a resposta do áudio sai: ${sent()}", 1, sent().size)
+        assertTrue(sent().single(), sent().single().contains("Fazer pedido"))
+        deliver("g3", "1")
+        assertEquals("CATEGORY", step())
+    }
+
+    @Test fun `greeting and audio in one batch whose reply fails - the number does not choose`() = runBlocking<Unit> {
+        greetingAndAudioTogether(answering(SendResult.Failed("falhou")))
+        fake.sent.clear()
+        deliver("g3", "1")
+        assertEquals("MAIN_MENU", step())
+        assertTrue(sent().single(), sent().single().contains("Como podemos ajudar?"))
+    }
+
     @Test fun `a whole order on the normal path keeps one message per client message`() = runBlocking<Unit> {
         fake.sent.clear()
         say(chat, *untilReview)
