@@ -697,16 +697,19 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     /**
      * Processo morto com a notificação já sumida: a confirmação gravada ficaria PENDING para sempre. Ao reconectar, encerra e
-     * avisa a das conversas sem notificação na bandeja e que a fila não está atendendo. Bandeja ilegível não encerra nada.
+     * avisa a das conversas sem notificação na bandeja ([atReconnect] e de novo 1 s depois) e que a fila não está atendendo.
+     * Bandeja ilegível não encerra nada.
      */
-    private fun closeOrphanConfirmations() {
+    private fun closeOrphanConfirmations(atReconnect: Array<StatusBarNotification>) {
         scope.launch {
             try {
                 val pending = DataMaintenanceLock.withProcessingIfIdle { db.dao().conversationsWithPendingConfirmations() }
                     .orEmpty()
                 if (pending.isEmpty()) return@launch
+                val seen = atReconnect.mapNotNullTo(HashSet()) { conversationOf(it) }
+                delay(TRAY_UNREADABLE_RETRY_MS)
                 val processor = offlineProcessor()
-                for (conversationId in pending) {
+                for (conversationId in pending.filter { it !in seen }) {
                     processor.closeUnsentConfirmations(conversationId) {
                         val active = readActiveNotificationsOrNull()
                         settings.listenerConnected && operationalDispatcher?.holds(conversationId) != true &&
@@ -778,13 +781,24 @@ class WhatsAppNotificationService : NotificationListenerService() {
             return active.none { conversationOf(it) == batch.identityHash }
         }
         // Sem nova passada, a confirmação que ficou na fila e não tem mais por onde sair é encerrada e avisada. Retrato mais
-        // novo na fila ainda a leva; com o ouvinte caído, quem decide é a varredura da reconexão.
-        suspend fun closeLostConfirmations() {
-            if (!settings.listenerConnected) return
-            offlineProcessor().closeUnsentConfirmations(batch.identityHash, replyOutboxIds(batch)) {
-                operationalDispatcher?.hasNewerSnapshot(batch.identityHash) != true &&
-                    (trayUnreadableSeen.get() || notificationGone())
+        // novo na fila ainda a leva; com o ouvinte caído, quem decide é a varredura da reconexão. Devolve a nova passada
+        // quando a notificação acabou de sumir num lote novo: só encerra depois de reler a bandeja.
+        suspend fun closeLostConfirmations(): RetryDirective? {
+            if (!settings.listenerConnected) return null
+            val closer = offlineProcessor()
+            fun newerQueued() = operationalDispatcher?.hasNewerSnapshot(batch.identityHash) == true
+            // O WhatsApp pode ter tirado a notificação só para pôr a seguinte.
+            if (work.attempt == 0 && !trayUnreadableSeen.get() && !newerQueued() &&
+                closer.hasUnsentConfirmation(batch.identityHash, null) && notificationGone()
+            ) {
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
+            // Bandeja ilegível: só as linhas deste lote. Conversa sem notificação nenhuma: todas as dela.
+            val ids = if (trayUnreadableSeen.get()) replyOutboxIds(batch) else null
+            closer.closeUnsentConfirmations(batch.identityHash, ids) {
+                !newerQueued() && (trayUnreadableSeen.get() || notificationGone())
+            }
+            return null
         }
         if (!currentMatches()) {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
@@ -796,8 +810,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
-            closeLostConfirmations()
-            return null
+            return closeLostConfirmations()
         }
         val bindings = ConversationBindings(db)
         val state = watchState()
@@ -848,7 +861,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
-            notificationDismissed = { lookupCurrentNotification() === TrayNotificationLookup.Missing },
+            notificationDismissed = { notificationGone() },
             resetBackoffOnEmpty = work.attempt == 0,
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
@@ -876,7 +889,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             ) {
                 return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
-            closeLostConfirmations()
+            return closeLostConfirmations()
         }
         return directive
     }
@@ -983,7 +996,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val active = readActiveNotificationsOrNull()
         if (active != null) {
             active.sortedBy { it.postTime }.forEach { handlePosted(it) }
-            closeOrphanConfirmations()
+            closeOrphanConfirmations(active)
             return
         }
         // A bandeja falhou ou veio nula logo na reconexão: o que chegou com o robô fora ainda está lá. Relê após atrasos
@@ -995,7 +1008,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                 val retry = readActiveNotificationsOrNull() ?: continue
                 retry.sortedBy { it.postTime }.forEach { handlePosted(it) }
-                closeOrphanConfirmations()
+                closeOrphanConfirmations(retry)
                 return@launch
             }
         }

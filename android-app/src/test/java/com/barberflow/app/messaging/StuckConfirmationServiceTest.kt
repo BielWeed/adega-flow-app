@@ -321,6 +321,39 @@ class StuckConfirmationServiceTest {
     }
 
     @Test(timeout = 30_000)
+    fun `a notification dismissed before the robot got to it closes the confirmation and warns`() = runBlocking<Unit> {
+        val value = sbn("1" to now - 2_000L)
+        val line = lineIds(value).single()
+        db.dao().insertEvent(InboundEventEntity(line.removePrefix("reply:"), now - 2_000L))
+        queuedConfirmation(line)
+        connect()
+        service.activeNotificationsProvider = { emptyArray() }
+
+        service.onNotificationPosted(value)
+
+        assertClosedAndWarned(line)
+    }
+
+    @Test(timeout = 30_000)
+    fun `a notification that comes back within a second is answered instead of reported as unsent`() = runBlocking<Unit> {
+        val value = sbn("1" to now - 2_000L)
+        val line = lineIds(value).single()
+        db.dao().insertEvent(InboundEventEntity(line.removePrefix("reply:"), now - 2_000L))
+        queuedConfirmation(line)
+        connect()
+        val gone = AtomicBoolean(true)
+        service.replyPacing = ReplyPacing.None
+        service.activeNotificationsProvider = { if (gone.get()) emptyArray() else arrayOf(value) }
+
+        service.onNotificationPosted(value)
+        delay(400)
+        gone.set(false) // o WhatsApp só tinha tirado para repor
+
+        awaitState(line, "SENT")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
     fun `reconnecting with the notification gone closes the orphan confirmation and warns`() = runBlocking<Unit> {
         queuedConfirmation("reply:orfa")
 

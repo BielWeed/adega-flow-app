@@ -1451,10 +1451,11 @@ class OperationalMessageProcessor(
         if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
     }
 
-    /** Há confirmação destas linhas ainda na fila, com tentativa sobrando? */
-    internal suspend fun hasUnsentConfirmation(conversationId: String, outboxIds: Set<String>): Boolean =
+    /** Há confirmação ainda na fila, com tentativa sobrando? [outboxIds] nulo vale para todas as da conversa. */
+    internal suspend fun hasUnsentConfirmation(conversationId: String, outboxIds: Set<String>?): Boolean =
         DataMaintenanceLock.withProcessingIfIdle {
-            db.dao().pendingConfirmations(conversationId).any { it.id in outboxIds && it.attempts < 3 }
+            db.dao().pendingConfirmations(conversationId)
+                .any { (outboxIds == null || it.id in outboxIds) && it.attempts < 3 }
         } == true
 
     /**
