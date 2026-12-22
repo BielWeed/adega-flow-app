@@ -30,10 +30,7 @@ sealed interface RobotAlertsState {
     data object StopAlertsOff : RobotAlertsState
 
     /** O aviso de parada segue ligado, mas a dona desligou outros canais nas configurações do celular. */
-    data class ChannelsOff(
-        val channelNames: List<String>,
-        val includesStoreRequest: Boolean = false,
-    ) : RobotAlertsState
+    data class ChannelsOff(val channelNames: List<String>) : RobotAlertsState
 }
 
 /**
@@ -340,10 +337,8 @@ internal class RobotAlerts(
                 return RobotAlertsState.StopAlertsOff
             }
             val blocked = ArrayList<String>(3)
-            var includesStoreRequest = false
             if (isChannelBlocked(app, StoreRequestAlerts.CHANNEL_ID)) {
                 blocked += StoreRequestAlerts.CHANNEL_NAME
-                includesStoreRequest = true
             }
             if (isChannelBlocked(app, BlindWindowNotice.CHANNEL_ID)) {
                 blocked += BlindWindowNotice.CHANNEL_NAME
@@ -354,7 +349,7 @@ internal class RobotAlerts(
             return if (blocked.isEmpty()) {
                 RobotAlertsState.Enabled
             } else {
-                RobotAlertsState.ChannelsOff(blocked, includesStoreRequest = includesStoreRequest)
+                RobotAlertsState.ChannelsOff(blocked)
             }
         }
 

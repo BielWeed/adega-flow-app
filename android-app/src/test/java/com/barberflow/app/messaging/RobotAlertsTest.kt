@@ -493,7 +493,7 @@ class RobotAlertsTest {
         // Cada um dos três canais específicos da adega bloqueado isoladamente.
         blockChannel(StoreRequestAlerts.CHANNEL_ID)
         assertEquals(
-            RobotAlertsState.ChannelsOff(listOf("Cliente pediu a loja"), includesStoreRequest = true),
+            RobotAlertsState.ChannelsOff(listOf("Cliente pediu a loja")),
             RobotAlerts.alertsState(context),
         )
         assertFalse(RobotAlerts.areAlertsEnabled(context))
@@ -501,7 +501,7 @@ class RobotAlertsTest {
 
         blockChannel(BlindWindowNotice.CHANNEL_ID)
         assertEquals(
-            RobotAlertsState.ChannelsOff(listOf("Clientes sem resposta"), includesStoreRequest = false),
+            RobotAlertsState.ChannelsOff(listOf("Clientes sem resposta")),
             RobotAlerts.alertsState(context),
         )
         assertFalse(RobotAlerts.areAlertsEnabled(context))
@@ -509,7 +509,7 @@ class RobotAlertsTest {
 
         blockChannel(OrderAlerts.CHANNEL_ID)
         assertEquals(
-            RobotAlertsState.ChannelsOff(listOf("Pedidos da adega"), includesStoreRequest = false),
+            RobotAlertsState.ChannelsOff(listOf("Pedidos da adega")),
             RobotAlerts.alertsState(context),
         )
         assertFalse(RobotAlerts.areAlertsEnabled(context))
@@ -519,7 +519,7 @@ class RobotAlertsTest {
         blockChannel(StoreRequestAlerts.CHANNEL_ID)
         blockChannel(OrderAlerts.CHANNEL_ID)
         assertEquals(
-            RobotAlertsState.ChannelsOff(listOf("Cliente pediu a loja", "Pedidos da adega"), includesStoreRequest = true),
+            RobotAlertsState.ChannelsOff(listOf("Cliente pediu a loja", "Pedidos da adega")),
             RobotAlerts.alertsState(context),
         )
         assertFalse(RobotAlerts.areAlertsEnabled(context))
@@ -528,7 +528,6 @@ class RobotAlertsTest {
         assertEquals(
             RobotAlertsState.ChannelsOff(
                 listOf("Cliente pediu a loja", "Clientes sem resposta", "Pedidos da adega"),
-                includesStoreRequest = true,
             ),
             RobotAlerts.alertsState(context),
         )

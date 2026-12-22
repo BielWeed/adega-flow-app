@@ -81,9 +81,9 @@ import com.barberflow.app.adega.domain.StoreStatus
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ALERTS_OFF_TEXT
 import com.barberflow.app.instalacao.blockedAlertsText
+import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.RobotAlertsState
 import com.barberflow.app.messaging.RobotStatus
-import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.rememberEnableAlerts
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
@@ -703,7 +703,7 @@ private fun PedidosActionBanner(
     }
 }
 
-/** Linha "avisos desligados" da tela de Pedidos: só com o robô atendendo e parada ou pedido da loja desligado. */
+/** Linha "avisos desligados" da tela de Pedidos: só com o robô atendendo e o aviso de parada, de pedido ou de cliente pedindo a loja desligado. */
 internal data class AlertsOffLine(val text: String, val actionLabel: String)
 
 internal fun buildAlertsOffLine(status: RobotStatus?): AlertsOffLine? {
@@ -712,11 +712,8 @@ internal fun buildAlertsOffLine(status: RobotStatus?): AlertsOffLine? {
         RobotAlertsState.Enabled -> null
         RobotAlertsState.StopAlertsOff -> AlertsOffLine(ALERTS_OFF_TEXT, "Ligar avisos")
         is RobotAlertsState.ChannelsOff ->
-            if (alerts.includesStoreRequest) {
-                AlertsOffLine(blockedAlertsText(listOf(StoreRequestAlerts.CHANNEL_NAME)), "Ligar avisos")
-            } else {
-                null
-            }
+            alerts.channelNames.filter { it != BlindWindowNotice.CHANNEL_NAME }.takeIf { it.isNotEmpty() }
+                ?.let { AlertsOffLine(blockedAlertsText(it), "Ligar avisos") }
     }
 }
 
