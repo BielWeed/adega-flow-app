@@ -49,7 +49,15 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         )
     }
 
-    override fun writeCachedUpdate(update: VerifiedUpdate?) {
+    override fun writeCachedUpdate(update: VerifiedUpdate?) = writeCachedUpdate(update, ManifestReading.UNKNOWN_ISSUED_AT)
+
+    /**
+     * Guarda a oferta junto do `issuedAt` do manifesto que a trouxe ([manifestIssuedAt]), na MESMA gravação. O formato é contrato
+     * entre versões: as cinco chaves da oferta são as de sempre (a 0.4.0 as lê igual) e o carimbo vai em duas chaves a mais, que as
+     * versões anteriores ignoram; cache gravado por elas não tem o carimbo (0 = desconhecido). Para a mesma versão o carimbo nunca
+     * recua: um CDN atrasado que ainda oferece a versão com um manifesto mais velho não rebaixa a prova que já se tem.
+     */
+    fun writeCachedUpdate(update: VerifiedUpdate?, manifestIssuedAt: Long) {
         val editor = prefs.edit()
         if (update == null) {
             editor
@@ -58,15 +66,69 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
                 .remove(KEY_CACHED_DOWNLOAD_URL)
                 .remove(KEY_CACHED_SHA256)
                 .remove(KEY_CACHED_EXPIRES_AT)
+                .remove(KEY_CACHED_ISSUED_AT)
+                .remove(KEY_CACHED_ISSUED_AT_VERSION)
         } else {
+            val stamp = maxOf(readCachedOfferIssuedAt(update.versionCode), manifestIssuedAt.coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT))
             editor
                 .putInt(KEY_CACHED_VERSION_CODE, update.versionCode)
                 .putString(KEY_CACHED_VERSION_NAME, update.versionName)
                 .putString(KEY_CACHED_DOWNLOAD_URL, update.downloadUrl)
                 .putString(KEY_CACHED_SHA256, update.sha256)
                 .putLong(KEY_CACHED_EXPIRES_AT, update.expiresAt)
+            if (stamp > ManifestReading.UNKNOWN_ISSUED_AT) {
+                editor.putLong(KEY_CACHED_ISSUED_AT, stamp).putInt(KEY_CACHED_ISSUED_AT_VERSION, update.versionCode)
+            } else {
+                editor.remove(KEY_CACHED_ISSUED_AT).remove(KEY_CACHED_ISSUED_AT_VERSION)
+            }
         }
         editor.apply()
+    }
+
+    /** `versionCode` da oferta guardada como está gravado (sem validar o resto do cache); -1 = nada guardado. */
+    fun readCachedVersionCode(): Int = prefs.getInt(KEY_CACHED_VERSION_CODE, -1)
+
+    /** `issuedAt` do manifesto que trouxe a oferta guardada de [versionCode]; 0 = desconhecido (cache de versão anterior, ou outra versão). */
+    fun readCachedOfferIssuedAt(versionCode: Int): Long {
+        if (prefs.getInt(KEY_CACHED_ISSUED_AT_VERSION, -1) != versionCode) return ManifestReading.UNKNOWN_ISSUED_AT
+        return prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+    }
+
+    /**
+     * Como [readCachedOfferIssuedAt], mas uma oferta SEM carimbo no cache (gravada pela 0.4.0 ou antes) usa de reserva o `issuedAt` do
+     * aviso da bandeja, quando o aviso é da MESMA versão (K4g). Dá para amarrar com segurança: a versão avisada e o carimbo do aviso
+     * vão na MESMA gravação ([writeLastNotifiedVersionCode], o único ponto que grava as duas chaves), então o carimbo é sempre do
+     * manifesto que trouxe aquela versão. É um limite inferior do carimbo da oferta (o aviso sai uma vez por versão, na primeira
+     * leitura que a trouxe): errar para esse lado só torna a retirada um pouco mais fácil que com o carimbo exato, e segue melhor que
+     * "sem carimbo", em que qualquer leitura retira. Aviso de outra versão, ou sem carimbo, não vale: 0 = desconhecido.
+     */
+    fun readOfferIssuedAtOrNotice(versionCode: Int): Long {
+        val cached = readCachedOfferIssuedAt(versionCode)
+        if (cached > ManifestReading.UNKNOWN_ISSUED_AT) return cached
+        return if (readLastNotifiedVersionCode() == versionCode) readLastNotifiedManifestIssuedAt() else ManifestReading.UNKNOWN_ISSUED_AT
+    }
+
+    /**
+     * Marca d'água do canal (K5): o MAIOR `issuedAt` de manifesto válido que este aparelho já leu. Sobrevive à retirada (que apaga a
+     * oferta e o carimbo dela) e ao fim do processo. Sem a chave (quem vem da 0.4.2 ou antes), vale o maior carimbo que ficou
+     * gravado: o do cache ou o do aviso. 0 = nenhum conhecido.
+     */
+    fun readMaxManifestIssuedAt(): Long = prefs.getLong(
+        KEY_MAX_MANIFEST_ISSUED_AT,
+        maxOf(prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT), readLastNotifiedManifestIssuedAt()),
+    ).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+
+    /**
+     * A leitura de carimbo [issuedAt] entra? `false` só quando ela é MAIS VELHA que a marca d'água (igual entra). Quando entra, a marca
+     * sobe junto. Carimbo desconhecido (0) entra e não grava nada, como antes da K5. Chamar com `UpdateRuntime.scopeLock`.
+     */
+    fun admitManifestIssuedAt(issuedAt: Long): Boolean {
+        if (issuedAt <= ManifestReading.UNKNOWN_ISSUED_AT) return true
+        if (issuedAt < readMaxManifestIssuedAt()) return false
+        if (prefs.getLong(KEY_MAX_MANIFEST_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT) != issuedAt) {
+            prefs.edit().putLong(KEY_MAX_MANIFEST_ISSUED_AT, issuedAt).apply()
+        }
+        return true
     }
 
     /** Instante da última checagem em segundo plano (carimbo próprio, independente da janela de 1 h da abertura). */
@@ -148,11 +210,17 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         internal const val KEY_CACHED_DOWNLOAD_URL: String = "cached_update_download_url"
         internal const val KEY_CACHED_SHA256: String = "cached_update_sha256"
         internal const val KEY_CACHED_EXPIRES_AT: String = "cached_update_expires_at"
+        internal const val KEY_CACHED_ISSUED_AT: String = "cached_update_manifest_issued_at"
+        internal const val KEY_CACHED_ISSUED_AT_VERSION: String = "cached_update_manifest_issued_at_version"
+        internal const val KEY_MAX_MANIFEST_ISSUED_AT: String = "max_manifest_issued_at"
         private const val MAX_DIAGNOSTIC_LENGTH: Int = 120
         private val VERSION_NAME_REGEX = Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
         private val SHA256_REGEX = Regex("[a-f0-9]{64}")
     }
 }
+
+/** A leitura trouxe um manifesto mais velho que o mais novo que este aparelho já leu (K5): vale como se não tivesse havido leitura. */
+internal class StaleManifestReadingException : Exception()
 
 /**
  * Checagem automática silenciosa ao abrir o app:
@@ -202,6 +270,9 @@ class UpdateAutoChecker(
             if (candidate != null && isUpdateExpired(candidate, currentNow)) null else candidate
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: StaleManifestReadingException) {
+            // Não é consulta feita nem falha de rede: a próxima abertura (ou o vigia) lê de novo.
+            null
         } catch (_: Exception) {
             store.writeLastFailureMs(currentNow)
             null

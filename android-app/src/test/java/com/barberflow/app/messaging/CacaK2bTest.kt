@@ -50,10 +50,11 @@ class CacaK2bTest : OwnerNoticeHarness() {
     }
 
     @Before fun clearWatchState() {
-        context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         t = clock
         expected = null
         settings = MessagingSettings(context, now = { t }).apply { operationalEnabled = true; paused = false; setListenerConnected(true) }
+        // `paused = false` limpa a janela e grava a barreira 0 em robot_watch: zera depois, para o arquivo partir vazio (como o Barber Flow).
+        context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @After fun clearWatchStateAfter() {
@@ -149,19 +150,20 @@ class CacaK2bTest : OwnerNoticeHarness() {
     @Test fun `caca K2b - the watch file refuses the write - the robot stays paused and the release runs again once it can`() {
         val m1 = pauseAndProcessDies()
         val t0 = clock
-        val flaky = FlakyContext(context)
-        settings = MessagingSettings(flaky, now = { t })
+        // Disco de VERDADE recusando (SharedPreferencesImpl real, caça K3d): o commit aplica na memória antes de gravar e não desfaz.
+        val watchDisk = BrokenDisk(context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE))
 
         // 21:42: a liberação não consegue gravar a barreira e o sinal de vida: não pode soltar o robô sem eles.
         t = t0 + 42 * minute
-        flaky.watchFails = true
+        watchDisk.breakIt()
         assertTrue("sem gravar a barreira o robô segue pausado", settings.paused)
-        assertTrue("o disco ainda diz pausado", safetyPrefs.getBoolean("paused", false))
+        assertTrue("o disco ainda diz pausado", diskBoolean(sharedPrefsDiskText(safetyPrefs), "paused") == true)
         assertTrue("e continua sendo a pausa do limite por hora", settings.pausedOnlyForHourlyLimit())
-        assertEquals("o sinal de vida não andou", t0 + 10 * minute, watch().lastAliveAt)
+        assertEquals("o sinal de vida no DISCO não andou", t0 + 10 * minute, diskLong(watchDisk.diskText(), "listener_last_alive_at"))
+        assertEquals("a barreira não chegou ao disco", null, diskLong(watchDisk.diskText(), "blind_window_merge_barrier_at"))
 
         // O disco volta: a liberação roda de novo e tudo fica como se nada tivesse falhado.
-        flaky.watchFails = false
+        watchDisk.heal()
         reconnectAt2142AndProcess(m1)
     }
 

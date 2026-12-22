@@ -147,9 +147,16 @@ deve oferecer a versão nova; o aviso espontâneo aparece em até 1 hora.
 
 ## Retirar uma versão do canal
 
+**A partir de qual versão:** as regras de carimbo da caça K4 (um manifesto mais velho que o da oferta também não a
+TROCA por outra versão, nem menor nem maior) valem para o aparelho que já roda a **0.4.2** ou mais nova. Quem ainda
+está na 0.4.1 ou antes não as tem: numa retirada, conte com aparelhos dos dois tipos e nunca pule apagar a Release
+primeiro.
+
 Retirar a versão N é publicar de novo o manifesto da versão anterior (N-1, a que a maioria ainda tem), assinado
-**agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é posterior ao do aviso da N,
+**agora**: o app lê um manifesto sem versão nova e, como o carimbo `issuedAt` dele é igual ou posterior ao do aviso e ao da oferta da N,
 tira o aviso da bandeja e a oferta da tela (em até 1 hora, na abertura do app ou em "Procurar atualização").
+Um manifesto MAIS VELHO que o da oferta (cache atrasado do CDN, ou uma consulta que começou antes de a versão ser
+anunciada) não retira nada: a oferta, o APK já conferido e o aviso ficam, e a consulta seguinte decide.
 Precisa do APK da N-1 (o mesmo que está na Release `v<N-1>`) e da chave de atualização, como numa publicação normal.
 
 Por que **sem `--anterior`**: a ferramenta compara o `versionCode` do APK com o do manifesto que está no canal e
@@ -161,10 +168,14 @@ situação em que `--anterior` fica de fora, e a conferência do carimbo no pass
 $retirada = '0.3.9'                               # versão com defeito, a tirar do canal
 $ant   = '0.3.8'                                  # versão a voltar a oferecer (a que tem Release v$ant)
 $rel   = 'C:\Users\Gabriel\Documents\AdegaFlow-Release'
-$ret   = "$env:TEMP\adega-retirada"              # pasta vazia só para isto
+# Caminho SEM espaço: o `--args` do R3 vai numa linha só e o Gradle a parte em cada espaço. `$env:TEMP` costuma ficar dentro da
+# pasta do usuário, que pode ter espaço no nome ("C:\Users\Maria Souza\..."), e aí o caminho do APK vira dois argumentos.
+$base  = Join-Path $env:SystemDrive 'adega-tmp'
+if ($base -match '\s') { throw "Use uma pasta sem espaço no nome: $base" }
+$ret   = "$base\retirada"                          # pasta vazia só para isto
 if (Test-Path $ret) { Remove-Item -Recurse -Force $ret }
 New-Item -ItemType Directory -Force $ret | Out-Null
-$canal = "$env:TEMP\adega-canal"
+$canal = "$base\canal"
 if (Test-Path $canal) { Remove-Item -Recurse -Force $canal }
 git clone --branch canal-atualizacao --single-branch https://github.com/BielWeed/adega-flow.git $canal
 ```

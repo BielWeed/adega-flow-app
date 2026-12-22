@@ -74,9 +74,12 @@ As chaves e o manifesto são gerados localmente pelo módulo `:license-tool`, us
 
 - Lê `applicationId`, `versionCode` e `versionName` direto do `output-metadata.json` gerado pelo Android Gradle Plugin.
 - Calcula o SHA-256 do APK exato.
+- **Assine na hora de publicar.** Um manifesto assinado ANTES de uma retirada e publicado DEPOIS dela sai com o carimbo `issuedAt` mais velho que o do canal: a partir da 0.4.2, o aparelho que já conhece a oferta mais nova o recusa sem aviso, até a oferta vencer ou ser instalada. A ferramenta ainda NÃO confere isso (só compara o `versionCode`): em TODA publicação, confira, como no passo R4 de `PUBLICAR-VERSAO.md`, que o `issuedAt` do manifesto novo é MAIOR que o do que está no canal.
 - Define `issuedAt = agora - 24h` (tolerância a relógios ligeiramente atrasados) e `expiresAt = issuedAt + dias` (padrão 120, máximo 180).
 - Recusa publicar se `--anterior` tiver `versionCode >= novo`.
 - Assina com `chave-atualizacao.pk8` (`SHA256withECDSA`) e **auto-confere** o arquivo salvo reabrindo com a chave pública e rodando a mesma regra de validação do app.
+
+**A partir da 0.4.3** o aparelho guarda o MAIOR `issuedAt` de manifesto válido que já leu (`max_manifest_issued_at`), que sobrevive à retirada e ao fim do processo. Todo manifesto mais velho que essa marca é ignorado por inteiro: não oferece versão, não retira, não conta como consulta feita (a próxima abertura lê de novo) e, em "Procurar atualização", a tela fica com a oferta que o canal ainda tem ou diz para tentar mais tarde; a recusa só acaba quando sai um manifesto de carimbo igual ou maior que a marca. Por isso o `issuedAt` publicado no canal só pode crescer. Então: assine na hora de publicar, com o relógio do computador certo, e, se sair um carimbo menor por engano, assine outro agora, maior que **todos** os já publicados.
 
 ## O que acontece se a chave do manifesto se perder
 

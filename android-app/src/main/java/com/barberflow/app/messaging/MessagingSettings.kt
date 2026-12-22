@@ -66,6 +66,13 @@ class MessagingSettings(
                 } catch (_: RuntimeException) { }
             }
         }
+    /**
+     * `paused` como está gravado, SEM soltar uma pausa por limite vencida e sem a trava: não grava nada, então serve para o primeiro
+     * quadro de uma tela na thread principal (a leitura de verdade, `paused`, vem depois fora dela). Pode estar atrasado no máximo até
+     * a próxima leitura de `paused`.
+     */
+    internal val pausedAsStored: Boolean get() = preferences.getBoolean("paused", true)
+
     var testRepliesEnabled: Boolean
         get() = preferences.getBoolean("test_replies", false)
         set(value) = synchronized(operationalLock) {
@@ -419,6 +426,9 @@ class MessagingSettings(
             } catch (_: RuntimeException) { }
         }
     }
+
+    /** Segura a trava das pausas (reentrante): o que decide a partir de `paused` e grava junto não é interrompido por uma pausa nem por uma liberação. */
+    internal fun <T> underOperationalLock(block: () -> T): T = synchronized(operationalLock) { block() }
 
     /** Em pausa só pelo limite da hora, que volta sozinha: para efeito de aviso, o robô conta como ligado. */
     internal fun pausedOnlyForHourlyLimit(): Boolean = synchronized(operationalLock) { isPausedForGlobalHourlyLimit() }
