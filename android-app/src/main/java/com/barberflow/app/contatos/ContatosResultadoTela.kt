@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewModelScope
 import com.barberflow.app.ui.TelaCheiaDialog
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
@@ -82,19 +81,20 @@ internal fun ContatosResultadoTela(
 ) {
     val cores = MaterialTheme.colorScheme
     val escopo = rememberCoroutineScope()
-    val escopoDesfazer = rememberContatosFluxo().viewModelScope
-    var carregandoPrevisao by remember { mutableStateOf(false) }
+    var ocupado by remember { mutableStateOf(false) }
+    var desfeitoAqui by remember(recibo) { mutableStateOf<ResultadoDesfazer.Desfeito?>(null) }
+    val desfeito = recibo.desfeito ?: desfeitoAqui
     var pergunta by remember { mutableStateOf<EfeitoDesfazer?>(null) }
-
-    fun estaOcupado(): Boolean = carregandoPrevisao || recibo.desfazendo
+    var falhou by remember { mutableStateOf(false) }
 
     fun sair() {
-        if (!estaOcupado()) onFechar()
+        if (!ocupado) onFechar()
     }
 
     fun perguntar() {
-        if (estaOcupado() || recibo.desfeito != null) return
-        carregandoPrevisao = true
+        if (ocupado) return
+        ocupado = true
+        falhou = false
         recibo.desfazerFalhou = false
         escopo.launch {
             try {
@@ -105,8 +105,9 @@ internal fun ContatosResultadoTela(
             } catch (_: RuntimeException) {
                 // No recibo também: a tela que nascer de um giro conta a mesma falha.
                 recibo.desfazerFalhou = true
+                falhou = true
             } finally {
-                carregandoPrevisao = false
+                ocupado = false
             }
         }
     }
@@ -117,40 +118,34 @@ internal fun ContatosResultadoTela(
     }
 
     fun confirmar() {
-        if (estaOcupado() || recibo.desfeito != null) return
+        if (ocupado) return
         fecharPergunta()
-        recibo.desfazerFalhou = false
-        recibo.desfazendo = true
-        // Roda no viewModelScope (sobrevive à rotação) e grava o estado no recibo para a tela recriada continuar travada e mostrar o fim.
-        escopoDesfazer.launch {
+        ocupado = true
+        escopo.launch {
             try {
                 when (val r = desfazer()) {
-                    is ResultadoDesfazer.Desfeito -> {
-                        recibo.desfeito = r
-                        recibo.desfazerFalhou = false
-                    }
-                    ResultadoDesfazer.Falhou -> recibo.desfazerFalhou = true
+                    is ResultadoDesfazer.Desfeito -> desfeitoAqui = r
+                    ResultadoDesfazer.Falhou -> falhou = true
                     ResultadoDesfazer.EmAndamento -> Unit
                 }
             } catch (cancelado: CancellationException) {
                 throw cancelado
             } catch (_: RuntimeException) {
-                recibo.desfazerFalhou = true
+                falhou = true
             } finally {
-                recibo.desfazendo = false
+                ocupado = false
             }
-        }.invokeOnCompletion { recibo.desfazendo = false }
+        }
     }
 
     // Girar não fecha a pergunta: o recibo lembra que ela estava aberta, e a previsão é lida de novo (o banco pode ter mudado).
-    LaunchedEffect(recibo) { if (recibo.perguntaAberta && recibo.desfeito == null && !recibo.desfazendo) perguntar() }
+    LaunchedEffect(recibo) { if (recibo.perguntaAberta && recibo.desfeito == null) perguntar() }
 
     // Lambda, nunca `::sair`: o Compose guardaria a primeira referência (ver ContatosListaTela).
     BackHandler { sair() }
 
     // O Desfazer que um giro deixou rodando pode acabar com a pergunta aberta de novo: não há mais o que perguntar.
-    val ocupado = estaOcupado()
-    val feito = recibo.desfeito
+    val feito = desfeito
     Column(modifier.fillMaxSize().background(cores.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().ladosLivres().padding(start = 12.dp, end = 24.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { sair() }, enabled = !ocupado, modifier = Modifier.size(48.dp)) {
@@ -162,7 +157,7 @@ internal fun ContatosResultadoTela(
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
         ) {
             item(key = "cabecalho") {
-                Cabecalho(recibo = recibo, feito = feito, falhou = feito == null && recibo.desfazerFalhou)
+                Cabecalho(recibo = recibo, feito = feito, falhou = feito == null && (falhou || recibo.desfazerFalhou))
             }
             if (feito == null) {
                 itemsIndexed(recibo.linhas) { i, linha ->
@@ -178,7 +173,7 @@ internal fun ContatosResultadoTela(
             Modifier.fillMaxWidth().background(cores.surface).ladosLivres().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            ListaBotaoPrincipal(texto = ContatosTextos.VER_CLIENTES, onClick = { if (!estaOcupado()) onVerClientes() }, habilitado = !ocupado)
+            ListaBotaoPrincipal(texto = ContatosTextos.VER_CLIENTES, onClick = { if (!ocupado) onVerClientes() }, habilitado = !ocupado)
             if (feito == null && recibo.temOQueDesfazer) {
                 ListaBotaoDeTexto(texto = ContatosTextos.DESFAZER_IMPORTACAO, onClick = { perguntar() }, habilitado = !ocupado)
             }
@@ -186,7 +181,7 @@ internal fun ContatosResultadoTela(
     }
 
     val efeito = pergunta
-    if (efeito != null && feito == null && !recibo.desfazendo) {
+    if (efeito != null && feito == null) {
         ConfirmacaoDialogo(
             titulo = ContatosTextos.DESFAZER_TITULO,
             texto = ContatosTextos.desfazerTexto(efeito),
