@@ -171,7 +171,7 @@ internal object ContatosTextos {
     const val CLIENTE_NOVO = "Cliente novo"
     const val AINDA_NAO_ESCREVEU = "Ainda não escreveu"
     const val CONVERSA_LIGADA = "Conversa ligada"
-    const val CONVERSA_NAO_LIGADA = "Conversa não ligada. Use Corrigir conversa."
+    const val CONVERSA_NAO_LIGADA = "Conversa não ligada. Abra a conversa em Clientes para ligar."
     const val TELEFONE_COMPLETADO = "Telefone completado no cliente"
     const val BLOQUEADO = "Bloqueado"
     const val JA_ESTAVA_BLOQUEADO = "Já estava bloqueado"

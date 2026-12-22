@@ -478,4 +478,35 @@ class ClienteDetalheModeloTest {
         )
         assertEquals("Não deu para conferir a conversa de +55 34 99877-1203 agora", dErro.status.quandoLigar)
     }
+
+    @Test
+    fun `a request for the store with the robot off or missing a step says the client is waiting for you`() {
+        val felipe = cliente("Felipe Ramos", "(34) 99540-1188")
+        val c = conversa("f1", "Felipe Ramos", felipe.id, lastSeenAt = at("09:06"), attentionReason = "HUMAN")
+        val mundo = Mundo(listOf(felipe), listOf(c), listOf(humana(c, at("09:06"))))
+
+        for ((robo, titulo) in listOf(RoboAgora.DESLIGADO to ClientesTextos.ROBO_DESLIGADO, RoboAgora.FALTA_PASSO to ClientesTextos.STATUS_PARADO_TITULO)) {
+            val d = detalhe(mundo, "Felipe Ramos", robo = robo)
+            assertEquals(titulo, d.status.titulo)
+            assertEquals("Felipe pediu atendimento e espera você.", d.status.quandoLigar)
+            assertEquals(c.conversationId, d.devolverConversaId)
+        }
+    }
+
+    @Test
+    fun `a blocked person with the robot stopped is not promised an answer on the next message`() {
+        val bruno = cliente("Bruno Lima", "(34) 99702-3344")
+        val bloqueada = Mundo(listOf(bruno), listOf(conversa("d1", "Bruno Lima", bruno.id, blocked = true, paused = true)))
+        val parado = "O robô não responde esta pessoa. Se desbloquear, ele responde quando voltar a funcionar."
+        for (robo in listOf(RoboAgora.DESLIGADO, RoboAgora.FALTA_PASSO)) assertEquals(parado, detalhe(bloqueada, "Bruno Lima", robo = robo).status.texto)
+        for (robo in listOf(RoboAgora.RESPONDE, RoboAgora.CONFERINDO)) {
+            assertEquals(ClientesTextos.STATUS_BLOQUEADO_TEXTO, detalhe(bloqueada, "Bruno Lima", robo = robo).status.texto)
+        }
+        // Com duas conversas bloqueadas a frase (desbloquear e corrigir) não muda.
+        val duas = Mundo(
+            listOf(bruno),
+            listOf(conversa("d1", "Bruno Lima", bruno.id, blocked = true, paused = true), conversa("d2", "Bruno", bruno.id, blocked = true, paused = true)),
+        )
+        assertEquals(ClientesTextos.statusBloqueadoTexto(2), detalhe(duas, "Bruno Lima", robo = RoboAgora.DESLIGADO).status.texto)
+    }
 }
