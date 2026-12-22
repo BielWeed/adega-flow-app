@@ -37,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -80,6 +81,7 @@ import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.shell.TabHeader
@@ -105,6 +107,7 @@ private val OutOfStockRowBackground = Color(0xFFF6F2EC)
 private val SwitchOffTrackColor = Color(0xFFD9D3C9)
 private const val OUT_OF_STOCK_LINE = "EM FALTA — o robô não oferece"
 private const val SEARCH_PLACEHOLDER = "Buscar bebida, gelo, combo…"
+internal const val CARDAPIO_READ_FAILED_MESSAGE = "Não foi possível carregar o cardápio."
 
 @Composable
 internal fun cardapioSwitchColors() = SwitchDefaults.colors(
@@ -233,8 +236,14 @@ internal fun productStockBadges(
 @Composable
 internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     val repo = remember(db) { RoomCatalogRepository(db) }
-    val snapshotOrNull by remember(repo) { repo.observeCatalog() }.collectAsState(initial = null)
-    val catalogLoaded = snapshotOrNull != null
+    // Falha de leitura nunca derruba o app nem vira "cardápio vazio": mostra aviso com "Tentar de novo".
+    var readRetry by remember(repo) { mutableIntStateOf(0) }
+    var readFailed by remember(repo, readRetry) { mutableStateOf(false) }
+    val onReadFailure: () -> Unit = { readFailed = true }
+    val snapshotOrNull by remember(repo, readRetry) {
+        safeDatabaseFlow({ repo.observeCatalog() }, onReadFailure)
+    }.collectAsState(initial = null)
+    val catalogLoaded = !readFailed && snapshotOrNull != null
     val snapshot = snapshotOrNull ?: CatalogSnapshot(emptyList(), emptyList(), emptyList())
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -323,11 +332,26 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             item(key = "header") {
                 Box(Modifier.padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)) {
                     TabHeader(
-                        overline = cardapioOverline(activeProducts.size, outOfStockCount),
+                        overline = if (readFailed) "" else cardapioOverline(activeProducts.size, outOfStockCount),
                         title = "Cardápio",
                         onOpenInstalacao = host::openInstalacao,
                     )
                 }
+            }
+
+            if (readFailed) {
+                item(key = "read-error") {
+                    CardapioReadErrorCard(
+                        onRetry = {
+                            readFailed = false
+                            readRetry += 1
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)
+                            .padding(top = 16.dp),
+                    )
+                }
+                return@LazyColumn
             }
 
             item(key = "search") {
@@ -532,26 +556,28 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
         }
 
-        FloatingActionButton(
-            onClick = {
-                editingProductId = null
-                copySourceProductId = null
-                productSheetSession += 1
-                productSheetOpen = true
-            },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = CARDAPIO_HORIZONTAL_PADDING, bottom = 16.dp)
-                .heightIn(min = 56.dp),
-        ) {
-            Text(
-                text = "+ Produto",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
+        if (!readFailed) {
+            FloatingActionButton(
+                onClick = {
+                    editingProductId = null
+                    copySourceProductId = null
+                    productSheetSession += 1
+                    productSheetOpen = true
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = CARDAPIO_HORIZONTAL_PADDING, bottom = 16.dp)
+                    .heightIn(min = 56.dp),
+            ) {
+                Text(
+                    text = "+ Produto",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
         }
     }
 
@@ -904,6 +930,40 @@ private fun CardapioStockBadgePill(badge: CardapioStockBadge) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
+    }
+}
+
+@Composable
+private fun CardapioReadErrorCard(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = CARDAPIO_READ_FAILED_MESSAGE,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Tentar de novo")
+            }
+        }
     }
 }
 

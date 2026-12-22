@@ -39,6 +39,7 @@ import com.barberflow.app.contatos.ehConversaDevolvidaReconhecivel
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
@@ -86,7 +87,6 @@ class BackupValidationException(
 class LocalDataTransfer(
     private val db: AppDatabase,
     private val now: () -> Long = { Instant.now().toEpochMilli() },
-    @Suppress("UNUSED_PARAMETER")
     private val context: Context? = null,
 ) {
     companion object {
@@ -2103,8 +2103,22 @@ class LocalDataTransfer(
         return bytes
     }
 
-    internal suspend fun erase(@Suppress("UNUSED_PARAMETER") context: Context? = null): RestoreCompletion = withContext(Dispatchers.IO) {
+    private fun resolveContext(context: Context?): Context? =
+        (context ?: this.context ?: AppDatabase.appContextFor(db))?.let { it.applicationContext ?: it }
+
+    internal suspend fun erase(
+        context: Context? = null,
+        manterGuardados: Boolean = false,
+    ): RestoreCompletion = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
+            // "Apagar dados" leva também os arquivos danificados já guardados; a foto é de ANTES, para não levar um que nasça agora.
+            val alvo = resolveContext(context)
+            val nome = db.openHelper.databaseName
+            val guardados = if (manterGuardados || alvo == null || nome == null) {
+                emptyList()
+            } else {
+                BancoDanificado.guardados(alvo, nome)
+            }
             db.withTransaction {
                 val writable = db.openHelper.writableDatabase
                 val tables = queryUserTables(writable)
@@ -2121,7 +2135,8 @@ class LocalDataTransfer(
             val file = runCatching { db.openHelper.writableDatabase }.getOrNull()
             if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
-            RestoreCompletion.COMPLETE
+            val sobrou = guardados.count { !it.delete() && it.exists() } > 0
+            if (sobrou) RestoreCompletion.PREFERENCES_CLEANUP_PENDING else RestoreCompletion.COMPLETE
         }
     }
 }

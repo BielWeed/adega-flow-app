@@ -222,6 +222,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun open(context: Context): AppDatabase = instance ?: synchronized(this) {
             val appContext = context.applicationContext ?: context
             instance ?: Room.databaseBuilder(appContext, AppDatabase::class.java, DATABASE_NAME)
+                .openHelperFactory(BancoDanificado.fabrica)
                 .addMigrations(*AppMigrations.ALL)
                 .build().also {
                     instanceAppContext = appContext

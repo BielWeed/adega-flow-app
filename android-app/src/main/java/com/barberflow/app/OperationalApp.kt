@@ -170,6 +170,19 @@ internal fun OperationalApp(
     openBateriaRequest: Int = 0,
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
+    // Arquivos guardados de um dano antigo têm dados de clientes e expiram em 30 dias ao abrir o app.
+    LaunchedEffect(appContext) {
+        withContext(Dispatchers.IO) {
+            BancoDanificado.limparExpirados(appContext)
+        }
+    }
+    // Arquivo danificado: a tela própria toma o lugar de tudo, antes de qualquer leitura do banco.
+    val dano by remember(appContext) { BancoDanificado.observar(appContext) }.collectAsState()
+    dano?.let {
+        DadosDanificadosTela(db, it)
+        return
+    }
     val scope = rememberCoroutineScope()
     // Falha ao abrir/ler o banco não pode fechar o app: mostra a tela de recuperação e tenta de novo sob pedido.
     var dbReadFailed by remember(db, dataFlows) { mutableStateOf(false) }

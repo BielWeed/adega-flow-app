@@ -14,6 +14,7 @@ import com.barberflow.app.activation.ActivationView
 import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification
 import java.time.ZoneId
@@ -301,6 +302,15 @@ internal object RobotWatchdog {
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui esquecer o aviso de antes do boot: ${error.javaClass.simpleName}")
             }
+        }
+        // Se o arquivo se danificou antes de reiniciar e a dona ainda não abriu o app para escolher, repõe o aviso
+        // mesmo com o robô desligado (o Android esvazia a bandeja ao reiniciar).
+        try {
+            if (BancoDanificado.temDanoPendente(app)) {
+                RobotAlerts(app).raiseDataDamaged()
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "aviso de dados danificados no boot falhou: ${error.javaClass.simpleName}")
         }
         try {
             val settings = MessagingSettings(app)
