@@ -57,10 +57,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.mensagens.parseWhatsAppMarkdown
+import com.barberflow.app.ui.TelaCheiaDialog
 import com.barberflow.app.ui.safeBottomBarPadding
 import kotlinx.coroutines.launch
 
@@ -125,12 +124,10 @@ fun TestarRoboDialog(
         scope.launch { simulator.send(text) }
     }
 
-    Dialog(
+    // O cabeçalho verde fica por trás da barra de status: ícones claros nela.
+    TelaCheiaDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+        iconesEscurosNaBarraDeStatus = false,
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
