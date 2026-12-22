@@ -193,7 +193,7 @@ internal fun InstalacaoScreen(
     // Nunca altera operationalEnabled (aceite no passo a passo) nem bot_settings.paused.
     val toggleRobot: (Boolean) -> Unit = { turnOn ->
         host.execute {
-            val resultado = if (turnOn) ligarRobo(context) else desligarRobo(context)
+            val resultado = if (turnOn) ligarRobo(context, db) else desligarRobo(context)
             val refreshed = try {
                 readRobotStatus(context, db)
             } catch (cancelled: CancellationException) {

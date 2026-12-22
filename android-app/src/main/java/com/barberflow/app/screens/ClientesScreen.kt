@@ -393,7 +393,7 @@ internal fun ClientesTela(
     fun alternarRobo(ligar: Boolean) {
         // A mesma porta da Instalação (messaging/RobotToggle.kt); o estado novo chega sozinho pelo rememberRobotStatus.
         host.execute {
-            val resultado = if (ligar) ligarRobo(context) else desligarRobo(context)
+            val resultado = if (ligar) ligarRobo(context, db) else desligarRobo(context)
             if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)
             resultado.mensagem
         }

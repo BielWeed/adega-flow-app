@@ -123,6 +123,30 @@ class RobotStatusFailureTest {
     }
 
     @Test
+    fun `readRobotStatus is not active while the store has no name`() = runBlocking {
+        for (nome in listOf("", "   ")) {
+            db.store().upsertSettings(StoreSettingsEntity(storeName = nome))
+            val status = readRobotStatus(context, db)
+            assertFalse(status.storeRegistered)
+            assertFalse(status.isActive)
+        }
+        db.openHelper.writableDatabase.execSQL("DELETE FROM store_settings")
+        assertFalse("sem a linha também não há cadastro", readRobotStatus(context, db).storeRegistered)
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
+        assertTrue(readRobotStatus(context, db).isActive)
+    }
+
+    /** Falha ao LER o cadastro não é "loja sem cadastro" nem "respondendo": o estado fica desconhecido ("Conferindo…"). */
+    @Test
+    fun `readRobotStatus fails instead of guessing when store_settings cannot be read`() {
+        db.openHelper.writableDatabase.execSQL("DROP TABLE store_settings")
+
+        val lido = runCatching { runBlocking { readRobotStatus(context, db) } }
+
+        assertTrue("esperava falha de leitura, veio ${lido.getOrNull()}", lido.isFailure)
+    }
+
+    @Test
     fun `readRobotStatus survives dropped messaging_bindings and preserves paused state`() = runBlocking {
         db.openHelper.writableDatabase.execSQL("DROP TABLE messaging_bindings")
 

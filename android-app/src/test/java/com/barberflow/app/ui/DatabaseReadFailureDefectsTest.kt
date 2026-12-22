@@ -345,6 +345,9 @@ class DatabaseReadFailureDefectsTest {
             settings.operationalEnabled = true
             settings.paused = false
             settings.setListenerConnected(true)
+            runBlocking {
+                db.store().upsertSettings(com.barberflow.app.adega.data.StoreSettingsEntity(storeName = "Adega Teste"))
+            }
 
             db.openHelper.writableDatabase.execSQL("DROP TABLE conversation_sessions")
 

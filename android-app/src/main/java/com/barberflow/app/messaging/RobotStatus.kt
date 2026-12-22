@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.isPaidEndingSoon
 import com.barberflow.app.activation.isTrialEndingSoon
+import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -94,6 +95,8 @@ data class RobotStatus(
     val paidEndingSoon: Boolean = false,
     /** O plano pago guardado neste aparelho já venceu (o robô parou, os dados continuam). */
     val paidExpired: Boolean = false,
+    /** Loja com nome na aba Adega ([storeRegistered]). Em branco o robô fica calado para todos, então nunca está ativo. */
+    val storeRegistered: Boolean = true,
 ) {
     val isActive: Boolean get() =
         !paused &&
@@ -102,7 +105,8 @@ data class RobotStatus(
             listenerConnected &&
             licensed &&
             whatsappBusinessInstalled &&
-            androidSupported
+            androidSupported &&
+            storeRegistered
     val needsAttention: Boolean get() = pausedConversations > 0
     val unsupportedAndroidMessage: String? get() = if (androidSupported) null else UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 }
@@ -226,6 +230,9 @@ suspend fun readRobotStatus(
         // A contagem das conversas é acessória: falha só nela não pode travar o estado nem a chave do robô.
         ConversationStatusCounts()
     }
+    // Sem try de propósito: falha ao ler o cadastro deixa o estado desconhecido ("Conferindo…"), como a da ativação. Sem ter
+    // lido, a tela não diz "respondendo" nem manda cadastrar quem já cadastrou.
+    val lojaCadastrada = storeRegistered(db)
     RobotStatus(
         licensed = licensed,
         notificationPermission = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
@@ -245,6 +252,7 @@ suspend fun readRobotStatus(
         paidEndsAt = paidEndsAt,
         paidEndingSoon = view.paidActive && paidEndsAt != null && isPaidEndingSoon(paidEndsAt, effectiveNow),
         paidExpired = view.paidExpired,
+        storeRegistered = lojaCadastrada,
     )
 }
 
