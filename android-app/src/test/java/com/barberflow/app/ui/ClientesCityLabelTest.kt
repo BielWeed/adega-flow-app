@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -15,6 +16,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.NeighborhoodEntity
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.screens.AppData
@@ -124,8 +126,34 @@ class ClientesCityLabelTest {
         }
     }
 
+    /** Toca a linha da pessoa (abre o detalhe) e depois em "Editar" (abre o cadastro). */
+    private fun ClientesSheetBusyTestActivity.abrirCadastro(nome: String) {
+        tocar(this, nome)
+        shows(ClientesTextos.BOTAO_EDITAR)
+        tocar(this, ClientesTextos.BOTAO_EDITAR)
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun tocar(activity: ClientesSheetBusyTestActivity, rotulo: String) {
+        val windows = listOf(activity.window.decorView) +
+            ShadowDialog.getShownDialogs().filter { it.isShowing }.mapNotNull { it.window?.decorView }
+        fun SemanticsNode.walk(): Sequence<SemanticsNode> = sequence {
+            yield(this@walk)
+            children.forEach { yieldAll(it.walk()) }
+        }
+        val no = windows.mapNotNull { findRoot(it)?.semanticsOwner?.rootSemanticsNode }
+            .asReversed()
+            .flatMap { it.walk().toList() }
+            .firstOrNull { no ->
+                no.config.contains(SemanticsActions.OnClick) &&
+                    no.walk().any { filho -> filho.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == rotulo } }
+            } ?: error("nenhum botão '$rotulo' na tela; tem: ${texts(activity)}")
+        check(no.config[SemanticsActions.OnClick].action!!.invoke()) { "o botão '$rotulo' recusou o toque" }
+        settle()
+    }
+
     @Test
-    fun `customer saved as Outro bairro shows that label and a registered neighborhood still shows its own name`() {
+    fun `customer saved as Outro bairro shows that label in the saved address`() {
         runBlocking { db.store().upsertNeighborhood(NeighborhoodEntity("nb-centro", "Centro", 500L)) }
         val data = AppData(
             clients = listOf(
@@ -137,28 +165,44 @@ class ClientesCityLabelTest {
                     savedReference = "portão azul",
                     savedNeighborhoodId = CITY_NEIGHBORHOOD_ID,
                 ),
-                ClientEntity(
-                    id = "c2",
-                    name = "Bruno",
-                    phone = "34997023344",
-                    savedAddress = "Rua das Flores, 45",
-                    savedNeighborhoodId = "nb-centro",
-                ),
+                ClientEntity(id = "c2", name = "Bruno", phone = "34997023344"),
             ),
             messagingBindings = emptyList(),
             botSettings = null,
             zone = zone,
         )
 
+        runBlocking { data.clients.forEach { db.dao().saveClient(it) } }
+
         val activity = launch {
             ClientesScreen(db = db, data = data, host = ScreenHost(busy = false, execute = {}, navigate = {}))
         }
 
-        activity.shows(
-            "Maria",
-            "Rua das Palmeiras, 123, Jardim — portão azul · Outro bairro",
-            "Bruno",
-            "Rua das Flores, 45 · Centro",
+        // Na lista a linha mostra nome e telefone; o endereço salvo aparece no resumo do cadastro (folha "Editar").
+        activity.shows("Maria", "Bruno")
+        activity.abrirCadastro("Maria")
+        activity.shows(ClientesTextos.enderecoSalvo("Rua das Palmeiras, 123, Jardim — portão azul · Outro bairro"))
+    }
+
+    @Test
+    fun `a registered neighborhood still shows its own name in the saved address`() {
+        runBlocking { db.store().upsertNeighborhood(NeighborhoodEntity("nb-centro", "Centro", 500L)) }
+        val bruno = ClientEntity(
+            id = "c2",
+            name = "Bruno",
+            phone = "34997023344",
+            savedAddress = "Rua das Flores, 45",
+            savedNeighborhoodId = "nb-centro",
         )
+        runBlocking { db.dao().saveClient(bruno) }
+        val data = AppData(clients = listOf(bruno), messagingBindings = emptyList(), botSettings = null, zone = zone)
+
+        val activity = launch {
+            ClientesScreen(db = db, data = data, host = ScreenHost(busy = false, execute = {}, navigate = {}))
+        }
+
+        activity.shows("Bruno")
+        activity.abrirCadastro("Bruno")
+        activity.shows(ClientesTextos.enderecoSalvo("Rua das Flores, 45 · Centro"))
     }
 }

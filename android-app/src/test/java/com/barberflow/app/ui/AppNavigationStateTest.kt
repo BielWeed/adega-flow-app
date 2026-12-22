@@ -98,8 +98,9 @@ class AppNavigationStateTest {
     }
 
     @Test fun `the saved form holds only simple values`() {
-        for (value in AppNavigationState(Destination.InstalacaoItem(InstallItem.COPIA), MainTab.CLIENTES).encode()) {
-            assertTrue(value is String)
+        // O 3º item é o pedido "Com você" (um Boolean): também cabe no Bundle sem Parcelable.
+        for (value in AppNavigationState(Destination.InstalacaoItem(InstallItem.COPIA), MainTab.CLIENTES, true).encode()) {
+            assertTrue(value is String || value is Boolean)
         }
     }
 

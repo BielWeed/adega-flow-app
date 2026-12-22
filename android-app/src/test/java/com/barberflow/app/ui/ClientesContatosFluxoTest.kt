@@ -163,7 +163,10 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra("Pronto", "1 cliente novo.", "Ver clientes", ContatosTextos.DESFAZER_IMPORTACAO)
         val novo = clientesDoBanco().single { it.name == "Carlos Mendes" }
         assertEquals("(34) 99321-4455", novo.phone)
-        assertTrue("o robô não pergunta o nome de quem veio dos contatos", novo.nameConfirmed)
+        // Regra da Adega: o robô continua perguntando o nome (o aviso LGPD sai junto dessa pergunta) e a idade.
+        assertFalse("o robô ainda vai perguntar o nome de quem veio dos contatos", novo.nameConfirmed)
+        assertNull("nenhuma tela grava a maioridade", novo.age18ConfirmedAt)
+        assertNull("nenhuma tela grava o aviso LGPD", novo.lgpdNoticeShownAt)
         val origem = decodeOrigem(novo.source) as OrigemCliente.Contatos
         assertEquals("a chave do contato vai junto: é por ela que o nome novo é aprendido", preBlockId("k-carlos"), origem.chaveHash)
 

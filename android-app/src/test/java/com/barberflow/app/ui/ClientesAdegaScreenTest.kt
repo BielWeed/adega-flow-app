@@ -12,6 +12,8 @@ import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.contatos.OrigemCliente
+import com.barberflow.app.contatos.encodeOrigem
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.screens.ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE
 import com.barberflow.app.screens.CLIENT_ERASE_CONFIRM_LABEL
@@ -374,8 +376,10 @@ class ClientesAdegaScreenTest : ShellHarness() {
     fun `returning to the robot, blocking and undoing never touch the age confirmation, the lgpd notice or the name confirmation`() {
         // Nenhuma ação da tela Clientes grava `age18ConfirmedAt` nem `lgpdNoticeShownAt` (são do robô de pedidos) nem confirma o nome.
         val chat = "wa:" + "a".repeat(64)
+        // Trazida dos contatos: entra na lista pelo nome e sem nome confirmado (o robô ainda vai perguntar). O provisório do robô
+        // (origem "whatsapp" sem nome confirmado) não serve aqui: a tela o mostra como "não é cliente", pelo nome do WhatsApp.
         val original = ClientEntity(
-            id = "cli-ana", name = "Ana Paula", phone = "34991234567", source = "whatsapp", nameConfirmed = false,
+            id = "cli-ana", name = "Ana Paula", phone = "34991234567", source = encodeOrigem(OrigemCliente.Contatos()), nameConfirmed = false,
             savedAddress = "Rua das Flores, 120", savedReference = "portão azul",
             age18ConfirmedAt = fixedNow - 600_000L, lgpdNoticeShownAt = fixedNow - 600_000L,
             createdAt = fixedNow - 900_000L, lastOrderAt = fixedNow - 300_000L,
