@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
@@ -1410,5 +1411,89 @@ class ContatosImportacaoTest {
         assertSame(ResultadoDesfazer.Falhou, r)
         assertEquals(clientesAntes, runBlocking { clientes.allClients() }.sortedBy { it.id })
         assertNull(recibo.desfeito)
+    }
+
+    // ---- LGPD: cliente apagado não é cliente
+
+    private val chatDoCarlos = "wa:" + "c".repeat(64)
+
+    private suspend fun apagar(clientId: String) {
+        RoomCustomerRepository(db).eraseClient(clientId, 500_000L)
+        assertNotNull("apagado continua na tabela, anonimizado", dao.client(clientId)?.anonymizedAt)
+    }
+
+    /** Carlos, cadastrado pelo robô, teve os dados apagados; a conversa segue ligada à linha apagada e a mensagem nova traz o nome. */
+    private suspend fun carlosApagadoQueVoltouAEscrever(bloqueada: Boolean) {
+        dao.saveClient(cliente("c-carlos", "Carlos Mendes", "", source = "whatsapp"))
+        dao.saveMessagingBinding(conversa(chatDoCarlos, "Carlos Mendes", "c-carlos", bloqueada = bloqueada, pausada = true))
+        apagar("c-carlos")
+        ConversationBindings(db).observe(chatDoCarlos, "Carlos Mendes", agora)
+        assertEquals("a mensagem nova devolve o nome real", "Carlos Mendes", dao.messagingBinding(chatDoCarlos)!!.displayLabel)
+        assertEquals("c-carlos", dao.messagingBinding(chatDoCarlos)!!.clientId)
+    }
+
+    @Test
+    fun `importing somebody else never writes a phone into a client erased by lgpd`() {
+        runBlocking { carlosApagadoQueVoltouAEscrever(bloqueada = true) }
+        val apagado = runBlocking { dao.client("c-carlos") }
+        val carlos = contato("k-carlos", "Carlos Mendes", "(34) 99321-4455")
+        val diego = contato("k-diego", "Diego Costa", "(34) 99111-2222")
+
+        val recibo = recibo(gravar(daTela(listOf(carlos, diego), cliqueCliente(diego)), listOf(carlos, diego)))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("nenhum telefone completado", 0, recibo.telefonesCompletados)
+        assertEquals("a linha apagada não muda", apagado, runBlocking { dao.client("c-carlos") })
+    }
+
+    @Test
+    fun `a contact whose old record was erased becomes a new client and takes the conversation`() {
+        runBlocking { carlosApagadoQueVoltouAEscrever(bloqueada = false) }
+        val apagado = runBlocking { dao.client("c-carlos") }
+        val carlos = contato("k-carlos", "Carlos Mendes", "(34) 99321-4455")
+
+        val recibo = recibo(gravar(daTela(listOf(carlos), cliqueCliente(carlos)), listOf(carlos)))
+
+        assertEquals(1, recibo.clientesNovos)
+        assertEquals("a linha apagada não muda", apagado, runBlocking { dao.client("c-carlos") })
+        assertEquals("a conversa vai para o cadastro novo", "novo-1", runBlocking { dao.messagingBinding(chatDoCarlos) }!!.clientId)
+    }
+
+    @Test
+    fun `the phone update never reaches an erased client`() {
+        runBlocking {
+            dao.saveClient(cliente("c-apagado", "Cliente removido", "").copy(anonymizedAt = 500_000L))
+            assertEquals(0, clientes.updateClientPhone("c-apagado", "(34) 99321-4455"))
+            assertEquals("", dao.client("c-apagado")!!.phone)
+        }
+    }
+
+    @Test
+    fun `undo leaves alone, and does not list, a client erased after the import`() {
+        val diego = contato("k-diego", "Diego Costa", "(34) 99111-2222")
+        val recibo = recibo(gravar(daTela(listOf(diego), cliqueCliente(diego)), listOf(diego)))
+        runBlocking { apagar("novo-1") }
+        val apagado = runBlocking { dao.client("novo-1") }
+
+        val efeito = (runBlocking { importacao.desfazer(recibo) } as ResultadoDesfazer.Desfeito).efeito
+
+        assertEquals(emptyList<String>(), efeito.ficamComoEstao)
+        assertEquals(emptyList<String>(), efeito.saem)
+        assertEquals(apagado, runBlocking { dao.client("novo-1") })
+    }
+
+    @Test
+    fun `undo still works when the client that only got a phone was erased afterwards`() {
+        runBlocking {
+            dao.saveClient(cliente("c-gustavo", "Gustavo Reis", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa("wa:g1", "Gustavo Reis", "c-gustavo"))
+        }
+        val gustavo = contato("k-g", "Gustavo Reis", "(34) 99402-1177")
+        val recibo = recibo(gravar(daTela(listOf(gustavo)), listOf(gustavo)))
+        assertEquals(1, recibo.telefonesCompletados)
+        runBlocking { apagar("c-gustavo") }
+
+        assertTrue(runBlocking { importacao.desfazer(recibo) } is ResultadoDesfazer.Desfeito)
+        assertEquals("", runBlocking { dao.client("c-gustavo") }!!.phone)
     }
 }

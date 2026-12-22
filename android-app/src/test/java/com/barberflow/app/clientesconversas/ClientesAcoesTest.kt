@@ -584,6 +584,29 @@ class ClientesAcoesTest {
     }
 
     @Test
+    fun `undo works for a client already erased when she blocked, bringing back only the block`() = runBlocking {
+        dao.saveClient(cliente("c-bruno", "Bruno Lima", "34997023344").copy(savedAddress = "Rua das Flores, 100"))
+        dao.saveMessagingBinding(conversa(brunoId, "Bruno Lima", "c-bruno", paused = true, pausedAt = at("08:58")))
+        com.barberflow.app.adega.data.RoomCustomerRepository(db).eraseClient("c-bruno", at("09:00"))
+        assertNotNull(dao.client("c-bruno")?.anonymizedAt)
+        // Sobras de depois do apagar: nada disso pode voltar pelo Desfazer.
+        dao.saveConversation(sessao(brunoId, "c-bruno", "ASK_PAYMENT", at("09:05")))
+        db.menus().save(ConversationMenuEntity(brunoId, "ORDER_STATE", "{}", at("09:05")))
+
+        val fotos = acoes.bloquearComFotos(listOf(brunoId))
+        assertEquals(1, fotos.size)
+
+        assertTrue(acoes.podeDesfazerBloqueios(fotos))
+        assertTrue(acoes.desfazerBloqueios(fotos, at("09:12")))
+        val conversa = requireNotNull(dao.messagingBinding(brunoId))
+        assertFalse(conversa.blocked)
+        assertEquals("c-bruno", conversa.clientId)
+        assertNull("nenhuma sessão volta", dao.conversation(brunoId))
+        assertNull("nenhum menu volta", db.menus().get(brunoId))
+        assertNull("o endereço apagado não volta", dao.client("c-bruno")!!.savedAddress)
+    }
+
+    @Test
     fun `pre block refuses a client erased by lgpd`() = runBlocking {
         dao.saveClient(cliente("c-apagado", "Cliente removido").copy(anonymizedAt = at("08:00")))
         dao.saveClient(cliente("c-diego", "Diego Costa"))

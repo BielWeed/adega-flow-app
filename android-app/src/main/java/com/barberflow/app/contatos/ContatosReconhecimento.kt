@@ -108,8 +108,11 @@ internal fun reconhecerContatos(
     clientes: List<ClientEntity>,
     conversas: List<MessagingBindingEntity>,
 ): List<ContatoReconhecido> {
-    val clientesPorId = clientes.associateBy { it.id }
-    val porTelefone = ProcuraPorTelefone(clientes)
+    // LGPD: o cliente apagado ("Cliente removido") segue na tabela por causa dos pedidos antigos, mas não é cliente de ninguém
+    // aqui: não recebe telefone de volta e o contato fica livre para ser cadastrado como pessoa nova.
+    val cadastrados = clientes.filter { it.anonymizedAt == null }
+    val clientesPorId = cadastrados.associateBy { it.id }
+    val porTelefone = ProcuraPorTelefone(cadastrados)
     val conversasPorNome: Map<String, List<MessagingBindingEntity>> = conversas
         .filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }
         .groupBy { contactNameKey(it.displayLabel) }

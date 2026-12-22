@@ -63,7 +63,8 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
     if (marcadores.isNotEmpty()) {
         // Mais de um marcador com o mesmo nome (homônimos): não dá para saber de quem é; nasce bloqueada SEM cliente, e só um
         // marcador é consumido. Cliente apagado enquanto o marcador esperava também não vira vínculo.
-        val dono = marcadores.map { it.clientId }.distinct().singleOrNull()?.takeIf { dao.client(it) != null }
+        val dono = marcadores.map { it.clientId }.distinct().singleOrNull()
+            ?.takeIf { id -> dao.client(id).let { it != null && it.anonymizedAt == null } }
         // Todos apontam para o mesmo cliente que existe: são o mesmo bloqueio gravado por dois caminhos (contato e cliente), saem juntos.
         val consumidos = if (dono != null) marcadores else marcadores.take(1)
         consumidos.forEach { clientes.deleteMessagingBinding(it.conversationId) }

@@ -384,4 +384,16 @@ class ContatosReconhecimentoTest {
         assertEquals(null, resultado[2].marcadorId)
         assertEquals(null, resultado[3].marcadorId)
     }
+
+    @Test
+    fun `a client erased by lgpd is not a client anymore for the recognition`() {
+        val apagado = cliente("c-apagado", "Cliente removido", "").copy(anonymizedAt = 1L)
+        val resultado = reconhecer(
+            contato("k-carlos", "Carlos Mendes", "(34) 99321-4455"),
+            clientes = listOf(apagado),
+            conversas = listOf(conversa("wa:carlos", "Carlos Mendes", "c-apagado", bloqueada = true)),
+        )
+
+        assertEquals(Reconhecimento.JaConversou("wa:carlos"), resultado.single().reconhecimento)
+    }
 }

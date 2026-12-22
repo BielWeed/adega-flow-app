@@ -482,7 +482,8 @@ internal class ContatosImportacao(
 
         private suspend fun semCliente(conversa: MessagingBindingEntity): Boolean {
             val dono = conversa.clientId ?: return true
-            return dao.client(dono) == null
+            // A conversa de um cliente apagado (LGPD) conta como sem cliente: nada se liga de volta à linha apagada.
+            return dao.client(dono).let { it == null || it.anonymizedAt != null }
         }
 
         private fun nomeDoCliente(nome: String, telefone: String): String =
@@ -615,7 +616,8 @@ internal class ContatosImportacao(
 
         private suspend fun desfazerCliente(gravado: ClienteGravado) {
             val criado = gravado.cliente
-            val atual = dao.client(criado.id) ?: return
+            // Apagado (LGPD) depois da importação: não é mais cliente, o desfazer não o toca nem o lista.
+            val atual = dao.client(criado.id)?.takeIf { it.anonymizedAt == null } ?: return
             val temPedido = clientes.orderRowCount(atual.id) > 0
             val temConversa = clientes.bindingsOfClientAll(atual.id).isNotEmpty() || clientes.sessionCountOfClient(atual.id) > 0
             val comoFoiGravado = atual.name == criado.name && atual.phone == criado.phone &&
@@ -642,7 +644,7 @@ internal class ContatosImportacao(
         }
 
         private suspend fun desfazerTelefone(gravado: TelefoneGravado) {
-            val atual = dao.client(gravado.clientId) ?: return
+            val atual = dao.client(gravado.clientId)?.takeIf { it.anonymizedAt == null } ?: return
             when {
                 atual.phone == gravado.telefone -> {
                     perderTelefone(atual.id)

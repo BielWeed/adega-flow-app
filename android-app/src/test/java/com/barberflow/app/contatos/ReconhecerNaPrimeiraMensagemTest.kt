@@ -652,4 +652,15 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertNull(bindings.get(chat)!!.clientId)
         assertEquals(1, db.clientesDao().contactPreBlocks().size)
     }
+
+    @Test fun `a marker of a client erased by lgpd is born blocked with no client`() = runBlocking {
+        db.dao().saveClient(ClientEntity("apagado", "Cliente removido", "", anonymizedAt = clock))
+        marcador("lookup-bruno", "Bruno Lima", clientId = "apagado")
+
+        processor().process(batch(chat, "Bruno Lima", "e1"))
+
+        val nasceu = bindings.get(chat)!!
+        assertTrue(nasceu.blocked)
+        assertNull("o cliente apagado não volta a ter conversa", nasceu.clientId)
+    }
 }

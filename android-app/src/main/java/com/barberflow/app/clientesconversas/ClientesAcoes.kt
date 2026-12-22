@@ -20,7 +20,13 @@ import com.barberflow.app.messaging.nextGeneration
  * [menu] é o menu numerado que o robô tinha mandado ("1 = Remarcar..."): o bloqueio o apaga junto com a sessão, e sem ele o "1"
  * do cliente depois do Desfazer não teria a que se referir.
  */
-internal class FotoBloqueio(val binding: MessagingBindingEntity, val session: ConversationSessionEntity?, val menu: ConversationMenuEntity? = null)
+internal class FotoBloqueio(
+    val binding: MessagingBindingEntity,
+    val session: ConversationSessionEntity?,
+    val menu: ConversationMenuEntity? = null,
+    /** O cliente da conversa JÁ estava apagado (LGPD) quando ela foi bloqueada: o desfazer só tira o bloqueio. */
+    val donoJaApagado: Boolean = false,
+)
 
 /**
  * Por que um cliente pode ou não ser removido: só quem tem ZERO pedidos, de qualquer estado (aberto, entregue ou cancelado: a
@@ -80,7 +86,8 @@ class ClientesAcoes(
             for (id in ids.distinct()) {
                 val binding = dao.messagingBinding(id) ?: continue
                 if (binding.blocked) continue
-                val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id))
+                val donoJaApagado = binding.clientId?.let { dao.client(it)?.anonymizedAt != null } == true
+                val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id), donoJaApagado)
                 // O ConversationBindings interno não avisa ninguém (ver [religarELimpar]): o aviso é nosso, depois da transação.
                 if (ConversationBindings(db).block(id)) bloqueadas += foto
             }
@@ -129,8 +136,10 @@ class ClientesAcoes(
         val atual = dao.messagingBinding(antes.conversationId) ?: return false
         if (!atual.blocked || atual.automationSince != antes.automationSince || atual.clientId != antes.clientId) return false
         val clientId = antes.clientId ?: return true
-        // Cliente apagado (LGPD) não volta: a foto guarda a sessão com o endereço dele, e o apagar já a tinha tirado do banco.
-        if (dao.client(clientId).let { it == null || it.anonymizedAt != null }) return false
+        val cliente = dao.client(clientId) ?: return false
+        // Apagado (LGPD) DEPOIS do bloqueio não volta: a foto guarda a sessão com o endereço dele, e o apagar já a tinha tirado do
+        // banco. Já apagado quando ela bloqueou: desfazer só tira o bloqueio (ver [restaurar]), e não há dono a disputar.
+        if (cliente.anonymizedAt != null) return foto.donoJaApagado
         // Enquanto estava bloqueada, outra conversa pode ter ficado com o cliente (bloqueada não conta como dona).
         return dao.bindingsForClient(clientId).none { it.conversationId !in grupo }
     }
