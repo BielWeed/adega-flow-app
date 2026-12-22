@@ -221,6 +221,14 @@ class OrderConversationCoordinator(
             screen = Screen.LOST
         }
 
+        // Menu que o cliente não viu, mas uma resposta que saiu depois dele mandou "responda N": esse número, e só ele, vale.
+        if (screen == Screen.LOST && stored != null && stored.state.step == OrderStep.MAIN_MENU &&
+            turn.mediaKind == MediaKind.TEXT &&
+            suggestedSinceScreen(turn.conversationId, stored.state, normalizeCommand(turn.body))
+        ) {
+            screen = Screen.REACHED
+        }
+
         // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
         // que a reapresenta.
         if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
@@ -334,6 +342,7 @@ class OrderConversationCoordinator(
                 outcome.humanRequested -> HumanWaiting.handoffKey(turn.conversationId, turn.now, turn.eventId)
                 // Comprovante Pix: o id da linha não muda; a chave leva o marcador que a guarda e-bis reconhece.
                 outcome.pixReceiptOrderId != null -> "$id$PIX_RECEIPT_MARKER${outcome.pixReceiptOrderId}"
+                outcome.suggestsStoreNumber -> "$id$STORE_NUMBER_MARKER"
                 // Pergunta do nome: a chave leva o cliente e a chave do pedido, para só ELA valer como "pergunta que saiu".
                 outcome.step == OrderStep.ASK_NAME && !outcome.isConfirmation ->
                     "${askNamePrefix(turn.clientId, outcome.state.orderKey)}${turn.eventId}"
@@ -404,12 +413,10 @@ class OrderConversationCoordinator(
             stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
                 val before = stored.state.screenOutboxId
                 val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
-                if (replaced != null && outboxId != null && outcome.showsWhatToAnswer) {
-                    replaced += outboxId
-                    closedTrackedState.copy(screenOutboxId = outboxId)
-                } else {
-                    closedTrackedState.copy(screenOutboxId = before)
-                }
+                // Mesmo sem levar a tela, ela conta como deste lote: o número que ela sugere pode vir na mesma rajada.
+                if (outboxId != null) replaced?.add(outboxId)
+                val carries = replaced != null && outboxId != null && outcome.showsWhatToAnswer
+                closedTrackedState.copy(screenOutboxId = if (carries) outboxId else before)
             }
             // Tela nova, nascida da mensagem do cliente.
             else -> {
@@ -554,6 +561,19 @@ class OrderConversationCoordinator(
         }
     }
 
+    /** Depois da tela de [state] saiu uma resposta que manda responder [number]? (O comprovante Pix pede "3"; o STATUS, "4".) */
+    private suspend fun suggestedSinceScreen(conversationId: String, state: OrderConversationState, number: String): Boolean =
+        db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
+            .takeWhile { it.id != state.screenOutboxId }
+            .any { row ->
+                val suggested = when {
+                    row.deduplicationKey.startsWith(row.id + PIX_RECEIPT_MARKER) -> "3"
+                    row.deduplicationKey == row.id + STORE_NUMBER_MARKER -> "4"
+                    else -> null
+                }
+                suggested == number && screenOf(conversationId, state.copy(screenOutboxId = row.id)) == Screen.REACHED
+            }
+
     /** O que faz uma tela ser outra: passo, pedido, itens e lista. Contadores e marcas não contam. */
     private fun screenIdentity(state: OrderConversationState): List<Any?> = listOf(
         state.step,
@@ -574,6 +594,9 @@ class OrderConversationCoordinator(
 
         /** Marcador da chave de dedup do comprovante Pix: `reply:<evento>|p:<pedido>` (o id da linha continua `reply:<evento>`). */
         internal const val PIX_RECEIPT_MARKER: String = "|p:"
+
+        /** Marcador da chave de dedup do STATUS que manda responder "4". */
+        internal const val STORE_NUMBER_MARKER: String = "|n4"
 
         /**
          * Quanto tempo depois do turno do comprovante a guarda ainda engole o turno seguinte: espera máxima do envio (6 s) mais

@@ -2433,10 +2433,22 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.MediaNotSupported, is OrderReply.LocationNoted, is OrderReply.InvalidInput ->
         step !in setOf(OrderStep.CART, OrderStep.ADDRESS_CHOICE, OrderStep.REPEAT_ADDRESS, OrderStep.REVIEW)
     // STATUS sem pedido em andamento imprime as opções do menu principal; com pedido, só o andamento.
-    OrderReply.OrderStatusNone -> step == OrderStep.MAIN_MENU
+    is OrderReply.OrderStatusNone -> step == OrderStep.MAIN_MENU
     is OrderReply.OrderStatusReply, is OrderReply.MediaPixReceipt -> false
-    // O resto é a própria tela ou a pergunta feita de novo.
-    else -> true
+    // O resto é a própria tela, a pergunta feita de novo ou um aviso. Sem `else`: resposta nova tem de ser classificada aqui.
+    is OrderReply.AskName, is OrderReply.NameInvalid, is OrderReply.AskAge18, is OrderReply.MinorRestricted,
+    is OrderReply.MinorNoItems, is OrderReply.NoItemsAvailable, is OrderReply.MainMenu, is OrderReply.ChooseCategory,
+    is OrderReply.ChooseProduct, is OrderReply.ChooseVariant, is OrderReply.ChooseTemperature,
+    is OrderReply.CartSummary, is OrderReply.CartEmptied, is OrderReply.AskQuantity, is OrderReply.QuantityInvalid,
+    is OrderReply.QuantityTooHigh, is OrderReply.QuantityAboveStock, is OrderReply.MinOrderNotMet,
+    is OrderReply.RepeatLastOrder, is OrderReply.RepeatNoHistory, is OrderReply.AskBottleReturn,
+    is OrderReply.AddressChoice, is OrderReply.ChooseNeighborhood, is OrderReply.AskAddressText,
+    is OrderReply.AddressInvalid, is OrderReply.LocationReceivedAskComplement, is OrderReply.ChoosePayment,
+    is OrderReply.AskChange, is OrderReply.ChangeTooLow, is OrderReply.ChangeInvalid, is OrderReply.Review,
+    is OrderReply.PriceChangedConfirm, is OrderReply.StockShortageConfirm, is OrderReply.OrderConfirmed,
+    is OrderReply.StoreClosed, is OrderReply.AlcoholCutoffMidOrder, is OrderReply.OpenOrdersLimit,
+    is OrderReply.WithOpenOrderNotice, is OrderReply.OrderStatusNoneClosed, is OrderReply.LgpdConfirm,
+    is OrderReply.LgpdDeleted, is OrderReply.LgpdKept, is OrderReply.HandoffHuman, is OrderReply.LoopBreakerHandoff -> true
 }
 
 /** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */

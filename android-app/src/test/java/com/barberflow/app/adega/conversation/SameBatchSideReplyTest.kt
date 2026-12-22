@@ -3,6 +3,15 @@ package com.barberflow.app.adega.conversation
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderDraftItem
+import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.messaging.InboundTurn
@@ -53,7 +62,7 @@ class SameBatchSideReplyTest {
         db.close()
     }
 
-    private suspend fun newChat(nameConfirmed: Boolean = true): Chat {
+    private suspend fun newChat(nameConfirmed: Boolean = true, adult: Boolean = nameConfirmed): Chat {
         chatSeq++
         val chat = Chat("wa:" + chatSeq.toString(16).padStart(64, '0'), "c-$chatSeq")
         val registeredAt = clockMs - 86_400_000L
@@ -64,7 +73,7 @@ class SameBatchSideReplyTest {
                 phone = "",
                 source = "whatsapp",
                 nameConfirmed = nameConfirmed,
-                age18ConfirmedAt = if (nameConfirmed) registeredAt else null,
+                age18ConfirmedAt = if (adult) registeredAt else null,
                 lgpdNoticeShownAt = if (nameConfirmed) registeredAt else null,
                 createdAt = registeredAt,
             ),
@@ -125,6 +134,43 @@ class SameBatchSideReplyTest {
     private suspend fun state(chat: Chat): OrderConversationState = requireNotNull(RoomOrderSessionStore(db).load(chat.id)).state
 
     private suspend fun name(chat: Chat): String? = db.dao().client(chat.clientId)?.name
+
+    private suspend fun client(chat: Chat) = requireNotNull(db.dao().client(chat.clientId))
+
+    /** Cliente conhecido (um pedido entregue) com [count] pedidos em andamento, gravados direto na loja. */
+    private suspend fun withOpenOrders(chat: Chat, count: Int) {
+        val store = OrderStore(db)
+        for (n in 0..count) {
+            val created = store.createOrder(
+                draft = OrderDraft(
+                    orderKey = "${chat.clientId}-$n",
+                    clientId = chat.clientId,
+                    conversationId = chat.id,
+                    items = listOf(
+                        OrderDraftItem(
+                            productId = SampleCatalog.PROD_HEINEKEN_ID,
+                            variantId = SampleCatalog.VAR_HEINEKEN_FARDO_ID,
+                            temperature = Temperature.COLD,
+                            quantity = 1,
+                            expectedUnitPriceCents = 6490L,
+                        ),
+                    ),
+                    customerBringsDeposit = null,
+                    neighborhoodId = SampleCatalog.NB_CENTRO_ID,
+                    deliveryAddress = "Rua B, 45",
+                    paymentMethod = PaymentMethod.PIX,
+                    expectedTotalCents = 6490L + 500L,
+                ),
+                now = clockMs,
+            )
+            val order = (created as CreateOrderResult.Created).order.order
+            if (n == 0) {
+                for (to in listOf(OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
+                    assertTrue(store.moveStatus(order.id, to, clockMs, null) is StatusChangeResult.Moved)
+                }
+            }
+        }
+    }
 
     // ---------- a resposta lateral mostra o que o cliente precisa ----------
 
@@ -250,6 +296,95 @@ class SameBatchSideReplyTest {
         together(address, "1", "ab", state = "FAILED")
         turn(address, "Rua B, 45")
         assertNull(state(address).address)
+    }
+
+    // ---------- STATUS com pedido em andamento: só vale o número que o texto manda responder ----------
+
+    @Test
+    fun `greeting plus status with an open order - 0 opens the menu and another number only shows it`() = runBlocking<Unit> {
+        val zero = newChat()
+        withOpenOrders(zero, 1)
+        val side = together(zero, "Oi", "status")
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("responda *0*"))
+        say(zero, "0")
+        assertEquals(OrderStep.MAIN_MENU, state(zero).step)
+
+        val one = newChat()
+        withOpenOrders(one, 1)
+        together(one, "Oi", "status")
+        val result = turn(one, "1")
+        assertEquals(OrderStep.MAIN_MENU, state(one).step)
+        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Como podemos ajudar?"))
+    }
+
+    @Test
+    fun `greeting plus status with hidden orders - the 4 it printed calls the store at once`() = runBlocking<Unit> {
+        val chat = newChat()
+        withOpenOrders(chat, 6)
+        val side = together(chat, "Oi", "status")
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("(responda *4*)"))
+        say(chat, "4")
+        assertEquals(OrderStep.HANDOFF, state(chat).step)
+    }
+
+    @Test
+    fun `the 4 of a status reply that was lost does not call the store`() = runBlocking<Unit> {
+        val chat = newChat()
+        withOpenOrders(chat, 6)
+        together(chat, "Oi", "status", state = "FAILED")
+        turn(chat, "4")
+        assertEquals(OrderStep.MAIN_MENU, state(chat).step)
+    }
+
+    // ---------- idade, APAGAR e resumo: nada se confirma sem a pergunta ter saído ----------
+
+    @Test
+    fun `age question plus sticker - nothing is confirmed until a question goes out`() = runBlocking<Unit> {
+        val typed = newChat(adult = false)
+        val one = batch()
+        turn(typed, "Oi", on = one)
+        turn(typed, "", MediaKind.STICKER, on = one)
+        turn(typed, "1", on = one)
+        assertNull("o 1 do mesmo lote não confirma", client(typed).age18ConfirmedAt)
+
+        val lost = newChat(adult = false)
+        together(lost, "Oi", "", MediaKind.STICKER, state = "FAILED")
+        turn(lost, "1")
+        assertNull(client(lost).age18ConfirmedAt)
+
+        val sent = newChat(adult = false)
+        val side = together(sent, "Oi", "", MediaKind.STICKER)
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("18"))
+        say(sent, "1")
+        assertNotNull(client(sent).age18ConfirmedAt)
+    }
+
+    @Test
+    fun `delete data plus sticker - nothing is erased until the question goes out`() = runBlocking<Unit> {
+        val typed = newChat()
+        say(typed, "Oi")
+        val one = batch()
+        turn(typed, "APAGAR", on = one)
+        turn(typed, "", MediaKind.STICKER, on = one)
+        turn(typed, "1", on = one)
+        assertEquals("Carlos Mendes", name(typed))
+
+        val lost = newChat()
+        say(lost, "Oi")
+        together(lost, "APAGAR", "", MediaKind.STICKER, state = "FAILED")
+        turn(lost, "1")
+        assertEquals("Carlos Mendes", name(lost))
+    }
+
+    @Test
+    fun `summary plus sticker - no order until the summary goes out`() = runBlocking<Unit> {
+        val chat = newChat()
+        sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1", "Rua B, 45")
+        together(chat, "1", "", MediaKind.STICKER)
+        val result = turn(chat, "1")
+        assertTrue(OrderStore(db).openOrdersForClient(chat.clientId).isEmpty())
+        assertEquals(OrderStep.REVIEW, state(chat).step)
+        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Confira seu pedido"))
     }
 
     // ---------- a resposta lateral não mostra o bastante: reapresenta ----------
