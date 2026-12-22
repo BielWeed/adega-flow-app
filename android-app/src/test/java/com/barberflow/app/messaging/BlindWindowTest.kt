@@ -1188,8 +1188,8 @@ class BlindWindowTest {
 
         val posted = mutableListOf<Pair<Int, Notification>>()
         val afterRestart = BlindWindowNotice(context) { id, notification -> posted += id to notification }
-        assertTrue("retryPending reagenda o aviso que ficou pendente no disco", afterRestart.retryPending())
-        assertFalse("segunda chamada durante a espera de 1 s não duplica o agendamento", afterRestart.retryPending())
+        assertTrue("retryPending reagenda o aviso que ficou pendente no disco", afterRestart.retryPending(clock))
+        assertFalse("segunda chamada durante a espera de 1 s não duplica o agendamento", afterRestart.retryPending(clock))
         flushNotice()
 
         assertEquals("o aviso pendente sai uma única vez", 1, posted.size)
@@ -1201,7 +1201,7 @@ class BlindWindowTest {
             notification.bigText(),
         )
 
-        assertFalse("depois de entregue, retryPending não reposta", afterRestart.retryPending())
+        assertFalse("depois de entregue, retryPending não reposta", afterRestart.retryPending(clock))
         flushNotice()
         assertEquals("não pode sair duas vezes", 1, posted.size)
     }
@@ -1237,6 +1237,25 @@ class BlindWindowTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun `pending notice older than a day is dropped instead of posted late`() {
+        val windowFrom = baseClock
+        assertTrue(BlindWindowNotice(context).record(windowFrom, chatAna, "Ana"))
+        simulateProcessDeathBeforeNoticePost()
+
+        val limit = windowFrom + BlindWindowNotice.PENDING_MAX_AGE_MS
+        assertFalse("passou de um dia", BlindWindowNotice(context).retryPending(limit + 1L))
+        assertFalse("descartado de vez", BlindWindowNotice(context).retryPending(limit))
+        flushNotice()
+        assertNull(notice())
+
+        assertTrue(BlindWindowNotice(context).record(windowFrom, chatJoao, "João"))
+        simulateProcessDeathBeforeNoticePost()
+        assertTrue("dentro de um dia ainda sai", BlindWindowNotice(context).retryPending(limit))
+        flushNotice()
+        assertNotNull(notice())
     }
 
     @Test

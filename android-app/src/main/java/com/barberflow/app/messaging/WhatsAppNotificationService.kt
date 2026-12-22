@@ -948,7 +948,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             alerts.drain(settings)
             alerts.clearIfRunning(settings)
             if (settings.operationalEnabled) {
-                BlindWindowNotice(applicationContext).retryPending()
+                BlindWindowNotice(applicationContext).retryPending(clock())
             }
             KeepAlive.start(applicationContext)
             RobotWatchdog.ensureArmed(applicationContext)

@@ -75,10 +75,18 @@ internal class BlindWindowNotice(
 
     /**
      * Reagenda a postagem que ficou pendente no disco (processo morto no atraso de 1 s ou falha na entrega).
-     * Preferência antiga sem a marca de pendência conta como já postada e nunca repete. Nunca lança.
+     * Preferência antiga sem a marca de pendência conta como já postada e nunca repete. Janela que começou há mais
+     * de 24 h é descartada: o aviso já não ajuda. Nunca lança.
      */
-    fun retryPending(): Boolean = synchronized(LOCK) {
+    fun retryPending(now: Long = System.currentTimeMillis()): Boolean = synchronized(LOCK) {
         try {
+            if (preferences.getBoolean(KEY_POST_PENDING, false) &&
+                now - preferences.getLong(KEY_WINDOW_FROM, 0L) > PENDING_MAX_AGE_MS
+            ) {
+                cancelScheduledPostLocked()
+                preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                return@synchronized false
+            }
             retryPendingIfUnscheduledLocked()
         } catch (error: Exception) {
             Log.w(TAG, "aviso pendente de clientes sem resposta não saiu: ${error.javaClass.simpleName}")
@@ -270,6 +278,7 @@ internal class BlindWindowNotice(
         private const val KEY_POST_PENDING = "post_pending"
         internal const val MAX_NAMES_SHOWN = 5
         internal const val POST_DELAY_MS = 1_000L
+        internal const val PENDING_MAX_AGE_MS = 24 * 60 * 60_000L
         private const val MAX_ENTRIES = 200
 
         private fun cancelScheduledPostLocked() {
