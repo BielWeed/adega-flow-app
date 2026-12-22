@@ -197,7 +197,11 @@ val releaseUpdatePublicKey: String = if (releaseUpdatePublicKeyRaw.isNotEmpty())
     ""
 }
 if (!playBuild && wantsReleaseBuild && releaseUpdatePublicKey.isEmpty()) {
-    throw GradleException("Para gerar o APK de venda, crie a chave de atualização (atualizacao-chaves) na pasta ADEGA_FLOW_RELEASE_DIR.")
+    throw GradleException(
+        "Para gerar o APK de venda falta a chave pública de atualização (chave-atualizacao.pub). " +
+            "Confira se ADEGA_FLOW_RELEASE_DIR aponta para a pasta AdegaFlow-Release; se os arquivos sumiram, " +
+            "restaure a cópia de segurança (pen drive) dessa pasta. Não crie outra chave: os aparelhos instalados recusam.",
+    )
 }
 
 android {
@@ -207,8 +211,8 @@ android {
         applicationId = "com.adegaflow.app"
         minSdk = 26
         targetSdk = if (playBuild) 36 else 35
-        versionCode = 25
-        versionName = "0.4.3"
+        versionCode = 26
+        versionName = "0.4.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "LICENSE_KEYS_JSON", javaLiteral(publicLicenseKeys))
         // Modo "robô ligado" (serviço em primeiro plano, ADR-0011): reforço removível. A versão da Play Store
