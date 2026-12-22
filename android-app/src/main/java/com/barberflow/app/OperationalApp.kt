@@ -631,24 +631,10 @@ internal suspend fun restoreBackupFromUri(
     return validateAndRestoreWithCompletion(
         prepare = {
             try {
-                val input = try {
-                    openInputStream(resolver, uri)
-                } catch (e: BackupValidationException) {
-                    throw e
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-                } ?: throw BackupValidationException(BackupValidationError.READ_FAILED)
+                val input = openInputStream(resolver, uri) ?: error("Arquivo indisponível")
                 input.use { validateStream(it) }
-            } catch (e: BackupValidationException) {
-                throw e
             } catch (oom: OutOfMemoryError) {
                 throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
             }
         },
         pauseBeforeWrite = {

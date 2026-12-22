@@ -5,15 +5,12 @@ import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.bloquearAoMudarRotulo
 import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaReconhecivel
-import com.barberflow.app.contatos.gravarEscolhaDoDono
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.contatos.separadaEventKey
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.AppDatabase
 import androidx.room.withTransaction
-import com.barberflow.app.contatos.soltaEventKey
-import com.barberflow.app.contatos.apagarMarcasDoMarcador
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxSend
 import kotlinx.coroutines.currentCoroutineContext
@@ -95,8 +92,8 @@ class ConversationBindings(
     private val onLeftWaiting: (String) -> Unit = {},
 ) {
     suspend fun observe(id: String, label: String, now: Long) {
-        // A agenda do celular (se o reconhecimento ou a mudança de rótulo precisar dela) é lida ANTES e FORA da transação:
-        // o Room não fica preso esperando o ContentResolver.
+        // A agenda do celular (se o reconhecimento for precisar dela) é lida ANTES e FORA da transação: o Room não fica preso
+        // esperando o ContentResolver.
         val agenda = lerAgendaParaReconhecer(db, id, label.take(120))
         // Nome novo que a dona já tinha bloqueado: a conversa nasce bloqueada aqui e deixa de esperar a loja.
         if (observeEmTransacao(id, label, now, agenda)) onLeftWaiting(id)
@@ -127,7 +124,7 @@ class ConversationBindings(
         } else {
             incomingLabel
         }
-        if (current != null && !current.blocked && bloquearAoMudarRotulo(db, current, preservedLabel, now, agenda)) {
+        if (current != null && !current.blocked && bloquearAoMudarRotulo(db, current, preservedLabel, now)) {
             return@withTransaction true
         }
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
@@ -320,7 +317,6 @@ class ConversationBindings(
         db.dao().cancelPendingOutbox(id)
         db.dao().deleteConversation(id)
         db.menus().delete(id)
-        db.dao().deleteInboundEvent(soltaEventKey(id))
         true
     }
     /** Unblocks this conversation so the next incoming message is handled again. */
@@ -338,7 +334,6 @@ class ConversationBindings(
         // ativa sem cliente deixaria uma "conversa" fantasma (2 conversas no cliente, ou robô calado) que ninguém escreveu.
         if (isContactPreBlock(current)) {
             db.clientesDao().deleteMessagingBinding(id)
-            apagarMarcasDoMarcador(db.dao(), id)
             aoApagarMarcador()
             return@withTransaction true
         }
@@ -358,8 +353,6 @@ class ConversationBindings(
                 attentionAt = null,
             ),
         )
-        // O marcador já saiu acima: aqui é conversa de verdade. Desbloqueio à mão é escolha da dona e vence o marcador mais antigo.
-        if (current.blocked) gravarEscolhaDoDono(db.dao(), soltaEventKey(id), now)
         true
     }
     /** Serializes the final effect with operator rebind/pause/block transactions. Claim is committed separately. */

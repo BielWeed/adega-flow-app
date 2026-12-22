@@ -7,7 +7,6 @@ import android.util.JsonToken
 import android.util.JsonWriter
 import android.util.MalformedJsonException
 import androidx.room.withTransaction
-import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.barberflow.app.adega.data.CategoryEntity
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
@@ -27,23 +26,12 @@ import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
-import com.barberflow.app.contatos.DEVOLVIDA_EVENT_PREFIX
-import com.barberflow.app.contatos.JUNTO_EVENT_PREFIX
-import com.barberflow.app.contatos.MARCADO_EVENT_PREFIX
-import com.barberflow.app.contatos.SEPARADA_EVENT_PREFIX
-import com.barberflow.app.contatos.SOLTA_EVENT_PREFIX
-import com.barberflow.app.contatos.VARIOS_EVENT_PREFIX
-import com.barberflow.app.contatos.devolvidaEventKey
-import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
-import com.barberflow.app.contatos.ehConversaDevolvidaReconhecivel
-import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.DataMaintenanceLock
-import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -71,7 +59,6 @@ enum class BackupValidationError(val userMessage: String) {
     NEWER_APP_VERSION("Esta cópia foi feita numa versão mais nova do app."),
     OLDER_UNSUPPORTED_VERSION("Esta cópia é de uma versão antiga demais e não pode ser restaurada."),
     CORRUPTED_DATA("Arquivo de cópia inválido ou corrompido. Nada foi alterado."),
-    READ_FAILED("Não foi possível ler o arquivo escolhido. Nada foi alterado."),
     OUT_OF_MEMORY("Faltou memória no celular para restaurar esta cópia. Feche outros apps e tente novamente. Nada foi alterado."),
 }
 
@@ -134,23 +121,6 @@ class LocalDataTransfer(
         // Os dois motivos que levam a sessão a HANDOFF (`humanHandoff` e `loopBreaker`): o robô só se cala por causa da sessão.
         private val HANDOFF_ATTENTION_REASONS = setOf(AttentionReason.HUMAN.name, AttentionReason.LOOP.name)
 
-        /**
-         * As escolhas da dona que moram em `inbound_events` (desbloqueio à mão, bloqueio pedido, conversa separada ou devolvida)
-         * e vão na cópia, no campo `ownerMarks` da raiz. Cópia sem o campo (0.4.3 e 0.4.4) continua valendo, e o app antigo ignora
-         * o campo. Intervalos [prefixo, prefixo com ';' no lugar de ':') usam o índice da chave sem varrer as mensagens.
-         */
-        private val OWNER_MARK_KEY_RANGES = listOf(
-            SOLTA_EVENT_PREFIX,
-            MARCADO_EVENT_PREFIX,
-            VARIOS_EVENT_PREFIX,
-            JUNTO_EVENT_PREFIX,
-            SEPARADA_EVENT_PREFIX,
-            DEVOLVIDA_EVENT_PREFIX,
-        ).map { prefix ->
-            require(prefix.endsWith(':'))
-            prefix to (prefix.dropLast(1) + ';')
-        }
-
         // Ordem de exclusão na restauração respeitando FKs (filhas antes de mães).
         private val RESTORE_REQUIRED_WIPE_TABLES = listOf(
             "conversation_menus",
@@ -188,12 +158,6 @@ class LocalDataTransfer(
                 }
                 bytes.toString("UTF-8")
             }
-        } catch (e: BackupValidationException) {
-            throw e
-        } catch (e: java.io.IOException) {
-            throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-        } catch (e: SecurityException) {
-            throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
         } catch (oom: OutOfMemoryError) {
             throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
         }
@@ -222,18 +186,8 @@ class LocalDataTransfer(
         internal val orderItems: List<OrderItemEntity>,
         internal val orderEvents: List<OrderEventEntity>,
         internal val bindings: List<MessagingBindingEntity>,
-        internal val ownerMarkEvents: List<InboundEventEntity>,
         internal val restoredPreferences: ConversationPreferencesEntity?,
         internal val botSettings: BotSettingsEntity,
-    )
-
-    private enum class OwnerMarkKind { SOLTA, MARCADO, VARIOS, JUNTO, SEPARADA, DEVOLVIDA }
-
-    private data class RawOwnerMark(
-        val key: String,
-        val kind: OwnerMarkKind,
-        val targetId: String,
-        val at: Long,
     )
 
     private data class RawBinding(
@@ -243,8 +197,6 @@ class LocalDataTransfer(
         val wasPaused: Boolean,
         val blocked: Boolean,
         val lastSeenAt: Long,
-        val automationSince: Long = 0L,
-        val lastProcessedAt: Long = 0L,
         val detectedPhone: String? = null,
         val attentionReason: String? = null,
         val attentionAt: Long? = null,
@@ -304,14 +256,7 @@ class LocalDataTransfer(
         private var bytesRead: Long = 0L
 
         override fun read(): Int {
-            // Falha do stream vira READ_FAILED aqui para não se confundir com o IOException do JsonReader estrito.
-            val value = try {
-                delegate.read()
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
+            val value = delegate.read()
             if (value != -1) {
                 bytesRead += 1L
                 if (bytesRead > maxBytes.toLong()) {
@@ -322,13 +267,7 @@ class LocalDataTransfer(
         }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val count = try {
-                delegate.read(b, off, len)
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
+            val count = delegate.read(b, off, len)
             if (count > 0) {
                 bytesRead += count.toLong()
                 if (bytesRead > maxBytes.toLong()) {
@@ -339,13 +278,7 @@ class LocalDataTransfer(
         }
 
         override fun close() {
-            try {
-                delegate.close()
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
+            delegate.close()
         }
     }
 
@@ -457,24 +390,6 @@ class LocalDataTransfer(
                     writer.endArray()
                 }
                 writer.endObject()
-                writer.name("ownerMarks").beginArray()
-                for ((lower, upper) in OWNER_MARK_KEY_RANGES) {
-                    readable.query(
-                        SimpleSQLiteQuery(
-                            "SELECT eventKey, receivedAt FROM inbound_events WHERE eventKey >= ? AND eventKey < ? ORDER BY eventKey",
-                            arrayOf<Any>(lower, upper),
-                        ),
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            writer.beginObject()
-                            writer.name("key").value(cursor.getString(0))
-                            writer.name("at").value(cursor.getLong(1))
-                            writer.endObject()
-                            restorableCount += 1L
-                        }
-                    }
-                }
-                writer.endArray()
                 writer.endObject()
                 writer.flush()
                 buffered.flush()
@@ -559,7 +474,6 @@ class LocalDataTransfer(
                     }
                     validated.orderEvents.forEach { ordersDao.insertEvent(it) }
                     validated.bindings.forEach { dao.saveMessagingBinding(it) }
-                    validated.ownerMarkEvents.forEach { dao.insertEvent(it) }
                     validated.restoredPreferences?.let { dao.saveConversationPreferences(it) }
                     dao.saveSettings(validated.botSettings)
 
@@ -619,17 +533,7 @@ class LocalDataTransfer(
             var seenTables = false
             var tablesData: ParsedTables? = null
             var deferredTablesError: BackupValidationException? = null
-            var ownerMarks: List<RawOwnerMark> = emptyList()
-            var deferredOwnerMarksError: BackupValidationException? = null
-            var restorableCount = 0
             val seenRootKeys = HashSet<String>(8)
-
-            fun countRestorableRow() {
-                restorableCount += 1
-                if (restorableCount > MAX_RESTORE_RECORDS) {
-                    throw BackupValidationException(BackupValidationError.TOO_MANY_RECORDS)
-                }
-            }
 
             fun headerKnownInvalid(): Boolean {
                 val version = databaseVersion
@@ -701,11 +605,10 @@ class LocalDataTransfer(
                             stream.skipValue()
                         } else {
                             try {
-                                tablesData = readTables(stream, nowMs, ::countRestorableRow)
+                                tablesData = readTables(stream, nowMs)
                             } catch (e: BackupValidationException) {
                                 if (e.error == BackupValidationError.FILE_TOO_LARGE ||
                                     e.error == BackupValidationError.OUT_OF_MEMORY ||
-                                    e.error == BackupValidationError.READ_FAILED ||
                                     headerKnownValid()
                                 ) {
                                     throw e
@@ -725,32 +628,6 @@ class LocalDataTransfer(
                                     throw wrapped
                                 }
                                 deferredTablesError = wrapped
-                                finishSkippedPropertyValue(stream)
-                            }
-                        }
-                    }
-                    "ownerMarks" -> {
-                        if (headerKnownInvalid()) {
-                            stream.skipValue()
-                        } else {
-                            try {
-                                ownerMarks = readOwnerMarks(stream, ::countRestorableRow)
-                            } catch (e: BackupValidationException) {
-                                if (e.error == BackupValidationError.FILE_TOO_LARGE ||
-                                    e.error == BackupValidationError.OUT_OF_MEMORY ||
-                                    e.error == BackupValidationError.READ_FAILED ||
-                                    headerKnownValid()
-                                ) {
-                                    throw e
-                                }
-                                deferredOwnerMarksError = e
-                                finishSkippedPropertyValue(stream)
-                            } catch (e: IllegalArgumentException) {
-                                val wrapped = BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
-                                if (headerKnownValid()) {
-                                    throw wrapped
-                                }
-                                deferredOwnerMarksError = wrapped
                                 finishSkippedPropertyValue(stream)
                             }
                         }
@@ -807,9 +684,7 @@ class LocalDataTransfer(
                 throw BackupValidationException(BackupValidationError.CORRUPTED_DATA)
             }
 
-            deferredOwnerMarksError?.let { throw it }
-
-            return buildValidatedBackup(parsedTables, ownerMarks, nowMs, exportedAtMs)
+            return buildValidatedBackup(parsedTables, nowMs, exportedAtMs)
         } catch (e: BackupValidationException) {
             throw e
         } catch (oom: OutOfMemoryError) {
@@ -844,7 +719,7 @@ class LocalDataTransfer(
         }
     }
 
-    private fun readTables(stream: JsonStream, nowMs: Long, countRestorableRow: () -> Unit): ParsedTables {
+    private fun readTables(stream: JsonStream, nowMs: Long): ParsedTables {
         require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup tables" }
         val seenTables = HashSet<String>(EXPORT_TABLES.size)
         val clients = ArrayList<ClientEntity>()
@@ -872,6 +747,14 @@ class LocalDataTransfer(
         val rawBindings = ArrayList<RawBinding>()
         var restoredPreferences: ConversationPreferencesEntity? = null
         var botSettings: BotSettingsEntity? = null
+        var restorableCount = 0
+
+        fun countRestorableRow() {
+            restorableCount += 1
+            if (restorableCount > MAX_RESTORE_RECORDS) {
+                throw BackupValidationException(BackupValidationError.TOO_MANY_RECORDS)
+            }
+        }
 
         stream.beginObject()
         while (stream.hasNext()) {
@@ -1045,12 +928,7 @@ class LocalDataTransfer(
         )
     }
 
-    private fun buildValidatedBackup(
-        parsed: ParsedTables,
-        ownerMarks: List<RawOwnerMark>,
-        nowMs: Long,
-        exportedAtMs: Long,
-    ): ValidatedBackup {
+    private fun buildValidatedBackup(parsed: ParsedTables, nowMs: Long, exportedAtMs: Long): ValidatedBackup {
         val categoryIds = parsed.categoryIds
         val productIds = parsed.productIds
         val neighborhoodIds = parsed.neighborhoodIds
@@ -1094,10 +972,6 @@ class LocalDataTransfer(
             }
         }
 
-        val backupDevolvidaKeys = ownerMarks.asSequence()
-            .filter { it.kind == OwnerMarkKind.DEVOLVIDA }
-            .mapTo(HashSet()) { it.key }
-        val ownerMarkEvents = ArrayList<InboundEventEntity>()
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
             // Pausa de 1 hora que já tinha vencido quando a cópia foi feita: na tela ela já aparecia como "robô ativo"
@@ -1108,7 +982,7 @@ class LocalDataTransfer(
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
             val manuallyPausedUnlinked = raw.clientId == null && wasPaused
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
-            val restored = MessagingBindingEntity(
+            MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
                 clientId = resolvedClientId,
@@ -1133,42 +1007,6 @@ class LocalDataTransfer(
                 // a pausa como de 1 hora; conversa bloqueada nunca expira.
                 pausedAt = if (!raw.blocked && wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
             )
-            // Conversa criada só pela fala da dona (ou já devolvida antes, com marca devolvida: da mesma geração) volta com
-            // automationSince = nowMs para não reprocessar histórico; a marca preserva o reconhecimento na primeira mensagem sem
-            // confundir com conversa separada (automationSince > 0 sem marca devolvida: da geração).
-            val rawEntity = MessagingBindingEntity(
-                conversationId = raw.conversationId,
-                displayLabel = raw.displayLabel,
-                clientId = raw.clientId,
-                paused = raw.wasPaused,
-                lastSeenAt = raw.lastSeenAt,
-                automationSince = raw.automationSince,
-                lastProcessedAt = raw.lastProcessedAt,
-                blocked = raw.blocked,
-                pausedAt = raw.pausedAt ?: 0L,
-            )
-            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) ||
-                (ehConversaDevolvidaReconhecivel(rawEntity) && devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys)
-            if (wasOwnerOnlyUnlinked && nowMs > 0L) {
-                ownerMarkEvents.add(InboundEventEntity(devolvidaEventKey(raw.conversationId, nowMs), nowMs))
-            }
-            restored
-        }
-        val restoredPreBlockIds = bindings.asSequence()
-            .filter { isContactPreBlock(it) }
-            .mapTo(HashSet()) { it.conversationId }
-        for (mark in ownerMarks) {
-            when (mark.kind) {
-                // Hora original mantida sem limitar ao relógio local: o que vale é a ordem entre solta: e marcado:.
-                OwnerMarkKind.SOLTA, OwnerMarkKind.SEPARADA ->
-                    ownerMarkEvents.add(InboundEventEntity(mark.key, mark.at))
-                OwnerMarkKind.MARCADO, OwnerMarkKind.VARIOS, OwnerMarkKind.JUNTO ->
-                    if (mark.targetId in restoredPreBlockIds) {
-                        ownerMarkEvents.add(InboundEventEntity(mark.key, mark.at))
-                    }
-                // A geração muda na restauração; a marca nova já foi gerada acima quando a conversa ainda era reconhecível.
-                OwnerMarkKind.DEVOLVIDA -> Unit
-            }
         }
 
         return ValidatedBackup(
@@ -1184,7 +1022,6 @@ class LocalDataTransfer(
             orderItems = parsed.orderItems,
             orderEvents = parsed.orderEvents,
             bindings = bindings,
-            ownerMarkEvents = ownerMarkEvents,
             restoredPreferences = parsed.restoredPreferences,
             botSettings = parsed.botSettings ?: BotSettingsEntity(paused = true),
         )
@@ -1796,8 +1633,6 @@ class LocalDataTransfer(
         var wasPaused = false
         var blocked = false
         var lastSeenAt = 0L
-        var automationSince = 0L
-        var lastProcessedAt = 0L
         var detectedPhone: String? = null
         var attentionReason: String? = null
         var attentionAt: Long? = null
@@ -1809,32 +1644,16 @@ class LocalDataTransfer(
                 "clientId" -> clientId = readOptionalText(stream, "clientId")
                 "paused" -> wasPaused = if (skipIfNull(stream)) false else readStrictFlag(stream, "paused")
                 "blocked" -> blocked = if (skipIfNull(stream)) false else readStrictFlag(stream, "blocked")
-                "lastSeenAt" -> {
-                    if (skipIfNull(stream)) {
-                        lastSeenAt = 0L
-                    } else {
-                        val parsedLastSeenAt = readStrictLong(stream, "lastSeenAt")
-                        require(parsedLastSeenAt >= 0L) { "Invalid lastSeenAt" }
-                        lastSeenAt = parsedLastSeenAt.coerceAtMost(nowMs)
-                    }
-                }
-                "automationSince" -> automationSince = if (skipIfNull(stream)) 0L else readStrictLong(stream, "automationSince")
-                "lastProcessedAt" -> lastProcessedAt = if (skipIfNull(stream)) 0L else readStrictLong(stream, "lastProcessedAt")
+                "lastSeenAt" -> lastSeenAt = if (skipIfNull(stream)) 0L else readStrictLong(stream, "lastSeenAt").coerceIn(0L, nowMs)
+                "automationSince" -> if (!skipIfNull(stream)) readStrictLong(stream, "automationSince")
+                "lastProcessedAt" -> if (!skipIfNull(stream)) readStrictLong(stream, "lastProcessedAt")
                 "invalidStreak" -> if (!skipIfNull(stream)) readStrictInt(stream, "invalidStreak")
                 "detectedPhone" -> detectedPhone = readOptionalText(stream, "detectedPhone")
                 // Motivo desconhecido (versão futura) vira "sem atenção" em vez de recusar a cópia inteira.
                 "attentionReason" -> attentionReason = readOptionalText(stream, "attentionReason")
                     ?.takeIf { reason -> AttentionReason.entries.any { it.name == reason } }
                 "attentionAt" -> attentionAt = readOptionalEpoch(stream, "attentionAt")
-                "pausedAt" -> {
-                    if (skipIfNull(stream)) {
-                        pausedAt = null
-                    } else {
-                        val parsedPausedAt = readStrictLong(stream, "pausedAt")
-                        require(parsedPausedAt >= 0L) { "Invalid pausedAt" }
-                        pausedAt = parsedPausedAt
-                    }
-                }
+                "pausedAt" -> pausedAt = if (skipIfNull(stream)) null else readStrictLong(stream, "pausedAt")
                 else -> stream.skipValue()
             }
         }
@@ -1849,8 +1668,6 @@ class LocalDataTransfer(
             wasPaused = wasPaused,
             blocked = blocked,
             lastSeenAt = lastSeenAt,
-            automationSince = automationSince,
-            lastProcessedAt = lastProcessedAt,
             detectedPhone = detectedPhone,
             attentionReason = attentionReason,
             attentionAt = if (attentionReason == null) null else attentionAt,
@@ -1880,76 +1697,6 @@ class LocalDataTransfer(
             timeoutMinutes = timeoutMinutes,
             stylePresetId = stylePresetId,
         )
-    }
-
-    private fun readOwnerMarks(
-        stream: JsonStream,
-        countRestorableRow: () -> Unit,
-    ): List<RawOwnerMark> {
-        if (skipIfNull(stream)) return emptyList()
-        require(stream.peek() == JsonToken.BEGIN_ARRAY) { "Invalid backup ownerMarks" }
-        val seenKeys = HashSet<String>()
-        val marks = ArrayList<RawOwnerMark>()
-        stream.beginArray()
-        while (stream.hasNext()) {
-            countRestorableRow()
-            require(stream.peek() == JsonToken.BEGIN_OBJECT) { "Invalid backup ownerMark row" }
-            stream.beginObject()
-            var key: String? = null
-            var at: Long? = null
-            while (stream.hasNext()) {
-                when (stream.nextName()) {
-                    "key" -> key = readStrictString(stream, "key")
-                    "at" -> {
-                        val parsedAt = readStrictLong(stream, "at")
-                        require(parsedAt >= 0L) { "Invalid ownerMark timestamp" }
-                        at = parsedAt
-                    }
-                    else -> stream.skipValue()
-                }
-            }
-            stream.endObject()
-            val resolvedKey = requireField(key, "key")
-            val resolvedAt = requireField(at, "at")
-            require(seenKeys.add(resolvedKey)) { "Duplicate backup identity" }
-            parseOwnerMark(resolvedKey, resolvedAt)?.let { marks.add(it) }
-        }
-        stream.endArray()
-        return marks
-    }
-
-    /** Só as chaves que o app grava, com o id de conversa no formato dele; o resto é ignorado e nunca vira linha no banco. */
-    private fun parseOwnerMark(key: String, at: Long): RawOwnerMark? {
-        fun singleId(prefix: String, kind: OwnerMarkKind): RawOwnerMark? {
-            val id = key.removePrefix(prefix)
-            return if (WA_CONVERSATION_ID.matches(id)) RawOwnerMark(key, kind, id, at) else null
-        }
-        return when {
-            key.startsWith(SOLTA_EVENT_PREFIX) -> singleId(SOLTA_EVENT_PREFIX, OwnerMarkKind.SOLTA)
-            key.startsWith(MARCADO_EVENT_PREFIX) -> singleId(MARCADO_EVENT_PREFIX, OwnerMarkKind.MARCADO)
-            key.startsWith(VARIOS_EVENT_PREFIX) -> singleId(VARIOS_EVENT_PREFIX, OwnerMarkKind.VARIOS)
-            key.startsWith(JUNTO_EVENT_PREFIX) -> {
-                val rest = key.removePrefix(JUNTO_EVENT_PREFIX)
-                val sep = rest.lastIndexOf(":wa:")
-                if (sep <= 0) return null
-                val marcadorId = rest.substring(0, sep)
-                if (!WA_CONVERSATION_ID.matches(marcadorId) || !WA_CONVERSATION_ID.matches(rest.substring(sep + 1))) return null
-                RawOwnerMark(key, OwnerMarkKind.JUNTO, marcadorId, at)
-            }
-            key.startsWith(SEPARADA_EVENT_PREFIX) -> singleId(SEPARADA_EVENT_PREFIX, OwnerMarkKind.SEPARADA)
-            key.startsWith(DEVOLVIDA_EVENT_PREFIX) -> {
-                val rest = key.removePrefix(DEVOLVIDA_EVENT_PREFIX)
-                val sep = rest.lastIndexOf(':')
-                if (sep <= 0) return null
-                val conversationId = rest.substring(0, sep)
-                val generationText = rest.substring(sep + 1)
-                val generation = generationText.toLongOrNull() ?: return null
-                if (generation <= 0L || generation.toString() != generationText) return null
-                if (!WA_CONVERSATION_ID.matches(conversationId)) return null
-                RawOwnerMark(key, OwnerMarkKind.DEVOLVIDA, conversationId, at)
-            }
-            else -> null
-        }
     }
 
     private fun mergeTombstones(
