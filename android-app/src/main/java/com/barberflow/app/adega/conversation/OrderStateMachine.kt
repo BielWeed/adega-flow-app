@@ -16,7 +16,6 @@ import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.paginateMenuItems
-import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.MediaKind
 import java.time.Instant
 import java.time.ZoneId
@@ -85,10 +84,7 @@ class OrderStateMachine(
         // O LgpdKept (cancelar o APAGAR com a loja fechada) traz o aviso de loja fechada: abre ou renova a janela como o
         // StoreClosed, mas NUNCA sai calado, nem com a janela ativa e o aviso anterior entregue (é resposta ao cliente que
         // acabou de pedir para apagar os dados, não repetição do aviso).
-        // Janela mais longa que a própria janela só existe com o relógio adiantado e depois corrigido: não silencia.
-        if (decision.reply is OrderReply.StoreClosed && until != null && ctx.now < until &&
-            until - ctx.now <= CLOSED_NOTICE_WINDOW_MS + FUTURE_GENERATION_TOLERANCE_MS && ctx.closedNoticeDelivered
-        ) {
+        if (decision.reply is OrderReply.StoreClosed && until != null && ctx.now < until && ctx.closedNoticeDelivered) {
             return decision.copy(
                 reply = null,
                 next = decision.next.copy(closedNoticeUntil = until, closedNoticeOutboxId = noticeId),
