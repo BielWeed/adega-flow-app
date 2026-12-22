@@ -1,11 +1,23 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.activity.ComponentDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.ui.AdegaNeighborhoodsSheet
 import com.barberflow.app.adega.ui.AdegaStoreHoursSheet
@@ -17,14 +29,20 @@ import com.barberflow.app.clientesconversas.ClienteDetalheSheet
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.candidatosDeCliente
+import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.testOrderEntity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowDialog
+import java.time.Duration
 
 /**
  * O voltar do celular nas folhas que gravam. A folha escondida continua na árvore de telas, então "o texto existe" não prova nada:
@@ -35,6 +53,10 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
 class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
     private var fechadas = 0
+
+    private companion object {
+        const val ERRO_DO_BANCO = "Não foi possível salvar. Seus dados anteriores foram preservados."
+    }
 
     private fun assentar() = repeat(6) { settle() }
 
@@ -301,6 +323,330 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
             )
         }
         confereVoltarDaFolha("Editar cliente")
+    }
+
+    // ---- Gravação que começa com a folha descendo e falha antes de a descida acabar ---------------------------------
+
+    private val soltaGravacao = CompletableDeferred<Unit>()
+
+    /** O `execute` de verdade do app, com a gravação segurada em [soltaGravacao] para o teste decidir quando ela termina. */
+    @Composable
+    private fun hostComGravacaoSegurada(): ScreenHost {
+        val escopo = rememberCoroutineScope()
+        val executar = remember(escopo) {
+            operationalExecute(scope = escopo, onBusyChange = { gravando(it) }, onFeedback = { _, _ -> })
+        }
+        return ScreenHost(
+            busy = ocupado,
+            execute = { bloco ->
+                executar {
+                    soltaGravacao.await()
+                    bloco()
+                }
+            },
+            navigate = {},
+        )
+    }
+
+    /** O banco recusa a escrita: é o jeito de a gravação de verdade falhar dentro da folha. */
+    private fun recusar(tabela: String, vararg operacoes: String) = operacoes.forEach { operacao ->
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER recusa_${tabela}_$operacao BEFORE $operacao ON $tabela BEGIN SELECT RAISE(ABORT, 'recusado'); END",
+        )
+    }
+
+    private fun avancar(millis: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        flushPendingLayout()
+    }
+
+    private fun tocarFora() {
+        val fundo = roots().last().walk().first { no ->
+            no.config.contains(SemanticsActions.OnClick) &&
+                no.config.getOrNull(SemanticsProperties.Text).isNullOrEmpty() &&
+                !no.config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty()
+        }
+        assertTrue("o toque fora foi recusado", fundo.config[SemanticsActions.OnClick].action!!.invoke())
+    }
+
+    /**
+     * Fecha a folha ([fechar]) e, com ela descendo, toca em [salvar]; a gravação termina em erro ([falhar]) antes de a descida acabar.
+     * A folha tem de voltar, mostrando [erro].
+     */
+    private fun confereErroNaDescida(
+        ancora: String,
+        salvar: String,
+        erro: String = ERRO_DO_BANCO,
+        falhar: () -> Unit = { soltaGravacao.complete(Unit) },
+        fechar: () -> Unit,
+    ) {
+        esperarTexto(ancora)
+        assentar()
+        val antes = topoDe(ancora)
+        // Sem isto o Robolectric roda a descida inteira num idle só, e não existe "enquanto a folha desce".
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+
+        fechar()
+        repeat(4) { avancar(20) }
+        assertTrue("esperava a folha já descendo", topoDe(ancora) > antes)
+        val botao = clickableWithText(salvar)
+        assertTrue("'$salvar' recusou o toque", botao.config[SemanticsActions.OnClick].action!!.invoke())
+        avancar(20)
+        assertTrue("salvar tem de marcar a gravação", ocupado)
+
+        falhar()
+        var tentativas = 0
+        while (ocupado && tentativas++ < 80) {
+            Thread.sleep(25)
+            shadowOf(Looper.getMainLooper()).idle()
+            flushPendingLayout()
+        }
+        assertFalse("a gravação tem de ter falhado antes de a descida acabar", ocupado)
+        avancar(20)
+
+        repeat(4) { assentar() }
+        assertEquals("a folha não pode fechar com a gravação que falhou", 0, fechadas)
+        // O aviso de erro pode deixar a folha mais alta (o topo sobe); escondida ela estaria abaixo de onde estava.
+        assertTrue("a folha não voltou ao lugar: antes=$antes agora=${topoDe(ancora)}", topoDe(ancora) <= antes + 1f)
+        assertTrue("o erro tem de aparecer na folha; tem: ${texts()}", temTexto(erro))
+
+        voltar()
+        tentativas = 0
+        while (fechadas == 0 && tentativas++ < 40) {
+            Thread.sleep(25)
+            settle()
+        }
+        assertEquals("depois do erro, o voltar fecha", 1, fechadas)
+    }
+
+    private fun erroNosAjustes(fechar: () -> Unit) {
+        var aoFalhar: ((String) -> Unit)? = null
+        mostrar {
+            AdegaStoreNameSheet(
+                settings = StoreSettings(storeName = "Adega Teste"),
+                busy = ocupado,
+                onSaveSettings = { _, onError, _, _ ->
+                    aoFalhar = onError
+                    gravando(true)
+                },
+                onDismiss = { fechadas++ },
+            )
+        }
+        confereErroNaDescida(
+            ancora = "Nome da adega",
+            salvar = "Salvar",
+            erro = "Não deu para salvar a loja.",
+            falhar = {
+                requireNotNull(aoFalhar).invoke("Não deu para salvar a loja.")
+                gravando(false)
+            },
+            fechar = fechar,
+        )
+    }
+
+    private fun erroNaCategoria(fechar: () -> Unit) {
+        val categoria = Category("cat-cerveja", "Cervejas", sortOrder = 1)
+        runBlocking { RoomCatalogRepository(db).saveCategory(categoria) }
+        recusar("categories", "INSERT", "UPDATE")
+        mostrar {
+            CategoryEditSheet(
+                db = db,
+                host = hostComGravacaoSegurada(),
+                existing = categoria,
+                defaultSortOrder = 1,
+                sessionKey = 1,
+                onDismiss = { fechadas++ },
+                onSaved = {},
+            )
+        }
+        confereErroNaDescida("Editar categoria", "Salvar categoria", fechar = fechar)
+    }
+
+    private fun erroNoPedido(fechar: () -> Unit) {
+        runBlocking {
+            db.orders().insertOrder(testOrderEntity(id = "p1").copy(customerNameSnapshot = "Carlos Mendes"))
+        }
+        recusar("orders", "UPDATE")
+        mostrar {
+            OrderDetailSheet(
+                db = db,
+                host = hostComGravacaoSegurada(),
+                orderId = "p1",
+                liveOrder = null,
+                nowEpochMs = agora,
+                zone = zone,
+                onDismiss = { fechadas++ },
+            )
+        }
+        confereErroNaDescida("Carlos Mendes", "Aceitar", fechar = fechar)
+    }
+
+    private fun erroNoProduto(fechar: () -> Unit) {
+        val categoria = Category("cat-cerveja", "Cervejas", sortOrder = 1)
+        val produto = Product("prod-1", categoria.id, "Cerveja lata 350 ml", isAlcoholic = true)
+        val embalagem = ProductVariant("var-1", produto.id, "Lata", naturalPriceCents = 500L, coldPriceCents = 600L)
+        runBlocking {
+            val catalogo = RoomCatalogRepository(db)
+            catalogo.saveCategory(categoria)
+            catalogo.saveProduct(produto)
+            catalogo.saveVariant(embalagem)
+        }
+        recusar("products", "INSERT", "UPDATE")
+        mostrar {
+            ProductEditSheet(
+                db = db,
+                host = hostComGravacaoSegurada(),
+                categories = listOf(categoria),
+                existing = produto,
+                existingVariants = listOf(embalagem),
+                initialCategoryId = categoria.id,
+                defaultSortOrder = 1,
+                sessionKey = 1,
+                onDismiss = { fechadas++ },
+                onSaved = {},
+                onArchived = {},
+            )
+        }
+        confereErroNaDescida("Editar produto", "Salvar produto", fechar = fechar)
+    }
+
+    private fun erroNaFicha(fechar: () -> Unit) {
+        val bruno = cliente("Bruno Lima", "(34) 99702-3344")
+        semear(listOf(bruno), listOf(conversa("b1", "Bruno Lima", bruno, paused = true, pausedAt = at("08:58"))))
+        recusar("messaging_bindings", "INSERT", "UPDATE")
+        val detalhe = detalheDe("Bruno Lima", true)
+        mostrar {
+            ClienteDetalheSheet(
+                detalhe = detalhe,
+                candidatos = emptyList(),
+                acoes = acoes,
+                bindings = bindings,
+                host = hostComGravacaoSegurada(),
+                onFechar = { fechadas++ },
+                onEditar = {},
+                onBloqueou = { _, _ -> },
+            )
+        }
+        confereErroNaDescida("Bruno Lima", "Devolver ao robô", fechar = fechar)
+    }
+
+    private fun erroAoEditarCliente(fechar: () -> Unit) {
+        val bruno = cliente("Bruno Lima", "(34) 99702-3344")
+        semear(listOf(bruno))
+        recusar("clients", "INSERT", "UPDATE")
+        mostrar {
+            ClienteEditarSheet(
+                cliente = bruno,
+                clientes = listOf(bruno),
+                nomeNoWhatsApp = null,
+                remocao = PodeRemover.Pode,
+                zone = zone,
+                nomesDosBairros = emptyMap(),
+                db = db,
+                acoes = acoes,
+                host = hostComGravacaoSegurada(),
+                onFechar = { fechadas++ },
+                onUsarCliente = {},
+            )
+        }
+        confereErroNaDescida("Editar cliente", "Salvar cliente", fechar = fechar)
+    }
+
+    @Test
+    fun `store settings sheet comes back when back and a failing save race`() = erroNosAjustes(::voltar)
+
+    @Test
+    fun `store settings sheet comes back when tapping outside and a failing save race`() = erroNosAjustes(::tocarFora)
+
+    @Test
+    fun `category sheet comes back when back and a failing save race`() = erroNaCategoria(::voltar)
+
+    @Test
+    fun `category sheet comes back when tapping outside and a failing save race`() = erroNaCategoria(::tocarFora)
+
+    @Test
+    fun `order sheet comes back when back and a failing save race`() = erroNoPedido(::voltar)
+
+    @Test
+    fun `order sheet comes back when tapping outside and a failing save race`() = erroNoPedido(::tocarFora)
+
+    @Test
+    fun `product sheet comes back when back and a failing save race`() = erroNoProduto(::voltar)
+
+    @Test
+    fun `product sheet comes back when tapping outside and a failing save race`() = erroNoProduto(::tocarFora)
+
+    @Test
+    fun `client detail sheet comes back when back and a failing save race`() = erroNaFicha(::voltar)
+
+    @Test
+    fun `client detail sheet comes back when tapping outside and a failing save race`() = erroNaFicha(::tocarFora)
+
+    @Test
+    fun `client edit sheet comes back when back and a failing save race`() = erroAoEditarCliente(::voltar)
+
+    @Test
+    fun `client edit sheet comes back when tapping outside and a failing save race`() = erroAoEditarCliente(::tocarFora)
+
+    // ---- Nenhuma folha deixa o voltar com a biblioteca ----------------------------------------------------------------
+
+    /**
+     * No aparelho (Android 13 em diante) a biblioteca registra o voltar dela na janela, ACIMA do [VoltarDaFolha]; o despachante que
+     * os testes acima chamam não passa por ali. Por isso aqui se lê a configuração com que cada janela de folha foi aberta.
+     */
+    private fun bibliotecaTrataOVoltar(): Boolean {
+        val janela = ShadowDialog.getShownDialogs().last { it.isShowing }
+        val campo = janela.javaClass.getDeclaredField("properties").apply { isAccessible = true }
+        return (campo.get(janela) as ModalBottomSheetProperties).shouldDismissOnBackPress
+    }
+
+    @Test
+    fun `no sheet that saves leaves the back button to the library`() {
+        val bruno = cliente("Bruno Lima", "(34) 99702-3344")
+        semear(listOf(bruno))
+        runBlocking {
+            db.orders().insertOrder(testOrderEntity(id = "p1").copy(customerNameSnapshot = "Carlos Mendes"))
+        }
+        val detalhe = detalheDe("Bruno Lima", true)
+        val ancoras = listOf("Nome da adega", "Nova categoria", "Carlos Mendes", "Novo produto", "Bruno Lima", "Editar cliente")
+        var qual by mutableStateOf(0)
+        mostrar {
+            when (qual) {
+                0 -> AdegaStoreNameSheet(
+                    settings = StoreSettings(storeName = "Adega Teste"),
+                    busy = false,
+                    onSaveSettings = { _, _, _, _ -> },
+                    onDismiss = {},
+                )
+                1 -> CategoryEditSheet(
+                    db = db, host = hostAgora(), existing = null, defaultSortOrder = 1, sessionKey = 1, onDismiss = {}, onSaved = {},
+                )
+                2 -> OrderDetailSheet(
+                    db = db, host = hostAgora(), orderId = "p1", liveOrder = null, nowEpochMs = agora, zone = zone, onDismiss = {},
+                )
+                3 -> ProductEditSheet(
+                    db = db, host = hostAgora(), categories = emptyList(), existing = null, existingVariants = emptyList(),
+                    initialCategoryId = null, defaultSortOrder = 1, sessionKey = 1, onDismiss = {}, onSaved = {}, onArchived = {},
+                )
+                4 -> ClienteDetalheSheet(
+                    detalhe = detalhe, candidatos = emptyList(), acoes = acoes, bindings = bindings, host = hostAgora(),
+                    onFechar = {}, onEditar = {}, onBloqueou = { _, _ -> },
+                )
+                else -> ClienteEditarSheet(
+                    cliente = bruno, clientes = listOf(bruno), nomeNoWhatsApp = null, remocao = PodeRemover.Pode, zone = zone,
+                    nomesDosBairros = emptyMap(), db = db, acoes = acoes, host = hostAgora(), onFechar = {}, onUsarCliente = {},
+                )
+            }
+        }
+        val comOVoltarDaBiblioteca = ancoras.mapIndexedNotNull { indice, ancora ->
+            qual = indice
+            Snapshot.sendApplyNotifications()
+            assentar()
+            esperarTexto(ancora)
+            ancora.takeIf { bibliotecaTrataOVoltar() }
+        }
+        assertEquals("folhas que deixaram o voltar com a biblioteca", emptyList<String>(), comOVoltarDaBiblioteca)
     }
 
     private fun abrirDetalhe(nome: String) {
