@@ -943,7 +943,7 @@ class ReconhecerAposDevolverTest {
         assertFalse(cadastro.nameConfirmed)
         assertNull("o endereço salvo não passa", cadastro.savedAddress)
         assertNull("a maioridade não passa", cadastro.age18ConfirmedAt)
-        assertNull("o aviso LGPD é mostrado de novo", cadastro.lgpdNoticeShownAt)
+        assertTrue("o aviso LGPD é mostrado de novo, agora (não herdado)", requireNotNull(cadastro.lgpdNoticeShownAt) > clock)
         assertEquals("nenhum pedido do outro", 0, db.clientesDao().orderRowCount(cadastro.id))
         assertEquals("ASK_NAME", db.dao().conversation(chat)?.step)
     }
