@@ -98,7 +98,7 @@ internal class BlindWindowNotice(
     }
 
     private fun retryPendingIfUnscheduledLocked(): Boolean {
-        if (scheduledPost != null) return false
+        if (scheduledPost == null || scheduledPost != null) return false
         if (!preferences.getBoolean(KEY_POST_PENDING, false)) return false
         if (readEntries().isEmpty()) {
             preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()

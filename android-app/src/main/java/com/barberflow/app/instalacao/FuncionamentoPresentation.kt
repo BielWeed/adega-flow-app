@@ -284,7 +284,7 @@ internal fun buildFuncionamentoAvisosLines(
             )
             is RobotAlertsState.ChannelsOff -> FuncionamentoStatusLine(
                 id = "alerts",
-                text = blockedAlertsText(alerts.channelNames),
+                text = if (alerts.channelNames.isEmpty()) "" else ALERTS_OFF_TEXT,
                 tone = FuncionamentoStatusTone.ATTENTION,
             )
         }

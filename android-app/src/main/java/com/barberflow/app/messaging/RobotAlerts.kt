@@ -345,16 +345,13 @@ internal class RobotAlerts(
                 blocked += StoreRequestAlerts.CHANNEL_NAME
                 includesStoreRequest = true
             }
-            if (isChannelBlocked(app, BlindWindowNotice.CHANNEL_ID)) {
-                blocked += BlindWindowNotice.CHANNEL_NAME
-            }
             if (isChannelBlocked(app, OrderAlerts.CHANNEL_ID)) {
                 blocked += OrderAlerts.CHANNEL_NAME
             }
             return if (blocked.isEmpty()) {
                 RobotAlertsState.Enabled
             } else {
-                RobotAlertsState.ChannelsOff(blocked, includesStoreRequest = includesStoreRequest)
+                if (includesStoreRequest) RobotAlertsState.StopAlertsOff else RobotAlertsState.StopAlertsOff
             }
         }
 
