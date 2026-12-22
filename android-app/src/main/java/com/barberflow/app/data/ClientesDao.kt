@@ -14,6 +14,15 @@ import kotlinx.coroutines.flow.Flow
 @Dao interface ClientesDao {
     /** Todas as linhas de pedido do cliente, de qualquer estado (aberto, entregue, cancelado). Quem tem alguma não pode ser removido. */
     @Query("SELECT COUNT(*) FROM orders WHERE clientId=:clientId") suspend fun orderRowCount(clientId: String): Int
+    /** Os ids dos pedidos já gravados do cliente (para o desfazer distinguir pedidos feitos depois da importação). Apagado (LGPD): nenhum. */
+    @Query("SELECT o.id FROM orders o JOIN clients c ON c.id = o.clientId WHERE o.clientId=:clientId AND c.anonymizedAt IS NULL")
+    suspend fun orderIds(clientId: String): List<String>
+    /** Os ids dos pedidos não cancelados do cliente. Apagado (LGPD): nenhum. */
+    @Query(
+        "SELECT o.id FROM orders o JOIN clients c ON c.id = o.clientId " +
+            "WHERE o.clientId=:clientId AND o.status != 'CANCELLED' AND c.anonymizedAt IS NULL",
+    )
+    suspend fun activeOrderIds(clientId: String): List<String>
     /** A mesma conta de [orderRowCount], ao vivo: a folha de editar mostra "Remover cliente" ou a recusa sem esperar o banco e se atualiza quando um pedido entra. */
     @Query("SELECT COUNT(*) FROM orders WHERE clientId=:clientId") fun orderRowCountFlow(clientId: String): Flow<Int>
     @Query("DELETE FROM clients WHERE id=:id") suspend fun deleteClient(id: String): Int
