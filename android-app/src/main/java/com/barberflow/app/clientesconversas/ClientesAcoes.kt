@@ -11,8 +11,8 @@ import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.soltaEventKey
+import com.barberflow.app.contatos.JUNTO_EVENT_PREFIX
 import com.barberflow.app.contatos.juntoEventKey
-import com.barberflow.app.contatos.outrasPontasJunto
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
@@ -182,23 +182,27 @@ class ClientesAcoes(
      * escrever" é APAGADO (virar linha ativa sem cliente faria o robô se calar para o cliente e contar "2 conversas"), a
      * conversa de verdade é desbloqueada como sempre ([ConversationBindings.unblock]). Linha que NÃO está bloqueada fica
      * como está: desbloquear de uma conversa ativa apagaria a pausa e a sessão de quem acabou de ser devolvido ou assumido.
-     * Só as linhas pedidas são soltas. Se alguma delas tem ligação [juntoEventKey] com outra linha que continua bloqueada,
-     * [aoSobrarLigado] avisa. Tudo numa transação; devolve quantas linhas foram desbloqueadas.
+     * O que está ligado por [juntoEventKey] a uma linha solta aqui e aparece em outra linha da tela sai junto
+     * ([ligadasPorJunto]). Tudo numa transação; devolve quantas linhas foram desbloqueadas.
      */
     internal suspend fun desbloquear(ids: List<String>, now: Long, aoSobrarLigado: () -> Unit = {}): Int {
         val desbloqueadas = mutableListOf<String>()
-        var sobrouLigado = false
         val feitos = db.withTransaction {
             desbloqueadas.clear()
             val unicos = ids.distinct()
-            val linhas = unicos.mapNotNull { id -> dao.messagingBinding(id)?.takeIf { it.blocked } }
-            val protegidos = if (unicos.size > 1 && linhas.any { isContactPreBlock(it) }) {
-                marcadoresComOutroBloqueado(linhas, unicos.toHashSet()) + marcadoresTalvezDeOutraPessoa(linhas)
+            val pedidas = unicos.mapNotNull { id -> dao.messagingBinding(id)?.takeIf { it.blocked } }
+            val duvidosos = if (unicos.size > 1 && pedidas.any { isContactPreBlock(it) }) {
+                marcadoresComOutroBloqueado(pedidas, unicos.toHashSet()) + marcadoresTalvezDeOutraPessoa(pedidas)
             } else {
                 emptySet()
             }
-            // Lidas antes de soltar: apagar o marcador apaga as marcas dele.
-            val ligadas = outrasPontasJunto(dao, linhas.map { it.conversationId })
+            // Marcador na dúvida não leva ninguém junto; se o conjunto puxado de outra linha chega até ele, deixa de haver dúvida.
+            val sementes = pedidas.map { it.conversationId }.filterNot { it in duvidosos }
+            val ligadas = ligadasPorJunto(sementes, pedidas.mapTo(HashSet()) { it.conversationId })
+            val protegidos = duvidosos.filterNot { it in ligadas }.toHashSet()
+            val linhas = (pedidas + (ligadas - unicos.toHashSet()).mapNotNull { dao.messagingBinding(it) })
+                // Conversas antes dos marcadores: apagar um marcador apaga também a ligação dele.
+                .sortedBy { isContactPreBlock(it) }
             var feitos = 0
             for (binding in linhas) {
                 val id = binding.conversationId
@@ -212,12 +216,51 @@ class ClientesAcoes(
                     feitos++
                 }
             }
-            sobrouLigado = ligadas.any { dao.messagingBinding(it)?.blocked == true }
             feitos
         }
         desbloqueadas.forEach(onLeftWaiting)
-        if (sobrouLigado) aoSobrarLigado()
         return feitos
+    }
+
+    /**
+     * As linhas [sementes] mais o que a marca [juntoEventKey] liga a elas e NÃO veio no [pedido]: a mesma pessoa em outra linha
+     * da tela (a conversa com rótulo de telefone, por exemplo). Marcador pedido sem nenhuma conversa ligada, ou conversa cujo
+     * marcador não veio, puxa a outra ponta e daí em diante o conjunto inteiro. Quando as duas pontas já vieram no pedido, a tela
+     * as mostra juntas e nada é acrescentado: valem as regras de homônimo. Só conta marcador que ainda existe e conversa ainda
+     * bloqueada. A importação não grava a marca para a conversa que já estava bloqueada antes dela, então essa nunca vem junto.
+     */
+    private suspend fun ligadasPorJunto(sementes: List<String>, pedido: Set<String>): Set<String> {
+        val juntas = HashSet(sementes)
+        if (juntas.isEmpty()) return juntas
+        // ';' vem logo depois de ':' na tabela de caracteres: o intervalo pega todas as chaves com o prefixo.
+        val chaves = dao.chavesDeEventos(JUNTO_EVENT_PREFIX, JUNTO_EVENT_PREFIX.dropLast(1) + ";")
+        if (chaves.isEmpty()) return juntas
+        val marcadores = clientes.contactPreBlocks().mapTo(HashSet()) { it.conversationId }
+        val vizinhos = HashMap<String, MutableList<String>>()
+        for (chave in chaves) {
+            val resto = chave.removePrefix(JUNTO_EVENT_PREFIX)
+            // Os ids têm ':' dentro: o corte certo é o que deixa à esquerda o id de um marcador.
+            val corte = resto.indices.firstOrNull { resto[it] == ':' && resto.substring(0, it) in marcadores } ?: continue
+            val marcador = resto.substring(0, corte)
+            val conversa = resto.substring(corte + 1)
+            if (dao.messagingBinding(conversa)?.blocked != true) continue
+            vizinhos.getOrPut(marcador) { ArrayList() } += conversa
+            vizinhos.getOrPut(conversa) { ArrayList() } += marcador
+        }
+        val fila = ArrayDeque<String>()
+        for (semente in sementes) {
+            val outrasPontas = vizinhos[semente].orEmpty()
+            val deFora = if (semente in marcadores) {
+                if (outrasPontas.any { it in pedido }) emptyList() else outrasPontas
+            } else {
+                outrasPontas.filterNot { it in pedido }
+            }
+            for (ponta in deFora) if (juntas.add(ponta)) fila.addLast(ponta)
+        }
+        while (fila.isNotEmpty()) {
+            for (vizinho in vizinhos[fila.removeFirst()].orEmpty()) if (juntas.add(vizinho)) fila.addLast(vizinho)
+        }
+        return juntas
     }
 
     /**
@@ -246,9 +289,9 @@ class ClientesAcoes(
 
     /**
      * Desbloquear à mão uma conversa que divide a linha com um marcador só apaga o marcador quando a marca [juntoEventKey]
-     * prova que os dois são da mesma pessoa (bloqueados juntos na importação). Sem ela, ninguém sabe se o bloqueio pedido pelos
-     * contatos é desta pessoa ou de outra com o mesmo nome: ele fica (a conversa solta não volta a ser bloqueada por ele) e a
-     * tela avisa ([marcadorQueFicou]).
+     * prova que os dois são da mesma pessoa (bloqueados juntos na importação ou conversa bloqueada por marcador com vários
+     * números). Sem ela, ninguém sabe se o bloqueio pedido pelos contatos é desta pessoa ou de outra com o mesmo nome: ele fica
+     * (a conversa solta não volta a ser bloqueada por ele) e a tela avisa ([marcadorQueFicou]).
      */
     private suspend fun marcadoresTalvezDeOutraPessoa(linhas: List<MessagingBindingEntity>): Set<String> {
         val chavesDasConversas = linhas.filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }

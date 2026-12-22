@@ -718,7 +718,7 @@ internal class ContatosImportacao(
                 }
                 // O marcador deste contato e as conversas dele são a mesma pessoa: desbloquear à mão solta os dois.
                 if (dao.messagingBinding(id)?.let { isContactPreBlock(it) } == true) {
-                    // A que a dona já tinha bloqueado antes desta importação fica de fora: sem a ligação, o marcador fica quando ela a solta.
+                    // A que a dona já tinha bloqueado antes desta importação fica de fora: desbloquear o marcador não a solta.
                     for (conversa in reais.filter { it.conversationId !in jaBloqueadas }) {
                         dao.insertEvent(InboundEventEntity(juntoEventKey(id, conversa.conversationId), agoraMs))
                     }
