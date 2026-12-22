@@ -197,7 +197,11 @@ val releaseUpdatePublicKey: String = if (releaseUpdatePublicKeyRaw.isNotEmpty())
     ""
 }
 if (!playBuild && wantsReleaseBuild && releaseUpdatePublicKey.isEmpty()) {
-    throw GradleException("Para gerar o APK de venda, crie a chave de atualização (atualizacao-chaves) na pasta ADEGA_FLOW_RELEASE_DIR.")
+    throw GradleException(
+        "Para gerar o APK de venda falta a chave pública de atualização (chave-atualizacao.pub). " +
+            "Confira se ADEGA_FLOW_RELEASE_DIR aponta para a pasta AdegaFlow-Release; se os arquivos sumiram, " +
+            "restaure a cópia de segurança (pen drive) dessa pasta. Não crie outra chave: os aparelhos instalados recusam.",
+    )
 }
 
 android {
