@@ -1692,11 +1692,14 @@ class OperationalMessageProcessor(
         return row.state == "CANCELLED" && !savedOrderStillStands(row.deduplicationKey)
     }
 
-    /** A chave `confirm:<evento>|o:<pedido>` aponta o pedido; sem o ponteiro não há como conferir e vale avisar. */
+    /**
+     * O pedido ainda está em andamento? Cancelado ou já entregue não pede aviso à dona. A chave `confirm:<evento>|o:<pedido>`
+     * aponta o pedido; sem o ponteiro não há como conferir e vale avisar.
+     */
     private suspend fun savedOrderStillStands(deduplicationKey: String): Boolean {
         val orderId = deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "")
         if (orderId.isEmpty()) return true
-        return db.orders().order(orderId)?.status.let { it != null && it != "CANCELLED" }
+        return db.orders().order(orderId)?.status.let { it != null && it != "CANCELLED" && it != "DELIVERED" }
     }
 
     /** Ids de linha de resposta das mensagens do cliente que o lote (a notificação inteira) traz, lidas ou não. */

@@ -186,6 +186,19 @@ class StuckConfirmationTest : OwnerNoticeHarness() {
         assertTrue("a loja cancelou: nada de alerta", settings.dismissedConfirmationWarnings.isEmpty())
     }
 
+    @Test fun `a confirmation left behind by an order already delivered is closed without a warning`() = runBlocking {
+        goToReview()
+
+        proc(adapter = firstSend {
+            val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+            db.orders().updateOrder(order.copy(status = "DELIVERED"))
+            SendResult.Failed("recusado pelo celular")
+        }).process(batch(chat, event("c1", "1", t)))
+
+        assertEquals("FAILED", row("reply:c1").state)
+        assertTrue("já entregue: nada de alerta", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
     // ---- Licença vence com o envio no meio --------------------------------------------------------------------------
 
     @Test fun `a license that expires during the pacing closes the confirmation and warns`() = runBlocking {
