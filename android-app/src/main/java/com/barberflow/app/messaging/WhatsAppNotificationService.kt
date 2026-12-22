@@ -659,7 +659,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             throw cancelled
         } catch (error: RuntimeException) {
             // Com o ouvinte caído isto é um extra: falha ao gravar não pode virar parada fatal do robô (antes nada era gravado).
-            if (wasConnected) throw error
+            if (wasConnected == settings.listenerConnected) throw error
             Log.w("BarberFlow", "Fala da dona não gravada com o ouvinte caído: ${error.javaClass.simpleName}")
         }
     }
