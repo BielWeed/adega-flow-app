@@ -53,7 +53,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 
     /**
      * Guarda a oferta junto do `issuedAt` do manifesto que a trouxe ([manifestIssuedAt]), na MESMA gravação. O formato é contrato
-     * entre versões: as cinco chaves da oferta são as de sempre (a 0.5.32 as lê igual) e o carimbo vai em duas chaves a mais, que as
+     * entre versões: as cinco chaves da oferta são as de sempre (a 0.4.0 as lê igual) e o carimbo vai em duas chaves a mais, que as
      * versões anteriores ignoram; cache gravado por elas não tem o carimbo (0 = desconhecido). Para a mesma versão o carimbo nunca
      * recua: um CDN atrasado que ainda oferece a versão com um manifesto mais velho não rebaixa a prova que já se tem.
      */
@@ -92,6 +92,20 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
     fun readCachedOfferIssuedAt(versionCode: Int): Long {
         if (prefs.getInt(KEY_CACHED_ISSUED_AT_VERSION, -1) != versionCode) return ManifestReading.UNKNOWN_ISSUED_AT
         return prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+    }
+
+    /**
+     * Como [readCachedOfferIssuedAt], mas uma oferta SEM carimbo no cache (gravada pela 0.4.0 ou antes) usa de reserva o `issuedAt` do
+     * aviso da bandeja, quando o aviso é da MESMA versão (K4g). Dá para amarrar com segurança: a versão avisada e o carimbo do aviso
+     * vão na MESMA gravação ([writeLastNotifiedVersionCode], o único ponto que grava as duas chaves), então o carimbo é sempre do
+     * manifesto que trouxe aquela versão. É um limite inferior do carimbo da oferta (o aviso sai uma vez por versão, na primeira
+     * leitura que a trouxe): errar para esse lado só torna a retirada um pouco mais fácil que com o carimbo exato, e segue melhor que
+     * "sem carimbo", em que qualquer leitura retira. Aviso de outra versão, ou sem carimbo, não vale: 0 = desconhecido.
+     */
+    fun readOfferIssuedAtOrNotice(versionCode: Int): Long {
+        val cached = readCachedOfferIssuedAt(versionCode)
+        if (cached > ManifestReading.UNKNOWN_ISSUED_AT) return cached
+        return if (readLastNotifiedVersionCode() == versionCode) readLastNotifiedManifestIssuedAt() else ManifestReading.UNKNOWN_ISSUED_AT
     }
 
     /** Instante da última checagem em segundo plano (carimbo próprio, independente da janela de 1 h da abertura). */

@@ -55,7 +55,7 @@ data class ManifestReading(val update: VerifiedUpdate?, val issuedAt: Long) {
          * do manifesto que a trouxe)? Só se o manifesto lido foi assinado no mesmo instante ou depois: um CDN atrasado, ou uma consulta
          * que começou antes de o vigia anunciar a versão, também responde "sem versão nova", com um manifesto MAIS VELHO (caça K3b).
          * - Oferta carimbada: exige leitura carimbada e `>=`. Leitura sem carimbo ([UNKNOWN_ISSUED_AT]) nunca prova nada contra ela.
-         * - Oferta SEM carimbo (a do cache da 0.5.32 e anteriores): não há como comparar, e vale o comportamento de antes: a primeira
+         * - Oferta SEM carimbo (a do cache da 0.4.0 e anteriores): não há como comparar, e vale o comportamento de antes: a primeira
          *   leitura que deu certo a retira. A alternativa (nunca retirar) deixaria um APK retirado instalável até a oferta vencer
          *   (até 180 dias); o custo de errar para este lado é pequeno e se desfaz sozinho, porque a próxima leitura boa traz a versão
          *   de volta (já com carimbo).
