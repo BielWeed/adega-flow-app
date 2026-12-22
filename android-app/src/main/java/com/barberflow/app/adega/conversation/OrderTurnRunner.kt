@@ -100,10 +100,6 @@ class OrderTurnRunner(
 ) {
     private val machine = OrderStateMachine(newOrderKey)
 
-    /** A loja está aberta em [now]? A mesma conta do contexto do turno. */
-    suspend fun storeOpen(now: Long): Boolean =
-        storeStatus.status(store.settings(), store.hours(), now, store.timeZone()).open
-
     suspend fun run(
         conversationId: String,
         clientId: String,
