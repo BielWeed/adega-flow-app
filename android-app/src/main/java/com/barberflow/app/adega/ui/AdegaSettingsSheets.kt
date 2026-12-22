@@ -72,7 +72,6 @@ import com.barberflow.app.mensagens.describePixKey
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
 
@@ -126,19 +125,14 @@ private fun SettingsModalSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
     )
-    val fechamento = rememberFechamentoDaFolha(
-        sheetState = sheetState,
-        podeFechar = !busy,
-        onFechar = { if (!busyNow) onDismiss() },
-    )
     ModalBottomSheet(
-        onDismissRequest = fechamento.aoDispensar,
+        onDismissRequest = { if (!busyNow) onDismiss() },
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
-        VoltarDaFolha(fechamento, passoAnterior = passoAnterior)
+        VoltarDaFolha(sheetState, podeFechar = !busy, onFechar = { if (!busyNow) onDismiss() }, passoAnterior = passoAnterior)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

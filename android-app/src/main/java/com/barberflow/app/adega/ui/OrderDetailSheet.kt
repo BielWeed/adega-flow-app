@@ -69,7 +69,6 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -242,13 +241,8 @@ internal fun OrderDetailSheet(
         }
     }
 
-    val fechamento = rememberFechamentoDaFolha(
-        sheetState = sheetState,
-        podeFechar = !host.busy,
-        onFechar = { if (!busyNow) onDismiss() },
-    )
     ModalBottomSheet(
-        onDismissRequest = fechamento.aoDispensar,
+        onDismissRequest = { if (!busyNow) onDismiss() },
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -256,7 +250,7 @@ internal fun OrderDetailSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
     ) {
-        VoltarDaFolha(fechamento)
+        VoltarDaFolha(sheetState, podeFechar = !host.busy, onFechar = { if (!busyNow) onDismiss() })
         Column(
             modifier = Modifier
                 .fillMaxWidth()
