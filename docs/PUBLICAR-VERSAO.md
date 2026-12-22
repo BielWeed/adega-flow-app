@@ -86,7 +86,7 @@ Anote o hash do arquivo: o manifesto vai amarrar exatamente este APK.
 
 **Assine na hora de publicar:** faça os passos 3, 4 e 5 de uma sentada só. O manifesto leva um carimbo de quando
 foi assinado (`issuedAt`), e um manifesto assinado ANTES de uma retirada (ou de outra publicação) e publicado
-DEPOIS sai com o carimbo mais velho que o do canal: o aparelho com a 0.4.2 ou mais nova que já leu o mais novo o
+DEPOIS sai com o carimbo mais velho que o do canal: o aparelho com a 0.4.3 ou mais nova que já leu o mais novo o
 recusa sem avisar ninguém. Se parou no meio, volte a este passo.
 
 ```powershell
