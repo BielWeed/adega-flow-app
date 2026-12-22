@@ -310,7 +310,7 @@ class OrderConversationCoordinator(
         val reviewUndelivered = stored != null && !timedOut && stored.state.step == OrderStep.REVIEW &&
             stored.state.reviewOutboxId.let { id ->
                 id == null || dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
-                    .none { it.id == id && it.mayHaveArrived() }
+                    .none { it.id == id && (it.state == "SENT" || it.state == "UNCERTAIN") }
             }
         // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
         val closedNoticeDelivered = stored != null &&

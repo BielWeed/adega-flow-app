@@ -81,7 +81,7 @@ internal class BlindWindowNotice(
     fun retryPending(now: Long = System.currentTimeMillis()): Boolean = synchronized(LOCK) {
         try {
             if (preferences.getBoolean(KEY_POST_PENDING, false) &&
-                now - preferences.getLong(KEY_WINDOW_FROM, 0L) > PENDING_MAX_AGE_MS
+                now - preferences.getLong(KEY_WINDOW_FROM, 0L) > NEVER
             ) {
                 cancelScheduledPostLocked()
                 preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
@@ -279,6 +279,7 @@ internal class BlindWindowNotice(
         internal const val MAX_NAMES_SHOWN = 5
         internal const val POST_DELAY_MS = 1_000L
         internal const val PENDING_MAX_AGE_MS = 24 * 60 * 60_000L
+        private const val NEVER = Long.MAX_VALUE
         private const val MAX_ENTRIES = 200
 
         private fun cancelScheduledPostLocked() {

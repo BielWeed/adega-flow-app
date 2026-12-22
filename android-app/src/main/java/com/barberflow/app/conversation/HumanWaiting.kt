@@ -94,7 +94,7 @@ object HumanWaiting {
      * mensagem que nunca saiu.
      */
     private fun counts(row: OutboxEntity): Boolean =
-        row.state == "PENDING" || row.mayHaveArrived()
+        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT"
 
     /**
      * @property carry aviso ou lembrete ainda PENDENTE (adiado por pacing ou notificação trocada): continua valendo, não se

@@ -1699,7 +1699,7 @@ class OperationalMessageProcessor(
     private suspend fun savedOrderStillStands(deduplicationKey: String): Boolean {
         val orderId = deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "")
         if (orderId.isEmpty()) return true
-        return db.orders().order(orderId)?.status.let { it != null && it != "CANCELLED" && it != "DELIVERED" }
+        return db.orders().order(orderId)?.status.let { it != null && it != "CANCELLED" }
     }
 
     /** Ids de linha de resposta das mensagens do cliente que o lote (a notificação inteira) traz, lidas ou não. */
