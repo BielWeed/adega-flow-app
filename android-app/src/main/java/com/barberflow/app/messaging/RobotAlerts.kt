@@ -21,6 +21,21 @@ import java.time.format.DateTimeFormatter
 /** Por que o robô parou (spec A). Os avisos graves tocam; a pausa da hora é só um aviso silencioso. */
 enum class RobotAlertKind { FALHAS, DESCONECTADO, PERMISSAO, PAUSA_HORA, ATIVACAO, TESTE_VENCIDO, PLANO_VENCIDO }
 
+/** Estado dos avisos no celular: tudo ligado, aviso de parada desligado, ou só canais específicos desligados. */
+sealed interface RobotAlertsState {
+    /** Todos os avisos acompanhados podem aparecer normalmente. */
+    data object Enabled : RobotAlertsState
+
+    /** Sem permissão, notificações do app desligadas, ou o canal que toca quando o robô para está desligado. */
+    data object StopAlertsOff : RobotAlertsState
+
+    /** O aviso de parada segue ligado, mas a dona desligou outros canais nas configurações do celular. */
+    data class ChannelsOff(
+        val channelNames: List<String>,
+        val includesStoreRequest: Boolean = false,
+    ) : RobotAlertsState
+}
+
 /**
  * O aviso à dona, no celular, quando o robô para (spec aprovada 17/12/2026).
  *
@@ -316,29 +331,38 @@ internal class RobotAlerts(
         }
 
         /**
-         * Os avisos vão chegar de verdade? Permissão do Android 13+, notificações do app ligadas e o canal que toca
-         * não bloqueado pela dona. É o que a tela mostra como "Avisos ligados/desligados" (não conta para o robô estar ativo).
+         * Como estão os avisos no celular: tudo ligado, aviso de parada desligado (permissão, app ou canal "Robô parou"),
+         * ou só canais específicos desligados pela dona. Não conta para o robô estar ativo.
          */
-        fun areAlertsEnabled(context: Context): Boolean {
-            val app = context.applicationContext
-            if (!canPost(app)) return false
-            val channel = try {
-                app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL_PARADO)
-            } catch (_: Exception) {
-                null
+        fun alertsState(context: Context): RobotAlertsState {
+            val app = context.applicationContext ?: context
+            if (!canPost(app) || isChannelBlocked(app, CHANNEL_PARADO)) {
+                return RobotAlertsState.StopAlertsOff
             }
-            // Canal que toca bloqueado pela dona nas configurações do celular: o aviso não chega.
-            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
-            // O aviso "cliente pediu a loja" e o de pedido têm canais próprios: bloqueados, o dono não fica sabendo.
-            return listOf(StoreRequestAlerts.CHANNEL_ID, OrderAlerts.CHANNEL_ID).none { id ->
-                val own = try {
-                    app.getSystemService(NotificationManager::class.java)?.getNotificationChannel(id)
-                } catch (_: Exception) {
-                    null
-                }
-                own != null && own.importance == NotificationManager.IMPORTANCE_NONE
+            val blocked = ArrayList<String>(3)
+            var includesStoreRequest = false
+            if (isChannelBlocked(app, StoreRequestAlerts.CHANNEL_ID)) {
+                blocked += StoreRequestAlerts.CHANNEL_NAME
+                includesStoreRequest = true
+            }
+            if (isChannelBlocked(app, BlindWindowNotice.CHANNEL_ID)) {
+                blocked += BlindWindowNotice.CHANNEL_NAME
+            }
+            if (isChannelBlocked(app, OrderAlerts.CHANNEL_ID)) {
+                blocked += OrderAlerts.CHANNEL_NAME
+            }
+            return if (blocked.isEmpty()) {
+                RobotAlertsState.Enabled
+            } else {
+                RobotAlertsState.ChannelsOff(blocked, includesStoreRequest = includesStoreRequest)
             }
         }
+
+        /**
+         * Os avisos vão chegar de verdade? Permissão do Android 13+, notificações do app ligadas e nenhum canal
+         * acompanhado bloqueado pela dona (não conta para o robô estar ativo).
+         */
+        fun areAlertsEnabled(context: Context): Boolean = alertsState(context) == RobotAlertsState.Enabled
     }
 }
 

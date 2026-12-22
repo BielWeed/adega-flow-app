@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import android.Manifest
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -16,9 +17,12 @@ import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
 import com.barberflow.app.instalacao.WHATSAPP_BUSINESS_PACKAGE
+import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.OrderAlerts
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.StoppedWithoutWarning
+import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.licensing.DeviceCode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -104,6 +108,16 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         shadowOf(context as android.app.Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         if (!askable) RobotWatchState(context).permissionRequests = 2 // já negou duas vezes: o Android não pergunta mais
+    }
+
+    private fun blockChannel(channelId: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel(channelId)
+        manager.createNotificationChannel(NotificationChannel(channelId, "bloqueado", NotificationManager.IMPORTANCE_NONE))
+    }
+
+    private fun unblockChannel(channelId: String) {
+        context.getSystemService(NotificationManager::class.java).deleteNotificationChannel(channelId)
     }
 
     // ---------- Pedidos (o "Hoje" da adega) ----------
@@ -283,5 +297,72 @@ class AvisosDoRoboScreenTest : ShellHarness() {
 
         after.click("Ferramentas de suporte")
         assertTrue("recolher esconde de novo", texts(after).none { it.contains("sem avisar") })
+    }
+
+    @Test fun `Pedidos hides the banner for order or blind window channels and names store request when blocked`() {
+        readyRobot(paused = false)
+        shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        // Só "Pedidos da adega" desligado: nenhuma faixa fixa em Pedidos.
+        blockChannel(OrderAlerts.CHANNEL_ID)
+        val orderBlocked = launch(AppNavigationState().navigate(Destination.Tab(com.barberflow.app.ui.shell.MainTab.PEDIDOS)))
+        orderBlocked.shows("Robô atendendo")
+        orderBlocked.doesNotShow("Ligar avisos", "Avisos desligados: se o robô parar, você não fica sabendo.")
+        assertTrue(texts(orderBlocked).none { it.contains("Pedidos da adega") })
+        unblockChannel(OrderAlerts.CHANNEL_ID)
+
+        // Só "Clientes sem resposta" desligado: nenhuma faixa fixa em Pedidos.
+        blockChannel(BlindWindowNotice.CHANNEL_ID)
+        val blindBlocked = relaunch(AppNavigationState().navigate(Destination.Tab(com.barberflow.app.ui.shell.MainTab.PEDIDOS)))
+        blindBlocked.shows("Robô atendendo")
+        blindBlocked.doesNotShow("Ligar avisos", "Avisos desligados: se o robô parar, você não fica sabendo.")
+        assertTrue(texts(blindBlocked).none { it.contains("Clientes sem resposta") })
+        unblockChannel(BlindWindowNotice.CHANNEL_ID)
+
+        // "Cliente pediu a loja" desligado: mostra o nome do canal e o botão abre as configurações do app.
+        blockChannel(StoreRequestAlerts.CHANNEL_ID)
+        val storeBlocked = relaunch(AppNavigationState().navigate(Destination.Tab(com.barberflow.app.ui.shell.MainTab.PEDIDOS)))
+        storeBlocked.shows(
+            "Robô atendendo",
+            "Um aviso está desligado no celular: Cliente pediu a loja",
+            "Ligar avisos",
+        )
+        storeBlocked.doesNotShow("Avisos desligados: se o robô parar, você não fica sabendo.")
+        storeBlocked.click("Ligar avisos")
+        assertNull("permissão já concedida: não pede de novo", shadowOf(storeBlocked).lastRequestedPermission)
+        val started = shadowOf(storeBlocked).nextStartedActivity
+        assertNotNull(started)
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, started.action)
+        assertEquals(context.packageName, started.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test fun `Funcionamento names the exact blocked channels instead of false stop or ok text`() {
+        readyRobot(paused = false)
+        shadowOf(context as android.app.Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        blockChannel(OrderAlerts.CHANNEL_ID)
+        val orderBlocked = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        orderBlocked.shows("Um aviso está desligado no celular: Pedidos da adega")
+        orderBlocked.doesNotShow(
+            "Avisos desligados: se o robô parar, você não fica sabendo.",
+            "Avisos ligados: o celular te avisa se o robô parar",
+        )
+        unblockChannel(OrderAlerts.CHANNEL_ID)
+
+        blockChannel(BlindWindowNotice.CHANNEL_ID)
+        val blindBlocked = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        blindBlocked.shows("Um aviso está desligado no celular: Clientes sem resposta")
+        blindBlocked.doesNotShow(
+            "Avisos ligados: o celular te avisa se o robô parar",
+            "Avisos desligados: se o robô parar, você não fica sabendo.",
+        )
+
+        blockChannel(StoreRequestAlerts.CHANNEL_ID)
+        val twoBlocked = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+        twoBlocked.shows("Avisos desligados no celular: Cliente pediu a loja e Clientes sem resposta")
+        twoBlocked.doesNotShow(
+            "Avisos ligados: o celular te avisa se o robô parar",
+            "Avisos desligados: se o robô parar, você não fica sabendo.",
+        )
     }
 }
