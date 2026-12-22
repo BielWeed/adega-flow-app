@@ -2424,21 +2424,6 @@ private fun OrderConversationState.optionsRepeatScreen(): Boolean =
 private fun OrderDecision.Reply.asRepeatedOptions(ctx: OrderTurnContext): OrderDecision.Reply =
     if (ctx.screenUndelivered && next.step == OrderStep.CART) this else asRebuiltMenu()
 
-/**
- * A resposta traz o que o cliente precisa para responder o passo [step]? Vale para a resposta lateral que toma o lugar de uma
- * tela do mesmo lote, ainda não enviada: se traz, é ela que passa a ser a tela.
- */
-internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this) {
-    // Trazem só as opções do passo, sem o título: no carrinho, no endereço salvo e no resumo falta do que se trata.
-    is OrderReply.MediaNotSupported, is OrderReply.LocationNoted, is OrderReply.InvalidInput ->
-        step !in setOf(OrderStep.CART, OrderStep.ADDRESS_CHOICE, OrderStep.REPEAT_ADDRESS, OrderStep.REVIEW)
-    // STATUS sem pedido em andamento imprime as opções do menu principal; com pedido, só o andamento.
-    OrderReply.OrderStatusNone -> step == OrderStep.MAIN_MENU
-    is OrderReply.OrderStatusReply, is OrderReply.MediaPixReceipt -> false
-    // O resto é a própria tela ou a pergunta feita de novo.
-    else -> true
-}
-
 /** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */
 internal fun OrderStep.runsWithStoreClosed(): Boolean =
     this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18

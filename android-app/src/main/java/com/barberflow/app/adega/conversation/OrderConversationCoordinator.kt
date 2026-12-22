@@ -96,9 +96,6 @@ class OrderConversationCoordinator(
      */
     private val typedAheadScreens = mutableSetOf<String>()
 
-    /** Telas refeitas ou reapresentadas neste lote: também não saíram ainda, mas não valem como digitação adiantada. */
-    private val heldScreens = mutableSetOf<String>()
-
     /** A tela do passo atual: chegou (ou é a digitação adiantada), está presa na fila, ou não vai sair mais. */
     private enum class Screen { REACHED, QUEUED, LOST }
 
@@ -389,28 +386,16 @@ class OrderConversationCoordinator(
         val finalState = when {
             // Lista refeita ou tela reapresentada: só vale depois de SAIR, nem como digitação adiantada. Sem outbox, id
             // que nunca sai: segura até reenviar.
-            outcome.menuRebuilt -> {
-                outboxId?.let { heldScreens += it }
-                closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
-            }
+            outcome.menuRebuilt -> closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
             // Mídia ou localização sobre um carrinho que não chegou: a resposta traz só as opções, sem os itens, mesmo
             // quando refaz as categorias. O carrinho continua por ver.
             screen != Screen.REACHED && turn.mediaKind != MediaKind.TEXT && stored != null &&
                 stored.state.step == OrderStep.CART && outcome.state.step == OrderStep.CART ->
                 closedTrackedState.copy(screenOutboxId = stored.state.screenOutboxId)
             // Resposta lateral (status, "não entendi", mídia) ou silêncio na mesma tela: a tela continua sendo a de antes,
-            // entregue ou não. Exceção: ela tomou o lugar de uma tela deste lote que ainda não saiu (a fila antiga é
-            // cancelada acima) e traz o que o cliente precisa para responder: aí é ela que leva a tela, como a anterior.
-            stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
-                val before = stored.state.screenOutboxId
-                val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
-                if (replaced != null && outboxId != null && outcome.showsWhatToAnswer) {
-                    replaced += outboxId
-                    closedTrackedState.copy(screenOutboxId = outboxId)
-                } else {
-                    closedTrackedState.copy(screenOutboxId = before)
-                }
-            }
+            // entregue ou não.
+            stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) ->
+                closedTrackedState.copy(screenOutboxId = stored.state.screenOutboxId)
             // Tela nova, nascida da mensagem do cliente.
             else -> {
                 outboxId?.let { typedAheadScreens += it }

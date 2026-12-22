@@ -71,8 +71,6 @@ data class OrderTurnOutcome(
     val closedNoticeIssued: Boolean = false,
     /** A resposta traz uma lista refeita do catálogo de agora (o coordenador grava o id da outbox em `screenOutboxId`). */
     val menuRebuilt: Boolean = false,
-    /** A resposta traz o que o cliente precisa para responder o passo que ficou (ver `showsWhatToAnswer`). */
-    val showsWhatToAnswer: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
     /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
@@ -223,7 +221,6 @@ class OrderTurnRunner(
             state = finalState,
             closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
             menuRebuilt = replyDecision.menuRebuilt && !erased,
-            showsWhatToAnswer = finalReply?.showsWhatToAnswer(finalState.step) == true,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
             createdOrderId = createdOrderId,
             pixReceiptOrderId = (finalReply as? OrderReply.MediaPixReceipt)?.let { receipt ->
