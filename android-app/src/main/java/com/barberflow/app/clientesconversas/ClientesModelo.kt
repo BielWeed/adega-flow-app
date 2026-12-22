@@ -142,7 +142,8 @@ internal fun montarClientes(
     // O cliente apagado pela LGPD sai da lista e das contas (como `visibleClients` na tela de sempre).
     val clientePorId = visibleClients(clients).associateBy { it.id }
     val sessaoPorConversa = sessions.associateBy { it.conversationId }
-    val compartilhados = sharedClientIds(bindings)
+    // As conversas de um cliente apagado não são "2 conversas neste cliente": cada uma recomeça sozinha.
+    val compartilhados = sharedClientIds(bindings) - clients.mapNotNull { c -> c.id.takeIf { c.anonymizedAt != null } }.toSet()
     val idsComConversa = bindings.mapNotNullTo(HashSet()) { it.clientId }
 
     fun provisorioComConversa(c: ClientEntity) = c.ehProvisorioDoRoboComConversa(idsComConversa)

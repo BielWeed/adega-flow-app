@@ -132,8 +132,12 @@ class ConversationBindings(
         dao.saveMessagingBinding(updated)
     }
     suspend fun get(id: String): ConversationBinding? = db.dao().messagingBinding(id)
+    /**
+     * O cliente apagado (LGPD, anonimizado) não é dono de conversa nenhuma: as que ainda apontam para ele não são "duplicadas".
+     * Cada uma recomeça com um cadastro novo na mensagem seguinte (`clientRetired`).
+     */
     suspend fun clientLinkedElsewhere(id: String, clientId: String): Boolean =
-        db.dao().bindingsForClient(clientId).any { it.conversationId != id }
+        db.dao().client(clientId)?.anonymizedAt == null && db.dao().bindingsForClient(clientId).any { it.conversationId != id }
     suspend fun link(id: String, clientId: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
         // LGPD: o cliente apagado ("Cliente removido") continua na tabela, anonimizado, e não pode voltar a ter conversa ligada.

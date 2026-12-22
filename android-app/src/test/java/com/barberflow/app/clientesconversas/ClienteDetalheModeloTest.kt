@@ -104,6 +104,15 @@ class ClienteDetalheModeloTest {
         assertNull("sem cliente: nada de Editar sobre um cadastro apagado", d.clientId)
         assertFalse(d.podeEditar)
         assertEquals(BlocoWhatsApp.Nenhum, d.whatsapp)
+
+        // A folha já aberta: a linha nasceu com o cliente vivo e ele foi apagado depois.
+        val vivo = cliente("Fulano Silva").copy(id = apagado.id)
+        val linha = montarClientes(listOf(vivo), listOf(conversaDoApagado), emptyList(), now, zone, FiltroClientes.TODOS).linhas.single()
+        assertEquals(apagado.id, linha.clientId)
+        val aberta = montarDetalhe(linha, listOf(apagado), listOf(conversaDoApagado), emptyList(), now, zone, RoboAgora.RESPONDE)
+        assertNull(aberta.clientId)
+        assertFalse(aberta.podeEditar)
+        assertEquals(BlocoWhatsApp.Nenhum, aberta.whatsapp)
     }
 
     @Test

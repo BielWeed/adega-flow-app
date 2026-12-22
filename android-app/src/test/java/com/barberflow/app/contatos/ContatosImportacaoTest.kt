@@ -1639,9 +1639,14 @@ class ContatosImportacaoTest {
         val gustavo = contato("k-g", "Gustavo Reis", "(34) 99402-1177")
         val recibo = recibo(gravar(daTela(listOf(gustavo)), listOf(gustavo)))
         assertEquals(1, recibo.telefonesCompletados)
-        runBlocking { apagar("c-gustavo") }
+        runBlocking {
+            apagar("c-gustavo")
+            // Linha apagada que ainda tem o telefone (cópia antiga restaurada): sem o guarda, o desfazer mexeria nela e falharia.
+            dao.saveClient(dao.client("c-gustavo")!!.copy(phone = "(34) 99402-1177"))
+        }
+        val apagado = runBlocking { dao.client("c-gustavo") }
 
         assertTrue(runBlocking { importacao.desfazer(recibo) } is ResultadoDesfazer.Desfeito)
-        assertEquals("", runBlocking { dao.client("c-gustavo") }!!.phone)
+        assertEquals("a linha apagada não muda", apagado, runBlocking { dao.client("c-gustavo") })
     }
 }

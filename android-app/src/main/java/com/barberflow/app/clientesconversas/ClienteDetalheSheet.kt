@@ -184,7 +184,7 @@ internal fun montarDetalhe(
     val cliente = linha.clientId?.let { id -> clients.firstOrNull { it.id == id && it.anonymizedAt == null } }
     val porId = bindings.associateBy { it.conversationId }
     val sessaoPorId = sessions.associateBy { it.conversationId }
-    val compartilhados = sharedClientIds(bindings)
+    val compartilhados = sharedClientIds(bindings) - clients.mapNotNull { c -> c.id.takeIf { c.anonymizedAt != null } }.toSet()
     val minhas = linha.conversationIds.mapNotNull { porId[it] }
     val ativas = minhas.filter { !it.blocked }
     val bloqueadas = minhas.filter { it.blocked }

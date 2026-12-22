@@ -1289,7 +1289,7 @@ class OperationalMessageProcessor(
             if (binding.paused && !pauseExpiredBeforeOverdue) return false
             val clientId = binding.clientId
             if (clientId != null &&
-                (dao.client(clientId) == null || dao.bindingsForClient(clientId).any { it.conversationId != batch.identityHash })
+                (dao.client(clientId) == null || ConversationBindings(db).clientLinkedElsewhere(batch.identityHash, clientId))
             ) {
                 return false
             }
