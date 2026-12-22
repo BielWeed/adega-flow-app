@@ -142,7 +142,8 @@ class UpdateKeyVault internal constructor(
         if (!publicKeyFile.isFile) {
             throw IllegalStateException(
                 "A chave pública de atualização ($PUBLIC_KEY_FILE) não foi encontrada em ${dir.absolutePath}. " +
-                    "Rode 'atualizacao-chaves' em uma pasta limpa ou restaure o par completo do backup.",
+                    "Restaure o par completo da cópia de segurança (pen drive). Não crie outra chave: " +
+                    "os aparelhos instalados recusam chave nova.",
             )
         }
         if (publicKeyFile.length() > MAX_PUBLIC_KEY_FILE_BYTES) {

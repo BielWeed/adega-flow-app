@@ -866,6 +866,7 @@ class UpdateManifestToolTest {
         assertTrue("deve mostrar horário em Brasília: $equalMsg", equalMsg.contains("15/12/2026 12:00:00"))
         assertTrue("deve explicar causa provável (relógio): $equalMsg", equalMsg.contains("relógio do computador atrasado", ignoreCase = true))
         assertTrue("deve explicar causa provável (assinado antes): $equalMsg", equalMsg.contains("já foi ao ar", ignoreCase = true))
+        assertTrue("deve citar relógio adiantado antes: $equalMsg", equalMsg.contains("adiantado numa publicação anterior"))
         assertArrayEquals(originalBytes, manifestFile.readBytes())
 
         // Carimbo menor (relógio atrasado em 60s): recusa mostrando os dois horários, sem estragar --saida.
