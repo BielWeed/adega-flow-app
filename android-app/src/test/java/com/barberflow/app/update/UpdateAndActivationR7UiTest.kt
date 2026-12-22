@@ -39,6 +39,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.time.Duration
@@ -179,6 +180,41 @@ class UpdateAndActivationR7UiTest {
 
         shows(activity, "Atualizações", "Versão do app", "Atualizar agora")
         assertEquals(1, fetches.get())
+    }
+
+    /**
+     * K4q na tela de verdade: o botão é de um retrato antigo (o Compose ainda não redesenhou) e o vigia retirou a versão antes do toque.
+     * O `UpdatePanel` tem de pedir `startUpdateIfShown`; com `startUpdate` a versão retirada baixaria.
+     */
+    @Test(timeout = 30_000)
+    fun `tap on Atualizar agora drawn before the withdrawal downloads nothing`() {
+        val nowMs = 1_800_000_000_000L
+        val config = testConfig()
+        val update = sampleUpdate(BuildConfig.VERSION_CODE + 1, "0.9.0", nowMs)
+        val downloads = AtomicInteger(0)
+
+        UpdateRuntime.configProvider = { config }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.manifestReader = { ManifestReading(update, 2_000L) }
+        UpdateRuntime.canInstallChecker = { true }
+        UpdateRuntime.apkDownloader = { _, _, _, _ ->
+            downloads.incrementAndGet()
+            throw IOException("sem rede no teste")
+        }
+
+        val started = Robolectric.buildActivity(MainActivity::class.java, MainActivity.openUpdatesIntent(context)).setup()
+        controller = started
+        val activity = started.get()
+        shows(activity, "Atualizações", "Versão do app", "Atualizar agora")
+
+        // Sem `settle` entre a retirada e o toque: o botão na tela ainda é o da versão retirada.
+        UpdateRuntime.publishBackgroundNoUpdate(context, 3_000L)
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+        click(activity, "Atualizar agora")
+
+        Thread.sleep(300)
+        assertEquals("a versão retirada não é baixada", 0, downloads.get())
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
     }
 
     @Test(timeout = 30_000)
