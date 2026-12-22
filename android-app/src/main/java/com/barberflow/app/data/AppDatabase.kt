@@ -40,6 +40,10 @@ data class OutboxEntity(
     @ColumnInfo(defaultValue = "0") val nextAttemptAt: Long = 0,
 )
 
+/** A mensagem saiu ou pode ter saído: enviada, incerta, ou incerta que a dona já conferiu. */
+internal fun OutboxEntity.mayHaveArrived(): Boolean =
+    state == "SENT" || state == "UNCERTAIN" || (state == "FAILED" && nextAttemptAt == OUTBOX_ACKNOWLEDGED_UNCERTAIN)
+
 @Entity(tableName = "bot_settings")
 data class BotSettingsEntity(
     @PrimaryKey val singleton: Int = 1,

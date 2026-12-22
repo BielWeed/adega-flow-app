@@ -1,6 +1,7 @@
 package com.barberflow.app.conversation
 
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.data.mayHaveArrived
 
 /**
  * O cliente pediu uma pessoa da loja e a conversa está esperando (sessão em `HANDOFF` com o motivo `HUMAN` no vínculo:
@@ -92,7 +93,7 @@ object HumanWaiting {
      * mensagem que nunca saiu.
      */
     private fun counts(row: OutboxEntity): Boolean =
-        row.state == "PENDING" || row.state == "UNCERTAIN" || row.state == "SENT"
+        row.state == "PENDING" || row.mayHaveArrived()
 
     /**
      * @property carry aviso ou lembrete ainda PENDENTE (adiado por pacing ou notificação trocada): continua valendo, não se

@@ -667,6 +667,18 @@ class ScreenNotDeliveredTest {
     }
 
     @Test
+    fun `summary acknowledged as uncertain - the first 1 confirms the order`() = runBlocking<Unit> {
+        val chat = newChat()
+        sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1", "Rua B, 45")
+        lose(chat, "1", "UNCERTAIN")
+        assertEquals(OrderStep.REVIEW, state(chat).step)
+        assertEquals(1, db.dao().acknowledgeUncertainOutbox())
+
+        say(chat, "1")
+        assertEquals(OrderStep.COMPLETE, state(chat).step)
+    }
+
+    @Test
     fun `a reply that really failed is still shown again after the acknowledgement`() = runBlocking<Unit> {
         val chat = newChat()
         say(chat, "Oi")

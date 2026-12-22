@@ -9,8 +9,8 @@ import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
-import com.barberflow.app.data.OUTBOX_ACKNOWLEDGED_UNCERTAIN
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.data.mayHaveArrived
 import com.barberflow.app.messaging.InboundConversationCoordinator
 import com.barberflow.app.messaging.InboundConversationEngine
 import com.barberflow.app.messaging.InboundTurn
@@ -310,13 +310,13 @@ class OrderConversationCoordinator(
         val reviewUndelivered = stored != null && !timedOut && stored.state.step == OrderStep.REVIEW &&
             stored.state.reviewOutboxId.let { id ->
                 id == null || dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
-                    .none { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+                    .none { it.id == id && it.mayHaveArrived() }
             }
         // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
         val closedNoticeDelivered = stored != null &&
             stored.state.closedNoticeOutboxId.let { id ->
                 id != null && dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
-                    .any { it.id == id && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+                    .any { it.id == id && it.mayHaveArrived() }
             }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
@@ -541,7 +541,7 @@ class OrderConversationCoordinator(
         val prefix = askNamePrefix(clientId, orderKey)
         return db.dao().outboxForConversation(conversationId, OUTBOX_HISTORY_LIMIT)
             .takeWhile { !it.deduplicationKey.startsWith(HumanWaiting.HANDOFF_PREFIX) }
-            .any { it.deduplicationKey.startsWith(prefix) && (it.state == OUTBOX_STATE_SENT || it.state == OUTBOX_STATE_UNCERTAIN) }
+            .any { it.deduplicationKey.startsWith(prefix) && it.mayHaveArrived() }
     }
 
     /**
@@ -553,8 +553,7 @@ class OrderConversationCoordinator(
         val id = state.screenOutboxId ?: return Screen.REACHED
         val row = db.dao().outboxMessage(id)?.takeIf { it.conversationId == conversationId } ?: return Screen.LOST
         return when {
-            row.state == OUTBOX_STATE_SENT || row.state == OUTBOX_STATE_UNCERTAIN -> Screen.REACHED
-            row.state == OUTBOX_STATE_FAILED && row.nextAttemptAt == OUTBOX_ACKNOWLEDGED_UNCERTAIN -> Screen.REACHED
+            row.mayHaveArrived() -> Screen.REACHED
             row.state != OUTBOX_STATE_PENDING || row.attempts >= MAX_OUTBOX_ATTEMPTS -> Screen.LOST
             id in typedAheadScreens -> Screen.REACHED
             else -> Screen.QUEUED
@@ -612,9 +611,6 @@ class OrderConversationCoordinator(
         internal fun askNamePrefix(clientId: String, orderKey: String): String =
             "askname:${clientId.length}:$clientId:${orderKey.length}:$orderKey:"
         private const val OUTBOX_STATE_PENDING: String = "PENDING"
-        private const val OUTBOX_STATE_SENT: String = "SENT"
-        private const val OUTBOX_STATE_UNCERTAIN: String = "UNCERTAIN"
-        private const val OUTBOX_STATE_FAILED: String = "FAILED"
         private const val MAX_OUTBOX_ATTEMPTS: Int = 3
         private const val OUTBOX_HISTORY_LIMIT: Int = 100
 

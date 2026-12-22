@@ -10,6 +10,7 @@ import com.barberflow.app.adega.conversation.roomOrderTurnRunner
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversation.OutboxSend
+import com.barberflow.app.data.OUTBOX_ACKNOWLEDGED_UNCERTAIN
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -763,6 +764,10 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
         val recent = listOf(row(HumanWaiting.waitKey(chat, now - 60_000L, "r"), "SENT"))
         assertFalse(HumanWaiting.plan(recent, chat, now).reminderDue)
+        val acknowledged = recent.map { it.copy(state = "FAILED", nextAttemptAt = OUTBOX_ACKNOWLEDGED_UNCERTAIN) }
+        assertFalse("incerta que a dona já conferiu pode ter saído: conta", HumanWaiting.plan(acknowledged, chat, now).reminderDue)
+        val failed = recent.map { it.copy(state = "FAILED") }
+        assertTrue("falha de verdade não conta", HumanWaiting.plan(failed, chat, now).reminderDue)
         val future = listOf(row(HumanWaiting.waitKey(chat, now + 60_000L, "f"), "SENT"))
         assertFalse("relógio recuado: na dúvida, calado", HumanWaiting.plan(future, chat, now).reminderDue)
         val carried = listOf(row(HumanWaiting.waitKey(chat, 0L, "p"), "PENDING"))
