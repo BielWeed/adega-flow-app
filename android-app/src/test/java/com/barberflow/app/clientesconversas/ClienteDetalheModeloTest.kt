@@ -6,6 +6,7 @@ import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.RobotStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -59,14 +60,14 @@ class ClienteDetalheModeloTest {
     )
 
     /** O detalhe da pessoa [nome], achada na lista Todos (ou na que a tem) como a tela acharia. */
-    private fun detalhe(m: Mundo, nome: String, roboLigado: Boolean = true, quando: Long = now): ClienteDetalheModelo {
+    private fun detalhe(m: Mundo, nome: String, roboLigado: Boolean = true, quando: Long = now, robo: RoboAgora = if (roboLigado) RoboAgora.RESPONDE else RoboAgora.DESLIGADO): ClienteDetalheModelo {
         var linha: ClienteLinhaModelo? = null
         for (filtro in FiltroClientes.entries) {
             val modelo = montarClientes(m.clients, m.bindings, m.sessions, quando, zone, filtro)
             linha = (modelo.linhas + modelo.queEscreveram).firstOrNull { it.nome == nome }
             if (linha != null) break
         }
-        return montarDetalhe(requireNotNull(linha) { "sem linha para $nome" }, m.clients, m.bindings, m.sessions, quando, zone, roboLigado)
+        return montarDetalhe(requireNotNull(linha) { "sem linha para $nome" }, m.clients, m.bindings, m.sessions, quando, zone, robo)
     }
 
     private val bruno = cliente("Bruno Lima", "(34) 99702-3344", ultimoPedido = at("10:00", "2026-12-03"))
@@ -103,6 +104,34 @@ class ClienteDetalheModeloTest {
         assertNull("sem cliente: nada de Editar sobre um cadastro apagado", d.clientId)
         assertFalse(d.podeEditar)
         assertEquals(BlocoWhatsApp.Nenhum, d.whatsapp)
+    }
+
+    @Test
+    fun `the sheet only says respondendo when the robot can really answer`() {
+        val livre = Mundo(listOf(bruno), listOf(conversa("b1", "Bruno Lima", bruno.id)))
+        assertEquals(ClientesTextos.STATUS_RESPONDE_TITULO, detalhe(livre, "Bruno Lima").status.titulo)
+        val parado = detalhe(livre, "Bruno Lima", robo = RoboAgora.FALTA_PASSO).status
+        assertEquals("O robô não está respondendo", parado.titulo)
+        assertEquals("Falta um passo. Veja o aviso no topo de Clientes.", parado.texto)
+        assertEquals(PontoStatus.ESCURO, parado.ponto)
+        assertEquals("Conferindo o robô…", detalhe(livre, "Bruno Lima", robo = RoboAgora.CONFERINDO).status.titulo)
+        // Quem está com você continua com você: isso é verdade com o robô parado ou não.
+        assertEquals(ClientesTextos.STATUS_COM_VOCE_TITULO, detalhe(Mundo(listOf(bruno), listOf(brunoConversa)), "Bruno Lima", robo = RoboAgora.FALTA_PASSO).status.titulo)
+    }
+
+    /** Os três defeitos vistos na Adega: sem ativação, sem a permissão de notificação e com o ouvinte desconectado a ficha dizia que respondia. */
+    @Test
+    fun `without activation, notification access or a connected listener the sheet never says the robot answers`() {
+        val pronto = RobotStatus(licensed = true, notificationPermission = true, listenerConnected = true, operationalConsent = true, paused = false)
+        val livre = Mundo(listOf(bruno), listOf(conversa("b1", "Bruno Lima", bruno.id)))
+        assertEquals(ClientesTextos.STATUS_RESPONDE_TITULO, detalhe(livre, "Bruno Lima", robo = roboGeralEstado(pronto, 0).agora()).status.titulo)
+        val semUmPasso = listOf(pronto.copy(licensed = false), pronto.copy(notificationPermission = false), pronto.copy(listenerConnected = false))
+        for (status in semUmPasso) {
+            val agora = roboGeralEstado(status, 0).agora()
+            assertEquals("$status", RoboAgora.FALTA_PASSO, agora)
+            assertEquals("$status", ClientesTextos.STATUS_PARADO_TITULO, detalhe(livre, "Bruno Lima", robo = agora).status.titulo)
+        }
+        assertEquals(RoboAgora.CONFERINDO, roboGeralEstado(null, 0).agora())
     }
 
     @Test
@@ -428,7 +457,7 @@ class ClienteDetalheModeloTest {
         val linhaErro = (modeloErro.linhas + modeloErro.queEscreveram).single { it.nome == tel }
         val dErro = montarDetalhe(
             linhaErro, emptyList(), listOf(pausada), emptyList(), now, zone,
-            roboGeralLigado = false, conversasLidas = false,
+            robo = RoboAgora.DESLIGADO, conversasLidas = false,
         )
         assertEquals("Não deu para conferir a conversa de +55 34 99877-1203 agora", dErro.status.quandoLigar)
     }

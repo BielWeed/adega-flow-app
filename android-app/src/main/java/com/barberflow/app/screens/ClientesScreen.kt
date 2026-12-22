@@ -106,8 +106,8 @@ import com.barberflow.app.clientesconversas.FiltroClientes
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.RoboGeralCard
-import com.barberflow.app.clientesconversas.RoboGeralEstado
 import com.barberflow.app.clientesconversas.VazioClientes
+import com.barberflow.app.clientesconversas.agora
 import com.barberflow.app.clientesconversas.candidatosDeCliente
 import com.barberflow.app.clientesconversas.montarClientes
 import com.barberflow.app.clientesconversas.montarDetalhe
@@ -386,9 +386,9 @@ internal fun ClientesTela(
         if (data.conversationsFailed) emptyList() else waitingForStore(data.messagingBindings, data.conversations, data.clients, nowEpochMs)
     }
 
-    // Robô desligado para todos só muda o texto do detalhe (04e); sem leitura ainda, conta como ligado.
-    val roboLigado = robot?.paused != true
     val roboEstado = remember(robot, modelo.atendendoAgora) { roboGeralEstado(robot, modelo.atendendoAgora) }
+    // O mesmo estado do cartão do topo manda no texto da ficha e da aba vazia: os três nunca se contradizem.
+    val roboAgora = roboEstado.agora()
 
     fun alternarRobo(ligar: Boolean) {
         // A mesma porta da Instalação (messaging/RobotToggle.kt); o estado novo chega sozinho pelo rememberRobotStatus.
@@ -562,7 +562,7 @@ internal fun ClientesTela(
                         )
                         VazioClientes.COM_VOCE -> ClientesVazioComVoce(
                             modifier = lateral,
-                            roboCuidando = roboEstado is RoboGeralEstado.Ligado || roboEstado is RoboGeralEstado.Conferindo,
+                            robo = roboAgora,
                         )
                         VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(onBloquearDosContatos = bloquearDosContatos, modifier = lateral)
                         VazioClientes.SEM_RESULTADO -> EmptyClientsCard(
@@ -691,7 +691,7 @@ internal fun ClientesTela(
 
     if (detalheChave != null && linhaDoDetalhe != null) {
         val linha = linhaDoDetalhe
-        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboLigado, data.conversationsFailed) {
+        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboAgora, data.conversationsFailed) {
             montarDetalhe(
                 linha = linha,
                 clients = data.clients,
@@ -699,7 +699,7 @@ internal fun ClientesTela(
                 sessions = data.conversations,
                     now = nowEpochMs,
                 zone = data.zone,
-                roboGeralLigado = roboLigado,
+                robo = roboAgora,
                 conversasLidas = !data.conversationsFailed,
             )
         }

@@ -147,6 +147,13 @@ class ContatosReconhecimentoTest {
     }
 
     @Test
+    fun `a provisional client of the robot is only someone who wrote`() {
+        val provisorio = clientes.map { if (it.id == "c-gustavo") it.copy(nameConfirmed = false) else it }
+        val resultado = reconhecer(contato("k-gustavo", "Gustavo Reis", "(34) 99555-0001"), clientes = provisorio).single()
+        assertEquals(Reconhecimento.JaConversou("wa:gustavo"), resultado.reconhecimento)
+    }
+
+    @Test
     fun `two conversations of the same client with the same name still link to that client`() {
         val resultado = reconhecer(
             contato("k-gustavo", "Gustavo Reis", "(34) 99555-0001"),

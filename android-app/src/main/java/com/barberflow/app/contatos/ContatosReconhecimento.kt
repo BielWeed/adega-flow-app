@@ -5,6 +5,7 @@ import com.barberflow.app.clientes.normalizeSearchText
 import com.barberflow.app.clientes.phoneComparisonKey
 import com.barberflow.app.clientes.phoneMatchesDigitQuery
 import com.barberflow.app.clientes.phonesMatchForComparison
+import com.barberflow.app.clientesconversas.ehProvisorioDoRobo
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 
@@ -96,7 +97,9 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
  * - Senão, nome igual ao de uma conversa de cliente sem telefone: [Reconhecimento.JaEClientePeloWhatsApp], mas só quando o
  *   nome é de UM contato só e a conversa leva a UM cliente só. Com dúvida, nunca liga: um telefone no cliente errado
  *   não se percebe depois.
- * - Senão, nome igual ao de uma conversa: [Reconhecimento.JaConversou].
+ * - Senão, nome igual ao de uma conversa: [Reconhecimento.JaConversou]. Vale também para quem só tem o cadastro PROVISÓRIO do robô
+ *   (primeira mensagem, nome não confirmado): em Clientes ele "não é cliente" (D3), então aqui é a dona quem escolhe. Tratá-lo como
+ *   cliente gravava o telefone nele sem ninguém marcar a linha.
  * - Senão: [Reconhecimento.Livre].
  *
  * Nomes que não servem para reconhecer (vazio, "Conversa", começando com "~", com cara de número) nunca casam. Marcador
@@ -131,7 +134,7 @@ internal fun reconhecerContatos(
             else -> {
                 val donos = conversasDoNome.map { it.clientId }.toSet()
                 val dono = donos.singleOrNull()?.let { clientesPorId[it] }
-                if (!repetido && dono != null && dono.phone.isBlank()) {
+                if (!repetido && dono != null && dono.phone.isBlank() && !dono.ehProvisorioDoRobo()) {
                     Reconhecimento.JaEClientePeloWhatsApp(dono.id)
                 } else {
                     Reconhecimento.JaConversou(conversasDoNome.first().conversationId)

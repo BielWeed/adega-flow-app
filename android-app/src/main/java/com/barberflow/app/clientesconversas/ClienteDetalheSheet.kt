@@ -166,7 +166,7 @@ internal fun primeiroNomeDe(nome: String): String {
 /**
  * O detalhe de UMA pessoa (a [linha] da lista) com o que o banco tem agora. As conversas dela são as de [ClienteLinhaModelo.
  * conversationIds]; o estado de cada uma sai da MESMA regra da lista ([estadoDaConversa]) e, entre as ativas, a que mais
- * precisa do dono manda no texto e no botão Devolver. [roboGeralLigado] só muda o texto do status (04e), nunca os botões.
+ * precisa do dono manda no texto e no botão Devolver. [robo] só muda o texto do status (04e), nunca os botões.
  */
 internal fun montarDetalhe(
     linha: ClienteLinhaModelo,
@@ -175,9 +175,10 @@ internal fun montarDetalhe(
     sessions: List<ConversationSessionEntity>,
     now: Long,
     zone: ZoneId,
-    roboGeralLigado: Boolean,
+    robo: RoboAgora,
     conversasLidas: Boolean = true,
 ): ClienteDetalheModelo {
+    val roboGeralLigado = robo != RoboAgora.DESLIGADO
     // Cliente apagado pela LGPD (anonimizado) conta como ausente: a folha aberta não pode mais parecer a de um cliente ativo.
     val cliente = linha.clientId?.let { id -> clients.firstOrNull { it.id == id && it.anonymizedAt == null } }
     val porId = bindings.associateBy { it.conversationId }
@@ -243,7 +244,7 @@ internal fun montarDetalhe(
         nome = nome,
         subtitulos = subtitulos(cliente, minhas, logica, now, zone),
         podeEditar = cliente != null,
-        status = status(estado, naoECliente, primeiroNome, zone, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
+        status = status(estado, naoECliente, primeiroNome, zone, robo, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
         bloquearConversaIds = ativas.map { it.conversationId },
         desbloquearConversaIds = bloqueadas.map { it.conversationId },
@@ -299,7 +300,7 @@ private fun subtitulos(
     return listOf(primeira, segunda)
 }
 
-private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId, bloqueadasReais: Int): StatusDetalhe {
+private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId, robo: RoboAgora, bloqueadasReais: Int): StatusDetalhe {
     if (estado is ConversaEstado.RoboDesligadoParaTodos) {
         return StatusDetalhe(
             icone = null,
@@ -336,10 +337,17 @@ private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: S
         ConversaEstado.NaoConferido -> StatusDetalhe(
             null, PontoStatus.CLARO, ClientesTextos.STATUS_NAO_CONFERIDO_TITULO, ClientesTextos.STATUS_NAO_CONFERIDO_TEXTO, null,
         )
-        ConversaEstado.RoboResponde -> StatusDetalhe(
-            null, PontoStatus.VERDE, ClientesTextos.STATUS_RESPONDE_TITULO,
-            if (naoECliente) ClientesTextos.STATUS_RESPONDE_NOVO_TEXTO else ClientesTextos.STATUS_RESPONDE_TEXTO, null,
-        )
+        // "Respondendo" só com o robô de fato respondendo: sem ativação, permissão ou conexão ele não foi desligado, mas está mudo.
+        ConversaEstado.RoboResponde -> when (robo) {
+            RoboAgora.RESPONDE, RoboAgora.DESLIGADO -> StatusDetalhe(
+                null, PontoStatus.VERDE, ClientesTextos.STATUS_RESPONDE_TITULO,
+                if (naoECliente) ClientesTextos.STATUS_RESPONDE_NOVO_TEXTO else ClientesTextos.STATUS_RESPONDE_TEXTO, null,
+            )
+            RoboAgora.FALTA_PASSO ->
+                StatusDetalhe(null, PontoStatus.ESCURO, ClientesTextos.STATUS_PARADO_TITULO, ClientesTextos.STATUS_PARADO_TEXTO, null)
+            RoboAgora.CONFERINDO ->
+                StatusDetalhe(null, PontoStatus.CLARO, ClientesTextos.STATUS_CONFERINDO_TITULO, ClientesTextos.STATUS_CONFERINDO_TEXTO, null)
+        }
         is ConversaEstado.RoboDesligadoParaTodos -> error("tratado acima")
     }
 }

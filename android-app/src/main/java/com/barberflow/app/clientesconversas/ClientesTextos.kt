@@ -83,6 +83,8 @@ internal object ClientesTextos {
     const val VAZIO_COM_VOCE_TEXTO = "O robô está cuidando de todas as conversas."
     // Robô desligado, pausado ou sem um passo feito: "o robô está cuidando" seria mentira.
     const val VAZIO_COM_VOCE_TEXTO_ROBO_PARADO = "Nenhuma conversa pediu você. Com o robô desligado, ninguém recebe resposta dele."
+    // Sem saber ainda se ele responde (o estado não foi lido): só o que os dados mostram.
+    const val VAZIO_COM_VOCE_TEXTO_CONFERINDO = "Nenhuma conversa pediu você."
     const val VAZIO_BLOQUEADOS_TITULO = "Ninguém bloqueado"
     const val VAZIO_BLOQUEADOS_TEXTO =
         "Bloqueie quem não é cliente, como fornecedor ou família. O robô não responde essas pessoas."
@@ -166,6 +168,11 @@ internal object ClientesTextos {
     fun desbloquearTitulo(nome: String): String = "Desbloquear $nome?"
     const val DESBLOQUEAR_AVISO =
         "Esta pessoa tem outra conversa ativa. Ao desbloquear, o robô vai parar de responder até você indicar em Corrigir qual conversa é dele."
+    // Falta um passo (ativação, permissão, conexão): ele não foi desligado, mas não responde ninguém.
+    const val STATUS_PARADO_TITULO = "O robô não está respondendo"
+    const val STATUS_PARADO_TEXTO = "Falta um passo. Veja o aviso no topo de Clientes."
+    const val STATUS_CONFERINDO_TITULO = "Conferindo o robô…"
+    const val STATUS_CONFERINDO_TEXTO = "O app ainda está vendo se ele pode responder."
     const val STATUS_DESLIGADO_TEXTO = "Ligue no topo de Clientes. Enquanto estiver desligado, ninguém recebe resposta."
     const val STATUS_DUAS_TEXTO =
         "Para ninguém ver os pedidos de outra pessoa, o robô parou nas duas. Toque em Corrigir na conversa que não é dele."
