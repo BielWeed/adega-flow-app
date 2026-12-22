@@ -330,7 +330,6 @@ internal suspend fun bloquearAoMudarRotulo(
             return false
         }
     }
-    }
     val id = atual.conversationId
     dao.deleteInboundEvent(soltaEventKey(id))
     dao.cancelPendingOutbox(id)
