@@ -42,9 +42,18 @@ class UpdateNotificationCanalDesligadoTest {
         shadowOf(context as Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    /**
+     * O que a dona faz nos Ajustes do Android. Apagar e recriar o canal não serve: o Android devolve o canal apagado com a
+     * importância antiga.
+     */
     private fun canal(importancia: Int) {
-        manager.deleteNotificationChannel(UpdateNotification.CHANNEL_ID)
-        manager.createNotificationChannel(NotificationChannel(UpdateNotification.CHANNEL_ID, UpdateNotification.CHANNEL_NAME, importancia))
+        val atual = manager.getNotificationChannel(UpdateNotification.CHANNEL_ID)
+        if (atual != null) {
+            atual.importance = importancia
+        } else {
+            manager.createNotificationChannel(NotificationChannel(UpdateNotification.CHANNEL_ID, UpdateNotification.CHANNEL_NAME, importancia))
+        }
+        assertEquals(importancia, manager.getNotificationChannel(UpdateNotification.CHANNEL_ID).importance)
     }
 
     @Test fun `canal desligado nao queima o aviso e ao religar a versao e avisada uma vez`() {
