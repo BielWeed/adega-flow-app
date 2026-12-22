@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.ui.shell.MainTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 /** O toque na notificação ("Ver conversa", "Pedido novo") abre o app na aba certa, sem sobrar extra para o próximo toque. */
 @RunWith(RobolectricTestRunner::class)
@@ -53,8 +55,11 @@ class MainActivityOpenTabTest {
         val intent = MainActivity.openTabIntent(context, MainTab.CLIENTES, Uri.parse("adegaflow://pedido-loja/x"))
         val controller = Robolectric.buildActivity(MainActivity::class.java, intent).setup()
         try {
-            val on = screenTexts(controller.get())
-            assertTrue("esperava a aba Clientes; tem: $on", on.any { it == "Nenhum cliente ainda" } && on.any { it == "Trazer dos contatos" })
+            // Aba certa E leituras chegadas: o estado vazio só aparece depois delas, e o cartão do robô sai de "Conferindo…".
+            fun chegou(textos: List<String>) =
+                "Nenhum cliente ainda" in textos && "Trazer dos contatos" in textos && ClientesTextos.ROBO_CONFERINDO !in textos
+            val on = screenTexts(controller.get(), ::chegou)
+            assertTrue("esperava a aba Clientes já carregada; tem: $on", chegou(on))
             assertFalse("o extra sai da intenção (não reabre a aba na rotação)", controller.get().intent.hasExtra(MainActivity.EXTRA_OPEN_TAB))
         } finally {
             controller.destroy()
@@ -62,14 +67,19 @@ class MainActivityOpenTabTest {
     }
 
     @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
-    private fun screenTexts(activity: MainActivity): List<String> {
-        repeat(5) {
+    private fun screenTexts(activity: MainActivity, ate: (List<String>) -> Boolean): List<String> {
+        fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequence { yield(node); node.children.forEach { yieldAll(walk(it)) } }
+        // As leituras (Room e Dispatchers.IO) rodam em linhas de verdade, que o relógio virtual não espera: num computador
+        // carregado cinco voltas seguidas acabavam antes delas. Espera em tempo real, com prazo.
+        val prazo = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (true) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
             findRoot(activity.window.decorView)?.measureAndLayoutForTest()
+            val root = findRoot(activity.window.decorView)?.semanticsOwner?.rootSemanticsNode ?: error("Compose não montou")
+            val textos = walk(root).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }.toList()
+            if (ate(textos) || System.nanoTime() > prazo) return textos
+            Thread.sleep(25)
         }
-        val root = findRoot(activity.window.decorView)?.semanticsOwner?.rootSemanticsNode ?: error("Compose não montou")
-        fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequence { yield(node); node.children.forEach { yieldAll(walk(it)) } }
-        return walk(root).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }.toList()
     }
 
     @OptIn(InternalComposeUiApi::class)
