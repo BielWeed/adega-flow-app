@@ -357,4 +357,23 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         mostra("Marcar os 2 como cliente?")
         naoMostra("Marcar os 0 como cliente?")
     }
+
+    /** O Android matou o app com a lista aberta: o que a tela salvou volta, o [ContatosFluxo] (ViewModel) não. */
+    @Test
+    fun `after the system kills the app the next opening starts without the old choices`() {
+        abrirListaDeContatos()
+        marcar("Cliente", "Carlos Mendes")
+        clicar("Escolhidos")
+        mostra("1 cliente")
+
+        activity.viewModelStore.clear()
+        recriar()
+        naoMostra("Salvar escolhas")
+
+        clicar("Bloqueados")
+        clicar("Bloquear dos contatos")
+        esperar("a lista abriu de novo") { texts().contains("Carlos Mendes") }
+        mostra("Nada escolhido ainda", "Diego Costa")
+        naoMostra("1 cliente")
+    }
 }

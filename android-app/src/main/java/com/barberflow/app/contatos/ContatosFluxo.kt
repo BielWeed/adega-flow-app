@@ -9,6 +9,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +23,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.TelaCheiaDialog
+import java.util.UUID
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.launch
 
@@ -73,6 +75,13 @@ internal class ContatosFluxo : ViewModel() {
     var falhouAoSalvar by mutableStateOf(false)
         private set
 
+    /**
+     * Qual abertura do caminho é esta. As escolhas da lista moram no estado salvo da tela, que sobrevive ao Android matar o app; este
+     * [ContatosFluxo] não. Sem a chave nova, "Bloquear dos contatos" abria depois com as marcas e a aba de um "Trazer" antigo.
+     */
+    var abertura = ""
+        private set
+
     private var ultimasEscolhas: ContatosEscolhas? = null
 
     /**
@@ -99,6 +108,7 @@ internal class ContatosFluxo : ViewModel() {
         if (etapa != EtapaContatos.FECHADO || salvando) return
         this.caminho = caminho
         falhouAoSalvar = false
+        abertura = UUID.randomUUID().toString()
         etapa = if (jaTemPermissao) EtapaContatos.LISTA else EtapaContatos.PERMISSAO
     }
 
@@ -262,15 +272,17 @@ internal fun ContatosFluxoTela(
             onFechar = { fluxo.fechar() },
         )
         EtapaContatos.LISTA -> {
-            ContatosListaDialogo(
-                fonte = fonte,
-                clientes = clientes,
-                conversas = conversas,
-                onSalvar = { fluxo.salvar(it, importacao) },
-                onFechar = { fluxo.fechar() },
-                salvando = fluxo.salvando,
-                bancoCarregado = bancoCarregado,
-            )
+            key(fluxo.abertura) {
+                ContatosListaDialogo(
+                    fonte = fonte,
+                    clientes = clientes,
+                    conversas = conversas,
+                    onSalvar = { fluxo.salvar(it, importacao) },
+                    onFechar = { fluxo.fechar() },
+                    salvando = fluxo.salvando,
+                    bancoCarregado = bancoCarregado,
+                )
+            }
             if (fluxo.falhouAoSalvar) {
                 ConfirmacaoDialogo(
                     titulo = ContatosTextos.SALVAR_FALHOU_TITULO,
