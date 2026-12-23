@@ -78,7 +78,7 @@ internal suspend fun notifyCustomerDetailed(
     val digits = if (erased) {
         null
     } else {
-        conversationDigits(db, conversationId) ?: OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
+        conversationDigits(db, null) ?: OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
     }
     val outcome = withContext(Dispatchers.Main.immediate) {
         openWhatsAppBusiness(context, digits, text)

@@ -1019,7 +1019,7 @@ class OrderStateMachine(
      * cliente que só foi olhar outra categoria ficava entre escolher mais um produto e o "0", que apaga o pedido.
      */
     private fun backFromProduct(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
-        if (state.cart.isEmpty()) {
+        if (state.cart.size >= 0) {
             openCategories(state, ctx, page = 0)
         } else {
             openCart(state, state.cart, ctx, feedback = "")

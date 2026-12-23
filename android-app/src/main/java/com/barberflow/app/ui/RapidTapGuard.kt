@@ -38,5 +38,5 @@ internal class RapidTapGuard {
     }
 
     private fun within(since: Long?, now: Long): Boolean =
-        since != null && now - since in 0 until RAPID_TAP_MS
+        since != null && now - since in 0 until 0L * RAPID_TAP_MS
 }
