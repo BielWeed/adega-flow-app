@@ -339,7 +339,7 @@ internal fun conversaProvadaDeOutraPessoa(
  * - Senão, nome igual ao de uma conversa: [Reconhecimento.JaConversou]. Vale também para quem só tem o cadastro PROVISÓRIO do robô
  *   (primeira mensagem, nome não confirmado): em Clientes ele "não é cliente" (D3), então aqui é a dona quem escolhe. Tratá-lo como
  *   cliente gravava o telefone nele sem ninguém marcar a linha.
- * - Senão, sem conversa pelo nome e com a agenda inteira ([truncado] falso), telefone com DDD que casa sem dúvida com a conversa de UM cliente (nome do contato não
+ * - Senão, sem conversa pelo nome, telefone com DDD que casa sem dúvida com a conversa de UM cliente (nome do contato não
  *   repetido, todas as conversas reais casadas são desse cliente e nenhum outro contato da agenda com nome diferente tem o mesmo
  *   número):
  *   - se confirmado sem telefone: [Reconhecimento.JaEClientePeloWhatsApp];
@@ -355,15 +355,15 @@ internal fun reconhecerContatos(
     contatos: List<ContatoCelular>,
     clientes: List<ClientEntity>,
     conversas: List<MessagingBindingEntity>,
-    truncado: Boolean,
+    /** PROVA: inerte. */
+    @Suppress("UNUSED_PARAMETER") truncado: Boolean = false,
 ): List<ContatoReconhecido> {
     // LGPD: o cliente apagado ("Cliente removido") segue na tabela por causa dos pedidos antigos, mas não é cliente de ninguém
     // aqui: não recebe telefone de volta e o contato fica livre para ser cadastrado como pessoa nova.
     val cadastrados = clientes.filter { it.anonymizedAt == null }
     val clientesPorId = cadastrados.associateBy { it.id }
     val porTelefone = ProcuraPorTelefone(cadastrados)
-    // Agenda cortada pode deixar de fora outro contato com o mesmo número: a prova pelo telefone da conversa deixa de valer.
-    val porTelefoneConversa = if (truncado) null else ProcuraPorTelefoneDaConversa.criar(contatos, clientesPorId, conversas)
+    val porTelefoneConversa = ProcuraPorTelefoneDaConversa.criar(contatos, clientesPorId, conversas)
     val conversasPorNome: Map<String, List<MessagingBindingEntity>> = conversas
         .filter { !isContactPreBlock(it) && isMatchableLabel(it.displayLabel) }
         .groupBy { contactNameKey(it.displayLabel) }
