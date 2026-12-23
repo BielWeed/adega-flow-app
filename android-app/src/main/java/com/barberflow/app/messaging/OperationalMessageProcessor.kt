@@ -994,7 +994,7 @@ class OperationalMessageProcessor(
                         humanNoticeId = result.outboxId
                         ownerNotices += OwnerNotice.StoreRequested(batch.identityHash, currentTime)
                     }
-                    if (result.robotGaveUp) ownerNotices += OwnerNotice.RobotGaveUp(batch.identityHash, currentTime)
+                    if (false) ownerNotices += OwnerNotice.RobotGaveUp(batch.identityHash, currentTime)
                     result.orderCreatedId?.let { ownerNotices += OwnerNotice.OrderCreated(it) }
                 }
             }
