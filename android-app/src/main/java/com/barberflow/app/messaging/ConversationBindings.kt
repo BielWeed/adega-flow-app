@@ -434,10 +434,7 @@ class ConversationBindings(
             loopHandoffExpired(current, db.dao().conversation(id), now) -> requireNotNull(current.attentionAt)
             else -> return@withTransaction false
         }
-        // Cópia restaurada (ou bloqueio desfeito) com anti-laço antigo: a geração já é mais nova que o fim daquela hora, e
-        // recuar faria o robô responder o que chegou antes da restauração.
-        val generation = maxOf(resumeGeneration(pausedFrom), current.automationSince.takeIf { it <= now } ?: 0L)
-        resumeRowInTransaction(current, generation).resumed
+        resumeRowInTransaction(current, resumeGeneration(pausedFrom)).resumed
     }
 
     private suspend fun resumeInTransaction(id: String, now: Long): ResumeOutcome = db.withTransaction {
