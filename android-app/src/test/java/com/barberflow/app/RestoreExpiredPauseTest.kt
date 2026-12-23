@@ -173,7 +173,8 @@ class RestoreExpiredPauseTest {
         assertEquals(OrderStep.HANDOFF, OrderStateCodec.decode(loopMenu.itemsJson) { "fallback" }.step)
         assertFalse("LOOP não aparece no cartão Esperando atendimento", isWaitingForStore(loop, loopSession))
         assertEquals(
-            ConversaEstado.NaoEntendeu(null),
+            "t0 já tem mais de 5 horas: na tela o LOOP vencido já vale como robô ativo",
+            ConversaEstado.RoboResponde,
             estadoDaConversa(loop, loopSession, emptySet(), restoreNow + 1_000L, roboGeralLigado = true),
         )
         val loopOld = requireNotNull(db.dao().messagingBinding(loopOldPauseChat))
@@ -184,5 +185,34 @@ class RestoreExpiredPauseTest {
         assertNull(db.menus().get(loopOldPauseChat))
         assertFalse("aviso de mídia não segura o robô", requireNotNull(db.dao().messagingBinding(mediaChat)).paused)
         assertNull(db.dao().conversation(mediaChat))
+    }
+
+    @Test fun `conversa em laco (LOOP) recente restaurada mostra hora da volta e volta ao robo apos 1 hora`() = withDatabase { db ->
+        seed(db)
+        val hour = 3_600_000L
+        val t0 = 1_700_000_000_000L
+        val exportNow = t0 + 10 * 60_000L
+        val restoreNow = exportNow + 1_000L
+        val recentLoopChat = "wa:" + "c".repeat(64)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(recentLoopChat, "Marina", "client", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        val exported = LocalDataTransfer(db, now = { exportNow }).exportJson()
+        LocalDataTransfer(db, now = { restoreNow }).restoreJson(exported)
+
+        val loop = requireNotNull(db.dao().messagingBinding(recentLoopChat))
+        val loopSession = requireNotNull(db.dao().conversation(recentLoopChat))
+        assertFalse(loop.paused)
+        assertEquals(0L, loop.pausedAt)
+        assertEquals("LOOP", loop.attentionReason)
+        assertEquals(t0, loop.attentionAt)
+        assertEquals(
+            ConversaEstado.NaoEntendeu(t0 + hour),
+            estadoDaConversa(loop, loopSession, emptySet(), restoreNow + 1_000L, roboGeralLigado = true),
+        )
+        assertEquals(
+            ConversaEstado.RoboResponde,
+            estadoDaConversa(loop, loopSession, emptySet(), t0 + hour, roboGeralLigado = true),
+        )
     }
 }

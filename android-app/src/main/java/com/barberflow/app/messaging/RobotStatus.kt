@@ -144,8 +144,9 @@ fun conversationDisplayState(
     sharedClients: Set<String> = emptySet(),
     now: Long = System.currentTimeMillis(),
 ): ConversationDisplayState {
-    // Pausa de mais de 1 hora (ver [pauseExpired]) já vale como robô ativo: o robô volta na próxima mensagem do cliente.
-    val expired = pauseExpired(binding, now)
+    // Pausa ou parada por anti-laço de mais de 1 hora ([pauseExpired], [loopHandoffExpired]) já vale como robô ativo:
+    // o robô volta na próxima mensagem do cliente.
+    val expired = pauseExpired(binding, now) || loopHandoffExpired(binding, session, now)
     val effectivePaused = binding.paused && !expired
     val effectiveInvalidStreak = if (expired) 0 else binding.invalidStreak
     val waitingOwner = stepNeedsOwner(session?.step) && !expired

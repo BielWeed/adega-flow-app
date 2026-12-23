@@ -1612,7 +1612,7 @@ class LocalDataTransferTest {
                 ),
             ),
         )
-        assertTrue("LOOP restaurado mantém o robô totalmente calado até a dona devolver", postFake.sent.isEmpty())
+        assertTrue("LOOP restaurado mantém o robô calado dentro da hora", postFake.sent.isEmpty())
 
         val restoredBinding = requireNotNull(dao.messagingBinding(chatLoop))
         val restoredSession = requireNotNull(dao.conversation(chatLoop))
@@ -1634,7 +1634,7 @@ class LocalDataTransferTest {
             ).isEmpty(),
         )
         val estadoLoop = estadoDaConversa(restoredBinding, restoredSession, emptySet(), postNow, roboGeralLigado = true)
-        assertEquals(ConversaEstado.NaoEntendeu(null), estadoLoop)
+        assertEquals(ConversaEstado.NaoEntendeu(tLoop + PAUSE_AUTO_RESUME_MS), estadoLoop)
         assertEquals("O robô não entendeu", estadoLoop.seloComVoce())
 
         // Dona devolve a conversa ao robô e a próxima mensagem volta ao menu normal.

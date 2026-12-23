@@ -443,7 +443,7 @@ class ConversationBindingsTest {
         db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 25L, "ord-loop"))
         assertEquals(
             ConversationDisplayState.NEEDS_YOU,
-            conversationDisplayState(bindings.get(id)!!, db.dao().conversation(id)),
+            conversationDisplayState(bindings.get(id)!!, db.dao().conversation(id), now = 30L),
         )
 
         assertTrue(bindings.resume(id, 40))
@@ -1366,5 +1366,158 @@ class ConversationBindingsTest {
         assertTrue(withWarning.resume(other, now + 2_000L))
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:already-warned")?.state)
         assertTrue("outboxId já avisado não reabre aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `loopHandoffExpired only matches unpaused unblocked HANDOFF LOOP after one hour and never in the future`() {
+        val at = 1_700_000_000_000L
+        val base = MessagingBindingEntity(
+            conversationId = id,
+            displayLabel = "Marina",
+            clientId = "c1",
+            paused = false,
+            lastSeenAt = at,
+            attentionReason = "LOOP",
+            attentionAt = at,
+        )
+        val handoff = ConversationSessionEntity(id, "c1", "HANDOFF", at, "ord-loop")
+
+        assertFalse("59m59.999s ainda não venceu", loopHandoffExpired(base, handoff, at + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue("1h exata vence", loopHandoffExpired(base, handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertTrue("mais de 1h vence", loopHandoffExpired(base, handoff, at + PAUSE_AUTO_RESUME_MS + 60_000L))
+
+        assertFalse("attentionAt no futuro não vence", loopHandoffExpired(base.copy(attentionAt = at + 60_000L), handoff, at))
+        assertFalse("attentionAt extremo no futuro não vence", loopHandoffExpired(base.copy(attentionAt = Long.MAX_VALUE), handoff, at))
+        assertFalse("sem attentionAt não vence", loopHandoffExpired(base.copy(attentionAt = null), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("attentionAt zero não vence", loopHandoffExpired(base.copy(attentionAt = 0L), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("attentionAt negativo não vence", loopHandoffExpired(base.copy(attentionAt = -1L), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("vínculo pausado não cai em loopHandoffExpired", loopHandoffExpired(base.copy(paused = true, pausedAt = at), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("conversa bloqueada nunca vence", loopHandoffExpired(base.copy(blocked = true), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("HUMAN sem pausa nunca vence sozinho", loopHandoffExpired(base.copy(attentionReason = "HUMAN"), handoff, at + 2 * PAUSE_AUTO_RESUME_MS))
+        assertFalse("sem motivo LOOP não vence", loopHandoffExpired(base.copy(attentionReason = null), handoff, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("sem sessão HANDOFF não vence", loopHandoffExpired(base, null, at + PAUSE_AUTO_RESUME_MS))
+        assertFalse("sessão fora de HANDOFF não vence", loopHandoffExpired(base, handoff.copy(step = "MAIN_MENU"), at + PAUSE_AUTO_RESUME_MS))
+
+        assertEquals(ConversationDisplayState.NEEDS_YOU, conversationDisplayState(base, handoff, emptySet(), at + 59 * 60_000L))
+        assertEquals(ConversationDisplayState.ROBOT_ACTIVE, conversationDisplayState(base, handoff, emptySet(), at + PAUSE_AUTO_RESUME_MS))
+        assertEquals(
+            "cliente em duas conversas continua precisando da dona mesmo com LOOP vencido",
+            ConversationDisplayState.NEEDS_YOU,
+            conversationDisplayState(base, handoff, setOf("c1"), at + PAUSE_AUTO_RESUME_MS),
+        )
+    }
+
+    @Test fun `changing the client of a conversation stopped by the loop breaker never mutes it forever`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        db.dao().saveClient(ClientEntity("c3", "Marina", ""))
+        db.dao().saveClient(ClientEntity("c4", "Carlos", ""))
+        // Vencida: a troca devolve ao robô e limpa o aviso.
+        parkedInHandoff(id, "c1", "LOOP", t0)
+        assertTrue(bindings.relink(id, "c3", t0 + PAUSE_AUTO_RESUME_MS))
+        val expired = requireNotNull(bindings.get(id))
+        assertFalse("parada vencida não vira pausa sem prazo", expired.paused)
+        assertNull(expired.attentionReason)
+        // Dentro da hora: segue parada, mas com a hora em que o robô parou.
+        parkedInHandoff(other, "c2", "LOOP", t0)
+        assertTrue(bindings.relink(other, "c4", t0 + 10 * 60_000L))
+        val recent = requireNotNull(bindings.get(other))
+        assertTrue(recent.paused)
+        assertEquals(t0, recent.pausedAt)
+        assertFalse(pauseExpired(recent, t0 + PAUSE_AUTO_RESUME_MS - 1L))
+        assertTrue(pauseExpired(recent, t0 + PAUSE_AUTO_RESUME_MS))
+    }
+
+    @Test fun `message limit over the loop breaker keeps a deadline, and over a store request it does not`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        parkedInHandoff(id, "c1", "LOOP", t0)
+        assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 1_000L))
+        assertEquals(t0 + 1_000L, requireNotNull(bindings.get(id)).pausedAt)
+        parkedInHandoff(other, "c2", "HUMAN", t0)
+        assertTrue(bindings.pause(other, needsAttention = true, now = t0 + 1_000L))
+        assertEquals(0L, requireNotNull(bindings.get(other)).pausedAt)
+    }
+
+    @Test fun `loop breaker hour written by a clock ahead is pulled back, and the store request hour is left alone`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        val ahead = t0 + 48 * PAUSE_AUTO_RESUME_MS
+        parkedInHandoff(id, "c1", "LOOP", t0)
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(attentionAt = ahead))
+        val pulled = requireNotNull(bindings.pullBackFutureMarksIfNeeded(bindings.get(id)!!, t0))
+        assertEquals(t0, pulled.attentionAt)
+        assertTrue(loopHandoffExpired(pulled, db.dao().conversation(id), t0 + PAUSE_AUTO_RESUME_MS))
+        parkedInHandoff(other, "c2", "HUMAN", t0)
+        db.dao().saveMessagingBinding(bindings.get(other)!!.copy(attentionAt = ahead))
+        assertNull(bindings.pullBackFutureMarksIfNeeded(bindings.get(other)!!, t0))
+    }
+
+    @Test fun `autoResumeIfExpired resumes expired LOOP with attentionAt generation and keeps all refusals`() = runBlocking {
+        val t0 = 1_700_000_000_500L
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = id,
+                displayLabel = "Marina",
+                clientId = "c1",
+                paused = false,
+                lastSeenAt = t0,
+                automationSince = t0 - 10_000L,
+                lastProcessedAt = t0,
+                attentionReason = "LOOP",
+                attentionAt = t0,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "ord-loop"))
+        db.menus().save(ConversationMenuEntity(id, "ORDER_STATE", "{}", t0))
+        db.dao().enqueue(OutboxEntity("reply:loop-pending", id, "pendente", "reply:loop-pending"))
+
+        assertFalse("59 minutos ainda não retoma", bindings.autoResumeIfExpired(id, t0 + 59 * 60_000L))
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+        assertEquals("LOOP", bindings.get(id)?.attentionReason)
+
+        assertTrue("1 hora retoma o LOOP", bindings.autoResumeIfExpired(id, t0 + PAUSE_AUTO_RESUME_MS))
+        val resumed = requireNotNull(bindings.get(id))
+        assertFalse(resumed.paused)
+        assertEquals(0L, resumed.pausedAt)
+        assertEquals(0, resumed.invalidStreak)
+        assertNull(resumed.attentionReason)
+        assertNull(resumed.attentionAt)
+        assertEquals(resumeGeneration(t0), resumed.automationSince)
+        assertNull(db.dao().conversation(id))
+        assertNull(db.menus().get(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:loop-pending")?.state)
+
+        // HUMAN > 1h sem pausa: não volta sozinho.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(id, "Marina", "c1", paused = false, lastSeenAt = t0, attentionReason = "HUMAN", attentionAt = t0),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "ord-human"))
+        assertFalse(bindings.autoResumeIfExpired(id, t0 + 2 * PAUSE_AUTO_RESUME_MS))
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+
+        // LOOP vencido mas bloqueado: não volta.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(id, "Marina", "c1", paused = false, lastSeenAt = t0, blocked = true, attentionReason = "LOOP", attentionAt = t0),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "ord-blocked"))
+        assertFalse(bindings.autoResumeIfExpired(id, t0 + PAUSE_AUTO_RESUME_MS))
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+
+        // LOOP vencido com cliente ligado a outra conversa: não volta.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(id, "Marina", "c1", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(other, "Marina 2", "c1", paused = false, lastSeenAt = t0),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", t0, "ord-dup"))
+        assertFalse(bindings.autoResumeIfExpired(id, t0 + PAUSE_AUTO_RESUME_MS))
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+        assertEquals("LOOP", bindings.get(id)?.attentionReason)
+
+        // LOOP vencido com cliente inexistente: não volta.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(other, "Carlos", "c-inexistente", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(other, "c-inexistente", "HANDOFF", t0, "ord-missing"))
+        assertFalse(bindings.autoResumeIfExpired(other, t0 + PAUSE_AUTO_RESUME_MS))
+        assertEquals("HANDOFF", db.dao().conversation(other)?.step)
     }
 }
