@@ -239,6 +239,59 @@ class AdegaScreenTest : ShellHarness() {
         assertTrue(saved.acceptPix)
     }
 
+    private val landlineNotice =
+        "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
+
+    @Test
+    fun `landline is refused as pix key and the reason is shown`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.click("Pix com a chave da loja")
+        activity.setText("Chave Pix", "(34) 3210-1234")
+        activity.click("Salvar")
+
+        Thread.sleep(200)
+        settle()
+        assertEquals("", runBlocking { repo.settings().pixKey })
+        activity.shows(landlineNotice)
+    }
+
+    @Test
+    fun `landline saved by an old version is not accepted again and is explained on open`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = "+553432101234", pixHolderName = "José da Silva")) }
+        val activity = launchAdega()
+        activity.click("Pix com a chave da loja")
+        activity.shows(landlineNotice)
+
+        activity.setText("Nome do titular", "Maria da Silva")
+        activity.click("Salvar")
+        Thread.sleep(200)
+        settle()
+        assertEquals("José da Silva", runBlocking { repo.settings().pixHolderName })
+
+        activity.setText("Chave Pix", "(34) 99999-0000")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.settings() }, { it.pixKey == "+5534999990000" })
+        assertEquals("+5534999990000", saved.pixKey)
+        assertTrue(saved.acceptPix)
+    }
+
+    @Test
+    fun `turning pix on with a saved landline asks for another key`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = false, pixKey = "+553432101234")) }
+        val activity = launchAdega()
+        activity.shows("Pix com a chave da loja")
+
+        activity.clickByContentDescription("Ativar Pix com a chave da loja")
+        Thread.sleep(200)
+        settle()
+
+        assertFalse(runBlocking { repo.settings().acceptPix })
+        activity.shows(landlineNotice)
+    }
+
     @Test
     fun `emoji switch writes enxuto preset`() {
         val activity = launchAdega()

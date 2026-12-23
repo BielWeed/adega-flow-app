@@ -69,6 +69,7 @@ import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.mensagens.describePixKey
+import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -80,6 +81,8 @@ private const val INVALID_MONEY_MESSAGE = "Valor inválido. Ex.: 7,00"
 private const val CITY_FEE_EXPLANATION =
     "Cobrada de quem mora fora dos bairros da lista. Deixe em branco para atender só os bairros da lista."
 private const val INVALID_PIX_KEY_MESSAGE = "Chave Pix inválida."
+internal const val LANDLINE_PIX_KEY_MESSAGE =
+    "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
 
 private data class WeekdayOption(
@@ -811,7 +814,11 @@ internal fun AdegaPixSheet(
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val trimmedPreview = keyText.trim()
+    // Versões antigas salvavam telefone fixo: avisa ao abrir, porque o cliente não consegue pagar para ele.
+    val savedLandline = trimmedPreview == settings.pixKey && isLandlinePixKey(trimmedPreview)
+    val shownKeyError = keyError ?: if (savedLandline) LANDLINE_PIX_KEY_MESSAGE else null
     val resolvedPreview: String? = when {
+        savedLandline -> null
         keyText.any { it == '\n' || it == '\r' } -> null
         trimmedPreview.isEmpty() -> null
         trimmedPreview == settings.pixKey && settings.pixKey.isNotEmpty() -> trimmedPreview
@@ -836,9 +843,9 @@ internal fun AdegaPixSheet(
             placeholder = { Text("CPF, CNPJ, celular, e-mail ou aleatória") },
             singleLine = true,
             enabled = !busy,
-            isError = keyError != null,
+            isError = shownKeyError != null,
             supportingText = {
-                val msg = keyError
+                val msg = shownKeyError
                 if (msg != null) {
                     Text(
                         text = msg,
@@ -897,10 +904,14 @@ internal fun AdegaPixSheet(
                 val normalizedKey: String? = when {
                     keyText.any { it == '\n' || it == '\r' } -> null
                     trimmedKey.isEmpty() -> ""
-                    trimmedKey == settings.pixKey && settings.pixKey.isNotEmpty() -> trimmedKey
+                    trimmedKey == settings.pixKey && !isLandlinePixKey(trimmedKey) -> trimmedKey
                     else -> normalizePixKey(trimmedKey)
                 }
-                val nextKeyError = if (normalizedKey == null) INVALID_PIX_KEY_MESSAGE else null
+                val nextKeyError = when {
+                    normalizedKey != null -> null
+                    isLandlinePixKey(trimmedKey) -> LANDLINE_PIX_KEY_MESSAGE
+                    else -> INVALID_PIX_KEY_MESSAGE
+                }
                 keyError = nextKeyError
                 holderError = nextHolderError
                 sheetError = null

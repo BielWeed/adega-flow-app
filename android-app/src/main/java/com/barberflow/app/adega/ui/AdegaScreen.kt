@@ -59,6 +59,7 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
+import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
@@ -292,13 +293,14 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         },
                         onToggle = { turnOn ->
                             if (turnOn) {
-                                if (settings.pixKey.isBlank()) {
+                                // Telefone fixo salvo por versão antiga não recebe Pix: abre a folha, que explica e pede outra chave.
+                                if (settings.pixKey.isBlank() || isLandlinePixKey(settings.pixKey)) {
                                     pixActivateOnSave = true
                                     activeSheetName = AdegaSheet.PIX.name
                                 } else {
                                     host.execute {
                                         val current = repo.settings()
-                                        if (current.pixKey.isBlank()) {
+                                        if (current.pixKey.isBlank() || isLandlinePixKey(current.pixKey)) {
                                             withContext(Dispatchers.Main) {
                                                 pixActivateOnSave = true
                                                 activeSheetName = AdegaSheet.PIX.name
