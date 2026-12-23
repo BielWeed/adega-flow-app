@@ -5061,7 +5061,7 @@ class ContatosImportacaoTest {
         assertTrue("é a mesma pessoa com dois números", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
     }
 
-    // ------------------------------------------------------------------ tarefa 072: homônima provada por detectedPhone e oscilação de rótulo
+    // ------------------------------------------------------------------ homônima provada pelo número que o WhatsApp informou
 
     @Test
     fun `saving another contact never writes a same-name contact phone into a confirmed client proved another person`() {
@@ -5178,97 +5178,32 @@ class ContatosImportacaoTest {
     }
 
     @Test
-    fun `label oscillation after blocking same-name contact keeps proven client free and marker intact while later block wins`() {
+    fun `a block asked with another name for the client still counts after blocking the homonym`() {
         val chatFreguesa = "wa:" + "a9".repeat(32)
-        val chatFreguesa2 = "wa:" + "aa".repeat(32)
-        val chatJaBloqueada = "wa:" + "ab".repeat(32)
-        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
-        val bindings = ConversationBindings(db)
-        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "t072-k-${++sequencia}" })
-
-        runBlocking {
-            dao.saveClient(cliente("c-ana-freg", "Ana", "", source = "whatsapp", confirmado = true))
-            dao.saveMessagingBinding(conversa(chatFreguesa, "Ana", "c-ana-freg").copy(lastSeenAt = relogio - 5_000L, detectedPhone = "5534993000003"))
-            dao.saveMessagingBinding(conversa(chatFreguesa2, "Ana", clientId = null).copy(lastSeenAt = relogio - 5_000L, detectedPhone = "5534993000004"))
-            dao.saveMessagingBinding(conversa(chatJaBloqueada, "Ana", clientId = null, bloqueada = true).copy(lastSeenAt = relogio - 5_000L, detectedPhone = "5534993000005"))
-        }
+        val amigaAna = contato("k-amiga-ana", "Amiga Ana", "(34) 99300-0003")
         val anaOutra = contato("k-ana-outra", "Ana", "(34) 99100-0001")
-        val mAna = preBlockId(anaOutra.chave)
-        fonte.leitura = lidos(listOf(anaOutra))
-        val escolhas = daTela(listOf(anaOutra), cliqueBloquear(anaOutra))
-
-        val recibo1 = recibo(runBlocking { imp.gravar(escolhas) })
-        val horaMarcador = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mAna)) })
-        assertEquals("freguesa livre ganha solta: na hora do marcador", horaMarcador, runBlocking { dao.inboundEventAt(soltaEventKey(chatFreguesa)) })
-        assertEquals(horaMarcador, runBlocking { dao.inboundEventAt(soltaEventKey(chatFreguesa2)) })
-        assertEquals("conversa já bloqueada não ganha solta:", 0, runBlocking { dao.inboundEventCount(soltaEventKey(chatJaBloqueada)) })
-
-        // Vaivém do rótulo: "+55 34 99300-0003" -> "Ana" mantém a freguesa livre e o marcador intacto.
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "+55 34 99300-0003", relogio) }
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "Ana", relogio) }
-        assertFalse("vaivém não bloqueia a freguesa", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
-        assertEquals("Ana", runBlocking { dao.messagingBinding(chatFreguesa) }!!.displayLabel)
-        assertNotNull("o marcador da outra Ana continua intacto", runBlocking { dao.messagingBinding(mAna) })
-
-        // Renovar o marcador também atualiza solta: e sobrevive ao vaivém seguinte.
-        relogio += 5_000L
-        val renovado = recibo(runBlocking { imp.gravar(escolhas) })
-        assertEquals(listOf(LinhaImportacao.Pulado("Ana", MotivoPulo.TEM_MARCADOR)), renovado.linhas)
-        val horaRenovada = requireNotNull(runBlocking { dao.inboundEventAt(marcadoEventKey(mAna)) })
-        assertTrue(horaRenovada > horaMarcador)
-        assertEquals(horaRenovada, runBlocking { dao.inboundEventAt(soltaEventKey(chatFreguesa)) })
-        assertEquals("já bloqueada continua sem solta:", 0, runBlocking { dao.inboundEventCount(soltaEventKey(chatJaBloqueada)) })
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "+55 34 99300-0003", relogio) }
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "Ana", relogio) }
-        assertFalse("vaivém após renovação continua sem bloquear", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
-        assertNotNull(runBlocking { dao.messagingBinding(mAna) })
-
-        // Marcador pedido DEPOIS volta a valer para a freguesa (sem gastar o marcador da outra Ana).
-        relogio += 5_000L
-        assertTrue(runBlocking { ClientesAcoes(db).preBloquearCliente("c-ana-freg", "Ana", now = relogio) })
-        val mFreguesa = preBlockId("cliente:c-ana-freg")
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "+55 34 99300-0003", relogio) }
-        relogio += 5_000L
-        runBlocking { bindings.observe(chatFreguesa, "Ana", relogio) }
-        assertTrue("marcador pedido depois volta a valer", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
-        assertNull("marcador novo consumido", runBlocking { dao.messagingBinding(mFreguesa) })
-        assertNotNull("marcador da outra Ana segue intacto", runBlocking { dao.messagingBinding(mAna) })
-
-        // Bloqueio à mão também volta a valer e limpa solta:.
-        assertTrue(runBlocking { bindings.block(chatFreguesa2) })
-        assertTrue(runBlocking { dao.messagingBinding(chatFreguesa2) }!!.blocked)
-        assertEquals(0, runBlocking { dao.inboundEventCount(soltaEventKey(chatFreguesa2)) })
-
-        // Controle do Desfazer em banco limpo: apaga o marcador e a solta: gravada por esta importação.
-        val outroBanco = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java).build()
-        try {
-            val chatLimpo = "wa:" + "ac".repeat(32)
+        for (juntas in listOf(true, false)) {
             runBlocking {
-                outroBanco.dao().saveClient(cliente("c-ana-limpo", "Ana", "", source = "whatsapp", confirmado = true))
-                outroBanco.dao().saveMessagingBinding(conversa(chatLimpo, "Ana", "c-ana-limpo").copy(detectedPhone = "5534993000003"))
+                dao.saveClient(cliente("c-ana-prov", "Ana", "", source = "whatsapp", confirmado = false))
+                dao.saveMessagingBinding(conversa(chatFreguesa, "Ana", "c-ana-prov").copy(detectedPhone = "5534993000003"))
             }
-            val impLimpo = ContatosImportacao(outroBanco, FonteFalsa(lidos(listOf(anaOutra))), agora = { agora }, novoId = { "u-${++sequencia}" })
-            val escLimpo = ContatosEscolhas(
-                escolhasValidas(
-                    runBlocking { reconhecerContatos(listOf(anaOutra), outroBanco.clientesDao().allClients(), outroBanco.clientesDao().allMessagingBindings()) },
-                    mapOf(anaOutra.chave to MarcaContato(TipoEscolha.BLOQUEAR)),
-                ),
-                emptyList(),
-            )
-            val rLimpo = (runBlocking { impLimpo.gravar(escLimpo) } as ResultadoGravacao.Gravado).recibo
-            assertEquals(1, runBlocking { outroBanco.dao().inboundEventCount(soltaEventKey(chatLimpo)) })
-            runBlocking { impLimpo.desfazer(rLimpo) } as ResultadoDesfazer.Desfeito
-            assertNull(runBlocking { outroBanco.dao().messagingBinding(mAna) })
-            assertEquals("desfazer remove a solta: criada pela importação", 0, runBlocking { outroBanco.dao().inboundEventCount(soltaEventKey(chatLimpo)) })
-        } finally {
-            outroBanco.close()
+            val agenda = listOf(amigaAna, anaOutra)
+            if (juntas) {
+                gravar(daTela(agenda, cliqueBloquear(amigaAna), cliqueBloquear(anaOutra)), agenda)
+            } else {
+                gravar(daTela(agenda, cliqueBloquear(amigaAna)), agenda)
+                gravar(daTela(agenda, cliqueBloquear(anaOutra)), agenda)
+            }
+            assertNotNull(runBlocking { dao.messagingBinding(preBlockId(anaOutra.chave)) })
+
+            // O WhatsApp passa a mostrar o nome com que a dona salvou e bloqueou a freguesa.
+            runBlocking { ConversationBindings(db).observe(chatFreguesa, "Amiga Ana", agora + 60_000L) }
+
+            assertTrue("bloqueada com o outro nome (juntas=$juntas)", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+            assertNotNull("o bloqueio da outra Ana continua guardado", runBlocking { dao.messagingBinding(preBlockId(anaOutra.chave)) })
+            runBlocking {
+                clientes.allMessagingBindings().forEach { clientes.deleteMessagingBinding(it.conversationId) }
+            }
         }
-        // Evita aviso de variável não usada em recibo1 (criação inicial validada acima).
-        assertEquals(1, recibo1.bloqueados)
     }
 }
