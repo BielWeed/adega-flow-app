@@ -483,6 +483,7 @@ class OperationalMessageProcessor(
             }
             if (unseenOwn) {
                 if (!snapshotCurrent()) throw StaleBatchException()
+                cancelAllPending()
                 bindings.pause(batch.identityHash, now = ownPauseAt(unseenOwnAt, currentTime))
                 return@withTransaction TransactionOutcome.Silent(
                     "Você respondeu nesta conversa; o robô volta nela 1 hora depois da sua última mensagem",
@@ -1593,7 +1594,11 @@ class OperationalMessageProcessor(
         // caído o caminho normal NÃO grava, mas aqui sim: esperar a releitura da bandeja perderia a fala de uma notificação
         // já dispensada.
         if (ownEvents.isEmpty() || !isAndroidSupportedForRobot(sdkInt)) return
+        val unsentConfirmationIds = mutableListOf<String>()
+        var unsentConfirmationClientId: String? = null
         db.withTransaction {
+            unsentConfirmationIds.clear()
+            unsentConfirmationClientId = null
             val dao = db.dao()
             val binding = dao.messagingBinding(conversationId) ?: return@withTransaction
             if (binding.blocked) return@withTransaction
@@ -1619,8 +1624,24 @@ class OperationalMessageProcessor(
                 }
             }
             if (ownerSpoke) {
-                ConversationBindings(db).pause(conversationId, now = ownPauseAt(ownerSpokeAt, currentTime, binding.pausedAt))
+                // `pause()` cancela toda a fila PENDING da conversa: recolhe antes as confirmações de pedido
+                // ainda não avisadas e cujo pedido segue de pé para a loja saber, uma vez só, que ela não saiu.
+                val unwarned = dao.pendingConfirmations(conversationId).filter {
+                    settings?.isConfirmationWarningRecorded(it.id) != true && savedOrderStillStands(it.deduplicationKey)
+                }
+                if (ConversationBindings(db).pause(conversationId, now = ownPauseAt(ownerSpokeAt, currentTime, binding.pausedAt)) &&
+                    unwarned.isNotEmpty()
+                ) {
+                    unsentConfirmationIds += unwarned.map { it.id }
+                    unsentConfirmationClientId = binding.clientId ?: dao.conversation(conversationId)?.clientId
+                }
             }
+        }
+        if (unsentConfirmationIds.isNotEmpty()) {
+            recordUnsentConfirmationWarning(
+                unsentConfirmationClientId?.takeIf { it.isNotBlank() },
+                unsentConfirmationIds.distinct(),
+            )
         }
     }
 

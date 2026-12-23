@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -259,5 +260,204 @@ class StuckConfirmationTest : OwnerNoticeHarness() {
 
         assertTrue(settings.paused)
         assertClosedAndWarned("reply:old")
+    }
+
+    // ---- Fala da dona com confirmação pendente na fila --------------------------------------------------------------
+
+    /** Grava um pedido de verdade e deixa a confirmação dele PENDING na fila (notificação mudou durante a espera). */
+    private suspend fun leavePendingConfirmation(id: String = "c1", dismiss: Boolean = false): Long {
+        goToReview()
+        val at = t
+        proc(
+            pacing = ReplyPacing {
+                notificationCurrent = false
+                if (dismiss) dismissed = true
+            },
+        ).process(batch(chat, event(id, "1", at)))
+        assertEquals("PENDING", row("reply:$id").state)
+        assertEquals(OrderStatus.NEW, allOrders().single().order.status)
+        assertTrue(fake.sent.isEmpty())
+        notificationCurrent = true
+        dismissed = false
+        return at
+    }
+
+    @Test fun `stale batch with owner speech cancels pending confirmation and warns once`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        t += 2_000L
+        val warnedAt = t
+        val own = event("own-stale", "Pode deixar que eu falo com ele", time = t - 1_000L, own = true)
+        val staleBatch = batch(chat, event("c1", "1", confirmAt), own)
+        notificationCurrent = false
+
+        assertNull(proc().process(staleBatch))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertClosedAndWarned("reply:c1")
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue(settings.dismissedConfirmationWarnings.single().message.contains("Lucas Teste"))
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertTrue(fake.sent.isEmpty())
+
+        // Repetir o mesmo lote antigo não avisa de novo.
+        t += 1_000L
+        assertNull(proc().process(staleBatch))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        assertNull(proc().process(staleBatch))
+        assertTrue("repetir o lote antigo não reabre o aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `recordOwnerSpeechOfStaleBatch cancels pending confirmation and warns once`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        t += 2_000L
+        val warnedAt = t
+        val own = event("own-service-stale", "Pode deixar que eu falo com ele", time = t - 1_000L, own = true)
+        val staleBatch = batch(chat, event("c1", "1", confirmAt), own)
+
+        proc().recordOwnerSpeechOfStaleBatch(staleBatch)
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertClosedAndWarned("reply:c1")
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue(settings.dismissedConfirmationWarnings.single().message.contains("Lucas Teste"))
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertTrue(fake.sent.isEmpty())
+
+        // Repetir o mesmo lote antigo não avisa de novo.
+        t += 1_000L
+        proc().recordOwnerSpeechOfStaleBatch(staleBatch)
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+    }
+
+    @Test fun `current batch with owner speech cancels pending confirmation and warns once`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        t += 2_000L
+        val warnedAt = t
+        val own = event("own-current", "Pode deixar que eu falo com ele", time = t - 1_000L, own = true)
+        val currentBatch = batch(chat, event("c1", "1", confirmAt), own)
+
+        assertNull(proc().process(currentBatch))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertClosedAndWarned("reply:c1")
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue(settings.dismissedConfirmationWarnings.single().message.contains("Lucas Teste"))
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertTrue(fake.sent.isEmpty())
+
+        // Repetir o mesmo lote atual não avisa de novo.
+        t += 1_000L
+        assertNull(proc().process(currentBatch))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        assertNull(proc().process(currentBatch))
+        assertTrue("repetir o lote atual não reabre o aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `stale owner speech cancels pending confirmation of a cancelled order without warning`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+        db.orders().updateOrder(order.copy(status = "CANCELLED"))
+        t += 2_000L
+        val own = event("own-stale-cancelled", "Cancelei o pedido aqui", time = t - 1_000L, own = true)
+        notificationCurrent = false
+
+        assertNull(proc().process(batch(chat, event("c1", "1", confirmAt), own)))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue("pedido cancelado não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `current batch with owner speech cancels pending confirmation of a cancelled order without warning`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+        db.orders().updateOrder(order.copy(status = "CANCELLED"))
+        t += 2_000L
+        val own = event("own-current-cancelled", "Cancelei o pedido aqui", time = t - 1_000L, own = true)
+
+        assertNull(proc().process(batch(chat, event("c1", "1", confirmAt), own)))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue("pedido cancelado não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `stale owner speech cancels pending confirmation of a delivered order without warning`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+        db.orders().updateOrder(order.copy(status = "DELIVERED"))
+        t += 2_000L
+        val own = event("own-stale-delivered", "Já entregamos por aqui", time = t - 1_000L, own = true)
+
+        proc().recordOwnerSpeechOfStaleBatch(batch(chat, event("c1", "1", confirmAt), own))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue("pedido entregue não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `owner speech does not warn again when the pending confirmation was already warned`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1", dismiss = true)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        t += 2_000L
+        val own = event("own-already-warned", "Já te respondo", time = t - 1_000L, own = true)
+        notificationCurrent = false
+
+        assertNull(proc().process(batch(chat, event("c1", "1", confirmAt), own)))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertTrue("confirmação já avisada não avisa de novo", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `owner speech without a pending confirmation pauses without warning`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("reply:normal", chat, "Qual o sabor?", "reply:normal"))
+        t += 2_000L
+        notificationCurrent = false
+
+        assertNull(proc().process(batch(chat, event("own-stale-plain", "Já te atendo", time = t - 1_000L, own = true))))
+
+        assertTrue(bindings.get(chat)!!.paused)
+        assertEquals("CANCELLED", row("reply:normal").state)
+        assertTrue("resposta comum não gera aviso de pedido", settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Lote atual sem nenhuma confirmação pendente: também pausa sem aviso.
+        notificationCurrent = true
+        assertNull(proc().process(batch(otherChat, event("own-current-empty", "Já te atendo", time = t - 500L, own = true))))
+
+        assertTrue(bindings.get(otherChat)!!.paused)
+        assertTrue("sem confirmação pendente não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `rolled back stale owner speech transaction records no warning`() = runBlocking {
+        leavePendingConfirmation("c1")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_pause_cancel BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'test rollback'); END",
+        )
+        try {
+            t += 2_000L
+            val own = event("own-rollback", "Pode deixar que eu atendo", time = t - 1_000L, own = true)
+            val thrown = runCatching { proc().recordOwnerSpeechOfStaleBatch(batch(chat, own)) }.exceptionOrNull()
+
+            assertTrue("a falha do banco interrompe a transação", thrown != null)
+            assertFalse("a pausa voltou atrás", bindings.get(chat)!!.paused)
+            assertEquals("a confirmação segue pendente", "PENDING", row("reply:c1").state)
+            assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+            assertTrue("transação desfeita não avisa", settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_pause_cancel")
+        }
     }
 }
