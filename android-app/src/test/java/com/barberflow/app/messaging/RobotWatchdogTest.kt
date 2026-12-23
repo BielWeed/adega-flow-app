@@ -525,6 +525,31 @@ class RobotWatchdogTest {
         }
     }
 
+    @Test fun `when a wrong date is fixed the watchdog and the keep-alive come back without opening the app`() {
+        // Data errada: o plano aparece vencido, a rodada avisa e desliga o vigia e o modo ligado.
+        robotLicenseProvider = { false }
+        RobotWatchdog.arm(context)
+        RobotWatchdog.run(context)
+        assertTrue(alarms().isEmpty())
+        starts.clear()
+
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertTrue("ainda sem licença: nada volta", alarms().isEmpty())
+        assertTrue(starts.isEmpty())
+
+        robotLicenseProvider = { true }
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertEquals("data corrigida arma o vigia", 1, alarms().size)
+        assertEquals("e liga o modo", 1, starts.size)
+    }
+
+    @Test fun `a clock change never turns on a robot the owner left off`() {
+        MessagingSettings(context).operationalEnabled = false
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertTrue(alarms().isEmpty())
+        assertTrue(starts.isEmpty())
+    }
+
     @Test fun `after a boot the first tick already alerts when the listener never came back and permission exists`() {
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull("o boot em si não avisa", alert())

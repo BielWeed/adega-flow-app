@@ -333,6 +333,19 @@ internal object RobotWatchdog {
         }
     }
 
+    /**
+     * A hora do celular mudou. Com uma data errada o plano parece vencido e o vigia se desliga; quando ela é corrigida o robô
+     * volta a responder, então o vigia e o modo "robô ligado" voltam junto. Sem licença não faz nada: quem avisa é a rodada.
+     */
+    fun onClockChanged(context: Context) {
+        val app = context.applicationContext
+        try {
+            if (robotShouldRun(app)) reconcileRobotExtras(app)
+        } catch (error: Exception) {
+            Log.w(TAG, "mudança de hora no vigia falhou: ${error.javaClass.simpleName}")
+        }
+    }
+
     /** `true`/`false` = o sistema respondeu; `null` = ele falhou e não sei (nunca tratar como "permissão tirada"). */
     private fun listenerAccess(context: Context): Boolean? = try {
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
@@ -341,7 +354,7 @@ internal object RobotWatchdog {
     }
 }
 
-/** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado". Explícito, não exportado. */
+/** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado" / "hora mudou". Explícito, não exportado. */
 class RobotWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
@@ -358,6 +371,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
             RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
             Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
             Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
+            Intent.ACTION_TIME_CHANGED -> { { RobotWatchdog.onClockChanged(context) } }
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {

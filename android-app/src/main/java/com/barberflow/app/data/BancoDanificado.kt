@@ -20,6 +20,8 @@ internal data class DanoNoBanco(
     val hora: Long,
     val arquivo: String,
     val guardado: Boolean = true,
+    /** O primeiro arquivo guardado desde a última escolha da dona: num dano atrás do outro, é o que tem os dados da loja. */
+    val origem: String = "",
 )
 
 /** Resultado de tentar tirar a marca de dano depois que a dona escolheu restaurar ou começar do zero. */
@@ -86,14 +88,14 @@ internal object BancoDanificado {
         // já fechado, e não pode levar embora o arquivo novo que está em uso.
         private var ultimaAberta: SupportSQLiteDatabase? = null
 
-        override fun onConfigure(db: SupportSQLiteDatabase) = dono.onConfigure(db)
+        override fun onConfigure(db: SupportSQLiteDatabase) {
+            synchronized(trava) { ultimaAberta = db }
+            dono.onConfigure(db)
+        }
         override fun onCreate(db: SupportSQLiteDatabase) = dono.onCreate(db)
         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = dono.onUpgrade(db, oldVersion, newVersion)
         override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = dono.onDowngrade(db, oldVersion, newVersion)
-        override fun onOpen(db: SupportSQLiteDatabase) {
-            synchronized(trava) { ultimaAberta = db }
-            dono.onOpen(db)
-        }
+        override fun onOpen(db: SupportSQLiteDatabase) = dono.onOpen(db)
         override fun onCorruption(db: SupportSQLiteDatabase) {
             if (nome == null || nome == ":memory:") {
                 dono.onCorruption(db)
@@ -200,6 +202,7 @@ internal object BancoDanificado {
             hora = p.getLong("hora", 0L),
             arquivo = arquivo,
             guardado = p.getBoolean("guardado", arquivo.isNotEmpty()),
+            origem = p.getString("origem", null).orEmpty(),
         )
     }
 
@@ -211,6 +214,7 @@ internal object BancoDanificado {
                 putLong("hora", valor.hora)
                     .putString("arquivo", valor.arquivo)
                     .putBoolean("guardado", valor.guardado)
+                    .putString("origem", valor.origem)
             }
         }
         if (montar(dano).commit()) return true
@@ -239,8 +243,9 @@ internal object BancoDanificado {
         val anterior = ler(app)
         // Se um dano anterior não tinha conseguido guardar o arquivo (disco cheio), mantém a mesma hora ao concluir agora.
         val horaMarca = if (anterior != null && !anterior.guardado) anterior.hora else horaArquivo
-        val danoPendente = DanoNoBanco(hora = horaMarca, arquivo = "", guardado = false)
-        val danoGuardado = DanoNoBanco(hora = horaMarca, arquivo = destino.name, guardado = true)
+        val origem = anterior?.origem.orEmpty()
+        val danoPendente = DanoNoBanco(hora = horaMarca, arquivo = "", guardado = false, origem = origem)
+        val danoGuardado = DanoNoBanco(hora = horaMarca, arquivo = destino.name, guardado = true, origem = origem.ifEmpty { destino.name })
 
         // Ordem que importa: marca durável primeiro; se nem ela gravar, nada foi mexido (nem robô, nem arquivo).
         if (!gravar(app, danoPendente)) {
@@ -278,15 +283,12 @@ internal object BancoDanificado {
         estado.value = marcaFinal
         RobotAlerts(app).raiseDataDamaged()
         val prefixo = principal.name + SUFIXO
-        val chavePendente = anterior?.arquivo
-            ?.takeIf { it.startsWith(prefixo) }
-            ?.removePrefix(prefixo)
-            ?.substringBefore('-')
-        // Fica o de agora e, dos outros, primeiro o apontado pela marca pendente (se existir) e depois o maior.
+        val chaveOrigem = danoGuardado.origem.removePrefix(prefixo)
+        // Fica o de agora e, dos outros, o do primeiro dano ainda sem escolha da dona; se não houver, o maior.
         aoLado(principal).groupBy { it.name.removePrefix(prefixo).substringBefore('-') }
             .filterKeys { it != horaArquivo.toString() }
             .entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<File>>> { it.key == chavePendente }
+                compareByDescending<Map.Entry<String, List<File>>> { it.key == chaveOrigem }
                     .thenByDescending { c -> c.value.sumOf { it.length() } }
                     .thenByDescending { it.key.toLongOrNull() },
             )

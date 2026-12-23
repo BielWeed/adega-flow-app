@@ -337,7 +337,7 @@ class DanoNoBancoBordasTest {
         )
     }
 
-    @Test fun `poda nunca apaga o conjunto apontado pela marca pendente`() {
+    @Test fun `poda nunca apaga os dados do primeiro dano enquanto a dona nao escolheu`() {
         var relogio = 1_797_500_000_000L
         BancoDanificado.relogio = { relogio }
 
@@ -368,7 +368,15 @@ class DanoNoBancoBordasTest {
 
         assertEquals(setOf(arquivoB, arquivoC), nomesPrincipaisGuardados().toSet())
         assertFalse("A já resolvido sai na poda", File(principal.parentFile, danoA.arquivo).exists())
-        assertTrue("B apontado pela marca pendente continua guardado", File(principal.parentFile, arquivoB).exists())
+        assertTrue("B, o primeiro dano sem escolha, continua guardado", File(principal.parentFile, arquivoB).exists())
+        AppDatabase.closeForTest()
+
+        // 4) E mais um (D), ainda sem escolha: quem sai é C, quase vazio, nunca B.
+        relogio += 1_000L
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val arquivoD = requireNotNull(marca.getString("arquivo", null))
+        assertEquals(setOf(arquivoB, arquivoD), nomesPrincipaisGuardados().toSet())
     }
 
     @Test fun `o dono e avisado mesmo com o app fechado e o aviso sai quando ele escolhe`() {
