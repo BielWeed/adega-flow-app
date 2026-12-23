@@ -343,6 +343,7 @@ class OperationalMessageProcessor(
                     ?: dao.conversation(batch.identityHash)?.clientId ?: ""
             }
         }
+        val outboxOwnCutoff = activeOwnSpeechCutoff(currentTime)
         val outcome = try { db.withTransaction {
             ownerNotices.clear()
             expiredConfirmationClientId = null
@@ -391,6 +392,7 @@ class OperationalMessageProcessor(
                 val ownSpeechAfter = maxOf(
                     effectiveOwnClockMark(loadedBinding!!.pausedAt, currentTime),
                     effectiveOwnClockMark(loadedBinding.automationSince, currentTime),
+                    outboxOwnCutoff,
                 )
                 val hasNewOwnerSpeech = eventsAndCarried.any { event ->
                     event.own &&
@@ -417,7 +419,10 @@ class OperationalMessageProcessor(
             // Relógio que foi adiantado e corrigido: as marcas no futuro não podem calar a conversa.
             val initialBinding = resumedBinding?.let { bindings.pullBackFutureMarksIfNeeded(it, currentTime) ?: it }
             // Mesmo no lote que puxou a geração para 5 min atrás, a fala do dono dos últimos 60 min continua valendo.
-            val ownAutomationSince = resumedBinding?.let { effectiveOwnClockMark(it.automationSince, currentTime) } ?: 0L
+            val ownAutomationSince = maxOf(
+                resumedBinding?.let { effectiveOwnClockMark(it.automationSince, currentTime) } ?: 0L,
+                outboxOwnCutoff,
+            )
             if (initialBinding == null || initialBinding.paused || missingLinkedClient || duplicateLinkedClient || disabled) {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 cancelAllPending()
@@ -427,7 +432,7 @@ class OperationalMessageProcessor(
                 for (event in eventsAndCarried) {
                     if (dao.insertEvent(InboundEventEntity(event.eventKey, currentTime)) != -1L) {
                         if (event.own) {
-                            if ((initialBinding == null || event.timestamp > ownAutomationSince) &&
+                            if (event.timestamp > ownAutomationSince &&
                                 isHumanOwnSpeech(batch.identityHash, event)
                             ) {
                                 ownSeen = true
@@ -1354,9 +1359,10 @@ class OperationalMessageProcessor(
         if (!enabled()) return false
         if (!conversationEngine.acceptsTurns(db)) return false
         val latestOverdueAt = blindOverdueEvents.maxOf { it.timestamp }
+        val outboxOwnCutoff = activeOwnSpeechCutoff(currentTime)
         val ownCutoff = (latestOverdueAt - PAUSE_AUTO_RESUME_MS).coerceAtLeast(0L)
         val ownCandidates = (batch.events.asSequence() + carriedOwnEvents.asSequence())
-            .filter { it.own && it.timestamp > 0L && it.timestamp <= currentTime && it.timestamp >= ownCutoff }
+            .filter { it.own && it.timestamp > outboxOwnCutoff && it.timestamp <= currentTime && it.timestamp >= ownCutoff }
         for (own in ownCandidates) {
             if (isHumanOwnSpeech(batch.identityHash, own)) return false
         }
@@ -1592,6 +1598,22 @@ class OperationalMessageProcessor(
         return maxOf(previous, ownSpeechAt).coerceIn(1L, maxOf(1L, currentTime))
     }
 
+    // Corte da última restauração/limpeza (outbox vazio): evita confundir eco velho do robô com fala da dona em conversa nova.
+    private fun activeOwnSpeechCutoff(currentTime: Long): Long {
+        val fromSettings = try {
+            settings?.activeOwnSpeechCutoff(currentTime)
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (fromSettings != null) return fromSettings
+        val context = AppDatabase.appContextFor(db) ?: return 0L
+        return try {
+            RobotWatchState(context).activeOwnSpeechCutoff(currentTime)
+        } catch (_: RuntimeException) {
+            0L
+        }
+    }
+
     /**
      * Lote que a bandeja já não confirma (notificação dispensada ou trocada antes do robô chegar): ele não pode responder,
      * mas a fala do dono nele aconteceu. Sem gravá-la, uma queda do serviço (a memória da fila é só RAM) faria o robô
@@ -1613,6 +1635,7 @@ class OperationalMessageProcessor(
         // caído o caminho normal NÃO grava, mas aqui sim: esperar a releitura da bandeja perderia a fala de uma notificação
         // já dispensada.
         if (ownEvents.isEmpty() || !isAndroidSupportedForRobot(sdkInt)) return
+        val outboxOwnCutoff = activeOwnSpeechCutoff(currentTime)
         val unsentConfirmationIds = mutableListOf<String>()
         var unsentConfirmationClientId: String? = null
         db.withTransaction {
@@ -1628,7 +1651,10 @@ class OperationalMessageProcessor(
             ) {
                 return@withTransaction
             }
-            val automationSince = effectiveOwnClockMark(binding.automationSince, currentTime)
+            val automationSince = maxOf(
+                effectiveOwnClockMark(binding.automationSince, currentTime),
+                outboxOwnCutoff,
+            )
             val pausedAt = effectiveOwnClockMark(binding.pausedAt, currentTime)
             var ownerSpoke = false
             var ownerSpokeAt = 0L

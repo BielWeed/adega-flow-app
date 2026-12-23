@@ -8,11 +8,11 @@ import android.content.Context
  * trava de segurança do robô, e apagar os dados locais do robô não apaga o histórico de quedas.
  *
  * Tudo é gravado com apply(): são marcas informativas, algumas gravadas na thread principal, e um commit() bloqueante
- * aqui já travou a suíte inteira uma vez (16/12/2026). Leitura no mesmo processo enxerga o valor na hora. Única exceção:
- * [markPauseReleasedAndAlive], que precisa saber se chegou ao disco antes de a pausa ser liberada (uma gravação pequena e rara).
+ * aqui já travou a suíte inteira uma vez (16/12/2026). Leitura no mesmo processo enxerga o valor na hora. Exceções:
+ * [markPauseReleasedAndAlive] e [recordOwnSpeechCutoff], que precisam saber se chegaram ao disco (gravações pequenas e raras).
  */
 internal class RobotWatchState(context: Context, private val now: () -> Long = System::currentTimeMillis) {
-    private val preferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val preferences = (context.applicationContext ?: context).getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     /** O ouvinte estava conectado da última vez que alguém soube dele. Só `onListenerConnected` liga e só `onListenerDisconnected`/`onDestroy` desligam. */
     var lastKnownConnected: Boolean
@@ -309,9 +309,39 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
             .putLong(KEY_BLIND_MERGE_BARRIER_AT, 0L).apply()
     }
 
+    /**
+     * Hora da última restauração ou limpeza total que esvaziou `outbox`. Falas próprias anteriores não podem ser
+     * distinguidas de ecos do robô em conversas novas (`automationSince = 0`). Usa `commit()` (fora da thread
+     * principal) para sobreviver a fechar o app; fica em "robot_watch" para sobreviver à limpeza de "messaging_safety".
+     */
+    fun recordOwnSpeechCutoff(at: Long): Boolean = synchronized(CUTOFF_LOCK) {
+        val stamp = at.coerceAtLeast(0L)
+        if (stamp <= 0L) {
+            preferences.edit().remove(KEY_OWN_SPEECH_CUTOFF_AT).commit()
+        } else {
+            preferences.edit().putLong(KEY_OWN_SPEECH_CUTOFF_AT, stamp).commit()
+        }
+    }
+
+    /**
+     * Corte de fala própria ativo em [at], ou 0 se não há corte, se venceu, ou se ficou no futuro além de
+     * [FUTURE_GENERATION_TOLERANCE_MS] (relógio adiantado corrigido: remove do disco para não voltar a valer depois).
+     */
+    fun activeOwnSpeechCutoff(at: Long = now()): Long = synchronized(CUTOFF_LOCK) {
+        val cutoff = preferences.getLong(KEY_OWN_SPEECH_CUTOFF_AT, 0L)
+        if (cutoff <= 0L) return@synchronized 0L
+        if (at > 0L && (at - cutoff > OWN_SPEECH_CUTOFF_MAX_AGE_MS || cutoff - at > FUTURE_GENERATION_TOLERANCE_MS)) {
+            preferences.edit().remove(KEY_OWN_SPEECH_CUTOFF_AT).apply()
+            return@synchronized 0L
+        }
+        cutoff
+    }
+
     private companion object {
         val BLIND_LOCK = Any()
+        val CUTOFF_LOCK = Any()
         const val FILE = "robot_watch"
+        const val OWN_SPEECH_CUTOFF_MAX_AGE_MS = OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS
         const val MAX_REASON = 300
         const val KEY_LAST_CONNECTED = "listener_last_known_connected"
         const val KEY_STRIKES = "watchdog_disconnected_strikes"
@@ -339,6 +369,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         const val KEY_BLIND_COUNT = "blind_window_count"
         const val KEY_BLIND_TOTAL_MS = "blind_total_duration_ms"
         const val KEY_BLIND_MAX_MS = "blind_max_duration_ms"
+        const val KEY_OWN_SPEECH_CUTOFF_AT = "outbox_cleared_own_cutoff_at"
     }
 }
 

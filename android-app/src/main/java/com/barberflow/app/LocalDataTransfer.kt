@@ -9,6 +9,10 @@ import android.util.MalformedJsonException
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.barberflow.app.adega.conversation.OrderConversationState
+import com.barberflow.app.adega.conversation.OrderStateCodec
+import com.barberflow.app.adega.conversation.OrderStep
+import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.data.CategoryEntity
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.data.ErasedClientEntity
@@ -38,15 +42,21 @@ import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
 import com.barberflow.app.contatos.ehConversaDevolvidaReconhecivel
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.conversation.ConversationMenuEntity
+import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
+import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
+import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationPreferencesEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -64,6 +74,7 @@ import java.io.StringReader
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
+import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 enum class BackupValidationError(val userMessage: String) {
@@ -226,6 +237,8 @@ class LocalDataTransfer(
         internal val orderItems: List<OrderItemEntity>,
         internal val orderEvents: List<OrderEventEntity>,
         internal val bindings: List<MessagingBindingEntity>,
+        internal val handoffSessions: List<ConversationSessionEntity>,
+        internal val handoffMenus: List<ConversationMenuEntity>,
         internal val ownerMarkEvents: List<InboundEventEntity>,
         internal val restoredPreferences: ConversationPreferencesEntity?,
         internal val botSettings: BotSettingsEntity,
@@ -249,6 +262,7 @@ class LocalDataTransfer(
         val lastSeenAt: Long,
         val automationSince: Long = 0L,
         val lastProcessedAt: Long = 0L,
+        val invalidStreak: Int = 0,
         val detectedPhone: String? = null,
         val attentionReason: String? = null,
         val attentionAt: Long? = null,
@@ -529,10 +543,11 @@ class LocalDataTransfer(
 
     internal suspend fun restoreValidated(
         validated: ValidatedBackup,
-        @Suppress("UNUSED_PARAMETER") context: Context? = null,
+        context: Context? = null,
         beforeTransactionCommit: () -> Unit = {},
     ): RestoreCompletion = withContext(Dispatchers.IO) {
         DataMaintenanceLock.withMaintenance {
+            val targetContext = resolveContext(context)
             try {
                 db.withTransaction {
                     val writable = db.openHelper.writableDatabase
@@ -541,9 +556,12 @@ class LocalDataTransfer(
                     val store = db.store()
                     val ordersDao = db.orders()
                     val dao = db.dao()
+                    val menusDao = db.menus()
 
                     // Lê as lápides atuais ANTES de limpar para nunca desfazer um APAGAR já concluído.
                     val currentTombstones = customers.erasedClients()
+                    val mergedTombstones = mergeTombstones(currentTombstones, validated.erasedClients)
+                    val erasedClientIds = mergedTombstones.mapTo(HashSet()) { it.clientId }
 
                     // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
                     for (name in RESTORE_REQUIRED_WIPE_TABLES) {
@@ -563,12 +581,20 @@ class LocalDataTransfer(
                     }
                     validated.orderEvents.forEach { ordersDao.insertEvent(it) }
                     validated.bindings.forEach { dao.saveMessagingBinding(it) }
+                    val activeHandoffIds = validated.handoffSessions.asSequence()
+                        .filter { it.clientId !in erasedClientIds }
+                        .mapTo(HashSet()) { it.conversationId }
+                    validated.handoffSessions.forEach { session ->
+                        if (session.conversationId in activeHandoffIds) dao.saveConversation(session)
+                    }
+                    validated.handoffMenus.forEach { menu ->
+                        if (menu.conversationId in activeHandoffIds) menusDao.save(menu)
+                    }
                     validated.ownerMarkEvents.forEach { dao.insertEvent(it) }
                     validated.restoredPreferences?.let { dao.saveConversationPreferences(it) }
                     dao.saveSettings(validated.botSettings)
 
                     // União de lápides (atuais ∪ cópia), grava todas e reaplica a anonimização.
-                    val mergedTombstones = mergeTombstones(currentTombstones, validated.erasedClients)
                     for (tombstone in mergedTombstones) {
                         customers.insertErasedClient(tombstone)
                     }
@@ -581,7 +607,20 @@ class LocalDataTransfer(
             } catch (oom: OutOfMemoryError) {
                 throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
             }
-            RestoreCompletion.COMPLETE
+            if (targetContext != null) {
+                // Esvaziou `outbox`: registra o corte em "robot_watch" para ecos velhos do robô não pausarem conversas novas.
+                // O banco já foi trocado: qualquer erro aqui não desfaz nem finge falha antes de gravar.
+                val cutoffSaved = try {
+                    RobotWatchState(targetContext).recordOwnSpeechCutoff(now().coerceAtLeast(0L))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+                if (cutoffSaved) RestoreCompletion.COMPLETE else RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+            } else {
+                RestoreCompletion.COMPLETE
+            }
         }
     }
 
@@ -764,18 +803,23 @@ class LocalDataTransfer(
             }
             stream.endObject()
 
+            val trailingError = if (identifiedAdegaFlow) {
+                BackupValidationError.CORRUPTED_DATA
+            } else {
+                BackupValidationError.NOT_ADEGA_FLOW
+            }
             val trailing = try {
                 stream.peek()
+            } catch (e: BackupValidationException) {
+                throw e
             } catch (e: MalformedJsonException) {
-                throw BackupValidationException(
-                    if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
-                    cause = e,
-                )
+                throw BackupValidationException(trailingError, cause = e)
+            } catch (e: java.io.IOException) {
+                // android.util.JsonReader estrito lança IOException simples quando há lixo após o }.
+                throw BackupValidationException(trailingError, cause = e)
             }
             if (trailing != JsonToken.END_DOCUMENT) {
-                throw BackupValidationException(
-                    if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
-                )
+                throw BackupValidationException(trailingError)
             }
 
             if (application != APPLICATION_NAME) {
@@ -1101,42 +1145,99 @@ class LocalDataTransfer(
         val backupDevolvidaKeys = ownerMarks.asSequence()
             .filter { it.kind == OwnerMarkKind.DEVOLVIDA }
             .mapTo(HashSet()) { it.key }
+        val erasedOrAnonymizedClientIds = buildSet {
+            parsed.erasedClients.forEach { add(it.clientId) }
+            resolvedClients.forEach { if (it.anonymizedAt != null) add(it.id) }
+        }
         val ownerMarkEvents = ArrayList<InboundEventEntity>()
+        val handoffSessions = ArrayList<ConversationSessionEntity>()
+        val handoffMenus = ArrayList<ConversationMenuEntity>()
         val bindings = parsed.rawBindings.mapNotNull { raw ->
             val resolvedClientId = raw.clientId?.takeIf { id -> id in clientIds }
+            val hasHandoffAttention = !raw.blocked &&
+                resolvedClientId != null &&
+                resolvedClientId !in erasedOrAnonymizedClientIds &&
+                raw.attentionReason in HANDOFF_ATTENTION_REASONS
             // Pausa de 1 hora que já tinha vencido quando a cópia foi feita: na tela ela já aparecia como "robô ativo"
             // (a volta no banco só acontece quando o cliente escreve). Restaurar não pode pausar de novo por mais 1 hora.
             // Bloqueada, pausa sem prazo (pausedAt = 0) e cópia antiga sem o campo (null) seguem como estavam.
             val pauseAlreadyExpired = !raw.blocked && raw.wasPaused && raw.pausedAt != null && raw.pausedAt > 0L &&
                 exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
+            // Cópia antiga sem `pausedAt`: limite sobre pedido da loja ainda sem resposta nunca expira (mesma regra da MIGRATION_3_4).
+            val legacyHandoffLimitPause = hasHandoffAttention &&
+                wasPaused &&
+                raw.pausedAt == null &&
+                raw.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
+            val restoreHandoff = hasHandoffAttention && !pauseAlreadyExpired
+            val safeHandoffAt = if (restoreHandoff) {
+                val at = raw.attentionAt
+                when {
+                    at == null || at <= 0L -> 0L
+                    at - nowMs > FUTURE_GENERATION_TOLERANCE_MS -> 0L
+                    at > nowMs -> nowMs
+                    else -> at
+                }
+            } else {
+                0L
+            }
             val manuallyPausedUnlinked = raw.clientId == null && wasPaused
             if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
             val restored = MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
                 clientId = resolvedClientId,
-                // Troca de celular: guarda o estado salvo. Bloqueada, pausada pela dona ou parada na sessão `HANDOFF` (cliente
-                // pediu uma pessoa, HUMAN, ou o robô parou por laço, LOOP: nenhum dos dois pausa o vínculo, e a sessão não vai na
-                // cópia, então só a pausa segura o robô) continua pausada; o resto volta respondendo. Mensagem antiga não é
-                // reprocessada (`automationSince` abaixo). Exceção, igual ao celular de origem: se a dona respondeu e a pausa
-                // dela já tinha vencido, a próxima mensagem do cliente devolvia a conversa ao robô (`autoResumeIfExpired` apaga
-                // a sessão e zera a atenção), então ela também volta respondendo, sem o motivo de atenção.
-                paused = raw.blocked || wasPaused || (raw.attentionReason in HANDOFF_ATTENTION_REASONS && !pauseAlreadyExpired),
+                // Troca de celular: guarda o estado salvo sem forçar pausa em HANDOFF (a sessão + menu ORDER_STATE restaurados
+                // abaixo mantêm o robô calado e preservam espera, lembretes e volta com "0"). Pausa já vencida volta ativa.
+                paused = raw.blocked || wasPaused,
                 lastSeenAt = raw.lastSeenAt,
                 // Nunca herda automationSince no futuro (relógio adiantado) nem reprocessa histórico anterior ao restore.
                 automationSince = nowMs,
                 lastProcessedAt = 0L,
                 blocked = raw.blocked,
-                invalidStreak = 0,
+                // Preserva o motivo "O robô não entendeu" só quando o vínculo restaurado continua pausado.
+                invalidStreak = if (!raw.blocked && wasPaused && raw.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT) {
+                    OperationalMessageProcessor.LOOP_BREAKER_LIMIT
+                } else {
+                    0
+                },
                 detectedPhone = raw.detectedPhone,
                 attentionReason = if (pauseAlreadyExpired) null else raw.attentionReason,
-                attentionAt = if (pauseAlreadyExpired) null else raw.attentionAt,
+                attentionAt = when {
+                    pauseAlreadyExpired -> null
+                    restoreHandoff -> safeHandoffAt.takeIf { it > 0L }
+                    else -> raw.attentionAt
+                },
                 // Pausa de 1 hora restaurada recomeça o prazo a partir da restauração; pausa que só sai com "Devolver"
-                // (pausedAt = 0 na cópia, ou conversa que nem estava pausada) continua assim; cópia antiga sem o campo trata
-                // a pausa como de 1 hora; conversa bloqueada nunca expira.
-                pausedAt = if (!raw.blocked && wasPaused && (raw.pausedAt == null || raw.pausedAt > 0L)) nowMs else 0L,
+                // (pausedAt = 0 na cópia, limite em HANDOFF sem `pausedAt`, ou conversa não pausada) continua assim;
+                // cópia antiga sem o campo trata pausa comum como de 1 hora; conversa bloqueada nunca expira.
+                pausedAt = if (!raw.blocked && wasPaused && !legacyHandoffLimitPause && (raw.pausedAt == null || raw.pausedAt > 0L)) {
+                    nowMs
+                } else {
+                    0L
+                },
             )
+            if (restoreHandoff && resolvedClientId != null) {
+                val orderKey = UUID.randomUUID().toString()
+                val handoffState = OrderConversationState(step = OrderStep.HANDOFF, orderKey = orderKey)
+                handoffSessions.add(
+                    ConversationSessionEntity(
+                        conversationId = raw.conversationId,
+                        clientId = resolvedClientId,
+                        step = OrderStep.HANDOFF.name,
+                        updatedAt = safeHandoffAt,
+                        orderKey = orderKey,
+                    ),
+                )
+                handoffMenus.add(
+                    ConversationMenuEntity(
+                        conversationId = raw.conversationId,
+                        kind = RoomOrderSessionStore.MENU_KIND_ORDER_STATE,
+                        itemsJson = OrderStateCodec.encode(handoffState),
+                        createdAt = safeHandoffAt,
+                    ),
+                )
+            }
             // Conversa criada só pela fala da dona (ou já devolvida antes, com marca devolvida: da mesma geração) volta com
             // automationSince = nowMs para não reprocessar histórico; a marca preserva o reconhecimento na primeira mensagem sem
             // confundir com conversa separada (automationSince > 0 sem marca devolvida: da geração).
@@ -1188,6 +1289,8 @@ class LocalDataTransfer(
             orderItems = parsed.orderItems,
             orderEvents = parsed.orderEvents,
             bindings = bindings,
+            handoffSessions = handoffSessions,
+            handoffMenus = handoffMenus,
             ownerMarkEvents = ownerMarkEvents,
             restoredPreferences = parsed.restoredPreferences,
             botSettings = parsed.botSettings ?: BotSettingsEntity(paused = true),
@@ -1802,6 +1905,7 @@ class LocalDataTransfer(
         var lastSeenAt = 0L
         var automationSince = 0L
         var lastProcessedAt = 0L
+        var invalidStreak = 0
         var detectedPhone: String? = null
         var attentionReason: String? = null
         var attentionAt: Long? = null
@@ -1824,7 +1928,7 @@ class LocalDataTransfer(
                 }
                 "automationSince" -> automationSince = if (skipIfNull(stream)) 0L else readStrictLong(stream, "automationSince")
                 "lastProcessedAt" -> lastProcessedAt = if (skipIfNull(stream)) 0L else readStrictLong(stream, "lastProcessedAt")
-                "invalidStreak" -> if (!skipIfNull(stream)) readStrictInt(stream, "invalidStreak")
+                "invalidStreak" -> invalidStreak = if (skipIfNull(stream)) 0 else readStrictInt(stream, "invalidStreak")
                 "detectedPhone" -> detectedPhone = readOptionalText(stream, "detectedPhone")
                 // Motivo desconhecido (versão futura) vira "sem atenção" em vez de recusar a cópia inteira.
                 "attentionReason" -> attentionReason = readOptionalText(stream, "attentionReason")
@@ -1855,6 +1959,7 @@ class LocalDataTransfer(
             lastSeenAt = lastSeenAt,
             automationSince = automationSince,
             lastProcessedAt = lastProcessedAt,
+            invalidStreak = invalidStreak,
             detectedPhone = detectedPhone,
             attentionReason = attentionReason,
             attentionAt = if (attentionReason == null) null else attentionAt,
@@ -2140,7 +2245,20 @@ class LocalDataTransfer(
             if (file != null) runCatching { if (!file.inTransaction()) file.execSQL("VACUUM") }
             if (file != null) runCatching { file.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
             val sobrou = guardados.count { !it.delete() && it.exists() } > 0
-            if (sobrou) RestoreCompletion.PREFERENCES_CLEANUP_PENDING else RestoreCompletion.COMPLETE
+            // Esvaziou `outbox`: registra o corte em "robot_watch" para ecos velhos do robô não pausarem conversas novas.
+            // O banco já foi apagado: qualquer erro aqui vira limpeza pendente, nunca "falhou antes de apagar".
+            val cutoffGravado = if (alvo != null) {
+                try {
+                    RobotWatchState(alvo).recordOwnSpeechCutoff(now().coerceAtLeast(0L))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
+                true
+            }
+            if (sobrou || !cutoffGravado) RestoreCompletion.PREFERENCES_CLEANUP_PENDING else RestoreCompletion.COMPLETE
         }
     }
 }
