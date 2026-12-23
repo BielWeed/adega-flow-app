@@ -16,14 +16,17 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.FakeMessagingAdapter
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.OperationalBatch
 import com.barberflow.app.messaging.OperationalEvent
 import com.barberflow.app.messaging.OperationalIdentitySource
 import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.SendResult
 import com.barberflow.app.messaging.adegaRoomEngine
+import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.messaging.seedAdegaCatalog
 import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.CompletableDeferred
@@ -5682,5 +5685,78 @@ class ContatosImportacaoTest {
         assertEquals(1, recibo.telefonesCompletados)
         assertTrue(pulados(recibo).isEmpty())
         assertEquals("(34) 99877-1203", runBlocking { dao.client("c-maria") }!!.phone)
+    }
+
+    @Test
+    fun `importing contacts that block or relink chats with pending confirmations records unsent warnings after commit, skips cancelled orders and keeps warnings on undo`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+        val settings = MessagingSettings(context)
+        val imp = ContatosImportacao(
+            db,
+            fonte,
+            agora = { agora },
+            novoId = { "imp-conf-${++sequencia}" },
+            onLeftWaiting = { avisos += it },
+            onCancelledConfirmations = { clientId, confirmations ->
+                recordUnsentConfirmationWarning(db, settings, clientId, confirmations)
+            },
+        )
+        val chatGelo = "wa:" + "a1".repeat(32)
+        val chatCarlos = "wa:" + "b1".repeat(32)
+        val chatCanc = "wa:" + "c1".repeat(32)
+        val contatoCanc = contato("k-canc", "Fornecedor Canc", "(34) 3232-9999")
+        runBlocking {
+            // 1. Conversa bloqueada pela importação com confirmação pendente de pedido em aberto.
+            dao.saveClient(cliente("c-gelo-prov", "Distribuidora Gelo", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatGelo, "Distribuidora Gelo", "c-gelo-prov"))
+            db.orders().insertOrder(testOrderEntity(id = "ord-imp-gelo", orderNumber = 1, clientId = "c-gelo-prov", status = "NEW"))
+            dao.enqueue(OutboxEntity("reply:imp-gelo", chatGelo, "Pedido #1 anotado!", "confirm:imp-gelo|o:ord-imp-gelo"))
+
+            // 2. Conversa sem cliente religada pela importação (virarCliente -> religarELimpar) com confirmação pendente.
+            dao.saveClient(cliente("c-carlos-old", "Carlos Anterior", "(34) 99100-0000"))
+            dao.saveMessagingBinding(conversa(chatCarlos, "Carlos Mendes", null))
+            dao.saveConversation(sessao(chatCarlos, "c-carlos-old"))
+            db.orders().insertOrder(testOrderEntity(id = "ord-imp-carlos", orderNumber = 2, clientId = "c-carlos-old", status = "NEW"))
+            dao.enqueue(OutboxEntity("reply:imp-carlos", chatCarlos, "Pedido #2 anotado!", "confirm:imp-carlos|o:ord-imp-carlos"))
+
+            // 3. Conversa bloqueada pela importação cuja confirmação pertence a pedido JÁ CANCELADO: não gera aviso.
+            dao.saveClient(cliente("c-canc-prov", "Fornecedor Canc", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatCanc, "Fornecedor Canc", "c-canc-prov"))
+            db.orders().insertOrder(testOrderEntity(id = "ord-imp-canc", orderNumber = 3, clientId = "c-canc-prov", status = "CANCELLED"))
+            dao.enqueue(OutboxEntity("reply:imp-canc", chatCanc, "Pedido #3 anotado!", "confirm:imp-canc|o:ord-imp-canc"))
+        }
+
+        val agenda = listOf(gelo, carlos, contatoCanc)
+        val escolhas = daTela(agenda, cliqueBloquear(gelo), cliqueCliente(carlos), cliqueBloquear(contatoCanc))
+        fonte.leitura = lidos(agenda)
+
+        // Falha no meio da transação (rollback) não pode gravar nenhum aviso.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_imp_outbox BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'rollback'); END",
+        )
+        val falhou = runBlocking { imp.gravar(escolhas) }
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_imp_outbox")
+        assertEquals(ResultadoGravacao.Falhou, falhou)
+        assertTrue("transação revertida não pode avisar", settings.dismissedConfirmationWarnings.isEmpty())
+        assertEquals("PENDING", runBlocking { dao.outboxMessage("reply:imp-gelo") }?.state)
+        assertEquals("PENDING", runBlocking { dao.outboxMessage("reply:imp-carlos") }?.state)
+
+        // Agora grava de verdade: os dois pedidos de pé geram aviso, e o cancelado não.
+        val recibo = recibo(runBlocking { imp.gravar(escolhas) })
+        assertEquals("CANCELLED", runBlocking { dao.outboxMessage("reply:imp-gelo") }?.state)
+        assertEquals("CANCELLED", runBlocking { dao.outboxMessage("reply:imp-carlos") }?.state)
+        assertEquals("CANCELLED", runBlocking { dao.outboxMessage("reply:imp-canc") }?.state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:imp-gelo"))
+        assertTrue(settings.isConfirmationWarningRecorded("reply:imp-carlos"))
+        assertFalse("pedido já cancelado não gera aviso", settings.isConfirmationWarningRecorded("reply:imp-canc"))
+        val mensagensAviso = settings.dismissedConfirmationWarnings.map { it.message }
+        assertEquals(2, mensagensAviso.size)
+        assertTrue(mensagensAviso.contains("A resposta do pedido de Distribuidora Gelo já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."))
+        assertTrue(mensagensAviso.contains("A resposta do pedido de Carlos Anterior já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."))
+
+        // Desfazer a importação mantém os avisos em Funcionamento (as confirmações já foram canceladas).
+        runBlocking { imp.desfazer(recibo) }
+        assertEquals(2, settings.dismissedConfirmationWarnings.size)
     }
 }

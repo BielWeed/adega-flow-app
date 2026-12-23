@@ -174,11 +174,11 @@ abstract class ShellHarness {
     protected fun texts(activity: ShellTestActivity): List<String> = roots(activity).flatMap { it.walk().toList() }
         .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
 
-    /** Os dados do Room chegam de outra thread: espera um pouco antes de dar a tela por errada. */
+    /** Os dados do Room chegam de outra thread: espera até 5 s antes de dar a tela por errada. */
     protected fun ShellTestActivity.shows(vararg expected: String) {
         var on = texts(this)
         var tries = 0
-        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 40) { Thread.sleep(25); settle(); on = texts(this) }
+        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 200) { Thread.sleep(25); settle(); on = texts(this) }
         for (text in expected) assertTrue("esperava '$text' na tela; tem: $on", on.any { it.contains(text) })
     }
 

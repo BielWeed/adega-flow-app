@@ -20,8 +20,10 @@ import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.testOrderEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.ConversationDisplayState
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.conversationDisplayState
 import com.barberflow.app.messaging.pauseExpired
+import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.messaging.sharedClientIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -1002,5 +1004,102 @@ class ClientesAcoesTest {
         assertEquals(0, dao.inboundEventCount(marcadoEventKey(marcadorAnaA)))
         assertEquals(0, dao.inboundEventCount(juntoEventKey(marcadorAnaA, anaA1)))
         assertFalse(acoes.marcadorQueFicou(listOf(anaA1, marcadorAnaA)))
+    }
+
+    private fun acoesComRegistro(): Pair<ClientesAcoes, MessagingSettings> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+        val settings = MessagingSettings(context)
+        val comRegistro = ClientesAcoes(
+            db,
+            onLeftWaiting = { saiuDaEspera += it },
+            onCancelledConfirmations = { clientId, confirmations ->
+                recordUnsentConfirmationWarning(db, settings, clientId, confirmations)
+            },
+        )
+        return comRegistro to settings
+    }
+
+    @Test
+    fun `bloquearComFotos records unsent confirmation warning after commit, keeps it after undo, skips cancelled order and skips on rollback`() = runBlocking {
+        val (acoesComAviso, settings) = acoesComRegistro()
+        dao.saveClient(cliente("c-paulo", "Paulo Cesar", "34997021111"))
+        db.orders().insertOrder(testOrderEntity(id = "ord-paulo", orderNumber = 1, clientId = "c-paulo", status = "NEW", createdAt = at("11:00", "2026-12-21")))
+        dao.saveMessagingBinding(conversa(brunoId, "Paulo Cesar", "c-paulo"))
+        dao.enqueue(OutboxEntity("reply:ev-bloq-foto", brunoId, "Pedido #1 anotado!", "confirm:ev-bloq-foto|o:ord-paulo"))
+
+        val fotos = acoesComAviso.bloquearComFotos(listOf(brunoId))
+
+        assertEquals(1, fotos.size)
+        assertEquals("CANCELLED", dao.outboxMessage("reply:ev-bloq-foto")?.state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:ev-bloq-foto"))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(
+            "A resposta do pedido de Paulo Cesar já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp.",
+            settings.dismissedConfirmationWarnings.single().message,
+        )
+
+        // Desfazer o bloqueio não devolve a confirmação cancelada: o aviso continua em Funcionamento.
+        assertTrue(acoesComAviso.desfazerBloqueios(fotos, at("09:11")))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:ev-bloq-foto"))
+
+        // Pedido já cancelado não gera aviso ao bloquear.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        db.orders().insertOrder(testOrderEntity(id = "ord-paulo-canc", orderNumber = 2, clientId = "c-paulo", status = "CANCELLED", createdAt = at("11:05", "2026-12-21")))
+        dao.enqueue(OutboxEntity("reply:ev-bloq-canc", brunoId, "Pedido #2 anotado!", "confirm:ev-bloq-canc|o:ord-paulo-canc"))
+        assertEquals(1, acoesComAviso.bloquearComFotos(listOf(brunoId)).size)
+        assertEquals("CANCELLED", dao.outboxMessage("reply:ev-bloq-canc")?.state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:ev-bloq-canc"))
+        assertTrue("pedido já cancelado não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Rollback na transação não pode gravar aviso.
+        dao.saveClient(cliente("c-luiz", "Luiz Neto", "34997022222"))
+        db.orders().insertOrder(testOrderEntity(id = "ord-luiz", orderNumber = 3, clientId = "c-luiz", status = "NEW", createdAt = at("11:10", "2026-12-21")))
+        dao.saveMessagingBinding(conversa(felipeId, "Luiz Neto", "c-luiz"))
+        dao.enqueue(OutboxEntity("reply:ev-bloq-roll", felipeId, "Pedido #3 anotado!", "confirm:ev-bloq-roll|o:ord-luiz"))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_bloq_foto_outbox BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'rollback'); END",
+        )
+        val falha = runCatching { acoesComAviso.bloquearComFotos(listOf(felipeId)) }
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_bloq_foto_outbox")
+        assertTrue(falha.isFailure)
+        assertEquals("PENDING", dao.outboxMessage("reply:ev-bloq-roll")?.state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:ev-bloq-roll"))
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test
+    fun `religarELimpar records unsent confirmation warning for the previous client after commit and skips when unchanged or rolled back`() = runBlocking {
+        val (acoesComAviso, settings) = acoesComRegistro()
+        dao.saveClient(cliente("c-paulo", "Paulo Cesar", "34997021111"))
+        dao.saveClient(cliente("c-marcos", "Marcos Dias", "34997023333"))
+        db.orders().insertOrder(testOrderEntity(id = "ord-rel", orderNumber = 1, clientId = "c-paulo", status = "NEW", createdAt = at("11:00", "2026-12-21")))
+        dao.saveMessagingBinding(conversa(brunoId, "Paulo Cesar", "c-paulo"))
+        dao.enqueue(OutboxEntity("reply:ev-rel-1", brunoId, "Pedido #1 anotado!", "confirm:ev-rel-1|o:ord-rel"))
+
+        // Confirmar o mesmo cliente: nada muda, não cancela e não avisa.
+        assertTrue(acoesComAviso.religarELimpar(brunoId, "c-paulo", now))
+        assertEquals("PENDING", dao.outboxMessage("reply:ev-rel-1")?.state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Rollback durante religar não pode avisar.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_religar_outbox BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'rollback'); END",
+        )
+        val falha = runCatching { acoesComAviso.religarELimpar(brunoId, "c-marcos", now) }
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_religar_outbox")
+        assertTrue(falha.isFailure)
+        assertEquals("PENDING", dao.outboxMessage("reply:ev-rel-1")?.state)
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+
+        // Religar de verdade para outro cliente: cancela a confirmação pendente e avisa com o nome do cliente anterior.
+        assertTrue(acoesComAviso.religarELimpar(brunoId, "c-marcos", now))
+        assertEquals("CANCELLED", dao.outboxMessage("reply:ev-rel-1")?.state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:ev-rel-1"))
+        assertEquals(
+            "A resposta do pedido de Paulo Cesar já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp.",
+            settings.dismissedConfirmationWarnings.single().message,
+        )
     }
 }

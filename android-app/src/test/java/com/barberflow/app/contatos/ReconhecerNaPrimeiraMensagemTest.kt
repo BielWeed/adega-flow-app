@@ -1718,4 +1718,32 @@ class ReconhecerNaPrimeiraMensagemTest {
         bindings.observe(chat, "Maria Trabalho", clock + 1_000L)
         assertTrue("o dono bloqueou esta pessoa pelo outro nome", bindings.get(chat)!!.blocked)
     }
+
+    @Test fun `owner-first paused conversation with pre-blocked name still blocks during small clock skew without moving lastSeenAt back`() = runBlocking {
+        val now = clock
+        val ahead = now + 5 * 60_000L
+        val marcadorId = marcador("lookup-gelo-skew", "Distribuidora Gelo")
+
+        // A fala da dona chega com o relógio 5 min adiantado e cria a conversa pausada sem cliente com lastSeenAt = now + 5 min.
+        processor(ahead).process(batch(chat, "Distribuidora Gelo", "dono-skew", "Já respondi", time = now - 1_000L, own = true))
+        val criada = requireNotNull(bindings.get(chat))
+        assertTrue("premissa: é a conversa criada só pela fala da dona", ehConversaDaDonaSemCliente(criada))
+        assertEquals(ahead, criada.lastSeenAt)
+        assertFalse(criada.blocked)
+        assertNotNull(bindings.get(marcadorId))
+
+        // O relógio corrige para now: mesmo sem mudança de rótulo e com lastSeenAt 5 min à frente, o pré-bloqueio tem de valer.
+        bindings.observe(chat, "Distribuidora Gelo", now)
+
+        val bloqueada = requireNotNull(bindings.get(chat))
+        assertTrue("pré-bloqueio precisa valer com pequeno recuo do relógio", bloqueada.blocked)
+        assertTrue(bloqueada.paused)
+        assertEquals(0L, bloqueada.pausedAt)
+        assertNull(bloqueada.clientId)
+        assertEquals("Distribuidora Gelo", bloqueada.displayLabel)
+        assertEquals("lastSeenAt não pode recuar", ahead, bloqueada.lastSeenAt)
+        assertFalse(isContactPreBlock(bloqueada))
+        assertNull("marcador consumido", bindings.get(marcadorId))
+        assertEquals("marcador sem mudança de chave não lê agenda", 0, fonte.chamadas)
+    }
 }

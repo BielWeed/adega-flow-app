@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
@@ -415,5 +418,39 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         Snapshot.sendApplyNotifications()
         settle()
         assertFalse(desligado("Salvar cliente"))
+    }
+
+    private fun tentarDigitar(rotulo: String, valor: String): Boolean {
+        val no = roots().asReversed().flatMap { it.walk().toList() }.firstOrNull { candidato ->
+            candidato.config.contains(SemanticsActions.SetText) &&
+                candidato.walk().any { filho -> filho.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == rotulo } }
+        } ?: error("nenhum campo '$rotulo' na tela; tem: ${texts()}")
+        return no.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(valor)).also { settle() }
+    }
+
+    @Test
+    fun `client edit sheet fields stay read-only while busy and accept edits again once finished`() {
+        semear(listOf(bruno))
+        abrir(bruno)
+        assertEquals("Bruno Lima", valorDoCampo("Nome"))
+        assertEquals("(34) 99702-3344", valorDoCampo("Telefone"))
+
+        ocupado = true
+        Snapshot.sendApplyNotifications()
+        settle()
+
+        assertFalse("campo Nome não pode aceitar texto enquanto grava", tentarDigitar("Nome", "Alterado Durante Gravação"))
+        assertFalse("campo Telefone não pode aceitar texto enquanto grava", tentarDigitar("Telefone", "34911112222"))
+        assertEquals("Bruno Lima", valorDoCampo("Nome"))
+        assertEquals("(34) 99702-3344", valorDoCampo("Telefone"))
+
+        ocupado = false
+        Snapshot.sendApplyNotifications()
+        settle()
+
+        digitar("Nome", "Bruno Editado")
+        digitar("Telefone", "(34) 99111-2222")
+        assertEquals("Bruno Editado", valorDoCampo("Nome"))
+        assertEquals("(34) 99111-2222", valorDoCampo("Telefone"))
     }
 }

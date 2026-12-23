@@ -17,6 +17,8 @@ import com.barberflow.app.contatos.soltaEventKey
 import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.*
+import com.barberflow.app.instalacao.FuncionamentoStatusTone
+import com.barberflow.app.instalacao.buildFuncionamentoStatusLines
 import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -1178,5 +1180,191 @@ class ConversationBindingsTest {
         assertEquals(1, acoes.desbloquear(listOf(mAna), t0 + 4_000L))
         assertNull(bindings.get(mAna))
         assertEquals(0, db.dao().inboundEventCount(variosEventKey(mAna)))
+    }
+
+    @Test fun `observe still blocks active conversation on pre-blocked label during small clock skew without moving lastSeenAt back`() = runBlocking {
+        val now = 1_700_000_000_000L
+        val smallAhead = now + 5 * 60_000L
+        val leftWaiting = mutableListOf<String>()
+        val withCallback = ConversationBindings(db, onLeftWaiting = { leftWaiting += it })
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = id,
+                displayLabel = "Renato Antigo",
+                clientId = "c1",
+                paused = false,
+                lastSeenAt = smallAhead,
+                automationSince = now - 10_000L,
+                lastProcessedAt = now - 10_000L,
+                attentionReason = "HUMAN",
+                attentionAt = now - 10_000L,
+            ),
+        )
+        db.dao().saveConversation(
+            ConversationSessionEntity(id, "c1", "HANDOFF", now - 10_000L, "ord-skew"),
+        )
+        db.dao().enqueue(OutboxEntity("pending-skew", id, "Resposta", "pending-skew"))
+        val marcadorId = salvarMarcador("k-skew-bloq", "Renato Bloqueado")
+
+        withCallback.observe(id, "Renato Bloqueado", now)
+
+        val after = requireNotNull(bindings.get(id))
+        assertTrue("bloqueio pelo nome precisa valer mesmo com pequeno recuo do relógio", after.blocked)
+        assertTrue(after.paused)
+        assertEquals(0L, after.pausedAt)
+        assertEquals("c1", after.clientId)
+        assertEquals("Renato Bloqueado", after.displayLabel)
+        assertEquals("lastSeenAt não pode recuar", smallAhead, after.lastSeenAt)
+        assertNull("marcador sem cliente é consumido", bindings.get(marcadorId))
+        assertNull(db.dao().conversation(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("pending-skew")?.state)
+        assertEquals(listOf(id), leftWaiting)
+    }
+
+    @Test fun `owner actions returnToRobot, resume, relink, separate and block notify cancelled pending confirmations only after commit`() = runBlocking {
+        val now = 1_700_000_000_000L
+        val notified = mutableListOf<Triple<String?, List<String>, Boolean>>()
+        val withCallback = ConversationBindings(
+            db,
+            onLabelBlockedConfirmations = { clientId, confirmations ->
+                notified += Triple(clientId, confirmations.map { it.id }, db.inTransaction())
+            },
+        )
+        suspend fun seedPending(chatId: String, clientId: String, orderId: String, outboxId: String, waiting: Boolean = false) {
+            db.orders().insertOrder(testOrderEntity(id = orderId, orderNumber = orderId.hashCode() and 0xFFF, clientId = clientId, status = "NEW"))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatId,
+                    displayLabel = "Maria",
+                    clientId = clientId,
+                    paused = !waiting,
+                    lastSeenAt = now,
+                    automationSince = now - 10_000L,
+                    lastProcessedAt = now - 5_000L,
+                    attentionReason = if (waiting) "HUMAN" else null,
+                    attentionAt = if (waiting) now - 5_000L else null,
+                ),
+            )
+            if (waiting) {
+                db.dao().saveConversation(ConversationSessionEntity(chatId, clientId, "HANDOFF", now - 5_000L, orderId))
+            }
+            db.dao().enqueue(OutboxEntity(outboxId, chatId, "Pedido confirmado", "confirm:$outboxId|o:$orderId"))
+        }
+
+        // 1. returnToRobot (requireWaitingForStore = true)
+        seedPending(id, "c1", "ord-ret", "reply:ret", waiting = true)
+        assertEquals(ReturnToRobotResult.RETURNED, withCallback.returnToRobot(id, requireWaitingForStore = true, now = now + 1_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ret")?.state)
+        assertEquals(listOf(Triple("c1", listOf("reply:ret"), false)), notified)
+
+        // 2. resume
+        notified.clear()
+        seedPending(id, "c1", "ord-res", "reply:res")
+        assertTrue(withCallback.resume(id, now + 2_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:res")?.state)
+        assertEquals(listOf(Triple("c1", listOf("reply:res"), false)), notified)
+
+        // 3. relink (mudando cliente avisa com o cliente anterior; mesmo cliente não cancela nem avisa)
+        notified.clear()
+        seedPending(id, "c1", "ord-rel", "reply:rel")
+        assertTrue(withCallback.relink(id, "c1", now + 3_000L))
+        assertTrue("relink para o mesmo cliente não cancela nem avisa", notified.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:rel")?.state)
+        assertTrue(withCallback.relink(id, "c2", now + 4_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:rel")?.state)
+        assertEquals(listOf(Triple("c1", listOf("reply:rel"), false)), notified)
+
+        // 4. separate
+        notified.clear()
+        seedPending(id, "c2", "ord-sep", "reply:sep")
+        assertTrue(withCallback.separate(id, now + 5_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:sep")?.state)
+        assertEquals(listOf(Triple("c2", listOf("reply:sep"), false)), notified)
+
+        // 5. block + rollback não pode avisar
+        notified.clear()
+        seedPending(other, "c1", "ord-blk", "reply:blk")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_block_outbox BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'rollback'); END",
+        )
+        val rolledBack = runCatching { withCallback.block(other) }
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_block_outbox")
+        assertTrue(rolledBack.isFailure)
+        assertTrue("transação revertida não pode avisar", notified.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("reply:blk")?.state)
+
+        assertTrue(withCallback.block(other))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:blk")?.state)
+        assertEquals(listOf(Triple("c1", listOf("reply:blk"), false)), notified)
+    }
+
+    @Test fun `owner actions record one unsent order confirmation warning in Funcionamento and skip cancelled or delivered orders`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
+        val settings = MessagingSettings(context)
+        val withWarning = ConversationBindings(
+            db,
+            onLabelBlockedConfirmations = { clientId, confirmations ->
+                recordUnsentConfirmationWarning(db, settings, clientId, confirmations)
+            },
+        )
+        val now = 1_700_000_000_000L
+        db.dao().saveClient(ClientEntity("c-joao", "João Silva", "34991112222"))
+
+        // 1. Pedido de pé (NEW): ação da dona cancela confirmação e registra aviso em Funcionamento.
+        db.orders().insertOrder(testOrderEntity(id = "ord-open", orderNumber = 10, clientId = "c-joao", status = "NEW"))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "João Silva", "c-joao", paused = true, lastSeenAt = now))
+        db.dao().enqueue(OutboxEntity("reply:open", id, "Pedido #10 anotado!", "confirm:open|o:ord-open"))
+
+        assertTrue(withWarning.block(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:open")?.state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:open"))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(
+            "A resposta do pedido de João Silva já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp.",
+            settings.dismissedConfirmationWarnings.single().message,
+        )
+        val lines = buildFuncionamentoStatusLines(
+            robot = null,
+            outbox = null,
+            batteryRestricted = null,
+            dismissedConfirmations = settings.dismissedConfirmationWarnings.size,
+        )
+        assertTrue(
+            lines.any {
+                it.id == "dismissed_confirmations" &&
+                    it.text == "1 confirmação de pedido não foi enviada — confira no WhatsApp" &&
+                    it.tone == FuncionamentoStatusTone.ERROR
+            },
+        )
+
+        // 2. Pedido já cancelado ou já entregue (savedOrderStillStands = false): cancela a fila sem gerar aviso.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        db.orders().insertOrder(testOrderEntity(id = "ord-canc", orderNumber = 11, clientId = "c-joao", status = "CANCELLED"))
+        db.orders().insertOrder(testOrderEntity(id = "ord-deliv", orderNumber = 12, clientId = "c-joao", status = "DELIVERED"))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(other, "João Silva", "c-joao", paused = true, lastSeenAt = now))
+        db.dao().enqueue(OutboxEntity("reply:canc", other, "Pedido #11 anotado!", "confirm:canc|o:ord-canc"))
+        db.dao().enqueue(OutboxEntity("reply:deliv", other, "Pedido #12 anotado!", "confirm:deliv|o:ord-deliv"))
+        db.dao().enqueue(OutboxEntity("reply:plain", other, "Qual sabor?", "reply:plain"))
+
+        assertTrue(withWarning.separate(other, now + 1_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:canc")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:deliv")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:plain")?.state)
+        assertFalse("pedido cancelado não pode ser avisado", settings.isConfirmationWarningRecorded("reply:canc"))
+        assertFalse("pedido entregue não pode ser avisado", settings.isConfirmationWarningRecorded("reply:deliv"))
+        assertTrue("nenhum aviso para pedido cancelado, entregue ou resposta comum", settings.dismissedConfirmationWarnings.isEmpty())
+
+        // 3. Confirmação já avisada antes não abre segundo aviso ao ser cancelada.
+        assertTrue(settings.recordUnsentConfirmationWarningIfNew("João Silva", listOf("reply:already-warned")))
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        db.orders().insertOrder(testOrderEntity(id = "ord-dup", orderNumber = 13, clientId = "c-joao", status = "NEW"))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(other, "João Silva", "c-joao", paused = true, lastSeenAt = now))
+        db.dao().enqueue(OutboxEntity("reply:already-warned", other, "Pedido #13 anotado!", "confirm:dup|o:ord-dup"))
+        assertEquals("PENDING", db.dao().outboxMessage("reply:already-warned")?.state)
+        assertTrue(withWarning.resume(other, now + 2_000L))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:already-warned")?.state)
+        assertTrue("outboxId já avisado não reabre aviso", settings.dismissedConfirmationWarnings.isEmpty())
     }
 }

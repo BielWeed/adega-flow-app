@@ -154,6 +154,8 @@ internal fun CategoryEditSheet(
                     saveError = null
                 },
                 label = { Text("Nome da categoria") },
+                // O texto digitado durante a gravação nunca iria ao banco.
+                readOnly = host.busy,
                 placeholder = { Text("Ex.: Cervejas, Destilados, Gelo") },
                 singleLine = true,
                 isError = nameError != null,
@@ -181,6 +183,8 @@ internal fun CategoryEditSheet(
                     saveError = null
                 },
                 label = { Text("Ordem") },
+                // O texto digitado durante a gravação nunca iria ao banco.
+                readOnly = host.busy,
                 placeholder = { Text("0") },
                 singleLine = true,
                 isError = sortOrderError != null,

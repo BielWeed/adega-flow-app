@@ -740,6 +740,8 @@ internal fun ProductEditSheet(
                     sheetError = null
                 },
                 label = { Text("Nome do produto") },
+                // O texto digitado durante a gravação nunca iria ao banco.
+                readOnly = host.busy,
                 placeholder = { Text("Ex.: Heineken 350 ml") },
                 singleLine = true,
                 isError = nameError != null,

@@ -1037,4 +1037,141 @@ class RotationSaveDefectsTest : ShellHarness() {
         val rotatedAgain = recreateActivity()
         rotatedAgain.doesNotShow(QUESTION_LOST_NOTICE)
     }
+
+    @Test
+    fun `client edit sheet fields stay read-only while saving and keep pending save intact across rotation`() {
+        val segurar = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        clientesNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurar.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fixedNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c-bruno", "Bruno Lima", "(34) 99702-3344"))
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.shows("Bruno Lima", "Novo cliente")
+            activity.click("Novo cliente")
+            activity.shows("Novo cliente", "Nome", "Telefone", "Adicionar cliente")
+
+            activity.setText("Nome", "Ana Paula")
+            activity.setText("Telefone", "34999990000")
+
+            val rotated: ShellTestActivity
+            try {
+                segurar.set(true)
+                activity.click("Adicionar cliente")
+                assertTrue("esperava a gravação do cliente entrar em execução", gravando.await(10, TimeUnit.SECONDS))
+
+                // Enquanto grava (antes do giro), Nome e Telefone recusam texto e preservam o que foi enviado.
+                assertFalse(
+                    "campo Nome não pode aceitar texto enquanto grava",
+                    activity.findTextField("Nome").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Outro Nome")),
+                )
+                assertFalse(
+                    "campo Telefone não pode aceitar texto enquanto grava",
+                    activity.findTextField("Telefone").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("34911112222")),
+                )
+                settle()
+                assertEquals("Ana Paula", activity.editableText("Nome"))
+                assertEquals("34999990000", activity.editableText("Telefone"))
+
+                // Após girar ainda gravando, os campos continuam somente leitura.
+                rotated = recreateActivity()
+                assertFalse(
+                    "campo Nome deve continuar somente leitura após o giro enquanto grava",
+                    rotated.findTextField("Nome").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Outro Nome")),
+                )
+                assertFalse(
+                    "campo Telefone deve continuar somente leitura após o giro enquanto grava",
+                    rotated.findTextField("Telefone").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("34911112222")),
+                )
+                settle()
+                assertEquals("Ana Paula", rotated.editableText("Nome"))
+                assertEquals("34999990000", rotated.editableText("Telefone"))
+            } finally {
+                soltar.countDown()
+            }
+
+            val clients = awaitDb({ db.dao().clients().first() }) { list -> list.any { it.name == "Ana Paula" } }
+            assertEquals("Ana Paula", clients.single { it.name == "Ana Paula" }.name)
+            assertEquals("34999990000", clients.single { it.name == "Ana Paula" }.phone)
+            assertTrue(
+                "folha de cliente precisa fechar sozinha após salvar",
+                awaitCondition {
+                    val on = texts(rotated)
+                    on.none { it == "Adicionar cliente" } && on.any { it == "Cliente salvo." }
+                },
+            )
+        } finally {
+            soltar.countDown()
+        }
+    }
+
+    /** Tenta digitar e diz se o campo aceitou: somente leitura recusa sem lançar. */
+    private fun ShellTestActivity.acceptsTyping(label: String, value: String): Boolean =
+        (findTextField(label).config[SemanticsActions.SetText].action?.invoke(AnnotatedString(value)) == true).also { settle() }
+
+    @Test
+    fun `product name field stays read-only while the product is being saved`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(catBeer)
+            assertTrue(repo.saveProduct(heineken))
+            assertTrue(repo.saveVariant(lata))
+        }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CARDAPIO)))
+        activity.shows(heineken.name)
+        activity.click(heineken.name)
+        activity.shows("Editar produto", "Nome do produto", "Salvar produto")
+        activity.setText("Nome do produto", "Heineken Nova")
+
+        val (gravando, soltar) = armSqlHold("FROM categories WHERE id")
+        try {
+            activity.click("Salvar produto")
+            assertTrue("esperava a gravação do produto entrar na transação", gravando.await(10, TimeUnit.SECONDS))
+            assertFalse("Nome do produto não pode aceitar texto enquanto grava", activity.acceptsTyping("Nome do produto", "Perdido"))
+            assertEquals("Heineken Nova", activity.editableText("Nome do produto"))
+        } finally {
+            queryHook = null
+            soltar.countDown()
+        }
+        val snap = awaitDb({ repo.snapshot() }) { it.products.single().name != heineken.name }
+        assertEquals("Heineken Nova", snap.products.single().name)
+        activity.shows("Produto salvo.")
+    }
+
+    @Test
+    fun `category fields stay read-only while the category is being saved`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking { repo.saveCategory(catBeer) }
+        val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CARDAPIO)))
+        activity.shows("Cervejas", "+ Categoria")
+        activity.click("+ Categoria")
+        activity.shows("Nova categoria", "Nome da categoria", "Salvar categoria")
+        activity.setText("Nome da categoria", "Gelo e carvão")
+        activity.setText("Ordem", "2")
+
+        val (gravando, soltar) = armSqlHold("INTO `categories`")
+        try {
+            activity.click("Salvar categoria")
+            assertTrue("esperava a gravação da categoria entrar em execução", gravando.await(10, TimeUnit.SECONDS))
+            assertFalse("Nome da categoria não pode aceitar texto enquanto grava", activity.acceptsTyping("Nome da categoria", "Perdida"))
+            assertFalse("Ordem não pode aceitar texto enquanto grava", activity.acceptsTyping("Ordem", "9"))
+            assertEquals("Gelo e carvão", activity.editableText("Nome da categoria"))
+            assertEquals("2", activity.editableText("Ordem"))
+        } finally {
+            queryHook = null
+            soltar.countDown()
+        }
+        val saved = awaitDb({ repo.snapshot() }) { snap -> snap.categories.any { it.name == "Gelo e carvão" } }
+        assertEquals(2, saved.categories.single { it.name == "Gelo e carvão" }.sortOrder)
+        activity.shows("Categoria salva.")
+    }
 }

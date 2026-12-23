@@ -12,6 +12,8 @@ import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -460,5 +462,36 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
         assertEquals(2, shadowOf(manager).allNotifications.size)
         stopRobotExtras(context)
         assertEquals(0, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test fun `the receiver records an unsent confirmation warning when returning a waiting chat cancels a pending order confirmation and skips cancelled orders`() = runBlocking {
+        val settings = MessagingSettings(context)
+        processor().process(batch(chat, event("ask-conf", "loja", clock - 10)))
+        db.orders().insertOrder(testOrderEntity(id = "ord-recv-open", orderNumber = 21, clientId = "client", status = "NEW"))
+        db.dao().enqueue(OutboxEntity("reply:recv-open", chat, "Pedido #21 anotado!", "confirm:recv-open|o:ord-recv-open"))
+
+        receive(chat)
+
+        assertNull(storeRequestPosted(chat))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:recv-open")?.state)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:recv-open"))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(
+            "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp.",
+            settings.dismissedConfirmationWarnings.single().message,
+        )
+
+        // Pedido já cancelado: a confirmação sai da fila sem registrar aviso.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        processor().process(batch(otherChat, event("ask-conf-canc", "loja", clock - 5)))
+        db.orders().insertOrder(testOrderEntity(id = "ord-recv-canc", orderNumber = 22, clientId = "client2", status = "CANCELLED"))
+        db.dao().enqueue(OutboxEntity("reply:recv-canc", otherChat, "Pedido #22 anotado!", "confirm:recv-canc|o:ord-recv-canc"))
+
+        receive(otherChat)
+
+        assertNull(storeRequestPosted(otherChat))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:recv-canc")?.state)
+        assertFalse("pedido já cancelado não gera aviso", settings.isConfirmationWarningRecorded("reply:recv-canc"))
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
     }
 }

@@ -328,6 +328,8 @@ internal fun ClienteEditarSheet(
                     erro = null
                 },
                 label = { Text(ClientesTextos.CAMPO_NOME) },
+                // Não aceita edição enquanto a gravação está em curso (evita limpar o controle de gravação e editar por cima).
+                readOnly = host.busy,
                 singleLine = true,
                 isError = erroNome,
                 supportingText = if (erroNome) {
@@ -353,6 +355,8 @@ internal fun ClienteEditarSheet(
                 // não de um placeholder, porque o placeholder só aparece com o campo em foco e com a etiqueta levantada.
                 placeholder = if (editando) null else ({ Text(ClientesTextos.TELEFONE_EXEMPLO) }),
                 visualTransformation = if (editando) SemTelefone(cores.outline) else VisualTransformation.None,
+                // Não aceita edição enquanto a gravação está em curso (evita limpar o controle de gravação e editar por cima).
+                readOnly = host.busy,
                 singleLine = true,
                 isError = erroTelefone,
                 supportingText = if (erroTelefone) {

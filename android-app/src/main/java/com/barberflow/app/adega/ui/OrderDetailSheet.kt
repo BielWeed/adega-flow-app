@@ -68,6 +68,8 @@ import com.barberflow.app.conversas.BlockConfirmationDialog
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
@@ -128,6 +130,8 @@ internal fun OrderDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
+    val messagingSettings = remember(appContext) { MessagingSettings(appContext) }
     val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
@@ -856,7 +860,14 @@ internal fun OrderDetailSheet(
                             showNotice(message, isWarning = true)
                         },
                     ) {
-                        val blocked = finishDespiteRotation { ConversationBindings(db).block(conversationIdToBlock) }
+                        val blocked = finishDespiteRotation {
+                            ConversationBindings(
+                                db,
+                                onLabelBlockedConfirmations = { clientId, confirmations ->
+                                    recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
+                                },
+                            ).block(conversationIdToBlock)
+                        }
                         if (!blocked) {
                             throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
                         }

@@ -129,13 +129,16 @@ import com.barberflow.app.conversas.formatAskedAgo
 import com.barberflow.app.conversas.waitingForStore
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.CLIENT_LINKED_ELSEWHERE_MESSAGE
 import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.ReturnToRobotResult
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
+import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.ui.DicaDaBusca
@@ -345,8 +348,24 @@ internal fun ClientesTela(
     }
     // O MESMO caminho seguro do botão da notificação; devolver também tira o aviso desta conversa do celular.
     val alerts = remember(appContext) { StoreRequestAlerts(appContext) }
-    val returnBindings = remember(db, alerts) { ConversationBindings(db, onLeftWaiting = { alerts.ownerReturned(it) }) }
-    val acoes = remember(db, alerts) { ClientesAcoes(db, onLeftWaiting = { alerts.ownerReturned(it) }) }
+    val settings = remember(appContext) { MessagingSettings(appContext) }
+    val onCancelledConfirmations: suspend (String?, List<OutboxEntity>) -> Unit = remember(db, settings) {
+        { clientId, confirmations -> recordUnsentConfirmationWarning(db, settings, clientId, confirmations) }
+    }
+    val returnBindings = remember(db, alerts, onCancelledConfirmations) {
+        ConversationBindings(
+            db,
+            onLeftWaiting = { alerts.ownerReturned(it) },
+            onLabelBlockedConfirmations = onCancelledConfirmations,
+        )
+    }
+    val acoes = remember(db, alerts, onCancelledConfirmations) {
+        ClientesAcoes(
+            db,
+            onLeftWaiting = { alerts.ownerReturned(it) },
+            onCancelledConfirmations = onCancelledConfirmations,
+        )
+    }
 
     // O caminho "Trazer dos contatos" / "Bloquear dos contatos" (07 a 10b). O recibo da importação fica FORA da composição (num
     // ViewModel da Activity): girar a tela não o perde. Sair da tela de verdade (trocar de aba) encerra o caminho e o Desfazer.
@@ -769,9 +788,9 @@ internal fun ClientesTela(
         criarImportacao = {
             val aviso: (String) -> Unit = { alerts.ownerReturned(it) }
             if (fonteDeContatos == null) {
-                importacaoDosContatos(appContext, db, onLeftWaiting = aviso)
+                importacaoDosContatos(appContext, db, onLeftWaiting = aviso, onCancelledConfirmations = onCancelledConfirmations)
             } else {
-                ContatosImportacao(db, fonteDeContatos, onLeftWaiting = aviso)
+                ContatosImportacao(db, fonteDeContatos, onLeftWaiting = aviso, onCancelledConfirmations = onCancelledConfirmations)
             }
         },
         bancoCarregado = data.clientsLoaded && data.messagingBindingsLoaded,
