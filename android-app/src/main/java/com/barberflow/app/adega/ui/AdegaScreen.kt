@@ -286,6 +286,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 SettingsCard {
                     PixRow(
                         checked = pixAccepted,
+                        landlineKey = pixAccepted && isLandlinePixKey(settings.pixKey),
                         enabled = enabled,
                         onOpenSheet = {
                             pixActivateOnSave = false
@@ -617,6 +618,7 @@ private fun SettingsValueRow(
 @Composable
 private fun PixRow(
     checked: Boolean,
+    landlineKey: Boolean,
     enabled: Boolean,
     onOpenSheet: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -635,13 +637,23 @@ private fun PixRow(
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Pix com a chave da loja",
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    text = "Pix com a chave da loja",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
+                if (landlineKey) {
+                    Text(
+                        text = "Telefone fixo não recebe Pix. Toque aqui para trocar a chave.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
         Box(
             modifier = Modifier.padding(end = 16.dp),

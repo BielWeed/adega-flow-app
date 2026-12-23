@@ -261,6 +261,7 @@ class AdegaScreenTest : ShellHarness() {
         val repo = RoomStoreRepository(db)
         runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = "+553432101234", pixHolderName = "José da Silva")) }
         val activity = launchAdega()
+        activity.shows("Telefone fixo não recebe Pix. Toque aqui para trocar a chave.")
         activity.click("Pix com a chave da loja")
         activity.shows(landlineNotice)
 
@@ -275,6 +276,9 @@ class AdegaScreenTest : ShellHarness() {
         val saved = awaitDb({ repo.settings() }, { it.pixKey == "+5534999990000" })
         assertEquals("+5534999990000", saved.pixKey)
         assertTrue(saved.acceptPix)
+        Thread.sleep(200)
+        settle()
+        assertFalse(texts(activity).any { it.contains("Telefone fixo") })
     }
 
     @Test
