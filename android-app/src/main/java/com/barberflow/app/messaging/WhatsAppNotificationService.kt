@@ -802,9 +802,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 if (work.attempt == 0) return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
                 delay(TRAY_UNREADABLE_RETRY_MS)
             }
-            // Sem nova tentativa (e com newerQueued protegendo retrato mais novo): encerra todas as confirmações da conversa,
-            // inclusive de lote anterior.
-            closer.closeUnsentConfirmations(batch.identityHash, null) {
+            // Bandeja ilegível: só as linhas deste lote. Conversa sem notificação nenhuma: todas as dela.
+            val ids = if (trayUnreadableSeen.get()) replyOutboxIds(batch) else null
+            closer.closeUnsentConfirmations(batch.identityHash, ids) {
                 !newerQueued() && (trayUnreadableSeen.get() || notificationGone())
             }
             return null
@@ -890,11 +890,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
             futureSkewRetryAt = processor.futureSkewRetryAt,
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
         )
-        // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou confirmação PENDING gravada
-        // (deste lote ou de lote anterior): tenta de novo antes de encerrar. Reprocessar é seguro: o que saiu não está PENDING.
+        // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou resposta PENDING gravada: tenta
+        // de novo em vez de esperar uma notificação nova que pode não vir. Reprocessar é seguro: o que saiu não está PENDING.
         if (directive == null && processor.futureSkewRetryAt == null) {
             if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized() &&
-                (result == null || processor.hasUnsentConfirmation(batch.identityHash, null))
+                (result == null || processor.hasUnsentConfirmation(batch.identityHash, replyOutboxIds(batch)))
             ) {
                 return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
