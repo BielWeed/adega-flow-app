@@ -318,8 +318,9 @@ private suspend fun restaurarCopia(context: Context, db: AppDatabase, uri: Uri):
         clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() }
     })
 
-internal suspend fun comecarDoZero(context: Context, db: AppDatabase, vista: DanoNoBanco): RestoreCompletion =
-    DataMaintenanceLock.withMaintenance {
+internal suspend fun comecarDoZero(context: Context, db: AppDatabase, vista: DanoNoBanco): RestoreCompletion {
+    var apagou = false
+    val saida = DataMaintenanceLock.withMaintenance {
         if (!BancoDanificado.aindaNaMesmaMarca(context, vista)) {
             DataMaintenanceLock.markDatabaseUntouched()
             return@withMaintenance RestoreCompletion.COMPLETE
@@ -331,5 +332,16 @@ internal suspend fun comecarDoZero(context: Context, db: AppDatabase, vista: Dan
             undoPauseOnFailure = pausa::undo,
             erase = { LocalDataTransfer(db, context = context).erase(context, manterGuardados = true) },
             clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
-        )
+        ).also { apagou = true }
     }
+    // Vazio, comporta-se como aparelho novo. Fora da trava, que a adoção do fuso exige livre, e sem nunca virar falha.
+    if (apagou) {
+        try {
+            initializeStoreTimezoneIfEmpty(db)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
+    return saida
+}

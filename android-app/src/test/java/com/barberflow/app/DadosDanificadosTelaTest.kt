@@ -50,6 +50,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -64,6 +65,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
 import java.util.Collections
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicReference
 
 class DadosDanificadosTestActivity : ComponentActivity() {
@@ -313,6 +315,43 @@ class DadosDanificadosTelaTest {
         assertTrue(clientes(db).isEmpty())
         assertFalse(MessagingSettings(context).operationalEnabled)
         assertEquals(guardados, arquivosGuardados())
+    }
+
+    @Test fun `comecar do zero adota o fuso do celular sem reabrir o app nem religar o robo`() {
+        val fusoAnterior = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Manaus"))
+            val (db, tela) = appInteiroComDano()
+
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+            tela.mostra("Pedidos")
+
+            assertEquals("America/Manaus", runBlocking { db.dao().settingsValue()?.timezone })
+            assertFalse(MessagingSettings(context).operationalEnabled)
+        } finally {
+            TimeZone.setDefault(fusoAnterior)
+        }
+    }
+
+    @Test fun `falha ao adotar o fuso no comecar do zero nao prende na tela nem vira erro`() {
+        val fusoAnterior = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Manaus"))
+            val (db, tela) = appInteiroComDano()
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER recusa_fuso BEFORE INSERT ON bot_settings BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+            )
+
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+            tela.mostra("Pedidos")
+
+            assertTrue(marca.all.isEmpty())
+            assertNull("o gatilho precisava barrar a gravação do fuso", runBlocking { db.dao().settingsValue() })
+        } finally {
+            TimeZone.setDefault(fusoAnterior)
+        }
     }
 
     @Test fun `restaurar uma copia traz os dados e tira a marca`() {
