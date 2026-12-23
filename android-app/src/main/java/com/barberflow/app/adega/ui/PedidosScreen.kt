@@ -93,7 +93,6 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.TabHeader
@@ -243,7 +242,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 onStoreClick = {
                     val nextOpen = !storeSettings.isOpen
                     host.execute {
-                        finishDespiteRotation { storeRepo.setOpen(nextOpen) }
+                        storeRepo.setOpen(nextOpen)
                         if (nextOpen) "Loja aberta." else "Loja fechada."
                     }
                 },
@@ -350,15 +349,14 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     onOpenSheet = { selectedOrderId = order.id },
                     onAccept = {
                         host.execute {
-                            val result = finishDespiteRotation {
-                                orderStore.moveStatus(
+                            when (
+                                val result = orderStore.moveStatus(
                                     orderId = order.id,
                                     to = OrderStatus.ACCEPTED,
                                     now = pedidosNowEpochMs(),
                                     cancelReason = null,
                                 )
-                            }
-                            when (result) {
+                            ) {
                                 is StatusChangeResult.Moved ->
                                     statusMovedMessage(result.order.orderNumber, OrderStatus.ACCEPTED)
                                 is StatusChangeResult.Unchanged -> ""
@@ -462,15 +460,14 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     onClick = {
                         rejectCandidateId = null
                         host.execute {
-                            val result = finishDespiteRotation {
-                                orderStore.moveStatus(
+                            when (
+                                val result = orderStore.moveStatus(
                                     orderId = candidateId,
                                     to = OrderStatus.CANCELLED,
                                     now = pedidosNowEpochMs(),
                                     cancelReason = REJECT_CANCEL_REASON,
                                 )
-                            }
-                            when (result) {
+                            ) {
                                 is StatusChangeResult.Moved ->
                                     statusMovedMessage(result.order.orderNumber, OrderStatus.CANCELLED)
                                 is StatusChangeResult.Unchanged -> ""
