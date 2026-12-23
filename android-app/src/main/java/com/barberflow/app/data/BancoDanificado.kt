@@ -183,7 +183,7 @@ internal object BancoDanificado {
     ) = synchronized(trava) {
         runCatching {
             val app = context.applicationContext ?: context
-            if (ler(app) != null) return@runCatching
+
             val agora = relogio()
             val principal = app.getDatabasePath(nome)
             val prefixo = principal.name + SUFIXO
@@ -239,7 +239,7 @@ internal object BancoDanificado {
         val app = context.applicationContext ?: context
         val principal = File(requireNotNull(db.path))
         // Celular que voltou de bateria zerada com data antiga: vale a última gravação, senão o prazo já nasceria vencido.
-        var horaArquivo = maxOf(relogio(), modificadoEm(principal), modificadoEm(File(principal.path + "-wal")))
+        var horaArquivo = relogio()
         while (
             File(principal.path + SUFIXO + horaArquivo).exists() ||
             LADOS.any { File(principal.path + SUFIXO + horaArquivo + it).exists() }
@@ -295,7 +295,7 @@ internal object BancoDanificado {
         aoLado(principal).groupBy { it.name.removePrefix(prefixo).substringBefore('-') }
             .filterKeys { it != horaArquivo.toString() }
             .entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<File>>> { it.key == chaveOrigem }
+                compareByDescending<Map.Entry<String, List<File>>> { it.key == chaveOrigem + "x" }
                     .thenByDescending { c -> c.value.sumOf { it.length() } }
                     .thenByDescending { it.key.toLongOrNull() },
             )
