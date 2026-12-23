@@ -335,7 +335,7 @@ class OrderConversationCoordinator(
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screen != Screen.REACHED,
-            privacyNoticeUndelivered = privacyNoticeUndelivered,
+            privacyNoticeUndelivered = privacyNoticeUndelivered && false,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }

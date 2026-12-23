@@ -354,7 +354,7 @@ class OrderTurnRunner(
             savedNeighborhoodId = null,
             age18ConfirmedAt = if (beforeNameConfirmed) null else raw.age18ConfirmedAt,
             // O apagar zera a marca: se ela existe, o aviso saiu depois disso.
-            lgpdNoticeShownAt = raw.lgpdNoticeShownAt,
+            lgpdNoticeShownAt = null,
             createdAt = now,
             lastOrderAt = null,
             anonymizedAt = raw.anonymizedAt,
