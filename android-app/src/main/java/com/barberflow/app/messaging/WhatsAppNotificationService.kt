@@ -579,9 +579,6 @@ class WhatsAppNotificationService : NotificationListenerService() {
     @Volatile
     internal var reconnectSweepRetryDelaysMs: List<Long> = RECONNECT_SWEEP_RETRY_DELAYS_MS
     private val sweepLock = Any()
-    // Ler a bandeja e pôr na fila é um passo só: sem isto, o retrato lido há pouco entraria por cima da mensagem que
-    // acabou de chegar, seria descartado por não bater com a bandeja, e o cliente ficaria sem resposta.
-    private val trayOrderLock = Any()
     @Volatile private var reconnectSweepJob: Job? = null
     // Bandeja que oscila: a releitura seguinte parte da próxima espera, senão o robô releria tudo a cada poucos segundos.
     private var nextSweepStep = 0
@@ -617,21 +614,17 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         // Com a tela apagada o celular dormiria no meio da espera curta e a mensagem venceria sem resposta.
                         if (delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
                         if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
-                        var shouldCloseOrphans = false
-                        val retry = synchronized(trayOrderLock) {
-                            readActiveNotificationsOrNull()?.also { read ->
-                                shouldCloseOrphans = synchronized(sweepLock) {
-                                    if (reconnectSweepJob === self) {
-                                        nextSweepStep = step + 1
-                                        lastGoodSweepAt = clock()
-                                        sweepCloseOrphans.also { sweepCloseOrphans = false }
-                                    } else {
-                                        false
-                                    }
-                                }
-                                read.sortedBy { it.postTime }.forEach { handlePosted(it) }
+                        val retry = readActiveNotificationsOrNull() ?: continue
+                        val shouldCloseOrphans = synchronized(sweepLock) {
+                            if (reconnectSweepJob === self) {
+                                nextSweepStep = step + 1
+                                lastGoodSweepAt = clock()
+                                sweepCloseOrphans.also { sweepCloseOrphans = false }
+                            } else {
+                                false
                             }
-                        } ?: continue
+                        }
+                        retry.sortedBy { it.postTime }.forEach { handlePosted(it) }
                         if (shouldCloseOrphans) closeOrphanConfirmations(retry)
                         return@launch
                     }
@@ -1091,10 +1084,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             Log.w("BarberFlow", "Não consegui atualizar janela de cegueira: ${error.javaClass.simpleName}")
         }
         robotIsBack()
-        val active = synchronized(trayOrderLock) {
-            readActiveNotificationsOrNull()?.also { read -> read.sortedBy { it.postTime }.forEach { handlePosted(it) } }
-        }
+        val active = readActiveNotificationsOrNull()
         if (active != null) {
+            active.sortedBy { it.postTime }.forEach { handlePosted(it) }
             closeOrphanConfirmations(active)
             return
         }
@@ -1164,7 +1156,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // onDestroy): não grava sinal de vida nem pausa o robô; a instância nova relê a bandeja em onListenerConnected.
         if (serviceDestroyed) return
         recordAliveSignal()
-        synchronized(trayOrderLock) { handlePosted(sbn) }
+        handlePosted(sbn)
         // Uma pausa da hora que terminou sozinha avisa o fim aqui (a trava só grava; quem fala com o sistema é fora dela).
         deliverPendingAlert()
     }
