@@ -195,7 +195,7 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
     }
 
     @Test
-    @Config(sdk = [34], qualifiers = "w320dp-h360dp-xhdpi")
+    @Config(sdk = [34], qualifiers = "w320dp-h280dp-xhdpi")
     fun `failing to take the product off the menu shows the error whole and keeps the sheet open`() {
         var arquivados = 0
         // Banco vazio: a categoria do produto não existe e "Tirar do cardápio" não consegue gravar.
@@ -217,6 +217,7 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
         }
         repeat(3) { settle() }
         rolarFolhaDoTopoAteOFim()
+        val rolagemAntes = rolavelDaFolha().config[SemanticsProperties.VerticalScrollAxisRange].value()
         clicar("Tirar do cardápio")
         clicar("Confirmar")
 
@@ -227,6 +228,9 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
         val area = rolavelDaFolha().boundsInRoot
         assertTrue("a folha precisa continuar aberta: área=$area, raiz=$raiz", area.top < raiz.bottom - 1f)
         confereVisivelEInteiroNaFolha(nosNaFolhaComTexto(mensagem).single(), "erro ao tirar do cardápio")
+        // O aviso nasce acima do que está à vista: a folha tem de subir até ele.
+        val rolagemDepois = rolavelDaFolha().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        assertTrue("a folha tinha de subir até o aviso: antes=$rolagemAntes, depois=$rolagemDepois", rolagemDepois < rolagemAntes)
         assertEquals(0, arquivados)
     }
 
