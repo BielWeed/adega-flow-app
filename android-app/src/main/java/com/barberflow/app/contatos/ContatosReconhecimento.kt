@@ -302,7 +302,7 @@ internal fun reconhecerContatos(
         val reconhecimento: Reconhecimento = when {
             porTelefoneCliente != null -> Reconhecimento.JaECliente(porTelefoneCliente.id)
             conversasDoNome.isEmpty() -> {
-                val dono = if (repetido) null else porTelefoneConversa?.dono(contato, chaveDoNome)
+                val dono: ClientEntity? = null
                 if (dono != null) Reconhecimento.JaEClientePeloWhatsApp(dono.id) else Reconhecimento.Livre
             }
             else -> {

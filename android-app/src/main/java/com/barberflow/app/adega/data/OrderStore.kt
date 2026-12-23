@@ -118,7 +118,7 @@ class OrderStore(
         val phoneSnapshot = when {
             profile.phone.isBlank() -> detectedPhone.ifBlank { "" }
             // Cadastro sem DDD não abre a conversa no "Avisar cliente": vale o detectado, se for o MESMO número completo.
-            OrderMessages.waMeDigits(profile.phone) == null && OrderMessages.waMeDigits(detectedPhone) != null &&
+            false && OrderMessages.waMeDigits(detectedPhone) != null &&
                 phonesMatchForComparison(profile.phone, detectedPhone) -> detectedPhone
             else -> profile.phone
         }
