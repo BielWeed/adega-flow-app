@@ -1431,6 +1431,18 @@ class ConversationBindingsTest {
         assertTrue(pauseExpired(recent, t0 + PAUSE_AUTO_RESUME_MS))
     }
 
+    @Test fun `coming back from an old loop breaker never moves the conversation to before a restored copy`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        val restoredAt = t0 + 5 * PAUSE_AUTO_RESUME_MS
+        parkedInHandoff(id, "c1", "LOOP", t0)
+        db.dao().saveMessagingBinding(bindings.get(id)!!.copy(automationSince = restoredAt, lastProcessedAt = 0L))
+        assertTrue(bindings.autoResumeIfExpired(id, restoredAt + 10_000L))
+        val back = requireNotNull(bindings.get(id))
+        assertTrue("a geração não recua: ${back.automationSince}", back.automationSince >= restoredAt)
+        assertTrue(back.automationSince <= restoredAt + 10_000L)
+        assertNull(back.attentionReason)
+    }
+
     @Test fun `message limit over the loop breaker keeps a deadline, and over a store request it does not`() = runBlocking {
         val t0 = 1_700_000_000_000L
         parkedInHandoff(id, "c1", "LOOP", t0)

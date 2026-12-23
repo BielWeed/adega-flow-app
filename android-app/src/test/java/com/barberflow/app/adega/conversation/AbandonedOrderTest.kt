@@ -210,4 +210,25 @@ class AbandonedOrderTest {
         val typed = reply(change.next, OrderInput("1"), ctx)
         assertEquals("pede o endereço novo", OrderStep.ADDRESS_TEXT, typed.next.step)
     }
+
+    @Test
+    fun `changing the address at the summary drops the old location for who has a saved address too`() {
+        val ctx = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(
+                savedAddress = "Av. Brasil, 450",
+                savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+            ),
+        )
+        val change = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), ctx)
+        assertEquals(OrderStep.ADDRESS_CHOICE, change.next.step)
+        assertFalse("a localização era do endereço antigo", change.next.hasLocationPin)
+
+        // "voltar" e fechar de novo: a localização abandonada não pode voltar sozinha.
+        val back = reply(change.next, OrderInput("voltar"), ctx)
+        assertEquals(OrderStep.CART, back.next.step)
+        val closing = reply(back.next, OrderInput("1"), ctx)
+        assertEquals("pergunta o endereço de novo", OrderStep.ADDRESS_CHOICE, closing.next.step)
+        assertFalse(closing.next.hasLocationPin)
+        assertNull(closing.next.address)
+    }
 }

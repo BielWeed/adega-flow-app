@@ -1661,6 +1661,45 @@ class LocalDataTransferTest {
     }
 
     @Test(timeout = 30_000)
+    fun `restored old loop breaker answers the next message and never the ones from before the restore`() = withDatabase { db ->
+        seedAdegaCatalog(db)
+        val dao = db.dao()
+        dao.saveSettings(BotSettingsEntity(paused = false, timezone = "America/Sao_Paulo"))
+        val t0 = baseNow
+        val chatOld = "wa:" + "e7".repeat(32)
+        dao.saveClient(
+            ClientEntity("cli-old", "Marina Teste", "11900000001", nameConfirmed = true, age18ConfirmedAt = t0 - 60_000L),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(chatOld, "Marina Teste", "cli-old", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0),
+        )
+        val tRestore = t0 + 3 * PAUSE_AUTO_RESUME_MS
+        val exported = LocalDataTransfer(db, now = { tRestore - 10 * 60_000L }).exportJson()
+        LocalDataTransfer(db, now = { tRestore }).restoreJson(exported)
+
+        val fake = FakeMessagingAdapter()
+        var now = tRestore + 10_000L
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = fake,
+            enabled = { true },
+            now = { now },
+            conversationEngine = adegaRoomEngine(),
+        )
+        suspend fun arrives(vararg events: OperationalEvent) = processor.process(
+            OperationalBatch(chatOld, OperationalIdentitySource.SHORTCUT, "Marina Teste", events.toList()),
+        )
+        val before = OperationalEvent("old-1", "oi", tRestore - 120_000L, own = false)
+        val owner = OperationalEvent("old-own", "Já te atendo", tRestore - 60_000L, own = true)
+        arrives(before, owner)
+        assertTrue("mensagem de antes da restauração, já respondida pela dona: ${fake.sent}", fake.sent.isEmpty())
+
+        now += 5_000L
+        assertEquals(SendResult.Sent, arrives(before, owner, OperationalEvent("old-2", "oi", now, own = false)))
+        assertEquals(1, fake.sent.size)
+    }
+
+    @Test(timeout = 30_000)
     fun `restore handles HANDOFF edge cases for legacy backups without pausedAt, expired pauses, blocked chats, future timestamps and erased clients`() = withDatabase { db ->
         seedAdegaCatalog(db)
         val dao = db.dao()

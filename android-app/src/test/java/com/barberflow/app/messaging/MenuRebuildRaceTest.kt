@@ -924,6 +924,27 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
     }
 
     @Test
+    fun `temperature list left with one option - number in the same burst never becomes the quantity`() = runBlocking<Unit> {
+        toProductList()
+        clientSays("to1", "1")
+        assertEquals(OrderStep.TEMPERATURE, state().step)
+        val before = sent().size
+        val fardo = SampleCatalog.adegaDoZe().variants.first { it.id == SampleCatalog.VAR_HEINEKEN_FARDO_ID }
+        assertTrue(RoomCatalogRepository(db).saveVariant(fardo.copy(naturalInStock = false)))
+
+        // O 2 da tela velha é a natural, que acabou.
+        clientBursts("to2", "abc", "to3", "2")
+
+        assertEquals(OrderStep.QUANTITY, state().step)
+        assertTrue("o 2 da lista velha não vira 2 geladas", state().cart.isEmpty())
+        assertEquals("uma resposta só", before + 1, sent().size)
+
+        clientSays("to4", "3")
+        assertEquals("depois da pergunta, o número é a quantidade", listOf(3), state().cart.map { it.quantity })
+        assertEquals(listOf(Temperature.COLD), state().cart.map { it.temperature })
+    }
+
+    @Test
     fun `nothing changed in the store - numbers typed ahead in the same burst still work`() = runBlocking<Unit> {
         toProductList()
         clientSays("ta1", "1")
