@@ -219,7 +219,9 @@ class AbandonedOrderTest {
                 savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
             ),
         )
-        val change = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), ctx)
+        // Duas unidades: acima do pedido mínimo, senão o carrinho não fecha.
+        val twoBags = listOf(toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!, 2))
+        val change = reply(draftAt(OrderStep.REVIEW, pin = true).copy(cart = twoBags), OrderInput("3"), ctx)
         assertEquals(OrderStep.ADDRESS_CHOICE, change.next.step)
         assertFalse("a localização era do endereço antigo", change.next.hasLocationPin)
 

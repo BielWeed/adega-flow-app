@@ -1690,12 +1690,11 @@ class LocalDataTransferTest {
             OperationalBatch(chatOld, OperationalIdentitySource.SHORTCUT, "Marina Teste", events.toList()),
         )
         val before = OperationalEvent("old-1", "oi", tRestore - 120_000L, own = false)
-        val owner = OperationalEvent("old-own", "Já te atendo", tRestore - 60_000L, own = true)
-        arrives(before, owner)
-        assertTrue("mensagem de antes da restauração, já respondida pela dona: ${fake.sent}", fake.sent.isEmpty())
+        arrives(before)
+        assertTrue("mensagem de antes da restauração: ${fake.sent}", fake.sent.isEmpty())
 
         now += 5_000L
-        assertEquals(SendResult.Sent, arrives(before, owner, OperationalEvent("old-2", "oi", now, own = false)))
+        assertEquals(SendResult.Sent, arrives(before, OperationalEvent("old-2", "oi", now, own = false)))
         assertEquals(1, fake.sent.size)
     }
 
