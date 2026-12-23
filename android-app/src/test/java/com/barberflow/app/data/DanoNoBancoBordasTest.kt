@@ -303,7 +303,20 @@ class DanoNoBancoBordasTest {
         assertEquals(listOf("Carlos Mendes"), consultar(db).getOrThrow().map { it.name })
     }
 
-    @Test fun `terceira corrupcao mantem so os dois conjuntos mais novos`() {
+    @Test fun `tres danos sem escolha da dona guardam o primeiro e o atual`() {
+        val vistos = tresDanos(escolhe = false)
+
+        assertEquals(listOf(vistos.first(), vistos.last()), nomesGuardados())
+    }
+
+    @Test fun `tres danos com escolha da dona entre eles guardam os dois mais novos`() {
+        val vistos = tresDanos(escolhe = true)
+
+        assertEquals(vistos.takeLast(2), nomesGuardados())
+    }
+
+    /** Três danos seguidos em arquivos do mesmo tamanho; devolve os nomes guardados, na ordem. */
+    private fun tresDanos(escolhe: Boolean): List<String> {
         val vistos = mutableListOf<String>()
         var relogio = 1_797_500_000_000L
         BancoDanificado.relogio = { relogio }
@@ -317,11 +330,14 @@ class DanoNoBancoBordasTest {
             assertTrue(consultar(db).getOrThrow().isEmpty())
             db.close()
             vistos += marca.getString("arquivo", "")!!
+            if (escolhe) {
+                assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, requireNotNull(BancoDanificado.observar(context).value)))
+            }
             principal.delete()
             relogio += 1_000L
         }
-
-        assertEquals(vistos.takeLast(2), nomesGuardados())
+        assertEquals("cada dano guarda um arquivo diferente", 3, vistos.toSet().size)
+        return vistos
     }
 
     @Test fun `na poda fica o conjunto maior, que e o que tem os dados`() {
