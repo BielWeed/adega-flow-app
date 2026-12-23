@@ -1023,7 +1023,7 @@ class OrderStateMachine(
         if (state.cart.isEmpty()) {
             openCategories(state, ctx, page = 0)
         } else {
-            openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
+            openCart(state, state.cart, ctx, feedback = "")
         }
 
     private fun backFromVariant(
