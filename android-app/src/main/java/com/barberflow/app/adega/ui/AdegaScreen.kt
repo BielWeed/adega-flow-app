@@ -146,14 +146,9 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val activeSheet = activeSheetName?.let { name ->
         AdegaSheet.entries.firstOrNull { it.name == name }
     }
-    // Como a loja estava antes do primeiro toque em "Seguir horário" nesta folha: voltar a chave desfaz o toque por inteiro.
-    var scheduleBeforeToggle by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var openBeforeToggle by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val closeSheet: () -> Unit = {
         activeSheetName = null
         pixActivateOnSave = false
-        scheduleBeforeToggle = null
-        openBeforeToggle = null
     }
 
     fun saveSettingsDirect(
@@ -478,25 +473,12 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 hours = hours,
                 busy = host.busy,
                 onToggleUseSchedule = { useSchedule, onError, onNotice ->
-                    val originalSchedule = scheduleBeforeToggle ?: settings.useSchedule
-                    val originalOpen = openBeforeToggle ?: settings.isOpen
-                    scheduleBeforeToggle = originalSchedule
-                    openBeforeToggle = originalOpen
                     host.execute {
                         var postCommitNotice: String? = null
                         val result = runInsideOverlay(onError = onError) {
                             val guarded = finishDespiteRotation {
                                 val current = repo.settings()
-                                val toggled = current.copy(
-                                    useSchedule = useSchedule,
-                                    isOpen = isOpenAfterScheduleToggle(
-                                        useSchedule = useSchedule,
-                                        isOpen = current.isOpen,
-                                        originalSchedule = originalSchedule,
-                                        originalOpen = originalOpen,
-                                    ),
-                                )
-                                applyPixGuard(current, toggled).also {
+                                applyPixGuard(current, current.copy(useSchedule = useSchedule)).also {
                                     repo.saveSettings(it.settings)
                                 }
                             }

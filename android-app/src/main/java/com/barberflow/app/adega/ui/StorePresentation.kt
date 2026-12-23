@@ -33,21 +33,6 @@ internal fun applyPixGuard(before: StoreSettings, after: StoreSettings): PixGuar
     return PixGuardResult(settings = after, notice = null)
 }
 
-/**
- * "Seguir horário" ligado promete que o robô só recusa fora dos turnos: a loja que estava fechada abre junto. Voltar a
- * chave ao que estava na mesma folha ([originalSchedule]) devolve o botão da loja de antes ([originalOpen]).
- */
-internal fun isOpenAfterScheduleToggle(
-    useSchedule: Boolean,
-    isOpen: Boolean,
-    originalSchedule: Boolean,
-    originalOpen: Boolean,
-): Boolean = when {
-    useSchedule == originalSchedule -> originalOpen
-    useSchedule -> true
-    else -> isOpen
-}
-
 internal const val NO_SHIFTS_LABEL = "Fechada · sem turnos"
 internal const val NO_SHIFTS_WARNING = "Sem turnos cadastrados: o robô vai dizer que a adega está fechada o tempo todo."
 internal const val UNREGISTERED_STORE_WARNING = "Cadastre a loja para o robô começar a responder"
