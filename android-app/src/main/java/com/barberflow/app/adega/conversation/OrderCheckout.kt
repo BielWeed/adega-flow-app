@@ -275,7 +275,7 @@ internal object OrderCheckout {
             return if (cutoffBlocked) {
                 handleAlcoholCutoff(cleanBase, emptyList(), removed, ctx)
             } else {
-                openCartEmptied(cleanBase, removed.joinToString(", "), ctx).asRebuiltMenu()
+                openCartEmptied(cleanBase, removed.joinToString(", "), ctx)
             }
         }
 
@@ -287,7 +287,7 @@ internal object OrderCheckout {
                 feedback = "",
                 removedItems = removed,
                 variant = CartVariant.REPEAT_PARTIAL,
-            ).asRebuiltMenu()
+            )
         }
 
         val subtotal = try {
@@ -395,7 +395,7 @@ internal object OrderCheckout {
                         ctx,
                         page = 0,
                         afterLocation = false,
-                    ).asRebuiltMenu()
+                    )
                 }
                 val locked = state.copy(
                     neighborhoodId = nb.id,
@@ -545,7 +545,7 @@ internal object OrderCheckout {
         return when (parseMenuNumber(input.text)) {
             1 -> {
                 val saved = savedAddressAndNeighborhood(ctx)
-                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = false).asRebuiltMenu()
+                    ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = false)
                 val (savedAddr, savedNb) = saved
                 val next = state.copy(
                     neighborhoodId = savedNb.id,
@@ -768,7 +768,7 @@ internal object OrderCheckout {
             return openCategories(state, ctx, page = 0)
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
             CartQuote.Overflow -> return handoffHuman(state, ctx)
@@ -959,7 +959,7 @@ internal object OrderCheckout {
             return openPayment(state, ctx)
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
             CartQuote.Overflow -> return handoffHuman(state, ctx)
@@ -1036,10 +1036,10 @@ internal object OrderCheckout {
             return openCategories(state, ctx, page = 0)
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
             CartQuote.Overflow -> return handoffHuman(state, ctx)
@@ -1152,9 +1152,9 @@ internal object OrderCheckout {
         }
         val reviewedTotal = state.reviewedTotalCents ?: return openReview(state, ctx, newOrderKey)
         val nb = knownNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
         val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
@@ -1265,7 +1265,7 @@ internal object OrderCheckout {
                     removed = removed,
                     next = cartDecision.reply,
                 ),
-            ).asRebuiltMenu()
+            )
         }
         val nonAlcCategories = ctx.catalog.visibleCategories(includeAlcohol = false)
         if (nonAlcCategories.isNotEmpty()) {
@@ -1296,7 +1296,7 @@ internal object OrderCheckout {
                     removed = removed,
                     next = nextReply,
                 ),
-            ).asRebuiltMenu()
+            )
         }
         return OrderDecision.Reply(
             next = cleanBase.copy(
@@ -1507,19 +1507,19 @@ internal object OrderCheckout {
             ctx,
             page = 0,
             afterLocation = state.hasLocationPin,
-        ).asRebuiltMenu()
+        )
 
         is OrderRejection.PaymentNotAccepted -> openPayment(
             state.copy(paymentMethod = null, cashChangeForCents = null, reviewedTotalCents = null),
             ctx,
             forcePixOnlyNewClient = false,
-        ).asRebuiltMenu()
+        )
 
         OrderRejection.PixPrepayRequired -> openPayment(
             state.copy(paymentMethod = null, cashChangeForCents = null, reviewedTotalCents = null),
             ctx,
             forcePixOnlyNewClient = true,
-        ).asRebuiltMenu()
+        )
 
         is OrderRejection.InsufficientCash -> changeTooLowDecision(
             state = state,
@@ -1549,9 +1549,9 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: knownNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
 
         val baseOk = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
@@ -1641,9 +1641,9 @@ internal object OrderCheckout {
     ): OrderDecision.Reply {
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: knownNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
 
         val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
@@ -1696,9 +1696,9 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: knownNeighborhood(ctx, state.neighborhoodId)
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val address = state.address?.takeIf { it.isNotBlank() }
-            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+            ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
 
         var remainingBudget = reason.available
@@ -1819,7 +1819,7 @@ internal object OrderCheckout {
             softErrorCount = 0,
         )
         if (remaining.isEmpty()) {
-            return openCartEmptied(cleanBase, removedLabels.joinToString(", "), ctx).asRebuiltMenu()
+            return openCartEmptied(cleanBase, removedLabels.joinToString(", "), ctx)
         }
         return openCart(
             state = cleanBase,
@@ -1828,7 +1828,7 @@ internal object OrderCheckout {
             feedback = "",
             removedItems = removedLabels,
             variant = CartVariant.OUT_OF_STOCK_CONFIRM,
-        ).asRebuiltMenu()
+        )
     }
 
     private fun removeUnavailableItem(
@@ -1865,7 +1865,7 @@ internal object OrderCheckout {
             softErrorCount = 0,
         )
         if (remaining.isEmpty()) {
-            return openCartEmptied(cleanBase, removedLabel, ctx).asRebuiltMenu()
+            return openCartEmptied(cleanBase, removedLabel, ctx)
         }
         return openCart(
             state = cleanBase,
@@ -1874,7 +1874,7 @@ internal object OrderCheckout {
             feedback = "",
             removedItems = listOf(removedLabel),
             variant = CartVariant.OUT_OF_STOCK_CONFIRM,
-        ).asRebuiltMenu()
+        )
     }
 
     private fun invalidFreeText(

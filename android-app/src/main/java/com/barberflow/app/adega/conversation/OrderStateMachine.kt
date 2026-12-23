@@ -2159,8 +2159,6 @@ internal fun openQuantityForOffer(
             remainingStock = remaining,
             onlyNaturalNotice = onlyNaturalNotice,
         ),
-        // "Agora só temos natural" troca o que o cliente pediu: a quantidade só vale depois de ele ler o aviso.
-        menuRebuilt = onlyNaturalNotice,
     )
 }
 
