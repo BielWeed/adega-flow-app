@@ -822,13 +822,12 @@ internal class ContatosImportacao(
         }
 
         /**
-         * As conversas reais (não marcadores) que o bloqueio deste contato alcança: as com o nome dele, menos as provadas de outra
-         * pessoa ([provadaDeOutraPessoa]: bloquear calaria o robô para uma freguesa e gastaria o bloqueio), e as cujo rótulo tem
+         * As conversas reais (não marcadores) que o bloqueio deste contato alcança: as com o nome dele e as cujo rótulo tem
          * cara de telefone igual a um número dele com DDD dos dois lados ([mesmoTelefoneSemDuvidaDeDdd]), sem conflito entre
          * contatos marcados que não sejam a mesma pessoa.
          */
-        private suspend fun alcancadasParaBloquear(contato: ContatoCelular): ConversasAlcancadas {
-            val peloNome = conversasDoNome(contato.nome).filterNot { provadaDeOutraPessoa(contato, it) }
+        private fun alcancadasParaBloquear(contato: ContatoCelular): ConversasAlcancadas {
+            val peloNome = conversasDoNome(contato.nome)
             // Antes de olhar os marcados: sem conversa com rótulo de telefone não há o que comparar (a conta seria ao quadrado).
             if (conversasPorTelefone.isEmpty()) return ConversasAlcancadas(peloNome, emptyList())
             val casadas = conversasPorTelefone.mapNotNull { (conversa, numeroDoRotulo) ->
@@ -843,7 +842,7 @@ internal class ContatosImportacao(
             return ConversasAlcancadas(peloNome, peloTelefone)
         }
 
-        private suspend fun conversasParaBloquear(contato: ContatoCelular): List<MessagingBindingEntity> =
+        private fun conversasParaBloquear(contato: ContatoCelular): List<MessagingBindingEntity> =
             alcancadasParaBloquear(contato).todas
 
         /**
@@ -862,28 +861,15 @@ internal class ContatosImportacao(
             if (clientes.contactPreBlocks().any { it.conversationId != marcadorId && contactNameKey(it.displayLabel) in chaves }) {
                 return emptyList()
             }
-            return if (telefoneDiferente(contato, unica)) emptyList() else listOf(unica)
-        }
-
-        /** A conversa tem telefone conhecido (do cadastro ou do WhatsApp) e nenhum é deste contato? O do cadastro pode estar velho. */
-        private suspend fun telefoneDiferente(contato: ContatoCelular, conversa: MessagingBindingEntity): Boolean {
-            val cliente = conversa.clientId?.let { dao.client(it) }?.takeIf { it.anonymizedAt == null }
+            val cliente = unica.clientId?.let { dao.client(it) }?.takeIf { it.anonymizedAt == null }
             val telefone = cliente?.phone.orEmpty()
             val telefones = buildList(4) {
-                addAll(telefonesComDddDaConversa(conversa, cliente))
+                addAll(telefonesComDddDaConversa(unica, cliente))
                 if (telefone.isNotBlank()) add(NumeroContato(telefone, null, 0, null))
             }
-            return telefones.isNotEmpty() && contato.numeros.none { n -> telefones.any { mesmoTelefone(n, it) } }
+            val deOutro = telefones.isNotEmpty() && contato.numeros.none { n -> telefones.any { mesmoTelefone(n, it) } }
+            return if (deOutro) emptyList() else listOf(unica)
         }
-
-        /**
-         * A conversa de mesmo nome é PROVADA de outra pessoa: o próprio WhatsApp informou o número dela, e nem ele nem o do cadastro
-         * são deste contato. Só o telefone do cadastro não basta (pode estar velho ou errado): na dúvida, bloqueia.
-         */
-        private suspend fun provadaDeOutraPessoa(contato: ContatoCelular, conversa: MessagingBindingEntity): Boolean =
-            contato.numeros.any { it.formasParaComparar().isNotEmpty() } &&
-                telefonesComDddDaConversa(conversa, clienteDaConversa = null).isNotEmpty() &&
-                telefoneDiferente(contato, conversa)
 
         /**
          * Este contato tem conversa real aberta (não marcador) que não foi ligada a um cliente nesta importação nem pertence a
