@@ -60,6 +60,8 @@ import com.barberflow.app.messaging.UNSAFE_METADATA_DIAGNOSTIC
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -258,10 +260,11 @@ internal fun FuncionamentoPanel(
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 execute {
-                                    val cleared = settings.clearDismissedConfirmationWarnings()
-                                    val (nextDiagnostic, nextDiagnosticAt) =
-                                        settings.lastDiagnostic to settings.lastDiagnosticAt
-                                    withContext(Dispatchers.Main) {
+                                    val (cleared, nextDiagnostic, nextDiagnosticAt) = finishDespiteRotation {
+                                        val count = settings.clearDismissedConfirmationWarnings()
+                                        Triple(count, settings.lastDiagnostic, settings.lastDiagnosticAt)
+                                    }
+                                    updateScreenAfterSave {
                                         dismissedWarnings = emptyList()
                                         lastDiagnostic = nextDiagnostic
                                         lastDiagnosticAt = nextDiagnosticAt
@@ -307,6 +310,8 @@ internal fun FuncionamentoPanel(
     LaunchedEffect(zone.id) {
         if (!timezoneTouched) {
             selectedZoneId = zone.id
+        } else if (selectedZoneId == zone.id) {
+            timezoneTouched = false
         }
     }
     val timezoneOptions = remember(zone.id, selectedZoneId) {
@@ -366,8 +371,8 @@ internal fun FuncionamentoPanel(
                     val chosenZoneId = selectedZoneId.trim()
                     execute {
                         val validZone = ZoneId.of(chosenZoneId)
-                        saveBusinessTimezone(db, validZone)
-                        withContext(Dispatchers.Main) {
+                        finishDespiteRotation { saveBusinessTimezone(db, validZone) }
+                        updateScreenAfterSave {
                             timezoneTouched = false
                             selectedZoneId = validZone.id
                         }

@@ -24,6 +24,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.adega.ui.AdegaScreen
 import com.barberflow.app.adega.ui.CardapioScreen
 import com.barberflow.app.adega.ui.PedidosScreen
@@ -44,6 +47,7 @@ import com.barberflow.app.ui.FeedbackKind
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.feedbackAutoDismissMs
+import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
 import com.barberflow.app.ui.shell.AppNavigationState
@@ -55,7 +59,6 @@ import com.barberflow.app.ui.shell.ScreenColumn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -71,7 +74,6 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.*
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val EXPORT_LIMIT_WARNING_MESSAGE =
     "Todos os dados foram exportados. Este arquivo excede 25 MB ou 60 mil registros e não pode ser restaurado nesta versão. Guarde-o para consulta ou migração assistida."
@@ -171,6 +173,7 @@ internal fun OperationalApp(
 ) {
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
+    val executionState = rememberOperationalExecutionState()
     // Arquivos guardados de um dano antigo têm dados de clientes e expiram em 30 dias ao abrir o app.
     LaunchedEffect(appContext) {
         withContext(Dispatchers.IO) {
@@ -180,6 +183,7 @@ internal fun OperationalApp(
     // Arquivo danificado: a tela própria toma o lugar de tudo, antes de qualquer leitura do banco.
     val dano by remember(appContext) { BancoDanificado.observar(appContext) }.collectAsState()
     dano?.let {
+        LaunchedEffect(it, executionState.pendingFeedback) { executionState.clearPendingFeedback() }
         DadosDanificadosTela(db, it)
         return
     }
@@ -246,23 +250,72 @@ internal fun OperationalApp(
             }
         }
     }
-    var busy by remember { mutableStateOf(false) }
+    val busy = executionState.busy
     // Em texto (e não Uri) para sobreviver à rotação enquanto o diálogo de restaurar está aberto.
     var restoreUriText by rememberSaveable { mutableStateOf<String?>(null) }
-    val executeInFlight = remember { AtomicBoolean(false) }
+    val executeInFlight = executionState.inFlight
+    val compositionTelaId = remember { Any() }
+    val currentShowFeedback by rememberUpdatedState(showFeedback)
+    val hostLifecycleOwner = LocalLifecycleOwner.current
+    var hostStarted by remember(hostLifecycleOwner) {
+        mutableStateOf(hostLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(executionState, compositionTelaId, hostLifecycleOwner) {
+        val attach = {
+            executionState.attach(compositionTelaId) { message, kind ->
+                currentShowFeedback(message, kind)
+            }
+        }
+        if (hostLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            hostStarted = true
+            attach()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    hostStarted = true
+                    attach()
+                }
+                Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY -> {
+                    hostStarted = false
+                    executionState.detach(compositionTelaId)
+                }
+                else -> Unit
+            }
+        }
+        hostLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            hostStarted = false
+            hostLifecycleOwner.lifecycle.removeObserver(observer)
+            executionState.detach(compositionTelaId)
+        }
+    }
+    LaunchedEffect(executionState, executionState.pendingFeedback, hostStarted) {
+        if (!hostStarted) return@LaunchedEffect
+        executionState.consumePendingFeedback()?.let { (message, kind) ->
+            currentShowFeedback(message, kind)
+        }
+    }
+    // A folha recriada pode assumir o erro ou o aviso interno depois de ele já ter saído aqui, atrás dela.
+    LaunchedEffect(executionState.claimedFailure, executionState.claimedNotice) {
+        if (feedback.isNotEmpty() && (feedback == executionState.claimedFailure || feedback == executionState.claimedNotice)) {
+            clearFeedback()
+        }
+    }
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUriText = uri?.toString() }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            val appContext = context.applicationContext ?: context
             if (!executeInFlight.compareAndSet(false, true)) {
                 showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
             } else {
-                busy = true
+                executionState.onBusyChange(true)
                 val job = try {
                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         try {
                             val supportsRestore = exportBackupToUri(appContext, db, uri)
-                            showFeedback(
+                            executionState.markCommitted()
+                            executionState.deliverFeedback(
+                                compositionTelaId,
                                 if (supportsRestore) "Dados exportados no arquivo escolhido."
                                 else EXPORT_LIMIT_WARNING_MESSAGE,
                                 if (supportsRestore) FeedbackKind.SUCCESS else FeedbackKind.WARNING,
@@ -270,24 +323,24 @@ internal fun OperationalApp(
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (oom: OutOfMemoryError) {
-                            showFeedback(exportBackupFailureMessage(oom), FeedbackKind.ERROR)
+                            executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(oom), FeedbackKind.ERROR)
                         } catch (error: Exception) {
-                            showFeedback(exportBackupFailureMessage(error), FeedbackKind.ERROR)
+                            executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(error), FeedbackKind.ERROR)
                         } finally {
                             if (executeInFlight.compareAndSet(true, false)) {
-                                busy = false
+                                executionState.onBusyChange(false)
                             }
                         }
                     }
                 } catch (failure: Throwable) {
                     if (executeInFlight.compareAndSet(true, false)) {
-                        busy = false
+                        executionState.onBusyChange(false)
                     }
                     throw failure
                 }
                 job.invokeOnCompletion {
                     if (executeInFlight.compareAndSet(true, false)) {
-                        busy = false
+                        executionState.onBusyChange(false)
                     }
                 }
             }
@@ -295,8 +348,8 @@ internal fun OperationalApp(
     }
     val execute = operationalExecute(
         scope = scope,
-        onBusyChange = { busy = it },
-        onFeedback = showFeedback,
+        onBusyChange = executionState::onBusyChange,
+        onFeedback = { message, kind -> executionState.deliverFeedback(compositionTelaId, message, kind) },
         inFlight = executeInFlight,
     )
     // Trocar de lugar limpa o aviso da tela anterior (como a troca de aba sempre fez).
@@ -376,11 +429,10 @@ internal fun OperationalApp(
         onRestoreConfirm = { uri ->
             restoreUriText = null
             execute {
-                val appContext = context.applicationContext ?: context
                 val messaging = com.barberflow.app.messaging.MessagingSettings(appContext)
                 val transfer = LocalDataTransfer(db, context = appContext)
                 // Read and validate once in streaming: an invalid or newer-version file pauses nothing and changes nothing.
-                when (restoreBackupFromUri(
+                val completion = restoreBackupFromUri(
                     context = appContext,
                     db = db,
                     uri = uri,
@@ -391,7 +443,9 @@ internal fun OperationalApp(
                         // O robô vai ficar desligado: o aviso de parada, o modo "robô ligado" e o vigia saem junto.
                         com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
-                )) {
+                )
+                executionState.markCommitted()
+                when (completion) {
                     RestoreCompletion.COMPLETE -> RESTORE_COMPLETE_MESSAGE
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice(RESTORE_PREFERENCES_CLEANUP_NOTICE)
                 }
@@ -399,16 +453,18 @@ internal fun OperationalApp(
         },
         onEraseConfirmed = {
             execute {
-                val messaging = com.barberflow.app.messaging.MessagingSettings(context)
+                val messaging = com.barberflow.app.messaging.MessagingSettings(appContext)
                 val maintenancePause = MaintenancePause(messaging)
-                when (eraseAllLocalData(
+                val completion = eraseAllLocalData(
                     pauseBeforeWrite = maintenancePause::pause,
                     undoPauseOnFailure = maintenancePause::undo,
-                    erase = { LocalDataTransfer(db).erase(context) },
+                    erase = { LocalDataTransfer(db).erase(appContext) },
                     clearPreferences = {
-                        com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(context) { messaging.clearLocalData() }
+                        com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
-                )) {
+                )
+                executionState.markCommitted()
+                when (completion) {
                     RestoreCompletion.COMPLETE -> ERASE_COMPLETE_MESSAGE
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice(ERASE_PREFERENCES_CLEANUP_NOTICE)
                 }
@@ -422,69 +478,71 @@ internal fun OperationalApp(
     val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
     // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
     val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
-    AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (destination) {
-                is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
-                    MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) {
-                        ClientesScreen(
-                            db, data, host,
-                            abrirComVoce = nav.clientesComVoce,
-                            // Direto em `nav` (não por `go`): atender o pedido não é navegar e não pode apagar o aviso na tela.
-                            onComVoceAtendido = { nav = nav.consumeClientesComVoce() },
-                            // 02d: relê tudo; a falha das conversas só sai depois da primeira leitura boa da nova tentativa.
-                            onTentarDeNovo = {
-                                if (!isRetryingConversations()) {
-                                    retrySeq += 1
-                                    dbRetry += 1
-                                }
-                            },
+    CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
+        AppShell(state = nav, onStateChange = go, backBlocked = backBlocked) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (destination) {
+                    is Destination.Tab -> tabStates.SaveableStateProvider("tab-${destination.tab.name}") { when (destination.tab) {
+                        MainTab.CLIENTES -> CompositionLocalProvider(LocalFeedbackBottomReserve provides feedbackBottomReserve) {
+                            ClientesScreen(
+                                db, data, host,
+                                abrirComVoce = nav.clientesComVoce,
+                                // Direto em `nav` (não por `go`): atender o pedido não é navegar e não pode apagar o aviso na tela.
+                                onComVoceAtendido = { nav = nav.consumeClientesComVoce() },
+                                // 02d: relê tudo; a falha das conversas só sai depois da primeira leitura boa da nova tentativa.
+                                onTentarDeNovo = {
+                                    if (!isRetryingConversations()) {
+                                        retrySeq += 1
+                                        dbRetry += 1
+                                    }
+                                },
+                            )
+                        }
+                        MainTab.PEDIDOS -> PedidosScreen(db, data, host)
+                        MainTab.CARDAPIO -> CardapioScreen(db, host)
+                        MainTab.ADEGA -> AdegaScreen(db, data, host)
+                    } }
+                    Destination.Bateria -> {
+                        val etapasPendentes = rememberEtapasPendentes()
+                        BateriaScreen(
+                            onBack = { nav.onBack()?.let(go) },
+                            etapasPendentes = etapasPendentes,
+                            onProximo = openEtapaInstalacao,
                         )
                     }
-                    MainTab.PEDIDOS -> PedidosScreen(db, data, host)
-                    MainTab.CARDAPIO -> CardapioScreen(db, host)
-                    MainTab.ADEGA -> AdegaScreen(db, data, host)
-                } }
-                Destination.Bateria -> {
-                    val etapasPendentes = rememberEtapasPendentes()
-                    BateriaScreen(
-                        onBack = { nav.onBack()?.let(go) },
-                        etapasPendentes = etapasPendentes,
-                        onProximo = openEtapaInstalacao,
+                    Destination.RoboGuia -> {
+                        val etapasPendentes = rememberEtapasPendentes()
+                        RoboGuiaScreen(
+                            db = db,
+                            onBack = { nav.onBack()?.let(go) },
+                            onCadastrarLoja = { navigate(Destination.Tab(MainTab.ADEGA)) },
+                            etapasPendentes = etapasPendentes,
+                            onProximo = openEtapaInstalacao,
+                        )
+                    }
+                    Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
+                    is Destination.InstalacaoItem -> {
+                        val etapasPendentes = if (destination.item == InstallItem.ATIVACAO) rememberEtapasPendentes() else emptyList()
+                        InstalacaoItemScreen(
+                            item = destination.item, db = db, data = data, host = host, copia = copia,
+                            onBack = { if (!backBlocked) nav.onBack()?.let(go) },
+                            etapasPendentes = etapasPendentes, onProximoEtapa = openEtapaInstalacao,
+                            backBlocked = backBlocked,
+                        )
+                    }
+                }
+                if (feedback.isNotEmpty()) {
+                    FeedbackBanner(
+                        message = feedback,
+                        kind = feedbackKind,
+                        onDismiss = clearFeedback,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(start = 24.dp, end = 24.dp, bottom = 16.dp + feedbackBottomReserve.value),
                     )
                 }
-                Destination.RoboGuia -> {
-                    val etapasPendentes = rememberEtapasPendentes()
-                    RoboGuiaScreen(
-                        db = db,
-                        onBack = { nav.onBack()?.let(go) },
-                        onCadastrarLoja = { navigate(Destination.Tab(MainTab.ADEGA)) },
-                        etapasPendentes = etapasPendentes,
-                        onProximo = openEtapaInstalacao,
-                    )
-                }
-                Destination.Instalacao -> InstalacaoScreen(db, data, host, onBack = { nav.onBack()?.let(go) }, onOpen = { navigate(Destination.InstalacaoItem(it)) })
-                is Destination.InstalacaoItem -> {
-                    val etapasPendentes = if (destination.item == InstallItem.ATIVACAO) rememberEtapasPendentes() else emptyList()
-                    InstalacaoItemScreen(
-                        item = destination.item, db = db, data = data, host = host, copia = copia,
-                        onBack = { if (!backBlocked) nav.onBack()?.let(go) },
-                        etapasPendentes = etapasPendentes, onProximoEtapa = openEtapaInstalacao,
-                        backBlocked = backBlocked,
-                    )
-                }
-            }
-            if (feedback.isNotEmpty()) {
-                FeedbackBanner(
-                    message = feedback,
-                    kind = feedbackKind,
-                    onDismiss = clearFeedback,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .imePadding()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp + feedbackBottomReserve.value),
-                )
             }
         }
     }
@@ -582,39 +640,41 @@ internal suspend fun exportBackupToUri(
 ): Boolean {
     val appContext = context.applicationContext ?: context
     val resolver = appContext.contentResolver
-    return withContext(Dispatchers.IO + NonCancellable) {
-        // Export to a temporary file in cacheDir first (streaming, without buffering the full backup in RAM)
-        // so a database read failure never truncates or deletes an existing backup chosen for replacement.
-        // Only after staging completes do we open the destination with "wt" and copy the file; only a
-        // destination already truncated is deleted if copying fails.
-        val cacheDir = appContext.cacheDir
-        if (!cacheDir.exists()) {
-            cacheDir.mkdirs()
-        }
-        purgeStaleExportTempFiles(cacheDir, nowMs = now())
-        val tempFile = File.createTempFile(EXPORT_TEMP_PREFIX, EXPORT_TEMP_SUFFIX, cacheDir)
-        var opened = false
-        try {
-            val summary = FileOutputStream(tempFile).use { stagedOutput ->
-                exportToStream(stagedOutput)
+    return finishDespiteRotation {
+        withContext(Dispatchers.IO) {
+            // Export to a temporary file in cacheDir first (streaming, without buffering the full backup in RAM)
+            // so a database read failure never truncates or deletes an existing backup chosen for replacement.
+            // Only after staging completes do we open the destination with "wt" and copy the file; only a
+            // destination already truncated is deleted if copying fails.
+            val cacheDir = appContext.cacheDir
+            if (!cacheDir.exists()) {
+                cacheDir.mkdirs()
             }
-            val stream = openOutputStream(resolver, uri) ?: error("Destination unavailable")
-            opened = true
-            stream.use { destination ->
-                FileInputStream(tempFile).use { stagedInput ->
-                    stagedInput.copyTo(destination, bufferSize = EXPORT_COPY_BUFFER_BYTES)
+            purgeStaleExportTempFiles(cacheDir, nowMs = now())
+            val tempFile = File.createTempFile(EXPORT_TEMP_PREFIX, EXPORT_TEMP_SUFFIX, cacheDir)
+            var opened = false
+            try {
+                val summary = FileOutputStream(tempFile).use { stagedOutput ->
+                    exportToStream(stagedOutput)
                 }
-                destination.flush()
+                val stream = openOutputStream(resolver, uri) ?: error("Destination unavailable")
+                opened = true
+                stream.use { destination ->
+                    FileInputStream(tempFile).use { stagedInput ->
+                        stagedInput.copyTo(destination, bufferSize = EXPORT_COPY_BUFFER_BYTES)
+                    }
+                    destination.flush()
+                }
+                summary.supportsRestore
+            } catch (error: OutOfMemoryError) {
+                if (opened) runCatching { deleteDocument(resolver, uri) }
+                throw error
+            } catch (error: Exception) {
+                if (opened) runCatching { deleteDocument(resolver, uri) }
+                throw error
+            } finally {
+                runCatching { tempFile.delete() }
             }
-            summary.supportsRestore
-        } catch (error: OutOfMemoryError) {
-            if (opened) runCatching { deleteDocument(resolver, uri) }
-            throw error
-        } catch (error: Exception) {
-            if (opened) runCatching { deleteDocument(resolver, uri) }
-            throw error
-        } finally {
-            runCatching { tempFile.delete() }
         }
     }
 }
@@ -643,40 +703,43 @@ internal suspend fun restoreBackupFromUri(
 ): RestoreCompletion {
     val appContext = context.applicationContext ?: context
     val resolver = appContext.contentResolver
-    return validateAndRestoreWithCompletion(
-        prepare = {
-            try {
-                val input = try {
-                    openInputStream(resolver, uri)
+    // A dona já confirmou: girar o celular enquanto o arquivo ainda é lido também não interrompe calado.
+    return finishDespiteRotation {
+        validateAndRestoreWithCompletion(
+            prepare = {
+                try {
+                    val input = try {
+                        openInputStream(resolver, uri)
+                    } catch (e: BackupValidationException) {
+                        throw e
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                    } ?: throw BackupValidationException(BackupValidationError.READ_FAILED)
+                    input.use { validateStream(it) }
                 } catch (e: BackupValidationException) {
                     throw e
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
+                } catch (oom: OutOfMemoryError) {
+                    throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
+                } catch (e: java.io.IOException) {
                     throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-                } ?: throw BackupValidationException(BackupValidationError.READ_FAILED)
-                input.use { validateStream(it) }
-            } catch (e: BackupValidationException) {
-                throw e
-            } catch (oom: OutOfMemoryError) {
-                throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
-        },
-        pauseBeforeWrite = {
-            try {
-                pauseBeforeWrite()
-            } catch (oom: OutOfMemoryError) {
-                throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
-            }
-        },
-        restore = restoreValidated,
-        clearPreferences = clearPreferences,
-        undoPauseOnFailure = undoPauseOnFailure,
-    )
+                } catch (e: SecurityException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                }
+            },
+            pauseBeforeWrite = {
+                try {
+                    pauseBeforeWrite()
+                } catch (oom: OutOfMemoryError) {
+                    throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
+                }
+            },
+            restore = restoreValidated,
+            clearPreferences = clearPreferences,
+            undoPauseOnFailure = undoPauseOnFailure,
+        )
+    }
 }
 
 /**
@@ -701,24 +764,26 @@ internal suspend fun eraseAllLocalData(
     erase: suspend () -> RestoreCompletion,
     clearPreferences: () -> Unit,
     undoPauseOnFailure: () -> Unit = {},
-): RestoreCompletion = DataMaintenanceLock.withMaintenance {
-    // A pausa roda DENTRO do desfazer: se ela falhar, o banco continua intocado e a memória do robô não pode ser zerada.
-    val eraseCompletion = undoPauseIfItFailed(undoPauseOnFailure) { pauseBeforeWrite(); erase() }
-    val cleanupCompletion = try {
-        clearPreferences()
-        RestoreCompletion.COMPLETE
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (_: Throwable) {
-        // The database deletion has already committed. Never claim rollback here: any failure (an Error that is not
-        // out of memory, like NoClassDefFoundError, included) is cleanup pending, never a crash.
-        RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-    }
-    if (eraseCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING ||
-        cleanupCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-    ) {
-        RestoreCompletion.PREFERENCES_CLEANUP_PENDING
-    } else {
-        RestoreCompletion.COMPLETE
+): RestoreCompletion = finishDespiteRotation {
+    DataMaintenanceLock.withMaintenance {
+        // A pausa roda DENTRO do desfazer: se ela falhar, o banco continua intocado e a memória do robô não pode ser zerada.
+        val eraseCompletion = undoPauseIfItFailed(undoPauseOnFailure) { pauseBeforeWrite(); erase() }
+        val cleanupCompletion = try {
+            clearPreferences()
+            RestoreCompletion.COMPLETE
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // The database deletion has already committed. Never claim rollback here: any failure (an Error that is not
+            // out of memory, like NoClassDefFoundError, included) is cleanup pending, never a crash.
+            RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+        }
+        if (eraseCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING ||
+            cleanupCompletion == RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+        ) {
+            RestoreCompletion.PREFERENCES_CLEANUP_PENDING
+        } else {
+            RestoreCompletion.COMPLETE
+        }
     }
 }

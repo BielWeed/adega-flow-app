@@ -141,6 +141,8 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
+import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
@@ -393,7 +395,7 @@ internal fun ClientesTela(
     fun alternarRobo(ligar: Boolean) {
         // A mesma porta da Instalação (messaging/RobotToggle.kt); o estado novo chega sozinho pelo rememberRobotStatus.
         host.execute {
-            val resultado = if (ligar) ligarRobo(context, db) else desligarRobo(context)
+            val resultado = finishDespiteRotation { if (ligar) ligarRobo(appContext, db) else desligarRobo(appContext) }
             if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)
             resultado.mensagem
         }
@@ -495,7 +497,7 @@ internal fun ClientesTela(
                         stackButton = stackWaitingButton,
                         onReturn = { request ->
                             host.execute {
-                                when (returnBindings.returnToRobot(request.conversationId, requireWaitingForStore = true)) {
+                                when (finishDespiteRotation { returnBindings.returnToRobot(request.conversationId, requireWaitingForStore = true) }) {
                                     ReturnToRobotResult.RETURNED -> ClientesTextos.DEVOLVIDA
                                     ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE -> throw FeedbackNotice(CLIENT_LINKED_ELSEWHERE_MESSAGE)
                                     ReturnToRobotResult.NOT_WAITING -> throw FeedbackNotice(ClientesTextos.ESPERANDO_JA_NAO)
@@ -655,13 +657,13 @@ internal fun ClientesTela(
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
                     // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.
                     host.execute {
-                        withContext(Dispatchers.Main) {
+                        updateScreenAfterSave {
                             if (fotos === paraDesfazer) {
                                 aviso = null
                                 fotos = emptyList()
                             }
                         }
-                        if (acoes.desfazerBloqueios(paraDesfazer, clientesNowEpochMs())) {
+                        if (finishDespiteRotation { acoes.desfazerBloqueios(paraDesfazer, clientesNowEpochMs()) }) {
                             ClientesTextos.BLOQUEIO_DESFEITO
                         } else {
                             throw FeedbackNotice(ClientesTextos.DESFAZER_RECUSADO)

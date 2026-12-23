@@ -84,6 +84,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import java.text.Collator
@@ -513,7 +514,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             },
                             onToggleInStock = { newInStock ->
                                 host.execute {
-                                    val ok = repo.setProductInStock(product.id, newInStock)
+                                    val ok = finishDespiteRotation { repo.setProductInStock(product.id, newInStock) }
                                     if (!ok) throw FeedbackNotice("Produto não encontrado.")
                                     if (newInStock) {
                                         "${product.name} voltou para o cardápio."

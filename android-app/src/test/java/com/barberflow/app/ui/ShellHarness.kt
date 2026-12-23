@@ -94,7 +94,7 @@ abstract class ShellHarness {
 
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        db = buildTestDatabase(context)
         // Abre o banco já, na thread do teste: o Room abre sob demanda na primeira consulta, e um teste que termina
         // antes disso (só lê a primeira composição) fechava o banco enquanto outra thread ainda o abria. Resultado:
         // tearDown pendurado para sempre (deadlock entre ProcessLock e InvalidationTracker, visto em jstack).
@@ -103,6 +103,9 @@ abstract class ShellHarness {
         ShellTestActivity.initial = null
         ShellTestActivity.fontScale = null
     }
+
+    protected open fun buildTestDatabase(context: Context): AppDatabase =
+        Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
 
     @After fun tearDown() {
         controller?.let { runCatching { it.pause().stop().destroy() } }
