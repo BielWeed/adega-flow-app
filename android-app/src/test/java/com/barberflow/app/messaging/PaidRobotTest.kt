@@ -786,6 +786,32 @@ class PaidRobotTest {
         assertFalse("robô desligado apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
     }
 
+    @Test fun `boot keeps keepAliveStoppedForLicense when Android refuses start and the next round retries`() {
+        var attempts = 0
+        var refuse = true
+        KeepAlive.starter = { _, _ ->
+            attempts++
+            if (refuse) throw ForegroundServiceStartNotAllowedException("background")
+        }
+        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
+        runBlocking { controller.initialize() }
+        ActivationRuntime.setForTest(controller)
+        activatePaid(1)
+        now = t0.plus(Duration.ofHours(1))
+        RobotWatchState(context).keepAliveStoppedForLicense = true
+
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals("licença válida: o reinício tenta ligar", 1, attempts)
+        assertTrue("recusado no reinício mantém a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+
+        refuse = false
+        now = now.plus(Duration.ofMinutes(10))
+        RobotWatchdog.run(context)
+        assertEquals("a rodada seguinte religa", 2, attempts)
+        assertFalse("aceito apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+        KeepAlive.startHandled()
+    }
+
     @Test fun `reconcile keeps keepAliveStoppedForLicense on refusal and clears it only when accepted`() {
         var attempts = 0
         var refuse = true
