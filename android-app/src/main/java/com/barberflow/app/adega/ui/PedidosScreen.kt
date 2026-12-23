@@ -517,23 +517,25 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 TextButton(
                     enabled = !host.busy,
                     onClick = {
-                        rejectCandidateId = null
-                        host.execute {
-                            val result = finishDespiteRotation {
-                                orderStore.moveStatus(
-                                    orderId = candidateId,
-                                    to = OrderStatus.CANCELLED,
-                                    now = pedidosNowEpochMs(),
-                                    cancelReason = REJECT_CANCEL_REASON,
-                                )
-                            }
-                            when (result) {
-                                is StatusChangeResult.Moved ->
-                                    statusMovedMessage(result.order.orderNumber, OrderStatus.CANCELLED)
-                                is StatusChangeResult.Unchanged -> ""
-                                StatusChangeResult.NotFound,
-                                is StatusChangeResult.NotAllowed ->
-                                    throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                        tapGuard.tap {
+                            rejectCandidateId = null
+                            host.execute {
+                                val result = finishDespiteRotation {
+                                    orderStore.moveStatus(
+                                        orderId = candidateId,
+                                        to = OrderStatus.CANCELLED,
+                                        now = pedidosNowEpochMs(),
+                                        cancelReason = REJECT_CANCEL_REASON,
+                                    )
+                                }
+                                when (result) {
+                                    is StatusChangeResult.Moved ->
+                                        statusMovedMessage(result.order.orderNumber, OrderStatus.CANCELLED)
+                                    is StatusChangeResult.Unchanged -> ""
+                                    StatusChangeResult.NotFound,
+                                    is StatusChangeResult.NotAllowed ->
+                                        throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                                }
                             }
                         }
                     },

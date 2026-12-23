@@ -129,7 +129,7 @@ internal fun OrderDetailSheet(
     liveOrder: Order?,
     nowEpochMs: Long,
     zone: ZoneId,
-    // O mesmo da lista: "Entregue" fecha a folha e deixa os botões da lista sob o dedo.
+    // O mesmo da lista: "Entregue" e "Confirmar cancelamento" fecham a folha e deixam os botões da lista sob o dedo.
     tapGuard: RapidTapGuard = remember { RapidTapGuard() },
     onDismiss: () -> Unit,
 ) {
@@ -825,12 +825,14 @@ internal fun OrderDetailSheet(
                 TextButton(
                     enabled = !host.busy,
                     onClick = {
-                        confirmCancel = false
-                        moveOrderFromSheet(
-                            target = OrderStatus.CANCELLED,
-                            closeOnSuccess = true,
-                            cancelReason = null,
-                        )
+                        tapGuard.tap {
+                            confirmCancel = false
+                            moveOrderFromSheet(
+                                target = OrderStatus.CANCELLED,
+                                closeOnSuccess = true,
+                                cancelReason = null,
+                            )
+                        }
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {

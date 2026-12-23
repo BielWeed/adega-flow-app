@@ -224,14 +224,13 @@ class PedidosScreenTest : ShellHarness() {
 
     @Test
     @Config(qualifiers = "w360dp-h1800dp")
-    fun `double tap in the order sheet moves one step and does not reach the list behind`() {
+    fun `double tap in the order sheet moves only one step`() {
         var tapAt = 10_000L
         rapidTapClock = { tapAt }
-        val (ana, marcos) = runBlocking {
-            val first = createAnaCashOrder().order.id
-            val second = createMarcosPixOrder().order.id
-            assertTrue(OrderStore(db).moveStatus(first, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
-            first to second
+        val ana = runBlocking {
+            val id = createAnaCashOrder().order.id
+            assertTrue(OrderStore(db).moveStatus(id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            id
         }
         val activity = launch(null)
         activity.shows("ACEITO", "Ana Paula")
@@ -251,14 +250,83 @@ class PedidosScreenTest : ShellHarness() {
         tapAt += 500L
         activity.click("Entregue")
         awaitDb({ statusOf(ana) }) { it == OrderStatus.DELIVERED }
-        assertEquals(OrderStatus.DELIVERED, statusOf(ana))
-        activity.shows("Pedido #1 entregue.")
-        activity.awaitEnabled("Aceitar")
+        assertEquals("um toque de verdade entrega", OrderStatus.DELIVERED, statusOf(ana))
+    }
 
-        tapAt += 200L
-        activity.click("Aceitar")
+    /** A folha ou o diálogo fechou no primeiro toque: o segundo cai em "Aceitar" do pedido [other], que só o toque seguinte aceita. */
+    private fun ShellTestActivity.secondTapDoesNotAccept(other: String, advance: (Long) -> Unit) {
+        awaitEnabled("Aceitar")
+        advance(200L)
+        click("Aceitar")
         waitForAnyWrite()
-        assertEquals("a folha fechou e o toque duplo não aceita o pedido da lista", OrderStatus.NEW, statusOf(marcos))
+        assertEquals("o segundo toque do toque duplo não aceita o pedido da lista", OrderStatus.NEW, statusOf(other))
+        advance(500L)
+        click("Aceitar")
+        awaitDb({ statusOf(other) }) { it == OrderStatus.ACCEPTED }
+        assertEquals("um toque de verdade aceita", OrderStatus.ACCEPTED, statusOf(other))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on delivered closes the sheet and does not reach the list`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val (ana, marcos) = runBlocking {
+            val store = OrderStore(db)
+            val first = createAnaCashOrder().order.id
+            val second = createMarcosPixOrder().order.id
+            assertTrue(store.moveStatus(first, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(first, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            first to second
+        }
+        val activity = launch(null)
+        activity.shows("SAIU PARA ENTREGA", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Entregue")
+        activity.click("Entregue")
+        awaitDb({ statusOf(ana) }) { it == OrderStatus.DELIVERED }
+        activity.shows("Pedido #1 entregue.")
+        activity.secondTapDoesNotAccept(marcos) { tapAt += it }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on confirm cancel does not reach the list`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val (ana, marcos) = runBlocking {
+            val first = createAnaCashOrder().order.id
+            val second = createMarcosPixOrder().order.id
+            assertTrue(OrderStore(db).moveStatus(first, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            first to second
+        }
+        val activity = launch(null)
+        activity.shows("ACEITO", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Cancelar pedido")
+        activity.click("Cancelar pedido")
+        activity.awaitEnabled("Confirmar cancelamento")
+        activity.click("Confirmar cancelamento")
+        awaitDb({ statusOf(ana) }) { it == OrderStatus.CANCELLED }
+        activity.shows("Pedido #1 cancelado.")
+        activity.secondTapDoesNotAccept(marcos) { tapAt += it }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on confirm reject does not accept the order that moved up`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val ids = runBlocking { listOf(createAnaCashOrder().order.id, createMarcosPixOrder().order.id) }
+        val activity = launch(null)
+        activity.shows("#1", "#2", "Ana Paula", "Marcos Silva")
+        activity.click("Recusar")
+        activity.awaitEnabled("Recusar pedido")
+        activity.click("Recusar pedido")
+        awaitDb({ ids.count { statusOf(it) == OrderStatus.CANCELLED } }) { it == 1 }
+        val left = ids.single { statusOf(it) == OrderStatus.NEW }
+        activity.shows("cancelado.")
+        activity.secondTapDoesNotAccept(left) { tapAt += it }
     }
 
     private suspend fun createAnaCashOrder(orderKey: String = "ord-ana-1"): OrderWithItems {

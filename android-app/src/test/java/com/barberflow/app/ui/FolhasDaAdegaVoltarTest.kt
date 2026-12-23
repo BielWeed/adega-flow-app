@@ -255,6 +255,50 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
     }
 
     @Test
+    fun `double tap on save shift does not remove a shift from the list`() {
+        var toqueEm = 10_000L
+        rapidTapClock = { toqueEm }
+        try {
+            val salvos = mutableListOf<String>()
+            val removidos = mutableListOf<String>()
+            mostrar {
+                AdegaStoreHoursSheet(
+                    settings = StoreSettings(storeName = "Adega Teste"),
+                    hours = listOf(StoreHours("seg", dayOfWeek = 1, openMinute = 600, closeMinute = 1_200)),
+                    busy = ocupado,
+                    onToggleUseSchedule = { _, _, _ -> },
+                    onSaveShift = { turno, _, aoSalvar ->
+                        salvos += turno.id
+                        aoSalvar()
+                        Snapshot.sendApplyNotifications()
+                    },
+                    onDeleteShift = { id, _ -> removidos += id },
+                    onDismiss = { fechadas++ },
+                )
+            }
+            esperarTexto("10:00 às 20:00")
+            clicar("10:00 às 20:00")
+            esperarTexto("Editar turno")
+            assentar()
+            clicar("Salvar")
+            esperarTexto("Remover")
+            assertEquals(listOf("seg"), salvos)
+
+            toqueEm += 200L
+            clicar("Remover")
+            assentar()
+            assertEquals("o segundo toque em Salvar não apaga turno", emptyList<String>(), removidos)
+
+            toqueEm += 500L
+            clicar("Remover")
+            assentar()
+            assertEquals("um toque de verdade apaga", listOf("seg"), removidos)
+        } finally {
+            rapidTapClock = SystemClock::uptimeMillis
+        }
+    }
+
+    @Test
     fun `category sheet stays put on back while saving`() {
         mostrar {
             CategoryEditSheet(

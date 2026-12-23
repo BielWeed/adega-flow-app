@@ -1131,7 +1131,8 @@ internal fun AdegaStoreHoursSheet(
 ) {
     var editingOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val removeTapGuard = remember { RapidTapGuard() }
+    // "Salvar" volta para a lista e deixa o "Remover" do último turno sob o dedo: os dois dividem o guarda.
+    val shiftTapGuard = remember { RapidTapGuard() }
     var selectedDay by rememberSaveable { mutableIntStateOf(1) }
     var openMinute by rememberSaveable { mutableStateOf<Int?>(null) }
     var closeMinute by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -1285,7 +1286,7 @@ internal fun AdegaStoreHoursSheet(
                                 TextButton(
                                     enabled = !busy,
                                     onClick = {
-                                        removeTapGuard.tap {
+                                        shiftTapGuard.tap {
                                             sheetError = null
                                             sheetNotice = null
                                             tracker.arm("delete")
@@ -1434,44 +1435,46 @@ internal fun AdegaStoreHoursSheet(
                 label = "Salvar",
                 enabled = !busy,
                 onClick = {
-                    val open = openMinute
-                    val close = closeMinute
-                    when {
-                        open == null || close == null -> {
-                            sheetError = "Escolha o horário de abrir e o de fechar."
-                        }
-                        open == close -> {
-                            sheetError = "Abertura e fechamento não podem ser iguais."
-                        }
-                        else -> {
-                            sheetError = null
-                            val shift = try {
-                                StoreHours(
-                                    id = editingId ?: UUID.randomUUID().toString(),
-                                    dayOfWeek = selectedDay,
-                                    openMinute = open,
-                                    closeMinute = close,
-                                )
-                            } catch (_: IllegalArgumentException) {
-                                sheetError = "Confira o dia e os horários do turno."
-                                null
+                    shiftTapGuard.tap {
+                        val open = openMinute
+                        val close = closeMinute
+                        when {
+                            open == null || close == null -> {
+                                sheetError = "Escolha o horário de abrir e o de fechar."
                             }
-                            if (shift != null) {
-                                tracker.arm("shift")
-                                onSaveShift(
-                                    shift,
-                                    {
-                                        tracker.clear()
-                                        sheetError = it
-                                    },
-                                    {
-                                        tracker.clear()
-                                        editingOpen = false
-                                        editingId = null
-                                        activeTile = 0
-                                        sheetError = null
-                                    },
-                                )
+                            open == close -> {
+                                sheetError = "Abertura e fechamento não podem ser iguais."
+                            }
+                            else -> {
+                                sheetError = null
+                                val shift = try {
+                                    StoreHours(
+                                        id = editingId ?: UUID.randomUUID().toString(),
+                                        dayOfWeek = selectedDay,
+                                        openMinute = open,
+                                        closeMinute = close,
+                                    )
+                                } catch (_: IllegalArgumentException) {
+                                    sheetError = "Confira o dia e os horários do turno."
+                                    null
+                                }
+                                if (shift != null) {
+                                    tracker.arm("shift")
+                                    onSaveShift(
+                                        shift,
+                                        {
+                                            tracker.clear()
+                                            sheetError = it
+                                        },
+                                        {
+                                            tracker.clear()
+                                            editingOpen = false
+                                            editingId = null
+                                            activeTile = 0
+                                            sheetError = null
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
