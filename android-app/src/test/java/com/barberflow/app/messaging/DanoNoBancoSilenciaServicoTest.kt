@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -305,15 +306,17 @@ class DanoNoBancoSilenciaServicoTest {
             bandeja.set(arrayOf(sbn1))
             service.onNotificationPosted(sbn1)
 
-            // Espera o dano ser gravado E o processador encerrar o tratamento desta notificação (silêncio registrado).
-            withTimeout(20_000) {
-                while (
-                    !BancoDanificado.temDanoPendente(context) ||
-                    settings.lastDiagnostic != "Robô desligado; não respondeu (Diego Costa)"
-                ) {
-                    delay(20)
-                }
-            }
+            // Espera o dano ser tratado por inteiro. A reconexão também abre o banco: se ela achar o dano primeiro, o serviço
+            // se cala sem gravar diagnóstico; quem prova que ele terminou é a espera da notificação seguinte.
+            val avisos = shadowOf(context.getSystemService(NotificationManager::class.java))
+            fun tratado() = BancoDanificado.temDanoPendente(context) && !settings.operationalEnabled &&
+                guardados().isNotEmpty() && avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID) != null
+            withTimeoutOrNull(20_000) { while (!tratado()) delay(20) }
+            assertTrue(
+                "o dano não foi tratado: marca=${BancoDanificado.temDanoPendente(context)}, robô=${settings.operationalEnabled}, " +
+                    "guardados=${guardados().size}, diagnóstico=${settings.lastDiagnostic}",
+                tratado(),
+            )
 
             val sbn2 = notificacaoCliente(11, "chat-carlos-dano", "Carlos Mendes", "Oi", System.currentTimeMillis() - 200L)
             bandeja.set(arrayOf(sbn1, sbn2))

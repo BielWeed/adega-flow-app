@@ -9,6 +9,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
 import android.database.sqlite.SQLiteReadOnlyDatabaseException
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
@@ -222,75 +223,86 @@ class DanoNoBancoTest {
         assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
     }
 
-    @Test fun `disco cheio e falta de permissao nao sao corrupcao e nao movem arquivo nem desligam o robo`() = runBlocking {
+    /** Prende a conexão principal: no WAL, um PRAGMA solto pode cair numa conexão de leitura do pool. */
+    private fun naConexaoPrincipal(banco: SupportSQLiteDatabase, bloco: () -> Unit) {
+        banco.beginTransaction()
+        try {
+            bloco()
+            banco.setTransactionSuccessful()
+        } finally {
+            banco.endTransaction()
+        }
+    }
+
+    private fun prepararRoboLigado() {
         shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val avisos = shadowOf(context.getSystemService(NotificationManager::class.java))
         semear()
         ligarRobo()
+    }
+
+    private fun assertNaoTratadoComoDano(erro: Throwable?) {
+        assertFalse("não é corrupção: $erro", erro is SQLiteDatabaseCorruptException)
+        assertTrue(guardados().isEmpty())
+        assertTrue(marca.all.isEmpty())
+        assertNull(BancoDanificado.observar(context).value)
+        assertEquals(true, diskBoolean(roboNoDisco(), "operational"))
+        assertEquals(false, diskBoolean(roboNoDisco(), "paused"))
+        val avisos = shadowOf(context.getSystemService(NotificationManager::class.java))
+        assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
+    }
+
+    @Test fun `disco cheio nao e corrupcao, nao move arquivo nem desliga o robo`() = runBlocking {
+        prepararRoboLigado()
         val db = abrir()
         val writable = db.openHelper.writableDatabase
-        // No WAL, query()/execSQL() soltos de PRAGMA podem cair numa conexão de leitura do pool; a transação prende a principal.
-        fun naConexaoPrincipal(bloco: () -> Unit) {
-            writable.beginTransaction()
-            try {
-                bloco()
-                writable.setTransactionSuccessful()
-            } finally {
-                writable.endTransaction()
-            }
-        }
-
-        // 1) Disco cheio real no SQLite (trava o teto de páginas no tamanho atual e tenta crescer o arquivo).
-        naConexaoPrincipal {
+        // Trava o teto de páginas no tamanho atual: crescer o arquivo dá o erro real de disco cheio do SQLite.
+        naConexaoPrincipal(writable) {
             val paginasAtuais = writable.query("PRAGMA page_count").use { c -> require(c.moveToFirst()); c.getInt(0) }
             writable.query("PRAGMA max_page_count = $paginasAtuais").use { c ->
                 require(c.moveToFirst())
                 assertEquals(paginasAtuais, c.getInt(0))
             }
         }
-        val erroCheio = runCatching {
-            for (i in 1..500) {
-                db.dao().saveClient(ClientEntity("cheio-$i", "Diego Costa $i ${"x".repeat(400)}", "(34) 99444-${1000 + i}"))
-            }
-        }.exceptionOrNull()
-        assertTrue("esperava SQLiteFullException de disco cheio; veio $erroCheio", erroCheio is SQLiteFullException)
-        assertFalse("disco cheio não é corrupção: $erroCheio", erroCheio is SQLiteDatabaseCorruptException)
-        assertTrue(guardados().isEmpty())
-        assertTrue(marca.all.isEmpty())
-        assertNull(BancoDanificado.observar(context).value)
-        assertEquals(true, diskBoolean(roboNoDisco(), "operational"))
-        assertEquals(false, diskBoolean(roboNoDisco(), "paused"))
-        assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
 
-        // 2) Banco somente leitura (sem permissão de escrita), depois de devolver o limite de páginas na conexão principal.
-        naConexaoPrincipal {
-            writable.query("PRAGMA max_page_count = 1073741823").use { it.moveToFirst() }
+        // Comando solto: dentro de uma transação o SQLite a desfaz sozinho, e o erro ao desfazer de novo esconde o de disco cheio.
+        val erroCheio = runCatching { writable.execSQL("UPDATE clients SET phone = hex(zeroblob(400000))") }.exceptionOrNull()
+        assertTrue("esperava SQLiteFullException de disco cheio; veio $erroCheio", erroCheio is SQLiteFullException)
+        assertNaoTratadoComoDano(erroCheio)
+
+        // O caminho do app (transação do Room) também falha sem virar dano.
+        val erroNoApp = runCatching {
+            db.dao().saveClient(ClientEntity("cheio", "Diego Costa ${"x".repeat(800_000)}", "(34) 99444-1111"))
+        }.exceptionOrNull()
+        assertTrue("esperava falha do SQLite; veio $erroNoApp", erroNoApp is SQLiteException)
+        assertNaoTratadoComoDano(erroNoApp)
+    }
+
+    @Test fun `banco somente leitura nao e corrupcao, nao move arquivo nem desliga o robo`() = runBlocking {
+        prepararRoboLigado()
+        val db = abrir()
+        val writable = db.openHelper.writableDatabase
+        naConexaoPrincipal(writable) {
             writable.execSQL("PRAGMA query_only = ON")
             val ativo = writable.query("PRAGMA query_only").use { c -> require(c.moveToFirst()); c.getInt(0) }
             assertEquals(1, ativo)
         }
-        val erroSomenteLeitura = runCatching {
+
+        val erro = runCatching {
             db.dao().saveClient(ClientEntity("somente-leitura", "Gustavo Reis", "(34) 99222-2222"))
         }.exceptionOrNull()
-        assertTrue("esperava SQLiteReadOnlyDatabaseException de somente leitura; veio $erroSomenteLeitura", erroSomenteLeitura is SQLiteReadOnlyDatabaseException)
-        assertFalse("somente leitura não é corrupção: $erroSomenteLeitura", erroSomenteLeitura is SQLiteDatabaseCorruptException)
-        assertTrue(guardados().isEmpty())
-        assertTrue(marca.all.isEmpty())
-        assertNull(BancoDanificado.observar(context).value)
-        assertEquals(true, diskBoolean(roboNoDisco(), "operational"))
-        assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
 
-        // 3) Caminho bloqueado na abertura (sem condição de abrir o arquivo -> SQLiteCantOpenDatabaseException).
-        AppDatabase.closeForTest()
+        assertTrue("esperava SQLiteReadOnlyDatabaseException; veio $erro", erro is SQLiteReadOnlyDatabaseException)
+        assertNaoTratadoComoDano(erro)
+    }
+
+    @Test fun `caminho bloqueado na abertura nao e corrupcao, nao move arquivo nem desliga o robo`() = runBlocking {
+        prepararRoboLigado()
         context.deleteDatabase(AppDatabase.DATABASE_NAME)
         File(principal, "bloqueado").apply { parentFile!!.mkdirs(); createNewFile() }
-        val erroAbrir = runCatching { abrir().dao().clients().first() }.exceptionOrNull()
-        assertTrue("esperava falha ao abrir caminho bloqueado; veio $erroAbrir", erroAbrir is SQLiteException)
-        assertFalse("falha de abertura não é corrupção: $erroAbrir", erroAbrir is SQLiteDatabaseCorruptException)
-        assertTrue(guardados().isEmpty())
-        assertTrue(marca.all.isEmpty())
-        assertNull(BancoDanificado.observar(context).value)
-        assertEquals(true, diskBoolean(roboNoDisco(), "operational"))
-        assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
+
+        val erro = runCatching { abrir().dao().clients().first() }.exceptionOrNull()
+
+        assertTrue("esperava falha ao abrir caminho bloqueado; veio $erro", erro is SQLiteException)
+        assertNaoTratadoComoDano(erro)
     }
 }
