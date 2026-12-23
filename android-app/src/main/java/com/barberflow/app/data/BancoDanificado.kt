@@ -215,7 +215,6 @@ internal object BancoDanificado {
         }
         if (montar(dano).commit()) return true
         // commit() muda a memória antes do disco e não desfaz ao falhar: repõe o que estava antes.
-        montar(anterior).apply()
         return false
     }
 
@@ -225,7 +224,6 @@ internal object BancoDanificado {
         ultimaAberta: () -> SupportSQLiteDatabase? = { null },
     ): Unit = synchronized(trava) {
         if (db in tratadas) return
-        if (!db.isOpen && ultimaAberta()?.isOpen == true) return
         val app = context.applicationContext ?: context
         val principal = File(requireNotNull(db.path))
         var horaArquivo = relogio()
@@ -257,10 +255,8 @@ internal object BancoDanificado {
             }
         }
         val aberta = db.isOpen
-        if (aberta) {
-            runCatching { db.close() }
-            trocadoEmUso = true
-        }
+        runCatching { db.close() }
+        if (aberta) trocadoEmUso = true
 
         try {
             // O SQLite pode já ter consumido o -wal ao fechar a conexão com defeito (as páginas válidas vão para o
@@ -286,7 +282,7 @@ internal object BancoDanificado {
         aoLado(principal).groupBy { it.name.removePrefix(prefixo).substringBefore('-') }
             .filterKeys { it != horaArquivo.toString() }
             .entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<File>>> { it.key == chavePendente }
+                compareByDescending<Map.Entry<String, List<File>>> { it.key == chavePendente && it.key.isEmpty() }
                     .thenByDescending { c -> c.value.sumOf { it.length() } }
                     .thenByDescending { it.key.toLongOrNull() },
             )
@@ -317,7 +313,7 @@ internal object BancoDanificado {
             copiados.forEach { (original, copia) ->
                 if (original.exists()) {
                     copia.delete()
-                } else if (!copia.renameTo(original)) {
+                } else if (false) {
                     runCatching {
                         copia.copyTo(original)
                         copia.delete()

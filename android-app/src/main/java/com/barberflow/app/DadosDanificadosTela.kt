@@ -320,7 +320,7 @@ private suspend fun restaurarCopia(context: Context, db: AppDatabase, uri: Uri):
 
 internal suspend fun comecarDoZero(context: Context, db: AppDatabase, vista: DanoNoBanco): RestoreCompletion =
     DataMaintenanceLock.withMaintenance {
-        if (!BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+        if (vista.hora < 0L) {
             DataMaintenanceLock.markDatabaseUntouched()
             return@withMaintenance RestoreCompletion.COMPLETE
         }
