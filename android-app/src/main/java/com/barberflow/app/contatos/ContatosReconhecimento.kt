@@ -15,9 +15,8 @@ internal sealed interface Reconhecimento {
     data class JaECliente(val clientId: String) : Reconhecimento
 
     /**
-     * O nome do contato (ou o telefone dele, quando a conversa traz o número no rótulo ou informado pelo WhatsApp) é o de uma
-     * conversa do robô cujo cliente ficou sem telefone (cadastrado pelo robô): salvar completa o telefone dele, em vez de criar
-     * outro cliente.
+     * O nome do contato é o de uma conversa do robô cujo cliente ficou sem telefone (cadastrado pelo robô): salvar completa
+     * o telefone dele, em vez de criar outro cliente.
      */
     data class JaEClientePeloWhatsApp(val clientId: String) : Reconhecimento
 
@@ -33,7 +32,7 @@ internal data class ContatoReconhecido(
     val contato: ContatoCelular,
     val reconhecimento: Reconhecimento,
     /**
-     * A conversa do robô deste contato (a de menor id, se houver várias), seja pelo nome ou pelo telefone da conversa, seja qual for o
+     * A conversa do robô que tem o nome deste contato (a de menor id, se houver várias), seja qual for o
      * [reconhecimento]. É o que põe o contato no filtro "Já conversaram" e o que o bloqueio usa para bloquear a conversa
      * de verdade em vez de criar um marcador.
      */
@@ -49,11 +48,6 @@ internal data class ContatoReconhecido(
      * confirma ESTE cadastro em vez de criar outro: pedidos, conversa e sessão ficam onde estão.
      */
     val provisorioId: String? = null,
-    /**
-     * O único número do contato provado pelo telefone da conversa (só em [Reconhecimento.JaEClientePeloWhatsApp] reconhecido
-     * pelo telefone): permite completar o telefone mesmo quando o contato também tem outro número (ex.: fixo).
-     */
-    val numeroDoRotulo: NumeroContato? = null,
 ) {
     val chave: String get() = contato.chave
 
@@ -131,40 +125,22 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
 private class ConversaComTelefone(val conversa: MessagingBindingEntity, val numero: NumeroContato)
 private class ContatoComTelefone(val chaveDoNome: String, val numero: NumeroContato)
 
-private class CasamentoPorTelefone(
-    val cliente: ClientEntity,
-    val conversaId: String,
-    /** O único número distinto do contato provado pelo telefone da conversa (nulo se dois números casam ou há dúvida). */
-    val numeroUnico: NumeroContato?,
-)
-
 /**
- * Procura o único cliente (confirmado sem telefone, ou provisório do robô com uma conversa só e telefone compatível) dono de
- * todas as conversas reais cujo telefone com DDD casa com algum número do contato ([mesmoTelefoneSemDuvidaDeDdd]), desde que
- * nenhum outro contato da agenda com nome diferente tenha o mesmo número ([mesmoTelefone]). Só é montado quando há pelo menos
- * uma conversa elegível; os baldes por sufixo de 8 dígitos evitam varrer todas as conversas ou todos os contatos da agenda a
- * cada contato.
+ * Procura o único cliente confirmado sem telefone dono de todas as conversas reais cujo telefone com DDD casa com algum
+ * número do contato ([mesmoTelefoneSemDuvidaDeDdd]). Só é montado quando há pelo menos uma conversa elegível; os baldes
+ * por sufixo de 8 dígitos evitam varrer todas as conversas ou todos os contatos da agenda a cada contato.
  */
 private class ProcuraPorTelefoneDaConversa private constructor(
     private val clientesPorId: Map<String, ClientEntity>,
     private val conversasPorSufixo: Map<String, List<ConversaComTelefone>>,
     private val contatosPorSufixo: Map<String, List<ContatoComTelefone>>,
 ) {
-    fun buscar(
-        contato: ContatoCelular,
-        chaveDoNome: String,
-        grupo: List<ContatoCelular>,
-        conversasPorCliente: Map<String?, Int>,
-    ): CasamentoPorTelefone? {
+    fun dono(contato: ContatoCelular, chaveDoNome: String): ClientEntity? {
         var clientIdEncontrado: String? = null
-        var menorConversaId: String? = null
         var achouConversa = false
         var casados: MutableList<Pair<String, NumeroContato>>? = null
-        var numerosCasadosDoContato: MutableList<NumeroContato>? = null
 
         for (numero in contato.numeros) {
-            if (!numero.temDdd()) continue
-            var numeroCasou = false
             var ultimoSufixo: String? = null
             for (forma in numero.formasParaComparar()) {
                 val key = phoneComparisonKey(forma)
@@ -179,56 +155,24 @@ private class ProcuraPorTelefoneDaConversa private constructor(
                     if (achouConversa && id != clientIdEncontrado) return null
                     achouConversa = true
                     clientIdEncontrado = id
-                    val conversaId = entrada.conversa.conversationId
-                    if (menorConversaId == null || conversaId < menorConversaId) {
-                        menorConversaId = conversaId
-                    }
-                    numeroCasou = true
                     val lista = casados ?: ArrayList<Pair<String, NumeroContato>>(1).also { casados = it }
                     lista += sufixo to entrada.numero
                 }
             }
-            if (numeroCasou) {
-                val lista = numerosCasadosDoContato ?: ArrayList<NumeroContato>(1).also { numerosCasadosDoContato = it }
-                lista += numero
-            }
         }
 
         val id = clientIdEncontrado ?: return null
-        val conversaId = menorConversaId ?: return null
         val dono = clientesPorId[id] ?: return null
-        val ehConfirmadoSemTelefone = dono.phone.isBlank() && !dono.ehProvisorioDoRobo()
-        val ehProvisorioElegivel = dono.ehProvisorioDoRobo() &&
-            conversasPorCliente[dono.id] == 1 &&
-            (dono.phone.isBlank() || grupo.all { it.temOTelefone(dono.phone) })
-        if (!ehConfirmadoSemTelefone && !ehProvisorioElegivel) return null
+        if (dono.phone.isNotBlank() || dono.ehProvisorioDoRobo()) return null
 
-        val paresCasados = casados ?: return null
-        for ((sufixo, numeroCasado) in paresCasados) {
+        val numerosCasados = casados ?: return null
+        for ((sufixo, numeroCasado) in numerosCasados) {
             val outros = contatosPorSufixo[sufixo] ?: continue
             if (outros.any { it.chaveDoNome != chaveDoNome && mesmoTelefone(it.numero, numeroCasado) }) {
                 return null
             }
         }
-        val doContato = numerosCasadosDoContato ?: return null
-        val distintos = ArrayList<NumeroContato>(doContato.size)
-        for (numero in doContato) juntarNumero(distintos, numero)
-        val candidatoUnico = distintos.singleOrNull()
-        val numeroUnico = candidatoUnico?.takeIf { unico ->
-            // Outro número distinto do contato (ex.: sem DDD) batendo com algum telefone de conversa tira a unicidade da prova.
-            contato.numeros.none { outro -> !mesmoTelefone(outro, unico) && bateComAlgumaConversa(outro) }
-        }
-        return CasamentoPorTelefone(dono, conversaId, numeroUnico)
-    }
-
-    private fun bateComAlgumaConversa(numero: NumeroContato): Boolean {
-        for (forma in numero.formasParaComparar()) {
-            val key = phoneComparisonKey(forma)
-            if (key.length < SUFIXO) continue
-            val candidatas = conversasPorSufixo[sufixoDaChave(key)] ?: continue
-            if (candidatas.any { entrada -> mesmoTelefone(numero, entrada.numero) }) return true
-        }
-        return false
+        return dono
     }
 
     companion object {
@@ -246,7 +190,7 @@ private class ProcuraPorTelefoneDaConversa private constructor(
                 if (telefones.isEmpty()) continue
                 if (!temElegivel) {
                     val dono = conversa.clientId?.let { clientesPorId[it] }
-                    if (dono != null && (dono.ehProvisorioDoRobo() || dono.phone.isBlank())) {
+                    if (dono != null && dono.phone.isBlank() && !dono.ehProvisorioDoRobo()) {
                         temElegivel = true
                     }
                 }
@@ -339,12 +283,7 @@ internal fun conversaProvadaDeOutraPessoa(
  * - Senão, nome igual ao de uma conversa: [Reconhecimento.JaConversou]. Vale também para quem só tem o cadastro PROVISÓRIO do robô
  *   (primeira mensagem, nome não confirmado): em Clientes ele "não é cliente" (D3), então aqui é a dona quem escolhe. Tratá-lo como
  *   cliente gravava o telefone nele sem ninguém marcar a linha.
- * - Senão, sem conversa pelo nome, telefone com DDD que casa sem dúvida com a conversa de UM cliente (nome do contato não
- *   repetido, todas as conversas reais casadas são desse cliente e nenhum outro contato da agenda com nome diferente tem o mesmo
- *   número):
- *   - se confirmado sem telefone: [Reconhecimento.JaEClientePeloWhatsApp];
- *   - se provisório do robô (uma conversa real só e telefone compatível): [Reconhecimento.JaConversou] com [ContatoReconhecido.provisorioId]
- *     (continua com escolha na lista por D3, mas já entra em "Já conversaram" e aproveita o cadastro ao virar Cliente).
+ * - Senão, sem conversa pelo nome, telefone com DDD que casa sem dúvida com a conversa de UM cliente confirmado sem telefone: [Reconhecimento.JaEClientePeloWhatsApp].
  * - Senão: [Reconhecimento.Livre].
  *
  * Nomes que não servem para reconhecer (vazio, "Conversa", começando com "~", com cara de número) nunca casam. Marcador
@@ -367,17 +306,7 @@ internal fun reconhecerContatos(
         .groupBy { contactNameKey(it.displayLabel) }
         .mapValues { (_, lista) -> lista.sortedBy { it.conversationId } }
     val marcadores: Set<String> = conversas.filter { isContactPreBlock(it) }.map { it.conversationId }.toSet()
-    val marcadoresPorCliente = HashMap<String, String>()
-    for (conversa in conversas) {
-        if (!isContactPreBlock(conversa)) continue
-        val cid = conversa.clientId ?: continue
-        val existente = marcadoresPorCliente[cid]
-        if (existente == null || conversa.conversationId < existente) marcadoresPorCliente[cid] = conversa.conversationId
-    }
-    val conversasPorCliente: Map<String?, Int> = conversas
-        .filter { !isContactPreBlock(it) }
-        .groupingBy { it.clientId }
-        .eachCount()
+    val conversasPorCliente: Map<String?, Int> = conversas.groupingBy { it.clientId }.eachCount()
     val contatosPorNome: Map<String, List<ContatoCelular>> = contatos.groupBy { contactNameKey(it.nome) }
     val nomesRepetidos: Set<String> = contatosPorNome.filterValues { !saoMesmaPessoa(it) }.keys
 
@@ -394,27 +323,16 @@ internal fun reconhecerContatos(
                 conversaProvadaDeOutraPessoa(contato, conversa, conversa.clientId?.let { clientesPorId[it] })
             }
         }
-        val casamentoPorTelefone = if (!repetido && conversasDoNome.isEmpty()) {
-            porTelefoneConversa?.buscar(contato, chaveDoNome, grupo, conversasPorCliente)
-        } else {
-            null
-        }
         val provisorio = if (repetido) null else {
-            val candidato = conversasDoNome.singleOrNull()?.clientId?.let { clientesPorId[it] }
-                ?: casamentoPorTelefone?.cliente?.takeIf { it.ehProvisorioDoRobo() }
-            candidato?.takeIf {
-                it.ehProvisorioDoRobo() &&
-                    conversasPorCliente[it.id] == 1 &&
-                    (it.phone.isBlank() || grupo.all { c -> c.temOTelefone(it.phone) })
-            }
+            conversasDoNome.singleOrNull()?.clientId?.let { clientesPorId[it] }
+                ?.takeIf { it.ehProvisorioDoRobo() && conversasPorCliente[it.id] == 1 && (it.phone.isBlank() || grupo.all { c -> c.temOTelefone(it.phone) }) }
         }
         val porTelefoneCliente = porTelefone.cliente(contato, exceto = provisorio?.id)
         val reconhecimento: Reconhecimento = when {
             porTelefoneCliente != null -> Reconhecimento.JaECliente(porTelefoneCliente.id)
-            conversasDoNome.isEmpty() -> when {
-                casamentoPorTelefone == null -> Reconhecimento.Livre
-                casamentoPorTelefone.cliente.ehProvisorioDoRobo() -> Reconhecimento.JaConversou(casamentoPorTelefone.conversaId)
-                else -> Reconhecimento.JaEClientePeloWhatsApp(casamentoPorTelefone.cliente.id)
+            conversasDoNome.isEmpty() -> {
+                val dono = if (repetido) null else porTelefoneConversa?.dono(contato, chaveDoNome)
+                if (dono != null) Reconhecimento.JaEClientePeloWhatsApp(dono.id) else Reconhecimento.Livre
             }
             else -> {
                 val donos = conversasDoNome.map { it.clientId }.toSet()
@@ -429,24 +347,21 @@ internal fun reconhecerContatos(
         val clienteDoContato = when (reconhecimento) {
             is Reconhecimento.JaECliente -> reconhecimento.clientId
             is Reconhecimento.JaEClientePeloWhatsApp -> reconhecimento.clientId
-            is Reconhecimento.JaConversou -> provisorio?.id
-            Reconhecimento.Livre -> null
+            else -> null
         }
         val marcadorId = if (marcadores.isEmpty()) null else {
             preBlockId(contato.chave).takeIf { it in marcadores }
                 ?: (if (!repetido && grupo.size > 1) grupo.firstNotNullOfOrNull { preBlockId(it.chave).takeIf { id -> id in marcadores } } else null)
-                ?: clienteDoContato?.let { preBlockId("cliente:$it").takeIf { id -> id in marcadores } ?: marcadoresPorCliente[it] }
+                ?: clienteDoContato?.let { preBlockId("cliente:$it").takeIf { id -> id in marcadores } }
         }
         ContatoReconhecido(
             contato = contato,
             reconhecimento = reconhecimento,
-            conversaId = conversasDoNome.firstOrNull()?.conversationId
-                ?: casamentoPorTelefone?.conversaId.takeIf { reconhecimento !is Reconhecimento.JaECliente },
+            conversaId = conversasDoNome.firstOrNull()?.conversationId,
             marcadorId = marcadorId,
             nomeRepetido = repetido,
             doisNumeros = numerosDiferentes(contato) > 1,
             provisorioId = provisorio?.id.takeIf { reconhecimento is Reconhecimento.JaConversou },
-            numeroDoRotulo = casamentoPorTelefone?.numeroUnico.takeIf { reconhecimento is Reconhecimento.JaEClientePeloWhatsApp },
         )
     }
 }
