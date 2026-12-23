@@ -485,4 +485,68 @@ class ListenerReconnectTest {
             settings.clearLocalData()
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `message arriving while the late sweep reads the tray is not replaced by the older snapshot`() {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.reconnectSweepRetryDelaysMs = listOf(40L)
+            service.profileSerialProvider = { 7L }
+            service.rebindRequester = { }
+            val old = operationalNotification(id = 1, body = "oi", postTime = 1_000L, shortcut = "chat-ordem-1")
+            val new = operationalNotification(id = 1, body = "quero 2 fardos", postTime = 3_000L, shortcut = "chat-ordem-1")
+            // Outra conversa, depois da velha no mesmo retrato: quando ela é tratada, a velha já passou pela fila.
+            val other = operationalNotification(id = 2, body = "bom dia", postTime = 2_000L, shortcut = "chat-ordem-2")
+            val handled = CopyOnWriteArrayList<String>()
+            val otherHandled = CountDownLatch(1)
+            val newHandled = CountDownLatch(1)
+            service.operationalAttemptHandler = { work ->
+                val body = work.batch.events.last().body
+                handled += body
+                if (body == "bom dia") otherHandled.countDown()
+                if (body == "quero 2 fardos") newHandled.countDown()
+                null
+            }
+            val reads = AtomicInteger(0)
+            val posting = CountDownLatch(1)
+            val poster = Thread {
+                posting.countDown()
+                service.onNotificationPosted(new)
+            }
+            service.activeNotificationsProvider = {
+                if (reads.incrementAndGet() == 1) {
+                    null
+                } else {
+                    // A mensagem nova chega com o retrato velho já lido. Sem a ordem garantida, ela entra na fila aqui.
+                    poster.start()
+                    posting.await(5, TimeUnit.SECONDS)
+                    poster.join(500)
+                    arrayOf(old, other)
+                }
+            }
+
+            service.onListenerConnected()
+
+            assertTrue("a releitura tratou o retrato inteiro", otherHandled.await(5, TimeUnit.SECONDS))
+            assertTrue("a mensagem nova foi tratada", newHandled.await(5, TimeUnit.SECONDS))
+            poster.join(5_000)
+            assertTrue(
+                "o retrato velho não pode entrar depois da mensagem nova; ordem: $handled",
+                handled.lastIndexOf("oi") < handled.lastIndexOf("quero 2 fardos"),
+            )
+            assertFalse(settings.paused)
+        } finally {
+            controller.destroy()
+            RobotWatchdog.cancel(context)
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
 }

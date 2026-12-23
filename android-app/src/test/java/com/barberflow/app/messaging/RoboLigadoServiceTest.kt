@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import android.Manifest
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.MissingForegroundServiceTypeException
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
@@ -673,12 +674,22 @@ class RoboLigadoServiceTest {
             // 2) IllegalArgumentException na 2ª tentativa (MANIFEST): grava motivo e NÃO tenta de novo.
             RoboLigadoService.notificationBuilder = originalNotificationBuilder
             state.clearKeepAliveFailure()
-            RoboLigadoService.foregroundStarter = { _, _, _, _ -> throw IllegalArgumentException("tipo inválido") }
-            assertEquals(Service.START_NOT_STICKY, service().onStartCommand(Intent(), 0, 2))
-            RobotWatchdog.run(context)
-            assertEquals("IllegalArgumentException no fallback nunca pode tentar de novo", 0, watchAttempts)
-            assertFalse(state.keepAliveStartRefused)
-            assertTrue(state.keepAliveFailure.orEmpty().contains("IllegalArgumentException"))
+            // Permissão negada e tipo ausente também não mudam sozinhos: repetir derrubaria o app a cada rodada do vigia.
+            val permanent = listOf(
+                IllegalArgumentException("tipo inválido"),
+                SecurityException("permissão negada"),
+                MissingForegroundServiceTypeException("tipo ausente"),
+            )
+            for (error in permanent) {
+                val name = error.javaClass.simpleName
+                state.clearKeepAliveFailure()
+                RoboLigadoService.foregroundStarter = { _, _, _, _ -> throw error }
+                assertEquals(Service.START_NOT_STICKY, service().onStartCommand(Intent(), 0, 2))
+                RobotWatchdog.run(context)
+                assertEquals("$name no fallback nunca pode tentar de novo", 0, watchAttempts)
+                assertFalse("$name não pode deixar a marca de tentar de novo", state.keepAliveStartRefused)
+                assertTrue(state.keepAliveFailure.orEmpty().contains(name))
+            }
 
             // 3) Controle: IllegalArgumentException só no SPECIAL_USE (Android 10-13) + recusa de segundo plano no MANIFEST PODE tentar de novo.
             RoboLigadoService.foregroundStarter = { _, _, _, type ->
