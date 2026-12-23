@@ -898,6 +898,32 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
     }
 
     @Test
+    fun `cart already has every unit - quantity in the same burst never closes the cart before the notice is read`() = runBlocking<Unit> {
+        toProductList()
+        fromProductListToCart("eu")
+        val repo = RoomCatalogRepository(db)
+        SampleCatalog.adegaDoZe().variants.filter { it.productId == "p-heineken" }.forEach {
+            assertTrue(repo.saveVariant(it.copy(stockCount = 1)))
+        }
+        clientSays("eu4", "4")
+        assertEquals(OrderStep.PRODUCT, state().step)
+        clientSays("eu5", "1")
+        assertEquals(OrderStep.TEMPERATURE, state().step)
+        val before = sent().size
+
+        // "1" = Gelada, "1" = uma unidade: o carrinho já tem a única que existe.
+        clientBursts("eu6", "1", "eu7", "1")
+
+        assertEquals("o 1 da quantidade não vira Fechar pedido", OrderStep.CART, state().step)
+        assertEquals("uma resposta só", before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("todas as unidades disponíveis"))
+
+        clientSays("eu8", "1")
+        assertEquals("depois do aviso, o 1 fecha o pedido", OrderStep.NEIGHBORHOOD, state().step)
+        assertEquals(listOf(1), state().cart.map { it.quantity })
+    }
+
+    @Test
     fun `nothing changed in the store - numbers typed ahead in the same burst still work`() = runBlocking<Unit> {
         toProductList()
         clientSays("ta1", "1")

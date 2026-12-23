@@ -51,9 +51,11 @@ import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.adega.data.isStoreRegistered
+import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.adega.data.toDomain
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.PaymentMethod
+import com.barberflow.app.adega.domain.StoreAvailability
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.conversation.ConversationStyles
@@ -73,6 +75,7 @@ import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.util.Locale
 
 private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
@@ -487,6 +490,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         val result = runInsideOverlay(onError = onError) {
                             val guarded = finishDespiteRotation {
                                 val current = repo.settings()
+                                // O mesmo relógio que o robô usa: o fuso da loja, nunca o do celular.
+                                val shifts = repo.hours()
+                                val storeTime = Instant.ofEpochMilli(pedidosNowEpochMs())
+                                    .atZone(resolveStoreTimeZone(db)).toLocalDateTime()
                                 val toggled = current.copy(
                                     useSchedule = useSchedule,
                                     isOpen = isOpenAfterScheduleToggle(
@@ -494,6 +501,8 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                         isOpen = current.isOpen,
                                         originalSchedule = originalSchedule,
                                         originalOpen = originalOpen,
+                                        outsideShift = shifts.isNotEmpty() &&
+                                            !StoreAvailability.isWithinHours(shifts, storeTime),
                                     ),
                                 )
                                 applyPixGuard(current, toggled).also {

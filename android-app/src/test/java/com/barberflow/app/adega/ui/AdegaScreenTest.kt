@@ -9,6 +9,7 @@ import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
@@ -16,12 +17,16 @@ import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.TimeZone
 
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
@@ -435,6 +440,81 @@ class AdegaScreenTest : ShellHarness() {
         val saved = awaitDb({ repo.hours() }, { it.single().openMinute == 18 * 60 })
         assertEquals(18 * 60, saved.single().openMinute)
         assertFalse(runBlocking { repo.settings() }.isOpen)
+    }
+
+    /** Sexta, das 18:00 às 02:00 de sábado. */
+    private val fridayNight = StoreHours(id = "h-sexta", dayOfWeek = 5, openMinute = 18 * 60, closeMinute = 2 * 60)
+
+    /** Abre a folha de horário com a loja aberta e seguindo o horário, às [hour]:[minute] do dia [day] de dezembro em [zone]. */
+    private fun openScheduleSheetAt(
+        day: Int,
+        hour: Int,
+        minute: Int,
+        shifts: List<StoreHours> = listOf(fridayNight),
+        zone: String = "America/Sao_Paulo",
+        isOpen: Boolean = true,
+    ): ShellTestActivity {
+        val now = LocalDateTime.of(2026, 12, day, hour, minute).atZone(ZoneId.of(zone)).toInstant().toEpochMilli()
+        pedidosNowEpochMs = { now }
+        runBlocking {
+            val repo = RoomStoreRepository(db)
+            db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = zone))
+            shifts.forEach { repo.saveHours(it) }
+            repo.saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = isOpen, useSchedule = true))
+        }
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+        activity.click("Horário de funcionamento")
+        activity.shows("Seguir horário")
+        return activity
+    }
+
+    private fun ShellTestActivity.turnScheduleOff(): StoreSettings {
+        click("Seguir horário")
+        return awaitDb({ RoomStoreRepository(db).settings() }, { !it.useSchedule }).also { assertFalse(it.useSchedule) }
+    }
+
+    @After
+    fun restoreClock() {
+        pedidosNowEpochMs = System::currentTimeMillis
+    }
+
+    @Test
+    fun `turning the schedule off outside the shift does not open the store, and turning it back on keeps it open in the shifts`() {
+        val activity = openScheduleSheetAt(day = 19, hour = 3, minute = 0)
+        assertFalse("às 3h ninguém abriu a loja", activity.turnScheduleOff().isOpen)
+
+        activity.awaitEnabled("Seguir horário")
+        activity.click("Seguir horário")
+        val back = awaitDb({ RoomStoreRepository(db).settings() }, { it.useSchedule })
+        assertTrue("voltar a chave desfaz o toque", back.useSchedule && back.isOpen)
+    }
+
+    @Test
+    fun `turning the schedule off inside the shift keeps the store as it is, even after midnight`() {
+        assertTrue(openScheduleSheetAt(day = 19, hour = 1, minute = 30).turnScheduleOff().isOpen)
+    }
+
+    @Test
+    fun `turning the schedule off inside the shift keeps a store closed by hand closed`() {
+        assertFalse(openScheduleSheetAt(day = 18, hour = 20, minute = 0, isOpen = false).turnScheduleOff().isOpen)
+    }
+
+    @Test
+    fun `turning the schedule off with no shift registered keeps the store open`() {
+        assertTrue(openScheduleSheetAt(day = 19, hour = 3, minute = 0, shifts = emptyList()).turnScheduleOff().isOpen)
+    }
+
+    @Test
+    fun `turning the schedule off uses the store time zone, not the one of the phone`() {
+        val phone = TimeZone.getDefault()
+        try {
+            // 17:30 em Manaus (a loja, ainda fechada) são 18:30 em São Paulo (o celular, já dentro do turno).
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Sao_Paulo"))
+            assertFalse(openScheduleSheetAt(day = 18, hour = 17, minute = 30, zone = "America/Manaus").turnScheduleOff().isOpen)
+        } finally {
+            TimeZone.setDefault(phone)
+        }
     }
 
     @Test
