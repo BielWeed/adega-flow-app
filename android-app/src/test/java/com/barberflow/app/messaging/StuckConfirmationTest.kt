@@ -3,7 +3,9 @@ package com.barberflow.app.messaging
 import android.content.Context
 import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
@@ -458,6 +460,138 @@ class StuckConfirmationTest : OwnerNoticeHarness() {
             assertTrue("transação desfeita não avisa", settings.dismissedConfirmationWarnings.isEmpty())
         } finally {
             db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_pause_cancel")
+        }
+    }
+
+    // ---- Bloqueio pelo nome novo com confirmação pendente na fila ---------------------------------------------------
+
+    private suspend fun savePreBlockMarker(label: String = "João", seed: String = "contato-joao"): String {
+        val id = preBlockId(seed)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(id, label, clientId = null, paused = true, lastSeenAt = 0L, blocked = true, pausedAt = 0L),
+        )
+        return id
+    }
+
+    private fun batchWithLabel(chatId: String, label: String, vararg events: OperationalEvent) =
+        OperationalBatch(chatId, OperationalIdentitySource.SHORTCUT, label, events.toList())
+
+    @Test fun `label block with pending confirmation cancels it, warns once and never replies`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        val markerId = savePreBlockMarker("João")
+        t += 2_000L
+        val warnedAt = t
+        val renamedBatch = batchWithLabel(chat, "João", event("c1", "1", confirmAt), event("msg-renamed", "Oi", t))
+
+        assertNull(proc().process(renamedBatch))
+
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertEquals("João", bindings.get(chat)!!.displayLabel)
+        assertNull("marcador sem cliente é consumido", bindings.get(markerId))
+        assertClosedAndWarned("reply:c1")
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue(settings.dismissedConfirmationWarnings.single().message.contains("Lucas Teste"))
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertTrue(fake.sent.isEmpty())
+
+        // Repetir o mesmo lote não avisa de novo nem envia nada.
+        t += 1_000L
+        assertNull(proc().process(renamedBatch))
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(warnedAt, settings.dismissedConfirmationWarnings.single().recordedAt)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        assertNull(proc().process(renamedBatch))
+        assertTrue("repetir o lote bloqueado não reabre o aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `label block cancels pending confirmation of a cancelled order without warning`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        val order = requireNotNull(db.orders().order(allOrders().single().order.id))
+        db.orders().updateOrder(order.copy(status = "CANCELLED"))
+        savePreBlockMarker("João")
+        t += 2_000L
+
+        assertNull(proc().process(batchWithLabel(chat, "João", event("c1", "1", confirmAt), event("msg-renamed-cancelled", "Oi", t))))
+
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue("pedido cancelado não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `label block does not warn again when the pending confirmation was already warned`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1", dismiss = true)
+        assertTrue(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertEquals(1, settings.clearDismissedConfirmationWarnings())
+        savePreBlockMarker("João")
+        t += 2_000L
+
+        assertNull(proc().process(batchWithLabel(chat, "João", event("c1", "1", confirmAt), event("msg-renamed-warned", "Oi", t))))
+
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertEquals("CANCELLED", row("reply:c1").state)
+        assertTrue("confirmação já avisada não avisa de novo", settings.dismissedConfirmationWarnings.isEmpty())
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `label block without a pending confirmation blocks without warning`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("reply:normal", chat, "Qual o sabor?", "reply:normal"))
+        savePreBlockMarker("João")
+        t += 2_000L
+
+        assertNull(proc().process(batchWithLabel(chat, "João", event("msg-renamed-plain", "Oi", t))))
+
+        assertTrue(bindings.get(chat)!!.blocked)
+        assertEquals("CANCELLED", row("reply:normal").state)
+        assertTrue("resposta comum não gera aviso de pedido", settings.dismissedConfirmationWarnings.isEmpty())
+        assertTrue(fake.sent.isEmpty())
+
+        // Conversa sem nenhuma linha na fila: também bloqueia sem aviso.
+        savePreBlockMarker("Pedro", seed = "contato-pedro")
+        assertNull(proc().process(batchWithLabel(otherChat, "Pedro", event("msg-renamed-empty", "Oi", t))))
+
+        assertTrue(bindings.get(otherChat)!!.blocked)
+        assertTrue("sem confirmação na fila não gera aviso", settings.dismissedConfirmationWarnings.isEmpty())
+        assertTrue(fake.sent.isEmpty())
+    }
+
+    @Test fun `label change without a pre-block marker does not cancel the pending confirmation`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        t += 2_000L
+
+        val result = proc().process(batchWithLabel(chat, "João", event("c1", "1", confirmAt), event("msg-renamed-free", "Oi", t)))
+
+        assertEquals(SendResult.Sent, result)
+        assertFalse(bindings.get(chat)!!.blocked)
+        assertEquals("João", bindings.get(chat)!!.displayLabel)
+        assertEquals("SENT", row("reply:c1").state)
+        assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test fun `rolled back label block transaction records no warning`() = runBlocking {
+        val confirmAt = leavePendingConfirmation("c1")
+        val markerId = savePreBlockMarker("João")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_label_block_cancel BEFORE UPDATE ON outbox BEGIN SELECT RAISE(ABORT, 'test rollback'); END",
+        )
+        try {
+            t += 2_000L
+            val thrown = runCatching {
+                proc().process(batchWithLabel(chat, "João", event("c1", "1", confirmAt), event("msg-renamed-rollback", "Oi", t)))
+            }.exceptionOrNull()
+
+            assertTrue("a falha do banco interrompe a transação", thrown != null)
+            assertFalse("o bloqueio voltou atrás", bindings.get(chat)!!.blocked)
+            assertTrue("o marcador voltou atrás", bindings.get(markerId) != null)
+            assertEquals("a confirmação segue pendente", "PENDING", row("reply:c1").state)
+            assertFalse(settings.isConfirmationWarningRecorded("reply:c1"))
+            assertTrue("transação desfeita não avisa", settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS fail_label_block_cancel")
         }
     }
 }

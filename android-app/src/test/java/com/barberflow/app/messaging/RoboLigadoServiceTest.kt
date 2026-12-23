@@ -390,4 +390,48 @@ class RoboLigadoServiceTest {
         assertTrue(shadowOf(unconfigured).isStoppedBySelf)
         assertFalse("robô desligado não marca parada por licença", RobotWatchState(context).keepAliveStoppedForLicense)
     }
+
+    @Test fun `start returns true only when accepted and false when disabled, turned off or refused`() {
+        KeepAlive.enabled = { false }
+        assertFalse("desativado devolve false", KeepAlive.start(context))
+
+        KeepAlive.enabled = { true }
+        MessagingSettings(context).operationalEnabled = false
+        assertFalse("robô desligado devolve false", KeepAlive.start(context))
+
+        MessagingSettings(context).operationalEnabled = true
+        KeepAlive.starter = { _, _ -> throw ForegroundServiceStartNotAllowedException("background") }
+        assertFalse("recusado pelo Android devolve false", KeepAlive.start(context))
+
+        KeepAlive.starter = { _, _ -> }
+        assertTrue("aceito devolve true", KeepAlive.start(context))
+    }
+
+    @Test fun `recordKeepAliveFailure skips rewriting when the same reason repeats and rewrites on a new reason`() {
+        var clockMs = 1_000L
+        val state = RobotWatchState(context, now = { clockMs })
+        val prefs = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
+        val sameReason = "ForegroundServiceStartNotAllowedException: background"
+
+        state.recordKeepAliveFailure(sameReason)
+        assertEquals(sameReason, state.keepAliveFailure)
+        assertEquals(1_000L, state.keepAliveFailureAt)
+        val genAfterFirst = sharedPrefsMemoryGeneration(prefs)
+
+        clockMs = 601_000L
+        state.recordKeepAliveFailure(sameReason)
+        assertEquals("mesmo motivo mantém o carimbo anterior", 1_000L, state.keepAliveFailureAt)
+        assertEquals("mesmo motivo não regrava o registro", genAfterFirst, sharedPrefsMemoryGeneration(prefs))
+
+        clockMs = 1_201_000L
+        state.recordKeepAliveFailure("SecurityException: denied")
+        assertEquals("SecurityException: denied", state.keepAliveFailure)
+        assertEquals("motivo diferente atualiza o carimbo", 1_201_000L, state.keepAliveFailureAt)
+        assertTrue("motivo diferente grava o registro", sharedPrefsMemoryGeneration(prefs) > genAfterFirst)
+
+        state.clearKeepAliveFailure()
+        clockMs = 1_801_000L
+        state.recordKeepAliveFailure(sameReason)
+        assertEquals("depois de limpar, o mesmo motivo volta a gravar", 1_801_000L, state.keepAliveFailureAt)
+    }
 }

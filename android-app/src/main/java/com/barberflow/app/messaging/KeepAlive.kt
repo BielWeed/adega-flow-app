@@ -63,12 +63,13 @@ object KeepAlive {
     /**
      * Pede o serviço. Nunca lança: o Android recusa o início em segundo plano (Android 12+) e isso é esperado.
      * Barato de propósito (não lê a licença; quem confere é o próprio serviço, em segundo plano, depois de
-     * cumprir o prazo do `startForeground`). Em falha grava o motivo e a próxima abertura do app tenta de novo.
+     * cumprir o prazo do `startForeground`). Devolve `true` só se o pedido foi aceito (`false` se desativado,
+     * robô desligado ou recusado). Em falha grava o motivo e a próxima tentativa tenta de novo.
      */
-    fun start(context: Context) {
-        if (!enabled()) return
+    fun start(context: Context): Boolean {
+        if (!enabled()) return false
         val app = context.applicationContext
-        if (!MessagingSettings(app).operationalEnabled) return
+        if (!MessagingSettings(app).operationalEnabled) return false
         val failure: Exception? = synchronized(startStopLock) {
             // Marca ANTES de pedir: um stop concorrente já enxerga o início a caminho.
             pendingStarts.incrementAndGet()
@@ -81,11 +82,13 @@ object KeepAlive {
                 error
             }
         }
-        if (failure == null) {
+        return if (failure == null) {
             RobotWatchState(app).clearKeepAliveFailure()
+            true
         } else {
             Log.w(TAG, "modo robô ligado recusado: ${failure.javaClass.simpleName}")
             RobotWatchState(app).recordKeepAliveFailure("${failure.javaClass.simpleName}: ${failure.message.orEmpty()}")
+            false
         }
     }
 
@@ -121,8 +124,9 @@ object KeepAlive {
             val stoppedForLicense = state.keepAliveStoppedForLicense ||
                 RobotAlerts.isActivationKind(state.activeAlertKind)
             if (stoppedForLicense && !licenseConfirmed(app)) return
-            start(app)
-            state.keepAliveStoppedForLicense = false
+            if (start(app) && state.keepAliveStoppedForLicense) {
+                state.keepAliveStoppedForLicense = false
+            }
         } else {
             if (MessagingSettings(app).operationalEnabled) {
                 state.keepAliveStoppedForLicense = true

@@ -80,19 +80,19 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
     }
 
     /** Por que o Android recusou o modo "robô ligado" da última vez (a próxima abertura do app tenta de novo). */
-    var keepAliveFailure: String?
+    val keepAliveFailure: String?
         get() = preferences.getString(KEY_FGS_FAILURE, null)
-        private set(value) {
-            val editor = preferences.edit()
-            if (value == null) editor.remove(KEY_FGS_FAILURE) else editor.putString(KEY_FGS_FAILURE, value)
-            editor.apply()
-        }
 
     val keepAliveFailureAt: Long get() = preferences.getLong(KEY_FGS_FAILURE_AT, 0L)
 
     fun recordKeepAliveFailure(reason: String) {
-        keepAliveFailure = reason.take(MAX_REASON)
-        preferences.edit().putLong(KEY_FGS_FAILURE_AT, now()).apply()
+        val trimmed = reason.take(MAX_REASON)
+        // Recusa repetida com o mesmo motivo (ex.: vigia tentando a cada rodada): não regrava o registro toda vez.
+        if (keepAliveFailure == trimmed && preferences.contains(KEY_FGS_FAILURE_AT)) return
+        preferences.edit()
+            .putString(KEY_FGS_FAILURE, trimmed)
+            .putLong(KEY_FGS_FAILURE_AT, now())
+            .apply()
     }
 
     fun clearKeepAliveFailure() {

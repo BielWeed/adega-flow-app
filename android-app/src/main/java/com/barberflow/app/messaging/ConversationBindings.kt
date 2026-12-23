@@ -11,6 +11,7 @@ import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.contatos.separadaEventKey
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.OutboxEntity
 import androidx.room.withTransaction
 import com.barberflow.app.contatos.soltaEventKey
 import com.barberflow.app.contatos.apagarMarcasDoMarcador
@@ -89,26 +90,43 @@ internal fun isWaitingForStore(binding: ConversationBinding, session: com.barber
  * [onLeftWaiting] é chamado (fora da transação) quando uma conversa deixa de esperar a loja por uma ação do dono
  * (devolver, bloquear, separar, trocar ou desligar o cliente, ou o bloqueio pelo nome novo em [observe]): quem monta usa isso para
  * tirar o aviso do celular.
+ *
+ * [onLabelBlockedConfirmations] é chamado (fora da transação, só depois de gravar) quando [observe] bloqueia a conversa
+ * pelo nome novo e cancela confirmações de pedido que estavam `PENDING` na fila: recebe o `clientId` que a conversa tinha
+ * e as linhas lidas antes do cancelamento.
  */
 class ConversationBindings(
     private val db: AppDatabase,
     private val onLeftWaiting: (String) -> Unit = {},
+    private val onLabelBlockedConfirmations: (clientId: String?, confirmations: List<OutboxEntity>) -> Unit = { _, _ -> },
 ) {
+    private data class ObserveOutcome(
+        val blockedByLabel: Boolean = false,
+        val clientId: String? = null,
+        val cancelledConfirmations: List<OutboxEntity> = emptyList(),
+    )
+
     suspend fun observe(id: String, label: String, now: Long) {
         // A agenda do celular (se o reconhecimento ou a mudança de rótulo precisar dela) é lida ANTES e FORA da transação:
         // o Room não fica preso esperando o ContentResolver.
         val agenda = lerAgendaParaReconhecer(db, id, label.take(120))
         // Nome novo que a dona já tinha bloqueado: a conversa nasce bloqueada aqui e deixa de esperar a loja.
-        if (observeEmTransacao(id, label, now, agenda)) onLeftWaiting(id)
+        val outcome = observeEmTransacao(id, label, now, agenda)
+        if (outcome.blockedByLabel) {
+            onLeftWaiting(id)
+            if (outcome.cancelledConfirmations.isNotEmpty()) {
+                onLabelBlockedConfirmations(outcome.clientId, outcome.cancelledConfirmations)
+            }
+        }
     }
-    /** Verdadeiro só quando o nome novo da conversa a bloqueou agora ([bloquearAoMudarRotulo]). */
-    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?): Boolean = db.withTransaction {
+    /** Resultado da observação; [ObserveOutcome.blockedByLabel] só é verdadeiro quando o nome novo bloqueou agora ([bloquearAoMudarRotulo]). */
+    private suspend fun observeEmTransacao(id: String, label: String, now: Long, agenda: LeituraContatos?): ObserveOutcome = db.withTransaction {
         require(id.matches(Regex("wa:[0-9a-f]{64}")) && now >= 0)
         val dao = db.dao()
         val current = dao.messagingBinding(id)
         // Hora um pouco atrás é retrato velho; muito atrás é o relógio que foi corrigido, e aí a conversa segue.
         if (current != null && current.lastSeenAt > now && current.lastSeenAt - now <= FUTURE_GENERATION_TOLERANCE_MS) {
-            return@withTransaction false
+            return@withTransaction ObserveOutcome()
         }
         dao.pruneUnknownBindings(now - 7 * 86_400_000L)
         // Conversa que o app ainda não conhece (ou a que só a fala da dona criou, mesmo depois de voltar ao robô): reconhece quem a dona já
@@ -117,8 +135,8 @@ class ConversationBindings(
         // pedidos pergunta o nome (com o aviso LGPD) e a idade como sempre. Nada aqui grava esses campos.
         if ((current == null || ehConversaReconhecivel(db, current)) &&
             reconhecerNaPrimeiraMensagem(db, id, label.take(120), now, current, agenda)
-        ) return@withTransaction false
-        if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction false
+        ) return@withTransaction ObserveOutcome()
+        if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction ObserveOutcome()
         val incomingLabel = label.take(120)
         val preservedLabel = if (
             current != null &&
@@ -130,8 +148,20 @@ class ConversationBindings(
         } else {
             incomingLabel
         }
-        if (current != null && !current.blocked && bloquearAoMudarRotulo(db, current, preservedLabel, now, agenda)) {
-            return@withTransaction true
+        if (current != null && !current.blocked) {
+            var blockedClientId: String? = null
+            var cancelledConfirmations: List<OutboxEntity> = emptyList()
+            val blocked = bloquearAoMudarRotulo(db, current, preservedLabel, now, agenda) { clientId, confirmations ->
+                blockedClientId = clientId
+                cancelledConfirmations = confirmations
+            }
+            if (blocked) {
+                return@withTransaction ObserveOutcome(
+                    blockedByLabel = true,
+                    clientId = blockedClientId,
+                    cancelledConfirmations = cancelledConfirmations,
+                )
+            }
         }
         val updated = current?.copy(displayLabel = preservedLabel, lastSeenAt = now)
             ?: ConversationBinding(
@@ -146,7 +176,7 @@ class ConversationBindings(
                 invalidStreak = 0,
             )
         dao.saveMessagingBinding(updated)
-        false
+        ObserveOutcome()
     }
     suspend fun get(id: String): ConversationBinding? = db.dao().messagingBinding(id)
     /**
