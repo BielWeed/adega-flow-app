@@ -175,7 +175,9 @@ internal object RobotWatchdog {
                         }
                     }
                     if (!robotLicenseProvider(app)) {
-                        cancel(app)
+                        // Data do celular ainda em dúvida: o alarme fica. É ele que confirma o vencimento ou, corrigida a data,
+                        // tira o aviso e volta a vigiar sem ninguém abrir o app.
+                        if (!expiredByUnconfirmedClock(app)) cancel(app)
                         KeepAlive.stop(app)
                         // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
                         BatteryReminder.cancel(app)
@@ -197,6 +199,12 @@ internal object RobotWatchdog {
                 Log.w(TAG, "checagem de atualização no vigia falhou: ${error.javaClass.simpleName}")
             }
         }
+    }
+
+    private fun expiredByUnconfirmedClock(app: Context): Boolean = try {
+        ActivationRuntime.get(app).expiredByUnconfirmedClock()
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -334,8 +342,8 @@ internal object RobotWatchdog {
     }
 
     /**
-     * A hora do celular mudou. Com uma data errada o plano parece vencido e o vigia se desliga; quando ela é corrigida o robô
-     * volta a responder, então o vigia e o modo "robô ligado" voltam junto. Sem licença não faz nada: quem avisa é a rodada.
+     * A hora do celular mudou. Com uma data errada o plano parece vencido e o modo "robô ligado" para; quando ela é corrigida
+     * o robô volta a responder, então o modo volta junto, sem ninguém abrir o app. Sem licença não faz nada: quem avisa é a rodada.
      */
     fun onClockChanged(context: Context) {
         val app = context.applicationContext

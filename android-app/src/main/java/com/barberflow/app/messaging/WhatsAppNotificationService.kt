@@ -780,6 +780,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val active = readActiveNotificationsOrNull() ?: return false
             return active.none { conversationOf(it) == batch.identityHash }
         }
+        // Para avisar "não foi enviada", só vale se continuar sumida 1 s depois: o WhatsApp tira a notificação para pôr a
+        // seguinte, e a confirmação ainda sai por ela.
+        suspend fun stillGoneAfterRetry(): Boolean {
+            if (!notificationGone()) return false
+            delay(TRAY_UNREADABLE_RETRY_MS)
+            return notificationGone()
+        }
         // Sem nova passada, a confirmação que ficou na fila e não tem mais por onde sair é encerrada e avisada. Retrato mais
         // novo na fila ainda a leva; com o ouvinte caído, quem decide é a varredura da reconexão. Devolve a nova passada
         // quando a notificação acabou de sumir num lote novo: só encerra depois de reler a bandeja.
@@ -863,7 +870,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
-            notificationDismissed = { notificationGone() },
+            notificationDismissed = { stillGoneAfterRetry() },
             resetBackoffOnEmpty = work.attempt == 0,
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },

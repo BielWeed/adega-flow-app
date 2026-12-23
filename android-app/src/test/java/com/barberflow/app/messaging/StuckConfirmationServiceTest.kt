@@ -394,6 +394,35 @@ class StuckConfirmationServiceTest {
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
     }
 
+    @Test(timeout = 60_000)
+    fun `a notification swapped right after the order was saved sends the confirmation without a false warning`() = runBlocking<Unit> {
+        goToReview()
+        connect()
+        val value = sbn("1" to now - 2_000L)
+        val newer = sbn("1" to now - 2_000L, "obrigado" to now - 500L)
+        val gone = AtomicBoolean(false)
+        val swapped = AtomicBoolean(false)
+        val pacing = AtomicBoolean(true)
+        service.replyPacing = ReplyPacing { if (pacing.getAndSet(false)) gone.set(true) }
+        service.activeNotificationsProvider = {
+            when {
+                swapped.get() -> arrayOf(newer)
+                gone.get() -> emptyArray()
+                else -> arrayOf(value)
+            }
+        }
+
+        service.onNotificationPosted(value)
+        withTimeoutOrNull(10_000) { while (!gone.get()) delay(20) }
+        assertTrue("o pedido precisa ter chegado ao envio", gone.get())
+        delay(300)
+        swapped.set(true)
+        service.onNotificationPosted(newer)
+
+        awaitState(lineIds(value).single(), "SENT")
+        assertTrue("a confirmação saiu: não há o que avisar", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
     @Test(timeout = 30_000)
     fun `control - reconnecting with the notification still there sends the confirmation instead of closing it`() = runBlocking<Unit> {
         val value = sbn("1" to now - 2_000L)
