@@ -145,7 +145,6 @@ internal object RobotWatchdog {
             if (!settings.operationalEnabled) {
                 cancel(app)
                 KeepAlive.stop(app)
-                watchState.keepAliveStoppedForLicense = false
                 // Robô desligado de vez (ou dados apagados): um aviso de parada que sobrou na bandeja perdeu o sentido.
                 RobotAlerts(app).clear()
                 BatteryReminder.cancel(app)
@@ -179,7 +178,6 @@ internal object RobotWatchdog {
                         // Data do celular ainda em dúvida: o alarme fica. É ele que confirma o vencimento ou, corrigida a data,
                         // tira o aviso e volta a vigiar sem ninguém abrir o app.
                         if (!expiredByUnconfirmedClock(app)) cancel(app)
-                        watchState.keepAliveStoppedForLicense = true
                         KeepAlive.stop(app)
                         // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
                         BatteryReminder.cancel(app)
@@ -187,20 +185,13 @@ internal object RobotWatchdog {
                     }
                 }
             }
-            val licensed = licenseConfirmed(app)
-            if (licensed) {
-                // Licença confirmada válida (não erro passageiro de leitura): limpa eventual aviso de licença vencida
-                // mesmo pausado ou com ouvinte desconectado, e religa uma única vez o modo "robô ligado" se parou por licença.
-                val stoppedForLicense = watchState.keepAliveStoppedForLicense ||
-                    RobotAlerts.isActivationKind(watchState.activeAlertKind)
-                RobotAlerts(app).clearActivationAlert()
-                if (stoppedForLicense) {
-                    watchState.keepAliveStoppedForLicense = false
-                    KeepAlive.start(app)
-                }
+            // A licença voltou a valer depois de um aviso de ativação/teste/plano vencido (ex.: data corrigida):
+            // religa o modo "robô ligado" que a falta de licença havia parado (KeepAlive.start já respeita a flag do modo).
+            if (RobotAlerts.isActivationKind(watchState.activeAlertKind)) {
+                KeepAlive.start(app)
             }
             robotActive = true
-            runRobotChecks(app, licensed)
+            runRobotChecks(app)
         } catch (error: Exception) {
             Log.w(TAG, "rodada do vigia falhou: ${error.javaClass.simpleName}")
         }
@@ -250,7 +241,7 @@ internal object RobotWatchdog {
         DEFAULT_STORE_ZONE
     }
 
-    private fun runRobotChecks(app: Context, licensed: Boolean) {
+    private fun runRobotChecks(app: Context) {
         val settings = MessagingSettings(app)
         val state = RobotWatchState(app)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
@@ -265,7 +256,7 @@ internal object RobotWatchdog {
             state.disconnectedStrikes = 0
             // O robô responde: um aviso de queda ou de permissão que ficou na bandeja (postado numa corrida com a
             // reconexão) perdeu o sentido. Pausado: o aviso continua valendo, `clearIfRunning` confere.
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app).clearIfRunning(settings, licensed = true)
             if (!settings.paused) BatteryReminder(app, now = clock).check(RobotDiary.readBatteryFree(app))
             return
         }
@@ -291,7 +282,7 @@ internal object RobotWatchdog {
         }
         if (settings.listenerConnected) {
             state.disconnectedStrikes = 0
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app).clearIfRunning(settings, licensed = true)
             return
         }
         // Pausada pela dona ou por segurança: ela já sabe, e não é queda. Só religa, em silêncio. A pausa da hora volta
@@ -343,20 +334,7 @@ internal object RobotWatchdog {
             val disconnectedWithAccess = listenerAccess(app) == true && !settings.listenerConnected
             state.disconnectedStrikes = if (disconnectedWithAccess) 1 else 0
             arm(app)
-            // No reinício com data errada o serviço morreria logo em seguida; marcar aqui garante que a licença de volta o religue.
-            val licensed = try {
-                robotLicenseProvider(app)
-            } catch (_: Exception) {
-                true
-            }
-            if (licensed) {
-                if (!state.keepAliveStoppedForLicense || licenseConfirmed(app)) {
-                    state.keepAliveStoppedForLicense = false
-                    KeepAlive.start(app)
-                }
-            } else {
-                state.keepAliveStoppedForLicense = true
-            }
+            KeepAlive.start(app)
             if (disconnectedWithAccess) {
                 AppStartup.recover(app)
                 if (settings.listenerConnected) {

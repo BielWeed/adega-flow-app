@@ -503,7 +503,6 @@ internal class ContatosImportacao(
                 var numeroCompletado: NumeroContato? = null
                 for (candidato in doCliente) {
                     val nome = candidato.contato.nome
-                    val numeroParaCompletar = candidato.contato.numeros.singleOrNull() ?: candidato.numeroDoRotulo
                     when {
                         completou -> {
                             val primeiroNumero = numeroCompletado
@@ -514,22 +513,23 @@ internal class ContatosImportacao(
                                 mesmoTelefone(numeroAtual, primeiroNumero)
                             if (!mesmaDuplicata) pular(nome, MotivoPulo.MESMO_CLIENTE)
                         }
-                        numeroParaCompletar == null -> pular(nome, MotivoPulo.DOIS_NUMEROS)
+                        candidato.contato.numeros.size != 1 -> pular(nome, MotivoPulo.DOIS_NUMEROS)
                         else -> {
-                            val telefone = numeroParaCompletar.numero.trim()
+                            val numero = candidato.contato.numeros.single()
+                            val telefone = numero.numero.trim()
                             val cliente = dao.client(clientId)
                             when {
                                 !isValidClientPhone(telefone) || telefone.isEmpty() -> pular(nome, MotivoPulo.TELEFONE_INVALIDO)
-                                jaGravado(numeroParaCompletar) -> pular(nome, MotivoPulo.JA_E_CLIENTE)
-                                cliente == null || cliente.anonymizedAt != null || cliente.phone.isNotBlank() -> Unit
+                                jaGravado(numero) -> pular(nome, MotivoPulo.JA_E_CLIENTE)
+                                cliente == null || cliente.phone.isNotBlank() -> Unit
                                 else -> {
                                     check(clientes.updateClientPhone(clientId, telefone) == 1) { "telefone não gravado" }
-                                    telefonesGravados.adicionar(numeroParaCompletar)
+                                    telefonesGravados.adicionar(numero)
                                     completados += TelefoneGravado(clientId, telefone)
                                     linhasTelefones += LinhaImportacao.TelefoneCompletado(nome, clientId, telefone)
                                     completou = true
                                     chaveNomeCompletado = contactNameKey(nome)
-                                    numeroCompletado = numeroParaCompletar
+                                    numeroCompletado = numero
                                 }
                             }
                         }
@@ -601,12 +601,12 @@ internal class ContatosImportacao(
             val dono = todosDoDono.firstOrNull() ?: return null
             val nome = dono.contato.nome
             if (todosDoDono.any { it.chave in chavesParaBloquear || it.doisNumeros || it.marcadorId != null }) return null
-            if (marcadorDoNome(nome) || conversasDoNome(dono.contato).any { it.blocked } || clientes.bindingsOfClientAll(provisorioId).any { it.blocked }) return null
+            if (marcadorDoNome(nome) || conversasDoNome(dono.contato).any { it.blocked }) return null
             val numerosDoDono = ArrayList<NumeroContato>(1)
             for (item in todosDoDono) item.contato.numeros.forEach { juntarNumero(numerosDoDono, it) }
             val numeroDoDono = numerosDoDono.singleOrNull() ?: return null
             if (!mesmoTelefoneSemDuvidaDeDdd(numero, numeroDoDono)) return null
-            val cliente = dao.client(provisorioId)?.takeIf { it.anonymizedAt == null && it.ehProvisorioDoRobo() } ?: return null
+            val cliente = dao.client(provisorioId)?.takeIf { it.ehProvisorioDoRobo() } ?: return null
             return ProvisorioDeOutro(cliente, nome)
         }
 
@@ -627,16 +627,9 @@ internal class ContatosImportacao(
             if (jaGravado(numero)) return pular(nome, MotivoPulo.JA_E_CLIENTE)
 
             val doNome = conversasDoNome(contato)
-            val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
-            if (doNome.any { it.blocked } || conversaDoContato?.blocked == true) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
+            if (doNome.any { it.blocked }) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
             val conversaParaLigar = conversaParaLigar(atual, doNome)
-            // Achado só pelo telefone da conversa (rótulo ou número informado pelo WhatsApp), o provisório é de quem usa
-            // AQUELE número. Escolhido o outro número do contato, a conversa pode ser da mãe, e o cadastro com os pedidos dela viraria o dele.
-            val provisorioEhDoNumero = doNome.isNotEmpty() ||
-                (conversaDoContato != null && telefonesComDddDaConversa(conversaDoContato, null).any { mesmoTelefoneSemDuvidaDeDdd(numero, it) })
-            val antesProprio = atual.provisorioId?.takeIf { provisorioEhDoNumero }
-                ?.let { dao.client(it) }
-                ?.takeIf { it.anonymizedAt == null && it.ehProvisorioDoRobo() }
+            val antesProprio = atual.provisorioId?.let { dao.client(it) }
             val provisorioDeOutro = if (antesProprio == null && doNome.isEmpty()) provisorioDoMesmoTelefone(numero) else null
             val antes = antesProprio ?: provisorioDeOutro?.cliente
             // Quem é confirmado no provisório já tem a conversa: não há nome a esperar.
@@ -797,23 +790,26 @@ internal class ContatosImportacao(
         /**
          * Quantos números distintos do contato ficaram sem conversa alcançada em [alcancadas]. Conversas com rótulo de
          * telefone cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe
-         * de qual número vieram), menos as de telefone diferente ([telefoneDiferente]): essas continuam bloqueadas, mas
-         * podem ser de outra pessoa com o mesmo nome, e a escolhida ficaria sem bloqueio nenhum.
-         * Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
+         * de qual número vieram). Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
          */
-        private suspend fun numerosSemConversaAlcancada(
+        private fun numerosSemConversaAlcancada(
             contato: ContatoCelular,
             alcancadas: List<MessagingBindingEntity>,
         ): Int {
             val distintos = numerosDistintos(contato)
-            val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
-            val comTelefone = conversasPorTelefone.filter { (conversa, _) -> conversa.conversationId in idsAlcancados }
-            val idsComTelefone = comTelefone.mapTo(HashSet()) { (conversa, _) -> conversa.conversationId }
-            val numerosAlcancados = comTelefone.map { (_, numero) -> numero }
+            if (distintos.size <= 1) return 0
+            val numerosAlcancados = if (conversasPorTelefone.isEmpty()) {
+                emptyList()
+            } else {
+                val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
+                conversasPorTelefone.mapNotNull { (conversa, numero) ->
+                    numero.takeIf { conversa.conversationId in idsAlcancados }
+                }
+            }
             val semTelefoneAlcancado = distintos.count { numero ->
                 numerosAlcancados.none { alcancado -> mesmoTelefoneSemDuvidaDeDdd(numero, alcancado) }
             }
-            val peloNome = alcancadas.count { it.conversationId !in idsComTelefone && !telefoneDiferente(contato, it) }
+            val peloNome = alcancadas.size - numerosAlcancados.size
             return (semTelefoneAlcancado - peloNome).coerceAtLeast(0)
         }
 
