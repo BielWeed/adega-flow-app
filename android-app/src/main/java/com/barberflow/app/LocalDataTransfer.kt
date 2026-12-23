@@ -1165,20 +1165,16 @@ class LocalDataTransfer(
                 exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
             // Cópia antiga sem `pausedAt`: limite sobre pedido da loja ainda sem resposta nunca expira (mesma regra da MIGRATION_3_4).
-            // Anti-laço não é pedido: a pausa dele sempre tem hora.
             val legacyHandoffLimitPause = hasHandoffAttention &&
-                raw.attentionReason != AttentionReason.LOOP.name &&
                 wasPaused &&
                 raw.pausedAt == null &&
                 raw.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
             val restoreHandoff = hasHandoffAttention && !pauseAlreadyExpired
             val safeHandoffAt = if (restoreHandoff) {
                 val at = raw.attentionAt
-                // O anti-laço volta sozinho 1 hora depois desta hora: sem uma hora que valha, conta da restauração.
-                val unusable = if (raw.attentionReason == AttentionReason.LOOP.name) nowMs else 0L
                 when {
-                    at == null || at <= 0L -> unusable
-                    at - nowMs > FUTURE_GENERATION_TOLERANCE_MS -> unusable
+                    at == null || at <= 0L -> 0L
+                    at - nowMs > FUTURE_GENERATION_TOLERANCE_MS -> 0L
                     at > nowMs -> nowMs
                     else -> at
                 }

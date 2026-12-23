@@ -269,7 +269,6 @@ class ConversationBindings(
         // Anti-laço: vencido volta ao robô; dentro da hora vira pausa com a hora em que o robô parou.
         val expiredPause = pauseExpired(current, now) || loopHandoffExpired(current, session, now)
         val activePause = current.paused && !expiredPause
-        val recentLoop = !activePause && !expiredPause && stoppedByLoop(current, session)
         val keepPaused = activePause || (!expiredPause && stepNeedsOwner(session?.step))
         // Lê confirmações PENDING e o cliente anterior na mesma transação, antes de cancelar a fila e trocar o vínculo.
         val pendingConfirmations = dao.pendingConfirmations(id)
@@ -281,11 +280,10 @@ class ConversationBindings(
             current.copy(
                 clientId = clientId,
                 paused = keepPaused,
-                // Sem a sessão, é o contador que diz na tela "o robô não entendeu" em vez de "você respondeu".
-                invalidStreak = if (recentLoop) OperationalMessageProcessor.LOOP_BREAKER_LIMIT else 0,
+                invalidStreak = 0,
                 pausedAt = when {
                     activePause -> current.pausedAt
-                    recentLoop -> current.attentionAt?.takeIf { it > 0L } ?: now
+                    keepPaused && stoppedByLoop(current, session) -> current.attentionAt?.takeIf { it > 0L } ?: now
                     else -> 0L
                 },
                 automationSince = nextGeneration(current.automationSince, now),

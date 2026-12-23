@@ -404,8 +404,6 @@ class OperationalMessageProcessor(
                         !isEventSeen(event.eventKey) &&
                         isHumanOwnSpeech(batch.identityHash, event)
                 }
-                // O anti-laço nunca passou por uma pausa: a confirmação de pedido que ficou na fila ainda não avisou a loja.
-                if (expiredByLoop && !hasNewOwnerSpeech) cancelAllPending()
                 if (!hasNewOwnerSpeech && bindings.autoResumeIfExpired(batch.identityHash, currentTime)) {
                     ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
                     bindings.get(batch.identityHash)
