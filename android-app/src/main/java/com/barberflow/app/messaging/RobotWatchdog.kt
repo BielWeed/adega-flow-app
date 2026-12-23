@@ -146,6 +146,7 @@ internal object RobotWatchdog {
                 cancel(app)
                 KeepAlive.stop(app)
                 watchState.keepAliveStoppedForLicense = false
+                watchState.keepAliveStartRefused = false
                 // Robô desligado de vez (ou dados apagados): um aviso de parada que sobrou na bandeja perdeu o sentido.
                 RobotAlerts(app).clear()
                 BatteryReminder.cancel(app)
@@ -180,6 +181,7 @@ internal object RobotWatchdog {
                         // tira o aviso e volta a vigiar sem ninguém abrir o app.
                         if (!expiredByUnconfirmedClock(app)) cancel(app)
                         watchState.keepAliveStoppedForLicense = true
+                        watchState.keepAliveStartRefused = false
                         KeepAlive.stop(app)
                         // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
                         BatteryReminder.cancel(app)
@@ -188,6 +190,7 @@ internal object RobotWatchdog {
                 }
             }
             val licensed = licenseConfirmed(app)
+            var triedKeepAlive = false
             if (licensed) {
                 // Licença confirmada válida (não erro passageiro de leitura): limpa eventual aviso de licença vencida
                 // mesmo pausado ou com ouvinte desconectado, e religa o modo "robô ligado" se parou por licença.
@@ -195,15 +198,27 @@ internal object RobotWatchdog {
                     RobotAlerts.isActivationKind(watchState.activeAlertKind)
                 RobotAlerts(app).clearActivationAlert()
                 if (stoppedForLicense) {
-                    // Se não era para ligar (modo desativado ou robô desligado) ou o pedido foi aceito, apaga a marca;
-                    // se o Android recusou em segundo plano, mantém/grava a marca para a próxima rodada tentar de novo.
+                    // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca, não a apaga.
+                    watchState.keepAliveStoppedForLicense = false
                     // Na Adega o modo "robô ligado" continua ligado com o robô em pausa, de propósito.
-                    val started = KeepAlive.enabled() && settings.operationalEnabled && KeepAlive.start(app)
-                    val retryLater = !started && KeepAlive.enabled() && settings.operationalEnabled
-                    if (watchState.keepAliveStoppedForLicense != retryLater) {
-                        watchState.keepAliveStoppedForLicense = retryLater
+                    if (KeepAlive.enabled()) {
+                        triedKeepAlive = true
+                        if (!KeepAlive.start(app)) {
+                            // Recusado pelo Android: transfere para a marca própria (também migra marca antiga).
+                            watchState.keepAliveStartRefused = KeepAlive.enabled() && settings.operationalEnabled
+                        }
+                    } else {
+                        watchState.keepAliveStartRefused = false
                     }
                 }
+            }
+            if (!KeepAlive.enabled()) {
+                watchState.keepAliveStartRefused = false
+            } else if (!triedKeepAlive && watchState.keepAliveStartRefused &&
+                !watchState.keepAliveStoppedForLicense &&
+                !RobotAlerts.isActivationKind(watchState.activeAlertKind)
+            ) {
+                KeepAlive.start(app)
             }
             robotActive = true
             runRobotChecks(app, licensed)
@@ -342,7 +357,13 @@ internal object RobotWatchdog {
         }
         try {
             val settings = MessagingSettings(app)
-            if (!settings.operationalEnabled) return
+            if (!settings.operationalEnabled) {
+                RobotWatchState(app).apply {
+                    keepAliveStoppedForLicense = false
+                    keepAliveStartRefused = false
+                }
+                return
+            }
             val state = RobotWatchState(app)
             // Só conta a primeira "queda" se o ouvinte realmente não voltou: o Android costuma religá-lo ANTES de o
             // aviso de boot/atualização chegar aqui, e contar 1 com ele já conectado tiraria a tolerância de duas rodadas.
@@ -357,13 +378,16 @@ internal object RobotWatchdog {
             }
             if (licensed) {
                 if (!state.keepAliveStoppedForLicense || licenseConfirmed(app)) {
-                    val started = KeepAlive.enabled() && settings.operationalEnabled && KeepAlive.start(app)
-                    if (started || !KeepAlive.enabled() || !settings.operationalEnabled) {
-                        if (state.keepAliveStoppedForLicense) state.keepAliveStoppedForLicense = false
-                    }
+                    // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca, não a apaga.
+                    state.keepAliveStoppedForLicense = false
+                    // Na Adega o modo continua ligado em pausa. Recusado pelo Android: a marca própria faz o vigia e
+                    // a mudança de hora tentarem de novo.
+                    val refused = !KeepAlive.start(app) && KeepAlive.enabled() && settings.operationalEnabled
+                    state.keepAliveStartRefused = refused
                 }
             } else {
                 state.keepAliveStoppedForLicense = true
+                state.keepAliveStartRefused = false
             }
             if (disconnectedWithAccess) {
                 AppStartup.recover(app)

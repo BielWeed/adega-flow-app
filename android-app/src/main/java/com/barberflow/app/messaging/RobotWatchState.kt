@@ -85,24 +85,38 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
 
     val keepAliveFailureAt: Long get() = preferences.getLong(KEY_FGS_FAILURE_AT, 0L)
 
-    fun recordKeepAliveFailure(reason: String) {
+    /** Grava a falha. Devolve `false` se o mesmo motivo já estava registrado (evita tocar no disco e repetir o log a cada rodada). */
+    fun recordKeepAliveFailure(reason: String): Boolean {
         val trimmed = reason.take(MAX_REASON)
         // Recusa repetida com o mesmo motivo (ex.: vigia tentando a cada rodada): não regrava o registro toda vez.
-        if (keepAliveFailure == trimmed && preferences.contains(KEY_FGS_FAILURE_AT)) return
+        if (keepAliveFailure == trimmed && preferences.contains(KEY_FGS_FAILURE_AT)) return false
         preferences.edit()
             .putString(KEY_FGS_FAILURE, trimmed)
             .putLong(KEY_FGS_FAILURE_AT, now())
             .apply()
+        return true
     }
 
     fun clearKeepAliveFailure() {
+        if (!preferences.contains(KEY_FGS_FAILURE) && !preferences.contains(KEY_FGS_FAILURE_AT)) return
         preferences.edit().remove(KEY_FGS_FAILURE).remove(KEY_FGS_FAILURE_AT).apply()
     }
 
-    /** O modo "robô ligado" parou por falta de licença (permite religá-lo quando a licença voltar, mesmo sem aviso na bandeja). */
+    /** O modo "robô ligado" parou por falta de licença (só licença: permite rodar o vigia e religá-lo ao corrigir a data, mesmo sem aviso na bandeja). */
     var keepAliveStoppedForLicense: Boolean
         get() = preferences.getBoolean(KEY_STOPPED_FOR_LICENSE, false)
-        set(value) = preferences.edit().putBoolean(KEY_STOPPED_FOR_LICENSE, value).apply()
+        set(value) {
+            if (keepAliveStoppedForLicense == value) return
+            preferences.edit().putBoolean(KEY_STOPPED_FOR_LICENSE, value).apply()
+        }
+
+    /** O Android recusou ligar o modo "robô ligado" (ex.: segundo plano no reinício): o vigia e a mudança de hora tentam de novo até um início ser aceito. */
+    var keepAliveStartRefused: Boolean
+        get() = preferences.getBoolean(KEY_START_REFUSED, false)
+        set(value) {
+            if (keepAliveStartRefused == value) return
+            preferences.edit().putBoolean(KEY_START_REFUSED, value).apply()
+        }
 
     /** Último sinal de vida do ouvinte (gravado no máx. 1x/min, ou na conexão/desconexão). 0 = nunca gravado. */
     var lastAliveAt: Long
@@ -315,6 +329,7 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         const val KEY_FGS_FAILURE = "keepalive_failure"
         const val KEY_FGS_FAILURE_AT = "keepalive_failure_at"
         const val KEY_STOPPED_FOR_LICENSE = "keepalive_stopped_for_license"
+        const val KEY_START_REFUSED = "keepalive_start_refused"
         const val KEY_LAST_ALIVE_AT = "listener_last_alive_at"
         const val KEY_BLIND_FROM = "blind_window_from"
         const val KEY_BLIND_UNTIL = "blind_window_until"

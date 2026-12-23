@@ -38,10 +38,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 /**
  * O plano pago visto de fora do controller: a porta do robô, o vigia, o lembrete de 5 dias, o aviso `PLANO_VENCIDO`
@@ -719,74 +721,102 @@ class PaidRobotTest {
         assertTrue(alarms().isEmpty())
     }
 
-    @Test fun `watchdog keeps keepAliveStoppedForLicense when Android refuses start and retries on the next round`() {
-        var attempts = 0
-        var refuse = true
-        KeepAlive.starter = { _, _ ->
-            attempts++
-            if (refuse) throw ForegroundServiceStartNotAllowedException("background")
+    @Test fun `watchdog records keepAliveStartRefused when Android refuses start and retries on the next round`() {
+        ShadowLog.clear()
+        try {
+            var attempts = 0
+            var refuse = true
+            KeepAlive.starter = { _, _ ->
+                attempts++
+                if (refuse) throw ForegroundServiceStartNotAllowedException("background")
+            }
+            controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
+            runBlocking { controller.initialize() }
+            ActivationRuntime.setForTest(controller)
+            val expires = activatePaid(1)
+
+            // 1) Licença volta, Android recusa o início em segundo plano: marca própria fica e rodadas seguintes tentam de novo.
+            now = expires.plus(Duration.ofDays(3))
+            RobotWatchdog.run(context)
+            assertTrue(RobotWatchState(context).keepAliveStoppedForLicense)
+            assertFalse(RobotWatchState(context).keepAliveStartRefused)
+            assertEquals(RobotAlertKind.PLANO_VENCIDO.name, RobotWatchState(context).activeAlertKind)
+
+            now = t0.plus(Duration.ofHours(1))
+            RobotWatchdog.run(context)
+            assertEquals(1, attempts)
+            assertNull("aviso de licença vencida saiu", alert())
+            assertNull(RobotWatchState(context).activeAlertKind)
+            assertFalse("licença já voltou: marca de licença é limpa", RobotWatchState(context).keepAliveStoppedForLicense)
+            assertTrue("recusa em segundo plano fica na marca própria", RobotWatchState(context).keepAliveStartRefused)
+            assertEquals("mantém apenas o alarme normal do vigia", 1, alarms().size)
+            assertNotNull(RobotWatchState(context).keepAliveFailure)
+            assertEquals(1, ShadowLog.getLogsForTag("KeepAlive").size)
+            val firstFailureAt = RobotWatchState(context).keepAliveFailureAt
+
+            repeat(2) {
+                now = now.plus(Duration.ofMinutes(10))
+                RobotWatchdog.run(context)
+            }
+            assertEquals("continua tentando nas rodadas normais enquanto recusado", 3, attempts)
+            assertNull("recusa repetida não gera aviso ao dono", alert())
+            assertEquals("não cria alarme extra", 1, alarms().size)
+            assertFalse("marca de licença continua desligada após recusas repetidas", RobotWatchState(context).keepAliveStoppedForLicense)
+            assertTrue("marca de recusa segue preservada após recusas repetidas", RobotWatchState(context).keepAliveStartRefused)
+            assertEquals("falha igual não regrava o carimbo a cada rodada", firstFailureAt, RobotWatchState(context).keepAliveFailureAt)
+            assertEquals("recusa igual não repete Log.w a cada rodada", 1, ShadowLog.getLogsForTag("KeepAlive").size)
+
+            refuse = false
+            now = now.plus(Duration.ofMinutes(10))
+            RobotWatchdog.run(context)
+            assertEquals("rodada seguinte tenta de novo e religa", 4, attempts)
+            assertFalse("aceito apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
+            assertFalse(RobotWatchState(context).keepAliveStoppedForLicense)
+            assertNull(RobotWatchState(context).keepAliveFailure)
+            KeepAlive.startHandled()
+
+            now = now.plus(Duration.ofMinutes(10))
+            RobotWatchdog.run(context)
+            assertEquals("depois de aceito não chama KeepAlive.start de novo", 4, attempts)
+
+            // 2) Quando a informação vinha só do aviso recém-limpo, a recusa grava a marca própria para a próxima rodada.
+            assertTrue(RobotAlerts(context).raise(RobotAlertKind.PLANO_VENCIDO))
+            RobotWatchState(context).keepAliveStoppedForLicense = false
+            RobotWatchState(context).keepAliveStartRefused = false
+            refuse = true
+            now = now.plus(Duration.ofMinutes(10))
+            RobotWatchdog.run(context)
+            assertEquals(5, attempts)
+            assertNull(RobotWatchState(context).activeAlertKind)
+            assertFalse("marca de licença não fica ligada após licença confirmada", RobotWatchState(context).keepAliveStoppedForLicense)
+            assertTrue("recusa grava keepAliveStartRefused depois de limpar o aviso", RobotWatchState(context).keepAliveStartRefused)
+
+            // Na Adega, o modo "robô ligado" continua valendo com o robô em pausa.
+            MessagingSettings(context).paused = true
+            refuse = false
+            now = now.plus(Duration.ofMinutes(10))
+            RobotWatchdog.run(context)
+            assertEquals("mesmo com o robô em pausa, religa na rodada seguinte", 6, attempts)
+            assertFalse("aceito em pausa apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
+            assertFalse(RobotWatchState(context).keepAliveStoppedForLicense)
+            KeepAlive.startHandled()
+
+            // 3) Se a loja desligar o robô depois de uma recusa, o vigia não religa e limpa ambas as marcas.
+            MessagingSettings(context).paused = false
+            RobotWatchState(context).keepAliveStoppedForLicense = true
+            RobotWatchState(context).keepAliveStartRefused = true
+            MessagingSettings(context).operationalEnabled = false
+            now = now.plus(Duration.ofMinutes(10))
+            RobotWatchdog.run(context)
+            assertEquals("robô desligado pela loja não religa", 6, attempts)
+            assertFalse("robô desligado apaga keepAliveStoppedForLicense", RobotWatchState(context).keepAliveStoppedForLicense)
+            assertFalse("robô desligado apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
+        } finally {
+            ShadowLog.clear()
         }
-        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
-        runBlocking { controller.initialize() }
-        ActivationRuntime.setForTest(controller)
-        val expires = activatePaid(1)
-
-        // 1) Licença volta, Android recusa o início em segundo plano: a marca fica e a rodada seguinte religa.
-        now = expires.plus(Duration.ofDays(3))
-        RobotWatchdog.run(context)
-        assertTrue(RobotWatchState(context).keepAliveStoppedForLicense)
-        assertEquals(RobotAlertKind.PLANO_VENCIDO.name, RobotWatchState(context).activeAlertKind)
-
-        now = t0.plus(Duration.ofHours(1))
-        RobotWatchdog.run(context)
-        assertEquals(1, attempts)
-        assertNull("aviso de licença vencida saiu", alert())
-        assertNull(RobotWatchState(context).activeAlertKind)
-        assertTrue("recusa mantém a marca para tentar de novo", RobotWatchState(context).keepAliveStoppedForLicense)
-        assertNotNull(RobotWatchState(context).keepAliveFailure)
-
-        refuse = false
-        now = now.plus(Duration.ofMinutes(10))
-        RobotWatchdog.run(context)
-        assertEquals("rodada seguinte tenta de novo e religa", 2, attempts)
-        assertFalse("aceito apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
-        assertNull(RobotWatchState(context).keepAliveFailure)
-        KeepAlive.startHandled()
-
-        now = now.plus(Duration.ofMinutes(10))
-        RobotWatchdog.run(context)
-        assertEquals("depois de aceito não chama KeepAlive.start de novo", 2, attempts)
-
-        // 2) Quando a informação vinha só do aviso recém-limpo, a recusa passa a gravar a marca para a próxima rodada.
-        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PLANO_VENCIDO))
-        RobotWatchState(context).keepAliveStoppedForLicense = false
-        refuse = true
-        now = now.plus(Duration.ofMinutes(10))
-        RobotWatchdog.run(context)
-        assertEquals(3, attempts)
-        assertNull(RobotWatchState(context).activeAlertKind)
-        assertTrue("recusa cria a marca depois de limpar o aviso", RobotWatchState(context).keepAliveStoppedForLicense)
-
-        // Na Adega, o modo "robô ligado" continua valendo com o robô em pausa.
-        MessagingSettings(context).paused = true
-        refuse = false
-        now = now.plus(Duration.ofMinutes(10))
-        RobotWatchdog.run(context)
-        assertEquals("mesmo com o robô em pausa, religa na rodada seguinte", 4, attempts)
-        assertFalse("aceito em pausa apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
-        KeepAlive.startHandled()
-
-        // 3) Se a loja desligar o robô depois de uma recusa, o vigia não religa e limpa a marca.
-        MessagingSettings(context).paused = false
-        RobotWatchState(context).keepAliveStoppedForLicense = true
-        MessagingSettings(context).operationalEnabled = false
-        now = now.plus(Duration.ofMinutes(10))
-        RobotWatchdog.run(context)
-        assertEquals("robô desligado pela loja não religa", 4, attempts)
-        assertFalse("robô desligado apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
     }
 
-    @Test fun `boot keeps keepAliveStoppedForLicense when Android refuses start and the next round retries`() {
+    @Test fun `boot records keepAliveStartRefused when Android refuses start and the next round retries`() {
         var attempts = 0
         var refuse = true
         KeepAlive.starter = { _, _ ->
@@ -799,20 +829,23 @@ class PaidRobotTest {
         activatePaid(1)
         now = t0.plus(Duration.ofHours(1))
         RobotWatchState(context).keepAliveStoppedForLicense = true
+        RobotWatchState(context).keepAliveStartRefused = false
 
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals("licença válida: o reinício tenta ligar", 1, attempts)
-        assertTrue("recusado no reinício mantém a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse("licença válida no reinício limpa a marca de licença", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertTrue("recusado no reinício grava keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
 
         refuse = false
         now = now.plus(Duration.ofMinutes(10))
         RobotWatchdog.run(context)
         assertEquals("a rodada seguinte religa", 2, attempts)
-        assertFalse("aceito apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse("aceito apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
+        assertFalse(RobotWatchState(context).keepAliveStoppedForLicense)
         KeepAlive.startHandled()
     }
 
-    @Test fun `reconcile keeps keepAliveStoppedForLicense on refusal and clears it only when accepted`() {
+    @Test fun `reconcile records keepAliveStartRefused on refusal and clears it only when accepted or off`() {
         var attempts = 0
         var refuse = true
         KeepAlive.starter = { _, _ ->
@@ -827,15 +860,10 @@ class PaidRobotTest {
         now = expires.plus(Duration.ofDays(3))
         KeepAlive.reconcile(context)
         assertTrue(RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse(RobotWatchState(context).keepAliveStartRefused)
         assertEquals(0, attempts)
 
-        // Licença volta confirmada, mas o Android recusa: a marca permanece.
-        now = t0.plus(Duration.ofHours(1))
-        KeepAlive.reconcile(context)
-        assertEquals(1, attempts)
-        assertTrue("reconcile mantém a marca se start recusar", RobotWatchState(context).keepAliveStoppedForLicense)
-
-        // Regra da Adega: erro passageiro de leitura não religa nem limpa a marca.
+        // Regra da Adega: erro passageiro de leitura não religa nem limpa keepAliveStoppedForLicense.
         val unreadable = object : ActivationStore {
             override fun read(): String? = throw ActivationStorageException()
             override fun write(value: String) = throw ActivationStorageException()
@@ -845,26 +873,52 @@ class PaidRobotTest {
         runBlocking { storageErrorController.initialize() }
         ActivationRuntime.setForTest(storageErrorController)
         KeepAlive.reconcile(context)
-        assertEquals("licença não confirmada não tenta religar", 1, attempts)
+        assertEquals("licença não confirmada não tenta religar", 0, attempts)
         assertTrue(RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse(RobotWatchState(context).keepAliveStartRefused)
 
-        // Licença confirmada e pedido aceito: apaga a marca.
+        // Licença volta confirmada, mas o Android recusa: limpa marca de licença e liga keepAliveStartRefused.
         ActivationRuntime.setForTest(controller)
-        refuse = false
+        now = t0.plus(Duration.ofHours(1))
+        KeepAlive.reconcile(context)
+        assertEquals(1, attempts)
+        assertFalse("reconcile com licença confirmada limpa keepAliveStoppedForLicense", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertTrue("reconcile grava keepAliveStartRefused se start recusar", RobotWatchState(context).keepAliveStartRefused)
+
+        // Na Adega o modo continua ligado em pausa: recusa em pausa mantém keepAliveStartRefused.
+        MessagingSettings(context).paused = true
         KeepAlive.reconcile(context)
         assertEquals(2, attempts)
-        assertFalse("aceito apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertTrue("recusa em pausa mantém keepAliveStartRefused na Adega", RobotWatchState(context).keepAliveStartRefused)
+
+        // Licença confirmada e pedido aceito: apaga keepAliveStartRefused.
+        MessagingSettings(context).paused = false
+        refuse = false
+        KeepAlive.reconcile(context)
+        assertEquals(3, attempts)
+        assertFalse("aceito apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
+        assertFalse(RobotWatchState(context).keepAliveStoppedForLicense)
         KeepAlive.startHandled()
 
-        // Robô desligado pela loja: não religa e apaga eventual marca.
+        // Robô desligado pela loja: não religa e apaga ambas as marcas.
         RobotWatchState(context).keepAliveStoppedForLicense = true
+        RobotWatchState(context).keepAliveStartRefused = true
         MessagingSettings(context).operationalEnabled = false
         KeepAlive.reconcile(context)
-        assertEquals("robô desligado pela loja não religa no reconcile", 2, attempts)
+        assertEquals("robô desligado pela loja não religa no reconcile", 3, attempts)
         assertFalse(RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse(RobotWatchState(context).keepAliveStartRefused)
+
+        // Modo desativado: não religa e apaga keepAliveStartRefused.
+        MessagingSettings(context).operationalEnabled = true
+        RobotWatchState(context).keepAliveStartRefused = true
+        KeepAlive.enabled = { false }
+        KeepAlive.reconcile(context)
+        assertEquals("modo desativado não religa no reconcile", 3, attempts)
+        assertFalse(RobotWatchState(context).keepAliveStartRefused)
     }
 
-    @Test fun `watchdog clears keepAliveStoppedForLicense when keep-alive is disabled`() {
+    @Test fun `watchdog clears keepAliveStoppedForLicense and keepAliveStartRefused when keep-alive is disabled`() {
         var attempts = 0
         KeepAlive.starter = { _, _ -> attempts++ }
         KeepAlive.enabled = { false }
@@ -874,10 +928,111 @@ class PaidRobotTest {
         activatePaid(1)
 
         RobotWatchState(context).keepAliveStoppedForLicense = true
+        RobotWatchState(context).keepAliveStartRefused = true
         RobotWatchdog.run(context)
 
         assertEquals("modo desativado não tenta ligar", 0, attempts)
-        assertFalse("se não era para ligar, apaga a marca", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse("se não era para ligar, apaga keepAliveStoppedForLicense", RobotWatchState(context).keepAliveStoppedForLicense)
+        assertFalse("se não era para ligar, apaga keepAliveStartRefused", RobotWatchState(context).keepAliveStartRefused)
         assertNull(RobotWatchState(context).keepAliveFailure)
+    }
+
+    @Test fun `legacy keepAliveStoppedForLicense migrates on the first round or update and race during watchdog run preserves service license stop`() {
+        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
+        runBlocking { controller.initialize() }
+        ActivationRuntime.setForTest(controller)
+        val expires = activatePaid(1)
+        val state = RobotWatchState(context)
+        val listener = "${context.packageName}/com.barberflow.app.messaging.WhatsAppNotificationService"
+        Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", listener)
+
+        // 1) Instalação da 0.4.12 deixou keepAliveStoppedForLicense = true por recusa (licença válida, sem aviso).
+        // Na 1ª rodada normal com Android ainda recusando: migra para keepAliveStartRefused, sem aviso falso.
+        state.keepAliveStoppedForLicense = true
+        state.keepAliveStartRefused = false
+        var attempts = 0
+        KeepAlive.starter = { _, _ ->
+            attempts++
+            throw ForegroundServiceStartNotAllowedException("app em segundo plano")
+        }
+        RobotWatchdog.run(context)
+        assertEquals(1, attempts)
+        assertNull("migração da marca antiga não gera aviso falso", alert())
+        assertFalse("marca antiga de licença é limpa na primeira rodada", state.keepAliveStoppedForLicense)
+        assertTrue("recusa passa para a marca própria", state.keepAliveStartRefused)
+
+        // Com a marca já migrada, uma mudança de hora com o ouvinte desconectado religa sem contar rodada nem avisar queda.
+        MessagingSettings(context).setListenerConnected(false)
+        state.disconnectedStrikes = 1
+        var accepted = 0
+        KeepAlive.starter = { _, _ -> accepted++ }
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertEquals("mudança de hora religa pela marca migrada", 1, accepted)
+        assertNull("não avisa desconexão na mudança de hora", alert())
+        assertEquals("não mexe em disconnectedStrikes", 1, state.disconnectedStrikes)
+        assertFalse("início aceito apaga keepAliveStartRefused", state.keepAliveStartRefused)
+        KeepAlive.startHandled()
+
+        // 2) Marca antiga quando a 1ª rodada já consegue aceitar: religa uma vez e não repete.
+        MessagingSettings(context).setListenerConnected(true)
+        state.keepAliveStoppedForLicense = true
+        state.keepAliveStartRefused = false
+        accepted = 0
+        RobotWatchdog.run(context)
+        assertEquals(1, accepted)
+        assertFalse(state.keepAliveStoppedForLicense)
+        assertFalse(state.keepAliveStartRefused)
+        assertNull(alert())
+        KeepAlive.startHandled()
+        RobotWatchdog.run(context)
+        assertEquals("rodada seguinte não repete KeepAlive.start", 1, accepted)
+
+        // 3) Atualização (MY_PACKAGE_REPLACED) com marca antiga e recusa no boot já separa as marcas.
+        MessagingSettings(context).setListenerConnected(false)
+        state.keepAliveStoppedForLicense = true
+        state.keepAliveStartRefused = false
+        attempts = 0
+        KeepAlive.starter = { _, _ ->
+            attempts++
+            throw ForegroundServiceStartNotAllowedException("segundo plano")
+        }
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertEquals(1, attempts)
+        assertFalse("atualização limpa marca antiga de licença", state.keepAliveStoppedForLicense)
+        assertTrue("atualização recusada grava keepAliveStartRefused", state.keepAliveStartRefused)
+        assertEquals(1, state.disconnectedStrikes)
+
+        // 4) Corrida em RobotWatchdog.run: data corrigida aceita KeepAlive.start, mas o serviço já vê a licença vencida.
+        val originalServiceBackground = RoboLigadoService.background
+        try {
+            RoboLigadoService.background = { it.run() }
+            MessagingSettings(context).setListenerConnected(true)
+            now = t0.plus(Duration.ofHours(1))
+            state.keepAliveStoppedForLicense = true
+            state.keepAliveStartRefused = true
+            KeepAlive.starter = { _, intent ->
+                now = expires.plus(Duration.ofDays(3))
+                Robolectric.buildService(RoboLigadoService::class.java).create().get().onStartCommand(intent, 0, 1)
+            }
+            RobotWatchdog.run(context)
+            val keptLicenseMark = state.keepAliveStoppedForLicense
+            val clearedRefusalMark = !state.keepAliveStartRefused
+
+            // Efeito na rodada seguinte: quando a data volta ao certo, o modo religa porque a marca não se perdeu.
+            now = t0.plus(Duration.ofHours(2))
+            var retriedStarts = 0
+            KeepAlive.starter = { _, _ -> retriedStarts++ }
+            RobotWatchdog.run(context)
+            assertEquals("marca de licença preservada faz a rodada seguinte religar", 1, retriedStarts)
+            assertTrue("início aceito apaga keepAliveStartRefused", clearedRefusalMark)
+            assertTrue(
+                "marca de licença ligada por RoboLigadoService durante a rodada não pode ser apagada",
+                keptLicenseMark,
+            )
+            assertFalse(state.keepAliveStoppedForLicense)
+            KeepAlive.startHandled()
+        } finally {
+            RoboLigadoService.background = originalServiceBackground
+        }
     }
 }
