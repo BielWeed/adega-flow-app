@@ -52,8 +52,12 @@ class ContatosReconhecimentoTest {
         conversa("wa:marcador", "Carlos Mendes", visto = 0, bloqueada = true),
     )
 
-    private fun reconhecer(vararg contatos: ContatoCelular, clientes: List<ClientEntity> = this.clientes, conversas: List<MessagingBindingEntity> = this.conversas) =
-        reconhecerContatos(contatos.toList(), clientes, conversas)
+    private fun reconhecer(
+        vararg contatos: ContatoCelular,
+        clientes: List<ClientEntity> = this.clientes,
+        conversas: List<MessagingBindingEntity> = this.conversas,
+        truncado: Boolean = false,
+    ) = reconhecerContatos(contatos.toList(), clientes, conversas, truncado)
 
     @Test
     fun `andre is ja e cliente by phone`() {
@@ -309,8 +313,8 @@ class ContatosReconhecimentoTest {
 
     @Test
     fun `empty inputs give empty or free results`() {
-        assertTrue(reconhecerContatos(emptyList(), clientes, conversas).isEmpty())
-        val semNada = reconhecerContatos(listOf(contato("k-1", "Fulano", "(34) 99000-0001")), emptyList(), emptyList())
+        assertTrue(reconhecerContatos(emptyList(), clientes, conversas, truncado = false).isEmpty())
+        val semNada = reconhecerContatos(listOf(contato("k-1", "Fulano", "(34) 99000-0001")), emptyList(), emptyList(), truncado = false)
         assertEquals(Reconhecimento.Livre, semNada.single().reconhecimento)
         assertEquals(ContatosContagens(0, 0, 0), contagensContatos(emptyList(), "", emptySet()))
     }
@@ -323,7 +327,7 @@ class ContatosReconhecimentoTest {
             contato("k-m", "Marcos Silva", "(34) 99000-0003"),
         )
 
-        assertEquals(entrada, reconhecerContatos(entrada, clientes, conversas).map { it.contato })
+        assertEquals(entrada, reconhecerContatos(entrada, clientes, conversas, truncado = false).map { it.contato })
     }
 
     @Test
@@ -349,7 +353,7 @@ class ContatosReconhecimentoTest {
             contato("k-$i", "Contato $i", *Array(1 + random.nextInt(3)) { qualquer() })
         }
 
-        val resultado = reconhecerContatos(todosContatos, todosClientes, emptyList())
+        val resultado = reconhecerContatos(todosContatos, todosClientes, emptyList(), truncado = false)
 
         var achados = 0
         for ((i, contato) in todosContatos.withIndex()) {
@@ -602,7 +606,7 @@ class ContatosReconhecimentoTest {
             ContatoCelular(i.toLong(), "k-$i", "Contato $i", List(1 + random.nextInt(2)) { numeroContato() })
         }
 
-        val resultado = reconhecerContatos(todosContatos, todosClientes, emptyList())
+        val resultado = reconhecerContatos(todosContatos, todosClientes, emptyList(), truncado = false)
 
         var achados = 0
         var conflitosDdd = 0
