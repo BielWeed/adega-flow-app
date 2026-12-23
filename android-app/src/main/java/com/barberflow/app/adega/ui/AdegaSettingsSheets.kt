@@ -90,6 +90,13 @@ internal const val LANDLINE_PIX_KEY_MESSAGE =
 internal fun savedPixKeyNeedsChange(key: String): Boolean =
     isLandlinePixKey(key) || (key.startsWith("+55") && normalizePixKey(key) == null)
 
+/**
+ * Chave salva por versão antiga com "+" e outro código de país, que a regra de hoje recusa: "+34 99999-1234" era lido como
+ * Espanha e o Pix ia para outra pessoa. Só avisa e deixa salvar: celular do Paraguai ou do Peru cai na mesma regra e pode ser certo.
+ */
+internal fun savedPixKeyMayMiss55(key: String): Boolean =
+    key.startsWith("+") && !key.startsWith("+55") && normalizePixKey(key) == null
+
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
 
 private data class WeekdayOption(
@@ -824,6 +831,9 @@ internal fun AdegaPixSheet(
     // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar para ele.
     val savedBadPhone = trimmedPreview == settings.pixKey && savedPixKeyNeedsChange(trimmedPreview)
     val shownKeyError = keyError ?: when {
+        trimmedPreview == settings.pixKey && savedPixKeyMayMiss55(trimmedPreview) ->
+            "Confira a chave Pix: pode estar faltando o 55. Hoje ela é $trimmedPreview, um telefone de outro país. " +
+                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
         !savedBadPhone -> null
         isLandlinePixKey(trimmedPreview) -> LANDLINE_PIX_KEY_MESSAGE
         else -> INVALID_PIX_KEY_MESSAGE

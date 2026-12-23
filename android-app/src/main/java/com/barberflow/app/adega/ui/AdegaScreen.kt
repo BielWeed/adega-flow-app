@@ -287,7 +287,9 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     PixRow(
                         checked = pixAccepted,
                         keyWarning = when {
-                            !pixAccepted || !savedPixKeyNeedsChange(settings.pixKey) -> null
+                            !pixAccepted -> null
+                            savedPixKeyMayMiss55(settings.pixKey) -> "Confira a chave Pix: pode estar faltando o 55. Toque aqui."
+                            !savedPixKeyNeedsChange(settings.pixKey) -> null
                             isLandlinePixKey(settings.pixKey) -> "Telefone fixo não recebe Pix. Toque aqui para trocar a chave."
                             else -> "Este telefone não recebe Pix. Toque aqui para trocar a chave."
                         },

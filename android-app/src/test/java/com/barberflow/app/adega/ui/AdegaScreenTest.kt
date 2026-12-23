@@ -316,6 +316,28 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `saved phone with plus and another country warns that 55 may be missing but can still be saved`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = "+34999991234")) }
+        val activity = launchAdega()
+        activity.shows("Confira a chave Pix: pode estar faltando o 55. Toque aqui.")
+        activity.click("Pix com a chave da loja")
+        activity.shows(
+            "Confira a chave Pix: pode estar faltando o 55. Hoje ela é +34999991234, um telefone de outro país. " +
+                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234.",
+        )
+
+        activity.setText("Nome do titular", "Maria da Silva")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.settings() }, { it.pixHolderName == "Maria da Silva" })
+        assertEquals("celular de outro país pode ser certo: não prende a loja", "+34999991234", saved.pixKey)
+        assertEquals("Maria da Silva", saved.pixHolderName)
+
+        listOf("", "+5534999991234", "+553432101234", "111.444.777-35", "adega@exemplo.com", "+15551234567", "+34612345678")
+            .forEach { assertFalse(it, savedPixKeyMayMiss55(it)) }
+    }
+
+    @Test
     fun `emoji switch writes enxuto preset`() {
         val activity = launchAdega()
         activity.shows("Mensagens com emojis")
