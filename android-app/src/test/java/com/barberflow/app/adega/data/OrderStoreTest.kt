@@ -645,6 +645,98 @@ class OrderStoreTest {
     }
 
     @Test
+    fun `profile phone without area code uses detected phone when both are the same number`() = runBlocking {
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-no-ddd",
+                name = "Lucas Teste",
+                phone = "99999-1111",
+                age18ConfirmedAt = baseNow,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = "wa:conv-no-ddd",
+                displayLabel = "Lucas Teste",
+                clientId = "cli-no-ddd",
+                paused = false,
+                lastSeenAt = baseNow,
+                detectedPhone = "5534999991111",
+            ),
+        )
+
+        val order = (
+            orderStore.createOrder(
+                baseDraft(
+                    orderKey = "ord-no-ddd-same",
+                    clientId = "cli-no-ddd",
+                    conversationId = "wa:conv-no-ddd",
+                ),
+                baseNow,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertEquals("5534999991111", order.customerPhoneSnapshot)
+    }
+
+    @Test
+    fun `profile phone without area code stays when detected phone is another number or lacks area code`() = runBlocking {
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-no-ddd-other",
+                name = "Lucas Teste",
+                phone = "99999-1111",
+                age18ConfirmedAt = baseNow,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = "wa:conv-no-ddd-other",
+                displayLabel = "Lucas Teste",
+                clientId = "cli-no-ddd-other",
+                paused = false,
+                lastSeenAt = baseNow,
+                detectedPhone = "5534988882222",
+            ),
+        )
+
+        val differentOrder = (
+            orderStore.createOrder(
+                baseDraft(
+                    orderKey = "ord-no-ddd-different",
+                    clientId = "cli-no-ddd-other",
+                    conversationId = "wa:conv-no-ddd-other",
+                ),
+                baseNow,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertEquals("99999-1111", differentOrder.customerPhoneSnapshot)
+
+        // Quando o detectado também não serve para wa.me (sem DDD), o telefone do cadastro permanece.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = "wa:conv-no-ddd-other",
+                displayLabel = "Lucas Teste",
+                clientId = "cli-no-ddd-other",
+                paused = false,
+                lastSeenAt = baseNow + 13L * 60L * 60_000L,
+                detectedPhone = "999991111",
+            ),
+        )
+        // 13 h depois: o pedido anterior deste número novo já não conta no limite de 1 em andamento.
+        val noDddDetectedOrder = (
+            orderStore.createOrder(
+                baseDraft(
+                    orderKey = "ord-no-ddd-detected",
+                    clientId = "cli-no-ddd-other",
+                    conversationId = "wa:conv-no-ddd-other",
+                ),
+                baseNow + 13L * 60L * 60_000L,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertEquals("99999-1111", noDddDetectedOrder.customerPhoneSnapshot)
+    }
+
+    @Test
     fun `erase anonymizes closed orders keeps open one until delivered and clears conversation`() = runBlocking {
         // Sessão e menu da conversa vinculada por binding + segunda conversa vinculada só em conversation_sessions.
         db.dao().saveConversation(

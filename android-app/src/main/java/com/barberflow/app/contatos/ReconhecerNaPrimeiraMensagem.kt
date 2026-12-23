@@ -396,7 +396,7 @@ internal suspend fun bloquearAoMudarRotulo(
  * sem telefone). Do detectado só vale número do Brasil com código do país e DDD (55 + 10 ou 11 dígitos): os dígitos de um
  * número de fora, sem o "+", passariam por um DDD daqui.
  */
-private fun telefonesComDddDaConversa(conversa: MessagingBindingEntity, clienteDaConversa: ClientEntity?): List<NumeroContato> {
+internal fun telefonesComDddDaConversa(conversa: MessagingBindingEntity, clienteDaConversa: ClientEntity?): List<NumeroContato> {
     val telefones = ArrayList<NumeroContato>(3)
     val rotuloLimpo = contactDisplayName(conversa.displayLabel)
     if (pareceRotuloDeTelefone(rotuloLimpo)) {

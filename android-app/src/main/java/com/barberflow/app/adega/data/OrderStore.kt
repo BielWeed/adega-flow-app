@@ -19,6 +19,8 @@ import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.adega.domain.StoreAvailability
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.ui.OrderMessages
+import com.barberflow.app.clientes.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -112,9 +114,14 @@ class OrderStore(
         }
 
         val profile = requireNotNull(customer)
-        val phoneSnapshot = profile.phone.takeIf { it.isNotBlank() }
-            ?: draft.conversationId?.let { db.dao().messagingBinding(it)?.detectedPhone }?.takeIf { it.isNotBlank() }
-            ?: ""
+        val detectedPhone = draft.conversationId?.let { db.dao().messagingBinding(it)?.detectedPhone }.orEmpty()
+        val phoneSnapshot = when {
+            profile.phone.isBlank() -> detectedPhone.ifBlank { "" }
+            // Cadastro sem DDD não abre a conversa no "Avisar cliente": vale o detectado, se for o MESMO número completo.
+            OrderMessages.waMeDigits(profile.phone) == null && OrderMessages.waMeDigits(detectedPhone) != null &&
+                phonesMatchForComparison(profile.phone, detectedPhone) -> detectedPhone
+            else -> profile.phone
+        }
         val trimmedAddress = draft.deliveryAddress.trim()
         val trimmedReference = draft.deliveryReference.trim()
 

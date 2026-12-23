@@ -4560,4 +4560,34 @@ class ContatosImportacaoTest {
         assertFalse("o 2º número também foi liberado", runBlocking { dao.messagingBinding(chatAnaA2) }!!.blocked)
         assertEquals(1, mensagensLocais.sent.size)
     }
+
+    @Test
+    fun `importing a contact recognized by conversation phone completes the existing client without duplicating it`() {
+        runBlocking {
+            dao.saveClient(cliente("c-maria", "Maria Souza", "", source = "whatsapp", confirmado = true))
+            dao.saveMessagingBinding(conversa("wa:maria", "~Maria", "c-maria").copy(detectedPhone = "5534998771203"))
+            dao.saveConversation(sessao("wa:maria", "c-maria"))
+        }
+        val maria = contato("k-maria", "Maria Souza", "(34) 99877-1203")
+        val antesCliente = runBlocking { dao.client("c-maria") }!!
+        val antesConversa = runBlocking { dao.messagingBinding("wa:maria") }
+        val antesSessao = runBlocking { dao.conversation("wa:maria") }
+
+        val escolhas = daTela(listOf(maria))
+        assertEquals(listOf("k-maria"), escolhas.completarTelefone.map { it.chave })
+        assertTrue(escolhas.escolhas.isEmpty())
+
+        val recibo = recibo(gravar(escolhas, listOf(maria)))
+
+        assertEquals(0, recibo.clientesNovos)
+        assertEquals(1, recibo.telefonesCompletados)
+        assertEquals(
+            listOf(LinhaImportacao.TelefoneCompletado("Maria Souza", "c-maria", "(34) 99877-1203")),
+            recibo.linhas,
+        )
+        val unico = runBlocking { clientes.allClients() }.single()
+        assertEquals("o mesmo cadastro, só com o telefone completado", antesCliente.copy(phone = "(34) 99877-1203"), unico)
+        assertEquals("a conversa continua a mesma", antesConversa, runBlocking { dao.messagingBinding("wa:maria") })
+        assertEquals(antesSessao, runBlocking { dao.conversation("wa:maria") })
+    }
 }
