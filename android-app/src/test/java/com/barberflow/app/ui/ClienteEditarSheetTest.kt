@@ -6,7 +6,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
@@ -420,13 +419,9 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertFalse(desligado("Salvar cliente"))
     }
 
-    private fun tentarDigitar(rotulo: String, valor: String): Boolean {
-        val no = roots().asReversed().flatMap { it.walk().toList() }.firstOrNull { candidato ->
-            candidato.config.contains(SemanticsActions.SetText) &&
-                candidato.walk().any { filho -> filho.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == rotulo } }
-        } ?: error("nenhum campo '$rotulo' na tela; tem: ${texts()}")
-        return no.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(valor)).also { settle() }
-    }
+    /** Diz se o campo aceitou o texto: o somente leitura não oferece SetText (ou recusa). */
+    private fun tentarDigitar(rotulo: String, valor: String): Boolean =
+        (campo(rotulo).config.getOrNull(SemanticsActions.SetText)?.action?.invoke(AnnotatedString(valor)) == true).also { settle() }
 
     @Test
     fun `client edit sheet fields stay read-only while busy and accept edits again once finished`() {

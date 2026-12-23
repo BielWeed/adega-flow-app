@@ -170,9 +170,10 @@ class RotationSaveDefectsTest : ShellHarness() {
             }
         }
 
+    /** Procura por EditableText, e não por SetText: o campo somente leitura não oferece a ação SetText. */
     private fun ShellTestActivity.findTextField(label: String): SemanticsNode =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
-            node.config.contains(SemanticsActions.SetText) &&
+            node.config.contains(SemanticsProperties.EditableText) &&
                 node.walk().any { child ->
                     child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
                 }
@@ -1072,11 +1073,11 @@ class RotationSaveDefectsTest : ShellHarness() {
                 // Enquanto grava (antes do giro), Nome e Telefone recusam texto e preservam o que foi enviado.
                 assertFalse(
                     "campo Nome não pode aceitar texto enquanto grava",
-                    activity.findTextField("Nome").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Outro Nome")),
+                    activity.acceptsTyping("Nome", "Outro Nome"),
                 )
                 assertFalse(
                     "campo Telefone não pode aceitar texto enquanto grava",
-                    activity.findTextField("Telefone").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("34911112222")),
+                    activity.acceptsTyping("Telefone", "34911112222"),
                 )
                 settle()
                 assertEquals("Ana Paula", activity.editableText("Nome"))
@@ -1086,11 +1087,11 @@ class RotationSaveDefectsTest : ShellHarness() {
                 rotated = recreateActivity()
                 assertFalse(
                     "campo Nome deve continuar somente leitura após o giro enquanto grava",
-                    rotated.findTextField("Nome").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Outro Nome")),
+                    rotated.acceptsTyping("Nome", "Outro Nome"),
                 )
                 assertFalse(
                     "campo Telefone deve continuar somente leitura após o giro enquanto grava",
-                    rotated.findTextField("Telefone").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("34911112222")),
+                    rotated.acceptsTyping("Telefone", "34911112222"),
                 )
                 settle()
                 assertEquals("Ana Paula", rotated.editableText("Nome"))
@@ -1114,9 +1115,9 @@ class RotationSaveDefectsTest : ShellHarness() {
         }
     }
 
-    /** Tenta digitar e diz se o campo aceitou: somente leitura recusa sem lançar. */
+    /** Tenta digitar e diz se o campo aceitou: o somente leitura não oferece SetText (ou recusa). */
     private fun ShellTestActivity.acceptsTyping(label: String, value: String): Boolean =
-        (findTextField(label).config[SemanticsActions.SetText].action?.invoke(AnnotatedString(value)) == true).also { settle() }
+        (findTextField(label).config.getOrNull(SemanticsActions.SetText)?.action?.invoke(AnnotatedString(value)) == true).also { settle() }
 
     @Test
     fun `product name field stays read-only while the product is being saved`() {
