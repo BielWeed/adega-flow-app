@@ -1455,9 +1455,9 @@ class ReconhecerNaPrimeiraMensagemTest {
 
         assertFalse(bindings.get(chat)!!.blocked)
         assertNotNull("marcador de outra pessoa intacto", bindings.get(mOutra))
-        val soltaDepois = requireNotNull(db.dao().inboundEventAt(soltaEventKey(chat)))
-        assertTrue("a prova fica gravada", soltaDepois > horaDaSolta)
-        assertEquals("com a hora do pedido que ela respondeu", db.dao().inboundEventAt(marcadoEventKey(mOutra)), soltaDepois)
+        assertEquals("o desbloqueio à mão não muda", horaDaSolta, db.dao().inboundEventAt(soltaEventKey(chat)))
+        val prova = requireNotNull(db.dao().inboundEventAt(outraEventKey(mOutra, chat)))
+        assertEquals("a prova fica no par, com a hora do pedido que ela respondeu", db.dao().inboundEventAt(marcadoEventKey(mOutra)), prova)
         bindings.observe(chat, "Maria", clock + 1L)
         assertFalse("a mensagem seguinte não bloqueia", bindings.get(chat)!!.blocked)
 
@@ -1698,7 +1698,8 @@ class ReconhecerNaPrimeiraMensagemTest {
         bindings.observe(chat, "Maria", clock + 2_000L)
 
         assertFalse("sem telefone no rótulo, o pedido da outra Maria não volta a bloquear", bindings.get(chat)!!.blocked)
-        assertEquals(1, db.dao().inboundEventCount(soltaEventKey(chat)))
+        assertEquals(1, db.dao().inboundEventCount(outraEventKey(pedido, chat)))
+        assertEquals("a prova não vira desbloqueio da conversa inteira", 0, db.dao().inboundEventCount(soltaEventKey(chat)))
         assertNotNull("o marcador da outra Maria segue intacto", bindings.get(pedido))
     }
 
