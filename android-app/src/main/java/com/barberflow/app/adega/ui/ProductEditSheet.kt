@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -511,7 +515,7 @@ private fun validateProductEditForm(
 private suspend fun RoomCatalogRepository.saveVariantSeeing(variant: ProductVariant, stockCountSeen: Int?): Boolean =
     saveVariant(variant, stockCountSeen = stockCountSeen)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ProductEditSheet(
     db: AppDatabase,
@@ -901,11 +905,21 @@ internal fun ProductEditSheet(
             }
 
             sheetError?.takeIf { it.isNotBlank() }?.let { message ->
+                // O aviso nasce no fim da folha: com letra grande só o começo dele cabia na tela. A folha rola até ele
+                // inteiro, e só depois de ele ter lugar (pedir antes não faz nada).
+                val errorOnScreen = remember { BringIntoViewRequester() }
+                var errorPlaced by remember { mutableStateOf(false) }
+                LaunchedEffect(message, errorPlaced) {
+                    if (errorPlaced) errorOnScreen.bringIntoView()
+                }
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                    modifier = Modifier
+                        .bringIntoViewRequester(errorOnScreen)
+                        .onPlaced { errorPlaced = true }
+                        .semantics { liveRegion = LiveRegionMode.Assertive },
                 )
             }
 

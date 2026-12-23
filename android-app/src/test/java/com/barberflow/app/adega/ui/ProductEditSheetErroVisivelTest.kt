@@ -39,6 +39,9 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
                 it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
         }
 
+    private fun rolagemAgora(): String =
+        rolavelDaFolha().config[SemanticsProperties.VerticalScrollAxisRange].let { "${it.value()}/${it.maxValue()}" }
+
     private fun rolarFolhaDoTopoAteOFim() {
         var tentativas = 0
         while (tentativas++ < 25) {
@@ -86,7 +89,7 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
             b.top >= areaRolavel.top - 0.5f && b.bottom <= areaRolavel.bottom + 0.5f,
         )
         assertTrue(
-            "$nome foi cortado: visível=${b.width}x${b.height}, medido=${no.size.width}x${no.size.height}",
+            "$nome foi cortado: visível=${b.width}x${b.height}, medido=${no.size.width}x${no.size.height}; bounds=$b, área=$areaRolavel, rolagem=${rolagemAgora()}",
             b.width >= no.size.width - 1f && b.height >= no.size.height - 1f,
         )
     }
@@ -199,7 +202,7 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
                 db = db,
                 host = hostAgora(),
                 categories = listOf(categoria),
-                existing = produto.copy(name = "", categoryId = "cat-removida"),
+                existing = produto.copy(categoryId = "cat-removida"),
                 existingVariants = listOf(lata),
                 initialCategoryId = null,
                 defaultSortOrder = 1,
@@ -210,6 +213,7 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
             )
         }
         repeat(3) { settle() }
+        digitar("Nome do produto", "")
         rolarFolhaDoTopoAteOFim()
         clicar("Salvar produto")
         repeat(3) { settle() }

@@ -148,9 +148,17 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
     }
 
     private fun esperarAvisoVisivel(mensagem: String): SemanticsNode {
-        esperar("aviso '$mensagem' deveria aparecer visível na folha") {
-            val no = noNaFolhaComTextoOrNull(mensagem) ?: return@esperar false
-            estaVisivelEInteiroNaFolha(no)
+        val apareceu = runCatching {
+            esperar("aviso visível") { noNaFolhaComTextoOrNull(mensagem)?.let(::estaVisivelEInteiroNaFolha) == true }
+        }.isSuccess
+        if (!apareceu) {
+            val no = noNaFolhaComTextoOrNull(mensagem)
+            val eixo = rolavelDaFolha().config[SemanticsProperties.VerticalScrollAxisRange]
+            throw AssertionError(
+                "aviso '$mensagem' deveria aparecer visível na folha; bounds=${no?.boundsInRoot}, medido=${no?.size}, " +
+                    "posição=${no?.positionInRoot}, área=${rolavelDaFolha().boundsInRoot}, raiz=${roots().last().boundsInRoot}, " +
+                    "rolagem=${eixo.value()}/${eixo.maxValue()}; textos=${texts()}",
+            )
         }
         return requireNotNull(noNaFolhaComTextoOrNull(mensagem))
     }
