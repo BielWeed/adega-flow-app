@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.activity.ComponentDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.time.Duration
 
 /**
  * A folha de cadastrar e editar cliente, com o "Remover cliente" no pé (telas 04g, 04h e 04i) e o "Apagar dados" (LGPD) que a
@@ -105,6 +107,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertTrue(aberta)
 
         clicar("Remover cliente")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Remover")
         esperar("o cliente saiu do banco") { clienteNoBanco(gustavo.id) == null }
         esperar("a folha fechou") { !aberta }
@@ -147,6 +150,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         // ...mas um pedido entra antes do toque (o robô fechou um pedido): quem decide é a transação, não a tela.
         runBlocking { db.orders().insertOrder(pedidoDe(gustavo.id, "09:05", "2026-12-20", status = "NEW")) }
         clicar("Remover cliente")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Remover")
         esperar("a recusa aparece na folha") { texts().contains("Tem pedidos. Não dá para remover.") }
         assertNotNull("o cliente continua cadastrado", clienteNoBanco(gustavo.id))
@@ -160,6 +164,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         semear(listOf(gustavo), listOf(conversaGustavo))
         abrir(gustavo)
         clicar("Remover cliente")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Remover")
         esperar("o cliente saiu") { clienteNoBanco(gustavo.id) == null }
         // A conversa ficou, sem cliente: a próxima mensagem cai em "não é cliente" e o robô pergunta o nome.
@@ -174,6 +179,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         abrir(gustavo)
         clicar("Remover cliente")
         mostra("Ele sai de Clientes, mas continua bloqueado: o robô não responde. Para mudar isso, desbloqueie em Bloqueados.")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Remover")
         esperar("o cliente saiu") { clienteNoBanco(gustavo.id) == null }
         assertTrue("remover não desbloqueia", binding(bloqueada.conversationId)!!.blocked)
@@ -303,6 +309,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertTrue(aberta)
 
         clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Confirmar exclusão")
         esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
         esperar("a folha fechou") { !aberta }
@@ -325,6 +332,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         }
         abrir(bruno)
         clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Confirmar exclusão")
         esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
         esperar("a folha fechou") { !aberta }
@@ -351,6 +359,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertTrue(StoreRequestAlerts(app).raise(chatBruno.conversationId, "Bruno Lima", notUnderstoodReturnsAt = "10:10"))
         assertTrue(StoreRequestAlerts(app).raise(chatGustavo.conversationId, "Gustavo Reis"))
         clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Confirmar exclusão")
         esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
         esperar("a folha fechou") { !aberta }
@@ -365,6 +374,7 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         // Outra tela apagou os dados enquanto a folha estava aberta.
         runBlocking { db.dao().saveClient(clienteNoBanco(bruno.id)!!.copy(anonymizedAt = agora - 1)) }
         clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Confirmar exclusão")
         esperar("a folha fechou") { !aberta }
         assertEquals(listOf("Os dados desse cliente já estavam apagados."), mensagens.toList())

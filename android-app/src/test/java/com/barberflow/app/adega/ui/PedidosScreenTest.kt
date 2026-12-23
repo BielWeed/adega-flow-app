@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -38,6 +39,7 @@ import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.RAPID_TAP_MS
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
 import com.barberflow.app.ui.rapidTapClock
@@ -53,6 +55,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -323,11 +326,37 @@ class PedidosScreenTest : ShellHarness() {
         activity.shows("#1", "#2", "Ana Paula", "Marcos Silva")
         activity.click("Recusar")
         activity.awaitEnabled("Recusar pedido")
+        // Passa o intervalo da abertura do diálogo para testar o toque duplo em "Recusar pedido".
+        tapAt += 500L
         activity.click("Recusar pedido")
         awaitDb({ ids.count { statusOf(it) == OrderStatus.CANCELLED } }) { it == 1 }
         val left = ids.single { statusOf(it) == OrderStatus.NEW }
         activity.shows("cancelado.")
         activity.secondTapDoesNotAccept(left) { tapAt += it }
+    }
+
+    @Test
+    fun `double tap on reject opens confirmation and does not confirm it`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val created = runBlocking { createAnaCashOrder() }
+        val activity = launch(null)
+        activity.shows("#1", "Recusar")
+
+        activity.click("Recusar")
+        activity.shows("Recusar o pedido #1?", "Recusar pedido")
+
+        tapAt += 200L
+        activity.click("Recusar pedido")
+        waitForAnyWrite()
+        activity.shows("Recusar o pedido #1?", "Recusar pedido")
+        assertEquals("o segundo toque em Recusar não pode confirmar o diálogo", OrderStatus.NEW, statusOf(created.order.id))
+
+        tapAt += 500L
+        activity.click("Recusar pedido")
+        awaitDb({ statusOf(created.order.id) }) { it == OrderStatus.CANCELLED }
+        assertEquals("um toque de verdade recusa o pedido", OrderStatus.CANCELLED, statusOf(created.order.id))
+        activity.doesNotShow("Recusar o pedido #1?")
     }
 
     private suspend fun createAnaCashOrder(orderKey: String = "ord-ana-1"): OrderWithItems {
@@ -595,6 +624,7 @@ class PedidosScreenTest : ShellHarness() {
         // Enquanto não confirmar no diálogo, o pedido permanece NEW no banco.
         assertEquals(OrderStatus.NEW, runBlocking { OrderStore(db).order(created.order.id)?.order?.status })
 
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Recusar pedido")
 
         val cancelled = awaitDb({ OrderStore(db).order(created.order.id) }) {

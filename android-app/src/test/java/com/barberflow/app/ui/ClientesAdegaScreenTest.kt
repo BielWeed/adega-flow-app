@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,7 +35,9 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -240,6 +243,7 @@ class ClientesAdegaScreenTest : ShellHarness() {
         // Confirmar chama RoomCustomerRepository.eraseClient, anonimiza e remove da lista.
         activity.click("Apagar dados")
         activity.shows("Apagar dados de Ana Paula?", CLIENT_ERASE_CONFIRM_LABEL)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click(CLIENT_ERASE_CONFIRM_LABEL)
 
         val erased = awaitDb({ db.adegaCustomers().client("cli-ana") }) { it?.anonymizedAt != null }
@@ -404,6 +408,7 @@ class ClientesAdegaScreenTest : ShellHarness() {
         // Bloquear e desfazer.
         activity.click("Ana Paula")
         activity.click("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
         val bloqueada = awaitDb({ runBlocking { db.dao().messagingBinding(chat) } }) { it?.blocked == true }
         assertTrue(bloqueada?.blocked == true)

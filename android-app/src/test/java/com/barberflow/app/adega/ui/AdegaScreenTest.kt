@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -13,6 +14,7 @@ import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
+import com.barberflow.app.ui.rapidTapClock
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
@@ -477,6 +479,7 @@ class AdegaScreenTest : ShellHarness() {
     @After
     fun restoreClock() {
         pedidosNowEpochMs = System::currentTimeMillis
+        rapidTapClock = SystemClock::uptimeMillis
     }
 
     @Test
@@ -804,5 +807,55 @@ class AdegaScreenTest : ShellHarness() {
         settle()
         assertFalse(runBlocking { repo.settings().acceptPix })
         landline.shows(landlineNotice)
+    }
+
+    @Test
+    fun `saving a settings sheet ignores an immediate tap on a switch underneath`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val repo = RoomStoreRepository(db)
+        runBlocking {
+            repo.saveSettings(
+                StoreSettings(
+                    storeName = "Adega do Zé",
+                    acceptPix = true,
+                    pixKey = "adega@exemplo.com",
+                    newNumberPixFirst = false,
+                ),
+            )
+        }
+
+        val activity = launchAdega()
+        activity.shows("Nome da adega", "Cliente novo paga Pix antes")
+
+        activity.click("Nome da adega")
+        activity.shows("Salvar")
+        activity.setText("Nome da adega", "Adega da Praça")
+        activity.click("Salvar")
+        awaitDb({ repo.settings() }, { it.storeName == "Adega da Praça" })
+        var tries = 0
+        while (texts(activity).any { it == "Salvar" } && tries++ < 40) {
+            Thread.sleep(25)
+            settle()
+        }
+        activity.awaitEnabled("Cliente novo paga Pix antes")
+
+        tapAt += 200L
+        activity.click("Cliente novo paga Pix antes")
+        repeat(10) {
+            Thread.sleep(30)
+            settle()
+        }
+        assertFalse(
+            "segundo toque após Salvar não pode ligar a chave atrás da folha",
+            runBlocking { repo.settings().newNumberPixFirst },
+        )
+        assertEquals(ToggleableState.Off, activity.toggleState("Cliente novo paga Pix antes"))
+
+        tapAt += 500L
+        activity.click("Cliente novo paga Pix antes")
+        val saved = awaitDb({ repo.settings() }, { it.newNumberPixFirst })
+        assertTrue("um toque de verdade liga a chave", saved.newNumberPixFirst)
+        assertEquals(ToggleableState.On, activity.toggleState("Cliente novo paga Pix antes"))
     }
 }

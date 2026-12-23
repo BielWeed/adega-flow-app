@@ -67,6 +67,7 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.askOnScreen
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.runInsideOverlay
@@ -152,7 +153,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     // Como a loja estava antes do primeiro toque em "Seguir horário" nesta folha: voltar a chave desfaz o toque por inteiro.
     var scheduleBeforeToggle by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var openBeforeToggle by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val tapGuard = remember { RapidTapGuard() }
     val closeSheet: () -> Unit = {
+        // Evita que o segundo toque ao fechar uma folha mude uma chave da tela atrás dela.
+        tapGuard.screenChanged()
         activeSheetName = null
         pixActivateOnSave = false
         scheduleBeforeToggle = null
@@ -315,37 +319,39 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             activeSheetName = AdegaSheet.PIX.name
                         },
                         onToggle = { turnOn ->
-                            if (turnOn) {
-                                // Telefone salvo por versão antiga que não recebe Pix: abre a folha, que explica e pede outra chave.
-                                if (settings.pixKey.isBlank() || savedPixKeyNeedsChange(settings.pixKey)) {
-                                    pixActivateOnSave = true
-                                    activeSheetName = AdegaSheet.PIX.name
-                                } else {
-                                    host.execute {
-                                        val (saved, notice) = finishDespiteRotation {
-                                            val current = repo.settings()
-                                            if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
-                                                false to null
+                            tapGuard.afterScreenChange {
+                                if (turnOn) {
+                                    // Telefone salvo por versão antiga que não recebe Pix: abre a folha, que explica e pede outra chave.
+                                    if (settings.pixKey.isBlank() || savedPixKeyNeedsChange(settings.pixKey)) {
+                                        pixActivateOnSave = true
+                                        activeSheetName = AdegaSheet.PIX.name
+                                    } else {
+                                        host.execute {
+                                            val (saved, notice) = finishDespiteRotation {
+                                                val current = repo.settings()
+                                                if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
+                                                    false to null
+                                                } else {
+                                                    val guarded = applyPixGuard(current, current.copy(acceptPix = true))
+                                                    repo.saveSettings(guarded.settings)
+                                                    true to guarded.notice
+                                                }
+                                            }
+                                            if (!saved) {
+                                                askOnScreen {
+                                                    pixActivateOnSave = true
+                                                    activeSheetName = AdegaSheet.PIX.name
+                                                }
+                                                ""
                                             } else {
-                                                val guarded = applyPixGuard(current, current.copy(acceptPix = true))
-                                                repo.saveSettings(guarded.settings)
-                                                true to guarded.notice
+                                                notice?.let { throw FeedbackNotice(it) }
+                                                "Pix ativado."
                                             }
-                                        }
-                                        if (!saved) {
-                                            askOnScreen {
-                                                pixActivateOnSave = true
-                                                activeSheetName = AdegaSheet.PIX.name
-                                            }
-                                            ""
-                                        } else {
-                                            notice?.let { throw FeedbackNotice(it) }
-                                            "Pix ativado."
                                         }
                                     }
+                                } else {
+                                    saveSettingsDirect("Pix desativado.") { it.copy(acceptPix = false) }
                                 }
-                            } else {
-                                saveSettingsDirect("Pix desativado.") { it.copy(acceptPix = false) }
                             }
                         },
                     )
@@ -355,8 +361,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         checked = settings.acceptCardOnDelivery,
                         enabled = enabled,
                         onCheckedChange = { checked ->
-                            saveSettingsDirect("Pagamento atualizado.") {
-                                it.copy(acceptCardOnDelivery = checked)
+                            tapGuard.afterScreenChange {
+                                saveSettingsDirect("Pagamento atualizado.") {
+                                    it.copy(acceptCardOnDelivery = checked)
+                                }
                             }
                         },
                     )
@@ -366,8 +374,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         checked = settings.acceptCash,
                         enabled = enabled,
                         onCheckedChange = { checked ->
-                            saveSettingsDirect("Pagamento atualizado.") {
-                                it.copy(acceptCash = checked)
+                            tapGuard.afterScreenChange {
+                                saveSettingsDirect("Pagamento atualizado.") {
+                                    it.copy(acceptCash = checked)
+                                }
                             }
                         },
                     )
@@ -394,10 +404,12 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         checked = settings.newNumberPixFirst,
                         enabled = enabled,
                         onCheckedChange = { checked ->
-                            saveSettingsDirect(
-                                if (checked) "Exigência de Pix para cliente novo ativada."
-                                else "Exigência de Pix para cliente novo desativada.",
-                            ) { it.copy(newNumberPixFirst = checked) }
+                            tapGuard.afterScreenChange {
+                                saveSettingsDirect(
+                                    if (checked) "Exigência de Pix para cliente novo ativada."
+                                    else "Exigência de Pix para cliente novo desativada.",
+                                ) { it.copy(newNumberPixFirst = checked) }
+                            }
                         },
                     )
                 }
@@ -415,7 +427,9 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         title = "Mensagens com emojis",
                         checked = emojisEnabled,
                         enabled = enabled,
-                        onCheckedChange = { checked -> saveEmojisEnabled(checked) },
+                        onCheckedChange = { checked ->
+                            tapGuard.afterScreenChange { saveEmojisEnabled(checked) }
+                        },
                     )
                     RowDivider()
                     SettingsValueRow(
@@ -432,7 +446,12 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     if (robotDialogOpen) {
-        TestarRoboDialog(onDismiss = { robotDialogOpen = false })
+        TestarRoboDialog(
+            onDismiss = {
+                tapGuard.screenChanged()
+                robotDialogOpen = false
+            },
+        )
     }
 
     val settings = settingsOrNull

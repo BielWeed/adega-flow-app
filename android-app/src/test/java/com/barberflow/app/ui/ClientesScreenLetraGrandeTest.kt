@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -8,8 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * A tela Clientes inteira com a letra grande (telas 12 e 12b do desenho: 1,3x e 2x) e as fotos para comparar com os PNGs.
@@ -90,6 +93,7 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
         abrirTela()
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("a faixa apareceu") { texts().contains("Desfazer") }
         esperar("os números já mudaram") { nodeWithDescriptionOrNull("Com você, 2") != null }

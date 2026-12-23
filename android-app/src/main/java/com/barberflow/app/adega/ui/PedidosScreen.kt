@@ -421,6 +421,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         }
                     },
                     onReject = {
+                        // Evita que o segundo toque caia em "Recusar pedido" no diálogo que acabou de abrir.
+                        tapGuard.screenChanged()
                         rejectCandidateId = order.id
                         rejectCandidateNumber = order.orderNumber
                     },

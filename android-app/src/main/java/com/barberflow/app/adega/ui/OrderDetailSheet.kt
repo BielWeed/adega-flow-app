@@ -856,35 +856,38 @@ internal fun OrderDetailSheet(
             name = sheet.card.customerName,
             busy = host.busy,
             onConfirm = {
-                confirmBlock = false
-                clearNotice()
-                startPendingAction(acao = "block", closeOnSuccess = false)
-                host.execute {
-                    runInsideOverlay(
-                        onError = { message ->
-                            clearPendingAction()
-                            showNotice(message, isWarning = true)
-                        },
-                    ) {
-                        val blocked = finishDespiteRotation {
-                            ConversationBindings(
-                                db,
-                                onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
-                                onLabelBlockedConfirmations = { clientId, confirmations ->
-                                    recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
-                                },
-                            ).block(conversationIdToBlock)
+                // Evita que o segundo toque em "Bloquear" caia no botão principal da folha quando o diálogo fecha.
+                tapGuard.tap {
+                    confirmBlock = false
+                    clearNotice()
+                    startPendingAction(acao = "block", closeOnSuccess = false)
+                    host.execute {
+                        runInsideOverlay(
+                            onError = { message ->
+                                clearPendingAction()
+                                showNotice(message, isWarning = true)
+                            },
+                        ) {
+                            val blocked = finishDespiteRotation {
+                                ConversationBindings(
+                                    db,
+                                    onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
+                                    onLabelBlockedConfirmations = { clientId, confirmations ->
+                                        recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
+                                    },
+                                ).block(conversationIdToBlock)
+                            }
+                            if (!blocked) {
+                                throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
+                            }
+                            executionState?.markCommitted()
+                            val aviso = "Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados."
+                            val atualizou = updateScreenAfterSave {
+                                clearPendingAction()
+                                showNotice(aviso, isWarning = false)
+                            }
+                            if (atualizou) "" else aviso
                         }
-                        if (!blocked) {
-                            throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
-                        }
-                        executionState?.markCommitted()
-                        val aviso = "Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados."
-                        val atualizou = updateScreenAfterSave {
-                            clearPendingAction()
-                            showNotice(aviso, isWarning = false)
-                        }
-                        if (atualizou) "" else aviso
                     }
                 }
             },

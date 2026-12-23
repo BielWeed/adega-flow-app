@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.os.SystemClock
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -15,10 +16,12 @@ import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
+import com.barberflow.app.ui.rapidTapClock
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,6 +35,11 @@ import org.robolectric.annotation.Config
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
 class CardapioScreenTest : ShellHarness() {
+
+    @After
+    fun resetRapidTapClock() {
+        rapidTapClock = SystemClock::uptimeMillis
+    }
 
     private fun launchCardapio(): ShellTestActivity {
         return launch(AppNavigationState().navigate(Destination.Tab(MainTab.CARDAPIO)))
@@ -1234,5 +1242,133 @@ class CardapioScreenTest : ShellHarness() {
             "EM FALTA — o robô não oferece",
         )
         activity.doesNotShow("Restam 4")
+    }
+
+    private fun ShellTestActivity.awaitSwitchEnabled(description: String) {
+        var tries = 0
+        while (tries++ < 40) {
+            val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+                candidate.config.contains(SemanticsProperties.ToggleableState) &&
+                    candidate.config.contains(SemanticsActions.OnClick) &&
+                    candidate.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(description)
+                    }
+            }
+            if (node != null && !node.config.contains(SemanticsProperties.Disabled)) return
+            Thread.sleep(25)
+            settle()
+        }
+        error("interruptor '$description' continuou desligado")
+    }
+
+    private fun waitForAnyWrite() = repeat(10) {
+        Thread.sleep(30)
+        settle()
+    }
+
+    @Test
+    fun `closing product or category sheets ignores an immediate tap on another product stock switch`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = true, sortOrder = 1))
+            repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L))
+            repo.saveProduct(Product("p2", "cat-beer", "Brahma 350 ml", isAlcoholic = true, inStock = true, sortOrder = 2))
+            repo.saveVariant(ProductVariant("v2", "p2", "Lata", naturalPriceCents = 490L, coldPriceCents = 550L))
+        }
+
+        val activity = launchCardapio()
+        activity.shows("Heineken 350 ml", "Brahma 350 ml")
+
+        // 1) "Salvar produto" fecha a folha e o segundo toque cai na chave de estoque de outro produto.
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Salvar produto")
+        activity.click("Salvar produto")
+        activity.shows("Produto salvo.")
+        activity.awaitNotShowing("Editar produto")
+        activity.awaitSwitchEnabled("Estoque de Brahma 350 ml")
+
+        tapAt += 200L
+        activity.toggleSwitchByContentDescription("Estoque de Brahma 350 ml")
+        waitForAnyWrite()
+        assertTrue(
+            "segundo toque após Salvar produto não pode mudar o estoque de outro produto",
+            runBlocking { repo.snapshot().product("p2")?.inStock } == true,
+        )
+
+        // 2) "Salvar categoria" fecha a folha e o segundo toque cai na chave de estoque.
+        tapAt += 500L
+        activity.awaitEnabled("Editar categoria")
+        activity.click("Editar categoria")
+        activity.shows("Salvar categoria")
+        activity.click("Salvar categoria")
+        activity.shows("Categoria salva.")
+        activity.awaitNotShowing("Salvar categoria")
+        activity.awaitSwitchEnabled("Estoque de Brahma 350 ml")
+
+        tapAt += 200L
+        activity.toggleSwitchByContentDescription("Estoque de Brahma 350 ml")
+        waitForAnyWrite()
+        assertTrue(
+            "segundo toque após Salvar categoria não pode mudar o estoque de outro produto",
+            runBlocking { repo.snapshot().product("p2")?.inStock } == true,
+        )
+
+        // 3) "Tirar do cardápio" fecha a folha e o segundo toque cai na chave de estoque de outro produto.
+        tapAt += 500L
+        activity.awaitEnabled("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Tirar do cardápio")
+        activity.awaitEnabled("Tirar do cardápio")
+        activity.click("Tirar do cardápio")
+        activity.shows("Tirar do cardápio?", "Confirmar")
+        activity.awaitEnabled("Confirmar")
+        activity.click("Confirmar")
+        awaitDb({ repo.snapshot() }, { it.product("p1")?.active == false })
+        activity.awaitNotShowing("Editar produto")
+        activity.awaitSwitchEnabled("Estoque de Brahma 350 ml")
+
+        tapAt += 200L
+        activity.toggleSwitchByContentDescription("Estoque de Brahma 350 ml")
+        waitForAnyWrite()
+        assertTrue(
+            "segundo toque após Tirar do cardápio não pode mudar o estoque de outro produto",
+            runBlocking { repo.snapshot().product("p2")?.inStock } == true,
+        )
+
+        // Depois do intervalo, um toque de verdade na chave grava.
+        tapAt += 500L
+        activity.toggleSwitchByContentDescription("Estoque de Brahma 350 ml")
+        val snap = awaitDb({ repo.snapshot() }, { it.product("p2")?.inStock == false })
+        assertFalse("um toque de verdade marca o outro produto em falta", snap.product("p2")!!.inStock)
+    }
+
+    @Test
+    fun `two different product stock switches tapped 100ms apart both save`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = true, sortOrder = 1))
+            repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L))
+            repo.saveProduct(Product("p2", "cat-beer", "Brahma 350 ml", isAlcoholic = true, inStock = true, sortOrder = 2))
+            repo.saveVariant(ProductVariant("v2", "p2", "Lata", naturalPriceCents = 490L, coldPriceCents = 550L))
+        }
+
+        val activity = launchCardapio()
+        activity.shows("Heineken 350 ml", "Brahma 350 ml")
+
+        activity.toggleSwitchByContentDescription("Estoque de Heineken 350 ml")
+        awaitDb({ repo.snapshot() }, { it.product("p1")?.inStock == false })
+        activity.awaitSwitchEnabled("Estoque de Brahma 350 ml")
+
+        tapAt += 100L
+        activity.toggleSwitchByContentDescription("Estoque de Brahma 350 ml")
+        val snap = awaitDb({ repo.snapshot() }, { it.product("p2")?.inStock == false })
+        assertFalse("primeiro produto ficou em falta", snap.product("p1")!!.inStock)
+        assertFalse("segundo produto também grava com 100 ms de diferença", snap.product("p2")!!.inStock)
     }
 }

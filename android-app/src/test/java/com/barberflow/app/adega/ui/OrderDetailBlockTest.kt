@@ -1,6 +1,11 @@
 package com.barberflow.app.adega.ui
 
 import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
@@ -25,7 +30,10 @@ import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.RAPID_TAP_MS
 import com.barberflow.app.ui.ShellHarness
+import com.barberflow.app.ui.ShellTestActivity
+import com.barberflow.app.ui.rapidTapClock
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +46,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -123,6 +132,7 @@ class OrderDetailBlockTest : ShellHarness() {
     @After
     fun resetClock() {
         pedidosNowEpochMs = System::currentTimeMillis
+        rapidTapClock = SystemClock::uptimeMillis
     }
 
     private suspend fun createOrderFor(
@@ -319,6 +329,7 @@ class OrderDetailBlockTest : ShellHarness() {
         // Confirmar grava blocked = true somente na conversa da Ana e troca o botão por "Número bloqueado".
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
 
         val anaAfter = awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
@@ -355,6 +366,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.shows("#1", "Ana Paula")
         activity.click("Ana Paula")
         activity.click("Bloquear número")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
         awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
         activity.shows("Número bloqueado")
@@ -378,6 +390,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Ana Paula")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
 
         val anaAfter = awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
@@ -434,6 +447,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Ana Paula")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
 
         val anaAfter = awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
@@ -476,6 +490,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Marcos Silva")
         activity.click("Bloquear número")
         activity.shows("Bloquear Marcos Silva?", "Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
 
         val marcosAfter = awaitDb({ db.dao().messagingBinding(chatMarcos) }) { it?.blocked == true }
@@ -484,5 +499,102 @@ class OrderDetailBlockTest : ShellHarness() {
         assertEquals("CANCELLED", runBlocking { db.dao().outboxMessage("reply:ev-od-canc")?.state })
         assertFalse("pedido já cancelado não gera aviso", settings.isConfirmationWarningRecorded("reply:ev-od-canc"))
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    private fun ShellTestActivity.awaitEnabled(label: String) {
+        shows(label)
+        var tries = 0
+        while (tries++ < 40) {
+            val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+                candidate.config.contains(SemanticsActions.OnClick) &&
+                    candidate.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                    }
+            }
+            if (node != null && !node.config.contains(SemanticsProperties.Disabled)) return
+            Thread.sleep(25)
+            settle()
+        }
+        error("'$label' continuou desligado")
+    }
+
+    private fun waitForAnyWrite() = repeat(10) {
+        Thread.sleep(30)
+        settle()
+    }
+
+    @Test
+    fun `double tap on bloquear numero does not confirm the block dialog`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        runBlocking {
+            createOrderFor("ord-ana-duplo-dialogo", "cli-ana", conversationId = chatAna)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(chatAna, "Ana Zap", "cli-ana", paused = false, lastSeenAt = fixedNow),
+            )
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.shows("Bloquear número")
+
+        activity.click("Bloquear número")
+        activity.shows("Bloquear Ana Paula?", "Bloquear")
+
+        tapAt += 200L
+        activity.click("Bloquear")
+        waitForAnyWrite()
+        activity.shows("Bloquear Ana Paula?", "Bloquear")
+        assertFalse(
+            "o segundo toque em Bloquear número não pode confirmar o diálogo",
+            runBlocking { db.dao().messagingBinding(chatAna)?.blocked } == true,
+        )
+
+        tapAt += 500L
+        activity.click("Bloquear")
+        val anaAfter = awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
+        assertTrue("um toque de verdade bloqueia a conversa", anaAfter?.blocked == true)
+        activity.doesNotShow("Bloquear Ana Paula?")
+    }
+
+    @Test
+    fun `double tap on confirm block in order sheet does not trigger primary action underneath`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val created = runBlocking {
+            val order = createOrderFor("ord-ana-duplo-primario", "cli-ana", conversationId = chatAna)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(chatAna, "Ana Zap", "cli-ana", paused = false, lastSeenAt = fixedNow),
+            )
+            order
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.shows("Aceitar", "Bloquear número")
+
+        activity.click("Bloquear número")
+        activity.shows("Bloquear Ana Paula?", "Bloquear")
+        tapAt += 500L
+        activity.click("Bloquear")
+        awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
+        activity.shows("Número bloqueado")
+        activity.awaitEnabled("Aceitar")
+
+        tapAt += 200L
+        activity.click("Aceitar")
+        waitForAnyWrite()
+        assertEquals(
+            "o segundo toque em Bloquear não pode acionar Aceitar na folha",
+            OrderStatus.NEW,
+            runBlocking { OrderStore(db).order(created.order.id)?.order?.status },
+        )
+
+        tapAt += 500L
+        activity.click("Aceitar")
+        val accepted = awaitDb({ OrderStore(db).order(created.order.id) }) { it?.order?.status == OrderStatus.ACCEPTED }
+        assertEquals("um toque de verdade aceita o pedido", OrderStatus.ACCEPTED, accepted?.order?.status)
     }
 }

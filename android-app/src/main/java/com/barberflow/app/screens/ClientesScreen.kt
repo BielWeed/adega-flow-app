@@ -737,7 +737,11 @@ internal fun ClientesTela(
                 acoes = acoes,
                 bindings = returnBindings,
                 host = host,
-                onFechar = { detalheChave = null },
+                onFechar = {
+                    // Evita que o segundo toque ao fechar a ficha caia em "Devolver ao robô" na lista atrás.
+                    returnTapGuard.screenChanged()
+                    detalheChave = null
+                },
                 onEditar = {
                     editarClienteId = detalhe.clientId
                     editarAberto = true
@@ -769,10 +773,13 @@ internal fun ClientesTela(
                 acoes = acoes,
                 host = host,
                 onFechar = {
+                    // Evita que o segundo toque ao fechar a edição caia em "Devolver ao robô" na lista atrás.
+                    returnTapGuard.screenChanged()
                     editarAberto = false
                     editarClienteId = null
                 },
                 onUsarCliente = { nome ->
+                    returnTapGuard.screenChanged()
                     query = nome
                     filtro = FiltroClientes.TODOS
                     editarAberto = false

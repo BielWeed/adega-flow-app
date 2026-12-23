@@ -1,5 +1,7 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,8 +29,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.time.Duration
 
 /**
  * A folha de detalhe de uma pessoa (telas 04, 04b a 04f, 05, 06, 06a, 06b e 06c). Banco de verdade em memória: cada toque
@@ -179,6 +183,7 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         naoMostra("Desbloquear Marcos Silva?")
 
         clicar("Desbloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Desbloquear")
         esperar("desbloqueou a bloqueada") { binding(bloqueada.conversationId)?.blocked == false }
         val daAtiva = binding(ativa.conversationId)!!
@@ -304,6 +309,7 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         assertTrue(avisos.isEmpty())
 
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("bloqueou") { binding(conversaBruno.conversationId)?.blocked == true }
         esperar("a folha fechou") { !aberta }
@@ -322,11 +328,53 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         semear(listOf(marcos), listOf(a, b))
         abrir("Marcos Silva")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("as duas bloquearam") { binding(a.conversationId)?.blocked == true && binding(b.conversationId)?.blocked == true }
         esperar("a folha fechou") { !aberta }
         assertEquals(2, fotosRecebidas.size)
         assertEquals(setOf(a.conversationId, b.conversationId), fotosRecebidas.map { it.binding.conversationId }.toSet())
+    }
+
+    @Test
+    fun `double tap on bloquear does not confirm the dialog that just opened`() {
+        var toqueEm = 10_000L
+        rapidTapClock = { toqueEm }
+        try {
+            val conversaBruno = conversa("b1", "Bruno Lima", bruno, paused = true, pausedAt = at("08:58"))
+            semear(listOf(bruno), listOf(conversaBruno))
+            abrir("Bruno Lima")
+
+            // "Cancelar" continua sem guarda: fecha mesmo logo após abrir.
+            clicar("Bloquear")
+            mostra("Bloquear Bruno Lima?", "Cancelar")
+            toqueEm += 100L
+            clicar("Cancelar")
+            naoMostra("Bloquear Bruno Lima?")
+            assertFalse(binding(conversaBruno.conversationId)!!.blocked)
+
+            // Reabre: o segundo toque em confirmar (200 ms) é ignorado sem fechar o diálogo nem gravar.
+            clicar("Bloquear")
+            mostra("Bloquear Bruno Lima?", "Cancelar")
+            toqueEm += 200L
+            clicar("Bloquear")
+            repeat(10) {
+                Thread.sleep(30)
+                settle()
+            }
+            mostra("Bloquear Bruno Lima?")
+            assertFalse("o segundo toque não pode bloquear sem a dona ler", binding(conversaBruno.conversationId)!!.blocked)
+            assertTrue("a folha continua aberta", aberta)
+            assertTrue("nenhuma foto foi entregue à tela", fotosRecebidas.isEmpty())
+
+            // Depois do intervalo, um toque de verdade confirma e bloqueia.
+            toqueEm += 500L
+            clicar("Bloquear")
+            esperar("um toque de verdade bloqueia") { binding(conversaBruno.conversationId)?.blocked == true }
+            esperar("a folha fechou") { !aberta }
+        } finally {
+            rapidTapClock = SystemClock::uptimeMillis
+        }
     }
 
     // ---- 04c e 09f: bloquear antes de escrever ---------------------------------------------------------------------------
@@ -435,6 +483,7 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
 
         clicar("Separar de Marcos Silva")
         mostra("Separar")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Separar")
         esperar("separou a conversa") { binding(a.conversationId)?.clientId == null }
         esperar("a folha fechou") { !aberta }

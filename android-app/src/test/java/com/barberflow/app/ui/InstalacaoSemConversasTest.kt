@@ -24,6 +24,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -310,6 +311,7 @@ class InstalacaoSemConversasTest : ShellHarness() {
         activity.click("Corrigir")
         activity.click("Separar de Diego Costa")
         activity.shows("Separar")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.tocarDuasVezes("Separar")
         val separada = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.clientId == null })
         assertNull(separada?.clientId)
@@ -323,6 +325,7 @@ class InstalacaoSemConversasTest : ShellHarness() {
         activity.shows("Bloquear")
         activity.click("Bloquear")
         activity.shows("Bloquear Carlos Zap?")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.tocarDuasVezes("Bloquear")
         val bloqueada = awaitDb({ db.dao().messagingBinding(idChat) }, { it?.blocked == true })
         assertTrue(bloqueada?.blocked == true)

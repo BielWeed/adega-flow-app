@@ -84,6 +84,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
@@ -258,6 +259,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     var categorySheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var categorySheetSession by rememberSaveable { mutableIntStateOf(0) }
+    val tapGuard = remember { RapidTapGuard() }
 
     val sortedCategories = remember(snapshot.categories) {
         sortCategoriesForDisplay(snapshot.categories)
@@ -513,13 +515,16 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                                 productSheetOpen = true
                             },
                             onToggleInStock = { newInStock ->
-                                host.execute {
-                                    val ok = finishDespiteRotation { repo.setProductInStock(product.id, newInStock) }
-                                    if (!ok) throw FeedbackNotice("Produto não encontrado.")
-                                    if (newInStock) {
-                                        "${product.name} voltou para o cardápio."
-                                    } else {
-                                        "${product.name} marcado em falta."
+                                // Só bloqueia toque vazado do fechamento de folha; chaves de produtos diferentes seguem livres.
+                                tapGuard.afterScreenChange {
+                                    host.execute {
+                                        val ok = finishDespiteRotation { repo.setProductInStock(product.id, newInStock) }
+                                        if (!ok) throw FeedbackNotice("Produto não encontrado.")
+                                        if (newInStock) {
+                                            "${product.name} voltou para o cardápio."
+                                        } else {
+                                            "${product.name} marcado em falta."
+                                        }
                                     }
                                 }
                             },
@@ -606,11 +611,14 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             defaultSortOrder = nextProductOrder,
             sessionKey = productSheetSession,
             onDismiss = {
+                tapGuard.screenChanged()
                 productSheetOpen = false
                 editingProductId = null
                 copySourceProductId = null
             },
             onSaved = { savedCategoryId ->
+                // Evita que o segundo toque em "Salvar produto" mude a chave de estoque atrás da folha.
+                tapGuard.screenChanged()
                 productSheetOpen = false
                 editingProductId = null
                 copySourceProductId = null
@@ -619,6 +627,8 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 }
             },
             onArchived = {
+                // Evita que o segundo toque em "Tirar do cardápio" mude a chave de estoque atrás da folha.
+                tapGuard.screenChanged()
                 productSheetOpen = false
                 editingProductId = null
                 copySourceProductId = null
@@ -648,10 +658,13 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             defaultSortOrder = nextCategoryOrder,
             sessionKey = categorySheetSession,
             onDismiss = {
+                tapGuard.screenChanged()
                 categorySheetOpen = false
                 editingCategoryId = null
             },
             onSaved = { savedCategoryId ->
+                // Evita que o segundo toque em "Salvar categoria" mude a chave de estoque atrás da folha.
+                tapGuard.screenChanged()
                 categorySheetOpen = false
                 editingCategoryId = null
                 selectedCategoryId = savedCategoryId

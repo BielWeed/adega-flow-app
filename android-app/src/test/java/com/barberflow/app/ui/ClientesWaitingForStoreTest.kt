@@ -199,6 +199,82 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         assertNull("um toque de verdade devolve o José", awaitDb({ db.dao().conversation(chatJose) }, { it == null }))
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `closing client detail or edit sheet ignores an immediate tap on the waiting card return button`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        seedConversation(chatMaria, maria)
+        seedConversation(chatJose, jose, step = null, reason = null)
+        runBlocking { check(ConversationBindings(db).pause(chatJose, now = now - 5 * 60_000L)) }
+
+        val activity = clientes()
+        activity.shows("Esperando atendimento (1)", "José Teste")
+
+        fun awaitReturnEnabled() {
+            var tries = 0
+            while (tries++ < 40) {
+                val btn = activity.returnButtons().singleOrNull()
+                if (btn != null && btn.config.getOrNull(SemanticsProperties.Disabled) == null) return
+                Thread.sleep(25)
+                settle()
+            }
+            error("botão Devolver ao robô continuou desligado")
+        }
+
+        fun awaitNotShowing(label: String) {
+            var tries = 0
+            while (texts(activity).any { it == label } && tries++ < 40) {
+                Thread.sleep(25)
+                settle()
+            }
+        }
+
+        fun waitForAnyWrite() = repeat(10) {
+            Thread.sleep(30)
+            settle()
+        }
+
+        // 1) Fechar a ficha do cliente (ClienteDetalheSheet) e tocar logo em "Devolver ao robô" da lista.
+        activity.click("José Teste")
+        activity.shows("ROBÔ PARA ESTA PESSOA", "Devolver ao robô")
+        activity.click("Devolver ao robô")
+        awaitDb({ db.dao().messagingBinding(chatJose)?.paused }, { it == false })
+        awaitNotShowing("ROBÔ PARA ESTA PESSOA")
+        awaitReturnEnabled()
+
+        tapAt += 200L
+        activity.clickReturn("Maria Teste")
+        waitForAnyWrite()
+        runBlocking {
+            assertEquals("segundo toque após fechar a ficha não devolve Maria", "HANDOFF", db.dao().conversation(chatMaria)?.step)
+            assertNotNull(db.dao().messagingBinding(chatMaria)?.attentionReason)
+        }
+
+        // 2) Fechar a folha de edição (ClienteEditarSheet) e tocar logo em "Devolver ao robô" da lista.
+        tapAt += 500L
+        activity.click("José Teste")
+        activity.shows("Editar")
+        activity.click("Editar")
+        activity.shows("Editar cliente", "Salvar cliente")
+        activity.click("Salvar cliente")
+        awaitNotShowing("Editar cliente")
+        awaitReturnEnabled()
+
+        tapAt += 200L
+        activity.clickReturn("Maria Teste")
+        waitForAnyWrite()
+        runBlocking {
+            assertEquals("segundo toque após fechar a edição não devolve Maria", "HANDOFF", db.dao().conversation(chatMaria)?.step)
+            assertNotNull(db.dao().messagingBinding(chatMaria)?.attentionReason)
+        }
+
+        // Um toque de verdade devolve Maria normalmente.
+        tapAt += 500L
+        activity.clickReturn("Maria Teste")
+        assertNull("um toque de verdade devolve Maria", awaitDb({ db.dao().conversation(chatMaria) }, { it == null }))
+    }
+
     @Test fun `on a 360dp phone the return button goes below the name so the name is never squeezed`() {
         seedConversation(chatMaria, maria)
         val activity = clientes()

@@ -7,7 +7,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
+import com.barberflow.app.ui.RapidTapGuard
 
 /**
  * Confirmação antes de bloquear uma conversa. É o que sobrou do painel de Conversas, que saiu quando as conversas passaram para a
@@ -20,6 +22,8 @@ internal fun BlockConfirmationDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Já nasce marcado: impede que o segundo toque de quem abriu o diálogo confirme o bloqueio sem a dona ler.
+    val tapGuard = remember { RapidTapGuard().apply { screenChanged() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(blockConfirmationTitle(name)) },
@@ -27,7 +31,7 @@ internal fun BlockConfirmationDialog(
         confirmButton = {
             TextButton(
                 enabled = !busy,
-                onClick = onConfirm,
+                onClick = { tapGuard.tap(onConfirm) },
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),

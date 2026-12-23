@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.barberflow.app.ui.RapidTapGuard
 
 /** A partir daqui os dois botões vão um embaixo do outro (o desenho empilha quando o texto não cabe lado a lado). */
 private const val ESCALA_BOTOES_EMPILHADOS = 1.3f
@@ -53,6 +55,8 @@ internal fun ConfirmacaoPilula(
 ) {
     val cores = MaterialTheme.colorScheme
     val empilha = LocalDensity.current.fontScale >= ESCALA_BOTOES_EMPILHADOS
+    // Já nasce marcado: impede que o segundo toque de quem abriu o diálogo confirme sem a dona ler.
+    val tapGuard = remember { RapidTapGuard().apply { screenChanged() } }
     // Largura nossa (24 dp de cada lado, como no desenho) em vez da do sistema, que varia de aparelho para aparelho.
     BasicAlertDialog(
         onDismissRequest = { if (!ocupado) onCancelar() },
@@ -86,7 +90,7 @@ internal fun ConfirmacaoPilula(
                         rotulo = confirmar,
                         habilitado = !ocupado,
                         modificador = modificador,
-                        onClick = onConfirmar,
+                        onClick = { tapGuard.tap(onConfirmar) },
                         fundo = if (destrutiva) cores.error else cores.primary,
                         tom = if (destrutiva) cores.onError else cores.onPrimary,
                         borda = null,

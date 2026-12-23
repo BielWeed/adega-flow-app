@@ -24,7 +24,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -129,6 +131,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         mostra("Devolver ao robô", "Bloquear")
         clicar("Bloquear")
         mostra("Bloquear Bruno Lima?")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("o bloqueio foi gravado") { binding(conversaBruno.conversationId)?.blocked == true }
         esperar("a faixa apareceu") { texts().contains("Bruno Lima bloqueado.") }
@@ -146,6 +149,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         abrirTela()
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("a faixa apareceu") { texts().contains("Desfazer") }
 
@@ -166,6 +170,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         abrirTela()
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("a faixa apareceu") { texts().contains("Desfazer") }
         // Antes do toque, o dono desbloqueia por outro caminho: a geração da conversa mudou e o desfazer não vale mais.
@@ -348,6 +353,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         abrirTela()
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("a faixa apareceu") { texts().contains("Desfazer") }
 
@@ -393,6 +399,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
     private fun bloquearBruno() {
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("o bloqueio foi gravado") { binding(conversaBruno.conversationId)?.blocked == true }
         esperar("a faixa apareceu") { texts().contains("Desfazer") }
@@ -500,6 +507,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         settle()
         clicar("Bruno Lima")
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("o segundo bloqueio foi gravado") { binding(conversaBruno.conversationId)?.blocked == true }
         esperar("a segunda faixa pediu o seu relógio") { esperas.size == 2 }
@@ -613,6 +621,7 @@ class ClientesScreenTest : ClientesTelaHarness() {
         dados = lerDados()
         settle()
         clicar("Bloquear")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
         esperar("bloqueou o Renato") { binding(conversaRenato.conversationId)?.blocked == true }
         assertEquals("o Bruno não foi tocado", false, binding(conversaBruno.conversationId)?.blocked)
