@@ -416,8 +416,8 @@ internal class ContatosImportacao(
         private lateinit var conversas: List<MessagingBindingEntity>
         /** Telefones com DDD (rótulo ou número informado pelo WhatsApp) de conversas reais bloqueadas. */
         private lateinit var telefonesDeConversasBloqueadas: List<NumeroContato>
-        /** Conversas reais (não marcadores) cujo rótulo tem cara de telefone com DDD, ordenadas por id. */
-        private lateinit var conversasPorTelefone: List<Pair<MessagingBindingEntity, NumeroContato>>
+        /** Conversas reais sem nome comparável (telefone, "~Apelido", etc.) com telefone com DDD informado pelo WhatsApp. */
+        private lateinit var conversasPorTelefone: List<Pair<MessagingBindingEntity, List<NumeroContato>>>
         private lateinit var porChave: Map<String, ContatoReconhecido>
         private lateinit var chavesRepetidas: Set<String>
 
@@ -439,12 +439,11 @@ internal class ContatosImportacao(
             conversas = clientes.allMessagingBindings()
             jaBloqueadasNoInicio = conversas.filter { !isContactPreBlock(it) && it.blocked }.mapTo(HashSet()) { it.conversationId }
             conversasPorTelefone = conversas.mapNotNull { conversa ->
-                if (isContactPreBlock(conversa)) return@mapNotNull null
-                val limpo = contactDisplayName(conversa.displayLabel)
-                if (!pareceRotuloDeTelefone(limpo)) return@mapNotNull null
-                val numero = NumeroContato(limpo, null, 0, null)
-                if (!numero.temDdd()) return@mapNotNull null
-                conversa to numero
+                // Conversa com nome comparável só entra pelo nome: usar detectedPhone aqui bloquearia outro contato com número em comum.
+                if (isContactPreBlock(conversa) || isMatchableLabel(conversa.displayLabel)) return@mapNotNull null
+                val telefones = telefonesComDddDaConversa(conversa, clienteDaConversa = null)
+                if (telefones.isEmpty()) return@mapNotNull null
+                conversa to telefones
             }.sortedBy { it.first.conversationId }
             telefonesDeConversasBloqueadas = conversas
                 .filter { !isContactPreBlock(it) && it.blocked }
@@ -838,10 +837,10 @@ internal class ContatosImportacao(
         }
 
         /**
-         * Quantos números distintos do contato ficaram sem conversa alcançada em [alcancadas]. Conversas com rótulo de
-         * telefone cobrem os números a que correspondem; conversas pelo nome cobrem até a própria quantidade (não se sabe
-         * de qual número vieram), menos as de telefone diferente ([telefoneDiferente]): essas continuam bloqueadas, mas
-         * podem ser de outra pessoa com o mesmo nome, e a escolhida ficaria sem bloqueio nenhum.
+         * Quantos números distintos do contato ficaram sem conversa alcançada em [alcancadas]. Conversas casadas pelo
+         * telefone (rótulo ou `detectedPhone`) cobrem os números a que correspondem; conversas pelo nome cobrem até a
+         * própria quantidade (não se sabe de qual número vieram), menos as de telefone diferente ([telefoneDiferente]):
+         * essas continuam bloqueadas, mas podem ser de outra pessoa com o mesmo nome, e a escolhida ficaria sem bloqueio nenhum.
          * Acima de 1, o marcador ganha a marca `varios:` para continuar valendo para os outros números.
          */
         private suspend fun numerosSemConversaAlcancada(
@@ -852,7 +851,7 @@ internal class ContatosImportacao(
             val idsAlcancados = alcancadas.mapTo(HashSet()) { it.conversationId }
             val comTelefone = conversasPorTelefone.filter { (conversa, _) -> conversa.conversationId in idsAlcancados }
             val idsComTelefone = comTelefone.mapTo(HashSet()) { (conversa, _) -> conversa.conversationId }
-            val numerosAlcancados = comTelefone.map { (_, numero) -> numero }
+            val numerosAlcancados = comTelefone.flatMap { (_, numeros) -> numeros }
             val semTelefoneAlcancado = distintos.count { numero ->
                 numerosAlcancados.none { alcancado -> mesmoTelefoneSemDuvidaDeDdd(numero, alcancado) }
             }
@@ -875,16 +874,18 @@ internal class ContatosImportacao(
 
         /**
          * As conversas reais (não marcadores) que o bloqueio deste contato alcança: as com o nome dele, menos as provadas de outra
-         * pessoa ([provadaDeOutraPessoa]: bloquear calaria o robô para uma freguesa e gastaria o bloqueio), e as cujo rótulo tem
-         * cara de telefone igual a um número dele com DDD dos dois lados ([mesmoTelefoneSemDuvidaDeDdd]), sem conflito entre
-         * contatos marcados que não sejam a mesma pessoa.
+         * pessoa ([provadaDeOutraPessoa]: bloquear calaria o robô para uma freguesa e gastaria o bloqueio), e as sem nome
+         * comparável cujo telefone informado pelo WhatsApp (rótulo ou `detectedPhone`) é igual a um número dele com DDD dos
+         * dois lados ([mesmoTelefoneSemDuvidaDeDdd]), sem conflito entre contatos marcados que não sejam a mesma pessoa.
          */
         private suspend fun alcancadasParaBloquear(contato: ContatoCelular): ConversasAlcancadas {
             val peloNome = conversasDoNome(contato)
-            // Antes de olhar os marcados: sem conversa com rótulo de telefone não há o que comparar (a conta seria ao quadrado).
+            // Antes de olhar os marcados: sem conversa casável por telefone não há o que comparar (a conta seria ao quadrado).
             if (conversasPorTelefone.isEmpty()) return ConversasAlcancadas(peloNome, emptyList())
-            val casadas = conversasPorTelefone.mapNotNull { (conversa, numeroDoRotulo) ->
-                val numeros = contato.numeros.filter { mesmoTelefoneSemDuvidaDeDdd(it, numeroDoRotulo) }
+            val casadas = conversasPorTelefone.mapNotNull { (conversa, telefonesDaConversa) ->
+                val numeros = contato.numeros.filter { numero ->
+                    telefonesDaConversa.any { mesmoTelefoneSemDuvidaDeDdd(numero, it) }
+                }
                 if (numeros.isEmpty()) null else conversa to numeros
             }
             if (casadas.isEmpty()) return ConversasAlcancadas(peloNome, emptyList())
