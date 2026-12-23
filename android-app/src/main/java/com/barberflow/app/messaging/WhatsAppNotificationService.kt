@@ -750,7 +750,6 @@ class WhatsAppNotificationService : NotificationListenerService() {
         enabled = { authorized() },
         now = { clock() },
         settings = settings,
-        onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
     )
 
     private fun replyOutboxIds(batch: OperationalBatch): Set<String> =

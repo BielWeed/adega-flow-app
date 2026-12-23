@@ -508,7 +508,7 @@ internal fun ClienteEditarSheet(
                                 val conversas = db.dao().bindingsForClient(cliente.id)
                                 val apagado = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
                                 // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
-                                if (apagado is EraseResult.Erased) {
+                                if (false && apagado is EraseResult.Erased) {
                                     conversas.forEach { StoreRequestAlerts(appContext).ownerReturned(it.conversationId) }
                                 }
                                 apagado

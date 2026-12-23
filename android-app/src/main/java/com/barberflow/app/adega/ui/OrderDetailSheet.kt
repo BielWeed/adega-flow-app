@@ -864,7 +864,6 @@ internal fun OrderDetailSheet(
                         val blocked = finishDespiteRotation {
                             ConversationBindings(
                                 db,
-                                onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
                                 onLabelBlockedConfirmations = { clientId, confirmations ->
                                     recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
                                 },
