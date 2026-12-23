@@ -101,7 +101,7 @@ internal fun exportBackupFailureMessage(error: Throwable): String = when (error)
 
 /** Texto da cópia parcial (ainda sujeito a revisão do dono); isolado aqui para ser fácil de trocar. */
 internal fun partialBackupSavedMessage(fromDateFormatted: String): String =
-    "Cópia salva com os pedidos desde $fromDateFormatted. Os mais antigos só existem neste celular: restaurar aqui apaga esses."
+    "Cópia salva. Parte dos pedidos de antes de $fromDateFormatted ficou de fora e continua só neste celular."
 
 /** Mensagem e tipo do aviso após salvar a cópia: completa, parcial (com data do corte) ou acima do limite. */
 internal fun exportBackupFeedback(

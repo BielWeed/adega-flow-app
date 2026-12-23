@@ -2460,6 +2460,16 @@ class LocalDataTransferTest {
         }
         assertNotNull(targetDb.orders().order("ord-cancelled-antigo"))
 
+        // A data mostrada à loja é verdadeira: todo pedido que ficou de fora é de antes desse dia.
+        val shownDate = java.time.LocalDate.parse(
+            Regex("\\d{2}/\\d{2}/\\d{4}").find(exportBackupFeedback(summary, saoPauloZone).first)!!.value,
+            java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"),
+        )
+        for (i in 0 until 13) {
+            val createdAt = requireNotNull(sourceDb.orders().order("ord-old-$i")).createdAt
+            assertTrue(Instant.ofEpochMilli(createdAt).atZone(saoPauloZone).toLocalDate().isBefore(shownDate))
+        }
+
         // Nada protegido ficou de fora.
         assertEquals(sourceDb.catalog().categories(), targetDb.catalog().categories())
         assertEquals(sourceDb.catalog().products(), targetDb.catalog().products())
@@ -2850,16 +2860,16 @@ class LocalDataTransferTest {
             ordersFromEpochMs = cutoffMs,
         )
         assertEquals(
-            "Cópia salva com os pedidos desde 04/06/2026. Os mais antigos só existem neste celular: restaurar aqui apaga esses." to FeedbackKind.WARNING,
+            "Cópia salva. Parte dos pedidos de antes de 04/06/2026 ficou de fora e continua só neste celular." to FeedbackKind.WARNING,
             exportBackupFeedback(partial, saoPauloZone),
         )
         assertEquals(
-            "Cópia salva com os pedidos desde 05/06/2026. Os mais antigos só existem neste celular: restaurar aqui apaga esses." to FeedbackKind.WARNING,
+            "Cópia salva. Parte dos pedidos de antes de 05/06/2026 ficou de fora e continua só neste celular." to FeedbackKind.WARNING,
             exportBackupFeedback(partial, ZoneId.of("UTC")),
         )
-        // O corte caiu no meio do dia 04: a manhã dele ficou de fora, e a promessa começa no dia 05.
+        // O corte caiu no meio do dia 04: a manhã dele ficou de fora, então o que falta é de antes do dia 05.
         assertEquals(
-            "Cópia salva com os pedidos desde 05/06/2026. Os mais antigos só existem neste celular: restaurar aqui apaga esses." to FeedbackKind.WARNING,
+            "Cópia salva. Parte dos pedidos de antes de 05/06/2026 ficou de fora e continua só neste celular." to FeedbackKind.WARNING,
             exportBackupFeedback(partial.copy(lastLeftOutEpochMs = cutoffMs - 3_600_000L), saoPauloZone),
         )
 
