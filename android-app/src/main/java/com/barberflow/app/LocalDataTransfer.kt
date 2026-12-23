@@ -1172,11 +1172,9 @@ class LocalDataTransfer(
             val restoreHandoff = hasHandoffAttention && !pauseAlreadyExpired
             val safeHandoffAt = if (restoreHandoff) {
                 val at = raw.attentionAt
-                // O anti-laço volta sozinho 1 hora depois desta hora: sem uma hora que valha, conta da restauração.
-                val unusable = if (raw.attentionReason == AttentionReason.LOOP.name) nowMs else 0L
                 when {
-                    at == null || at <= 0L -> unusable
-                    at - nowMs > FUTURE_GENERATION_TOLERANCE_MS -> unusable
+                    at == null || at <= 0L -> 0L
+                    at - nowMs > FUTURE_GENERATION_TOLERANCE_MS -> 0L
                     at > nowMs -> nowMs
                     else -> at
                 }

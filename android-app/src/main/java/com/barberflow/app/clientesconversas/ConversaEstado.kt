@@ -10,7 +10,6 @@ import com.barberflow.app.messaging.PAUSE_AUTO_RESUME_MS
 import com.barberflow.app.messaging.conversationDisplayState
 import com.barberflow.app.messaging.isLegacyHumanStep
 import com.barberflow.app.messaging.isWaitingForStore
-import com.barberflow.app.messaging.loopHandoffExpired
 import com.barberflow.app.messaging.pauseExpired
 import java.time.Instant
 import java.time.ZoneId
@@ -120,7 +119,7 @@ internal fun estadoDaConversa(
     if (roboGeralLigado) return estado
     return when (estado) {
         ConversaEstado.Bloqueado, ConversaEstado.BloqueadoSemEscrever -> estado
-        else -> ConversaEstado.RoboDesligadoParaTodos(estado, quandoLigar(estado, binding, session, now))
+        else -> ConversaEstado.RoboDesligadoParaTodos(estado, quandoLigar(estado, binding, now))
     }
 }
 
@@ -145,19 +144,6 @@ private fun pediuAtendimento(binding: MessagingBindingEntity, session: Conversat
 private fun parouPorLaco(binding: MessagingBindingEntity, session: ConversationSessionEntity?): Boolean =
     session?.step == "HANDOFF" && binding.attentionReason == AttentionReason.LOOP.name
 
-/**
- * Hora de volta do "O robô não entendeu": se a conversa foi pausada (fala do dono ou limite), vale a hora da pausa;
- * no anti-laço sem pausa (`HANDOFF` com `LOOP`), vale `attentionAt + 1 h` (mesmo critério de [loopHandoffExpired]).
- */
-private fun voltaEmDoNaoEntendeu(binding: MessagingBindingEntity, session: ConversationSessionEntity?): Long? =
-    if (binding.paused) {
-        voltaEmDaPausa(binding)
-    } else if (parouPorLaco(binding, session)) {
-        binding.attentionAt?.takeIf { it > 0L }?.let { it + PAUSE_AUTO_RESUME_MS }
-    } else {
-        null
-    }
-
 private fun estadoComRoboLigado(
     binding: MessagingBindingEntity,
     session: ConversationSessionEntity?,
@@ -173,7 +159,7 @@ private fun estadoComRoboLigado(
             clientId != null && clientId in shared -> ConversaEstado.DuasConversas
             pediuAtendimento(binding, session) -> ConversaEstado.PediuAtendimento(voltaEmDaPausa(binding))
             binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT || parouPorLaco(binding, session) ->
-                ConversaEstado.NaoEntendeu(voltaEmDoNaoEntendeu(binding, session))
+                ConversaEstado.NaoEntendeu(voltaEmDaPausa(binding))
             else -> voltaEmDaPausa(binding)?.let { ConversaEstado.ComVoceRespondeu(it) }
                 ?: ConversaEstado.ComVoceCorrigiu
         }
@@ -183,18 +169,13 @@ private fun estadoComRoboLigado(
 private fun quandoLigar(
     estado: ConversaEstado,
     binding: MessagingBindingEntity,
-    session: ConversationSessionEntity?,
     now: Long,
 ): QuandoLigar = when (estado) {
     is ConversaEstado.ComVoceRespondeu -> QuandoLigar.ContinuaComVoce(estado.voltaEm)
     ConversaEstado.ComVoceCorrigiu -> QuandoLigar.ContinuaComVoce(null)
     is ConversaEstado.PediuAtendimento -> QuandoLigar.ContinuaComVoce(estado.voltaEm)
     is ConversaEstado.NaoEntendeu -> QuandoLigar.ContinuaComVoce(estado.voltaEm)
-    ConversaEstado.RoboResponde -> if (pauseExpired(binding, now) || loopHandoffExpired(binding, session, now)) {
-        QuandoLigar.JaVoltaAoRobo
-    } else {
-        QuandoLigar.Nada
-    }
+    ConversaEstado.RoboResponde -> if (pauseExpired(binding, now)) QuandoLigar.JaVoltaAoRobo else QuandoLigar.Nada
     ConversaEstado.NaoConferido -> QuandoLigar.NaoConferido
     else -> QuandoLigar.Nada
 }

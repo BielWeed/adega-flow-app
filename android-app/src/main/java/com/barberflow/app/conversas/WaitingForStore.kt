@@ -4,7 +4,6 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.isWaitingForStore
-import com.barberflow.app.messaging.loopHandoffExpired
 import com.barberflow.app.messaging.pauseExpired
 import com.barberflow.app.messaging.sharedClientIds
 
@@ -43,9 +42,8 @@ internal fun waitingForStore(
     return bindings.asSequence()
         .mapNotNull { binding ->
             val session = handoffByConversation[binding.conversationId] ?: return@mapNotNull null
-            // Cliente ligado a mais de uma conversa: o robô se recusa a voltar, então a pausa/anti-laço vencido não tira o pedido da lista.
-            val robotComesBack = (pauseExpired(binding, now) || loopHandoffExpired(binding, session, now)) &&
-                (binding.clientId == null || binding.clientId !in sharedClients)
+            // Cliente ligado a mais de uma conversa: o robô se recusa a voltar, então a pausa vencida não tira o pedido da lista.
+            val robotComesBack = pauseExpired(binding, now) && (binding.clientId == null || binding.clientId !in sharedClients)
             if (!isWaitingForStore(binding, session) || robotComesBack) return@mapNotNull null
             WaitingForStore(
                 conversationId = binding.conversationId,

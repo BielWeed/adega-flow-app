@@ -382,19 +382,15 @@ class OperationalMessageProcessor(
                 }
             }
             // Pausa de 1 hora por conversa (fala do dono ou limite/anti-laço): retoma de forma preguiçosa na próxima mensagem,
-            // a menos que o próprio lote traga uma fala NOVA do dono mais recente que pausedAt (ou attentionAt no anti-laço).
-            // Sem timer: nada acontece enquanto ninguém escreve. Pedido que está com a loja e ainda sem resposta (HUMAN sem
-            // pausa) nem chega aqui; quando a loja responde, a fala dela grava a hora.
-            val expiredByPause = loadedBinding != null && pauseExpired(loadedBinding, currentTime)
-            val expiredByLoop = loadedBinding != null && !expiredByPause &&
-                loopHandoffExpired(loadedBinding, dao.conversation(batch.identityHash), currentTime)
-            val expiredPause = expiredByPause || expiredByLoop
+            // a menos que o próprio lote traga uma fala NOVA do dono mais recente que pausedAt (nesse caso, renova a hora).
+            // Sem timer: nada acontece enquanto ninguém escreve. Pedido que está com a loja e ainda sem resposta nem chega
+            // aqui (vínculo não pausado, pausedAt = 0); quando a loja responde, a fala dela grava a hora.
+            val expiredPause = loadedBinding != null && pauseExpired(loadedBinding, currentTime)
             val canAutoResume = expiredPause && wasEnabled && enabled()
             val resumedBinding = if (canAutoResume) {
                 // Mesmo corte do `ownSeen` abaixo: fala anterior à geração (troca de cliente no meio da pausa) não conta.
-                val pauseOriginAt = if (expiredByPause) loadedBinding!!.pausedAt else requireNotNull(loadedBinding!!.attentionAt)
                 val ownSpeechAfter = maxOf(
-                    effectiveOwnClockMark(pauseOriginAt, currentTime),
+                    effectiveOwnClockMark(loadedBinding!!.pausedAt, currentTime),
                     effectiveOwnClockMark(loadedBinding.automationSince, currentTime),
                     outboxOwnCutoff,
                 )
@@ -1360,10 +1356,9 @@ class OperationalMessageProcessor(
         val dao = db.dao()
         val binding = dao.messagingBinding(batch.identityHash)
         val session = dao.conversation(batch.identityHash)
-        val pauseExpiredBeforeOverdue = binding != null && (
-            (pauseExpired(binding, latestOverdueAt) && pauseExpired(binding, currentTime)) ||
-                (loopHandoffExpired(binding, session, latestOverdueAt) && loopHandoffExpired(binding, session, currentTime))
-            )
+        val pauseExpiredBeforeOverdue = binding != null &&
+            pauseExpired(binding, latestOverdueAt) &&
+            pauseExpired(binding, currentTime)
         if (binding != null) {
             if (binding.blocked) return false
             if (binding.paused && !pauseExpiredBeforeOverdue) return false
@@ -1977,14 +1972,10 @@ class OperationalMessageProcessor(
     /**
      * Pausa por limite: conta 1 hora da pausa, MENOS quando o pedido está com a loja e ainda sem resposta (sessão em
      * HANDOFF/HUMAN): o vínculo não estava pausado, então ninguém respondeu o pedido; pausedAt = 0 nunca volta sozinho.
-     * Quando a loja responder, a fala dela grava a hora (ver [ConversationBindings.pause]). Anti-laço não é pedido: conta 1 hora.
+     * Quando a loja responder, a fala dela grava a hora (ver [ConversationBindings.pause]).
      */
     private suspend fun quotaPausedAt(conversationId: String, currentTime: Long): Long =
-        if (parkedWithoutDeadline(db.dao().messagingBinding(conversationId), db.dao().conversation(conversationId))) {
-            0L
-        } else {
-            currentTime
-        }
+        if (stepNeedsOwner(db.dao().conversation(conversationId)?.step)) 0L else currentTime
 
     companion object {
         // The service may be recreated while a callback is finishing. Serialize all instances in this process.

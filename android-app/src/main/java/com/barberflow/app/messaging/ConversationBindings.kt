@@ -9,7 +9,6 @@ import com.barberflow.app.contatos.gravarEscolhaDoDono
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.contatos.separadaEventKey
-import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.OutboxEntity
@@ -37,33 +36,6 @@ internal fun pauseExpired(binding: ConversationBinding, now: Long): Boolean =
     binding.paused && !binding.blocked && binding.pausedAt > 0 && now - binding.pausedAt >= PAUSE_AUTO_RESUME_MS
 
 /**
- * Verdadeiro quando a parada por anti-laço (`HANDOFF` com `attentionReason == LOOP`, sem pausa do dono) já passou de
- * 1 hora e pode voltar sozinha ao robô. `attentionAt` ausente, `<= 0` ou no futuro nunca vence.
- */
-internal fun loopHandoffExpired(
-    binding: ConversationBinding,
-    session: ConversationSessionEntity?,
-    now: Long,
-): Boolean {
-    val at = binding.attentionAt ?: return false
-    return !binding.blocked &&
-        !binding.paused &&
-        session?.step == "HANDOFF" &&
-        binding.attentionReason == AttentionReason.LOOP.name &&
-        at > 0L &&
-        now >= at &&
-        now - at >= PAUSE_AUTO_RESUME_MS
-}
-
-/** Parada por anti-laço (`HANDOFF` com motivo `LOOP`), vencida ou não: o cliente não pediu uma pessoa, então ela sempre tem hora para acabar. */
-private fun stoppedByLoop(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
-    session?.step == "HANDOFF" && binding.attentionReason == AttentionReason.LOOP.name
-
-/** Conversa que só volta ao robô pela mão da dona: o cliente pediu uma pessoa e ninguém respondeu. O anti-laço não entra: volta em 1 hora. */
-internal fun parkedWithoutDeadline(binding: ConversationBinding?, session: ConversationSessionEntity?): Boolean =
-    stepNeedsOwner(session?.step) && (binding == null || !stoppedByLoop(binding, session))
-
-/**
  * Frase do diagnóstico para conversa pausada: com hora (`pausedAt > 0`) o robô volta sozinho 1 hora depois da última fala
  * do dono; sem hora (`0`: ligar/desligar cliente etc.) só o "Devolver ao robô" traz de volta.
  */
@@ -73,6 +45,9 @@ internal fun pausedConversationReason(binding: ConversationBinding): String =
     } else {
         "Conversa com o dono; o robô não responde até você devolver"
     }
+
+/** PROVA: simbolo inerte para os testes compilarem sobre a producao antiga. */
+internal fun loopHandoffExpired(binding: ConversationBinding, session: com.barberflow.app.data.ConversationSessionEntity?, now: Long): Boolean = false
 
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
     "Esse cliente já tem outra conversa ligada a ele, e o robô não assume duas: uma pessoa veria os pedidos da outra. Abra o cliente, toque em Corrigir e em \"Separar de …\" na conversa que não é dele."
@@ -266,8 +241,7 @@ class ConversationBindings(
         val session = dao.conversation(id)
         // Pausa vencida (mais de 1 hora) não vira pausa permanente por causa da troca de cliente; pausa dentro da hora
         // mantém a hora. Pedido que está com a loja e ainda sem resposta (HANDOFF/HUMAN sem pausa) segue parado sem hora.
-        // Anti-laço: vencido volta ao robô; dentro da hora vira pausa com a hora em que o robô parou.
-        val expiredPause = pauseExpired(current, now) || loopHandoffExpired(current, session, now)
+        val expiredPause = pauseExpired(current, now)
         val activePause = current.paused && !expiredPause
         val keepPaused = activePause || (!expiredPause && stepNeedsOwner(session?.step))
         // Lê confirmações PENDING e o cliente anterior na mesma transação, antes de cancelar a fila e trocar o vínculo.
@@ -281,11 +255,7 @@ class ConversationBindings(
                 clientId = clientId,
                 paused = keepPaused,
                 invalidStreak = 0,
-                pausedAt = when {
-                    activePause -> current.pausedAt
-                    keepPaused && stoppedByLoop(current, session) -> current.attentionAt?.takeIf { it > 0L } ?: now
-                    else -> 0L
-                },
+                pausedAt = if (activePause) current.pausedAt else 0L,
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
                 // A sessão acabou de ser apagada: o aviso de "pediu uma pessoa"/"laço" só faz sentido enquanto a conversa
@@ -308,10 +278,7 @@ class ConversationBindings(
         val futureAutomation = binding.automationSince - now > FUTURE_GENERATION_TOLERANCE_MS
         val futureProcessed = binding.lastProcessedAt - now > FUTURE_GENERATION_TOLERANCE_MS
         val futurePausedAt = binding.paused && binding.pausedAt > 0L && binding.pausedAt - now > FUTURE_GENERATION_TOLERANCE_MS
-        // Mesma regra para a hora do anti-laço. O pedido de atendente (HUMAN) não vence, então a hora dele não importa aqui.
-        val futureLoopAt = binding.attentionReason == AttentionReason.LOOP.name &&
-            (binding.attentionAt ?: 0L) - now > FUTURE_GENERATION_TOLERANCE_MS
-        if (!futureAutomation && !futureProcessed && !futurePausedAt && !futureLoopAt) return null
+        if (!futureAutomation && !futureProcessed && !futurePausedAt) return null
         return db.withTransaction {
             val pulled = pulledBackClockMark(now)
             val preserveRecognition = futureAutomation && ehConversaReconhecivel(db, binding)
@@ -319,7 +286,6 @@ class ConversationBindings(
                 automationSince = if (futureAutomation) pulled else binding.automationSince,
                 lastProcessedAt = if (futureProcessed) pulled else binding.lastProcessedAt,
                 pausedAt = if (futurePausedAt) now.coerceAtLeast(1L) else binding.pausedAt,
-                attentionAt = if (futureLoopAt) now.coerceAtLeast(1L) else binding.attentionAt,
             )
             db.dao().saveMessagingBinding(updated)
             // A marca de "devolvida ao robô" é amarrada à geração: acompanha a hora nova.
@@ -346,7 +312,7 @@ class ConversationBindings(
         } else {
             current.invalidStreak
         }
-        val waitingUnanswered = needsAttention && !current.paused && parkedWithoutDeadline(current, db.dao().conversation(id))
+        val waitingUnanswered = needsAttention && !current.paused && stepNeedsOwner(db.dao().conversation(id)?.step)
         val pausedAt = when {
             waitingUnanswered -> 0L
             needsAttention && current.paused && current.pausedAt - now <= FUTURE_GENERATION_TOLERANCE_MS -> current.pausedAt
@@ -414,25 +380,19 @@ class ConversationBindings(
     }
 
     /**
-     * Retoma a conversa DENTRO da transação do chamador se a pausa ou a parada por anti-laço já passou de 1 hora
-     * (ver [pauseExpired], [loopHandoffExpired]).
-     * A geração nova é o fim da hora (`pausedAt` ou `attentionAt` + `PAUSE_AUTO_RESUME_MS`) arredondado para BAIXO ao
-     * segundo, menos 1 ms (e não "agora"): mensagem do cliente que chegou antes do fim da hora continua ignorada e a que
-     * chegou depois é respondida no mesmo lote. O arredondamento existe porque o WhatsApp entrega a hora da mensagem
-     * cortada no segundo, e `pausedAt`/`attentionAt` têm milissegundos: sem ele, a mensagem das 11:00:00.800 chega como
-     * 11:00:00.000, fica abaixo da geração 11:00:00.500 (o filtro é `timestamp > automationSince`, estrito) e o cliente
-     * nunca é respondido, nem na reentrega. Mesmas recusas do "Devolver ao robô" (bloqueada, cliente apagado, cliente
-     * ligado a outra conversa): nesses casos não mexe em nada e devolve `false`.
+     * Retoma a conversa DENTRO da transação do chamador se a pausa já passou de 1 hora (ver [pauseExpired]).
+     * A geração nova é o fim da hora (`pausedAt + PAUSE_AUTO_RESUME_MS`) arredondado para BAIXO ao segundo, menos 1 ms (e não
+     * "agora"): mensagem do cliente que chegou antes do fim da hora continua ignorada e a que chegou depois é respondida no
+     * mesmo lote. O arredondamento existe porque o WhatsApp entrega a hora da mensagem cortada no segundo, e `pausedAt` tem
+     * milissegundos: sem ele, a mensagem das 11:00:00.800 chega como 11:00:00.000, fica abaixo da geração 11:00:00.500
+     * (o filtro é `timestamp > automationSince`, estrito) e o cliente nunca é respondido, nem na reentrega. Mesmas recusas do "Devolver ao robô"
+     * (bloqueada, cliente apagado, cliente ligado a outra conversa): nesses casos não mexe em nada e devolve `false`.
      */
     internal suspend fun autoResumeIfExpired(id: String, now: Long): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
-        val pausedFrom = when {
-            pauseExpired(current, now) -> current.pausedAt
-            loopHandoffExpired(current, db.dao().conversation(id), now) -> requireNotNull(current.attentionAt)
-            else -> return@withTransaction false
-        }
-        resumeRowInTransaction(current, resumeGeneration(pausedFrom)).resumed
+        if (!pauseExpired(current, now)) return@withTransaction false
+        resumeRowInTransaction(current, resumeGeneration(current.pausedAt)).resumed
     }
 
     private suspend fun resumeInTransaction(id: String, now: Long): ResumeOutcome = db.withTransaction {
