@@ -800,6 +800,11 @@ class PedidosScreenTest : ShellHarness() {
             val clientId = requireNotNull(order.order.clientId)
             val client = requireNotNull(db.dao().client(clientId))
             db.dao().saveClient(client.copy(anonymizedAt = fixedNow - 10_000L))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    chatAna, "Conversa", clientId, paused = false, lastSeenAt = fixedNow, detectedPhone = "5534988880000",
+                ),
+            )
             requireNotNull(store.order(order.order.id))
         }
         assertTrue(created.order.conversationId != null)

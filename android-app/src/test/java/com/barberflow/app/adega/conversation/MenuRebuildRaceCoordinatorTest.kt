@@ -366,6 +366,33 @@ class MenuRebuildRaceCoordinatorTest {
         assertEquals("o 1 da lista nova é o cartão", PaymentMethod.CARD, state().paymentMethod)
     }
 
+    // ---------- Volta ao carrinho ----------
+
+    @Test
+    fun `back to the cart - numbers sent together with voltar neither remove an item nor close the order`() = runBlocking<Unit> {
+        toProductList()
+        say("1") // Heineken → TEMPERATURE
+        say("1") // Gelada → QUANTITY
+        say("2") // 2x → CART
+        assertEquals(OrderStep.CART, state().step)
+        val cart = state().cart
+        assertEquals(1, cart.size)
+        say("4") // primeira categoria → PRODUCT
+        assertEquals(OrderStep.PRODUCT, state().step)
+
+        val backId = requireNotNull(burst("voltar").outboxId)
+        for (number in listOf("3", "2", "1")) {
+            assertNull(number, burst(number).reply)
+            assertEquals(number, OrderStep.CART, state().step)
+            assertEquals(number, cart, state().cart)
+        }
+        assertEquals("o carrinho continua na fila para sair", listOf(backId), pendingIds())
+
+        markSent(backId)
+        say("3")
+        assertEquals("depois que o carrinho sai, o 3 tira o item", emptyList<String>(), state().cart.map { it.productId })
+    }
+
     // ---------- Mídia no menu refeito ----------
 
     @Test

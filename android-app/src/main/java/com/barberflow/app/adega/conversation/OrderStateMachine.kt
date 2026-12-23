@@ -1017,12 +1017,13 @@ class OrderStateMachine(
     /**
      * Com itens, volta ao carrinho, que também lista as categorias: a lista de categorias sozinha não tem saída para ele, e o
      * cliente que só foi olhar outra categoria ficava entre escolher mais um produto e o "0", que apaga o pedido.
+     * O número mandado junto com o "voltar" era para as categorias: segura até o carrinho sair, para não tirar item nem fechar.
      */
     private fun backFromProduct(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
         if (state.cart.isEmpty()) {
             openCategories(state, ctx, page = 0)
         } else {
-            openCart(state, state.cart, ctx, feedback = "")
+            openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
         }
 
     private fun backFromVariant(
