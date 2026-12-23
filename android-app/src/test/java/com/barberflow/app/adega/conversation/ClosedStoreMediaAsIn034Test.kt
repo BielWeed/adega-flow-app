@@ -15,6 +15,9 @@ import org.junit.Test
  * que o código de `0e26f02` devolveu: estado, efeitos, resposta, texto e opções nas duas formatações. Ele foi gerado
  * rodando [cases] sobre `0e26f02`, sem nenhuma das correções da 0.3.5c. Se este teste falhar, o comportamento da mídia com
  * a loja fechada mudou em relação à 0.3.4; a mensagem diz quais casos e mostra o primeiro.
+ *
+ * Única diferença aceita, da 0.4.22: a mídia no primeiro contato não anota mais que o aviso de privacidade foi mostrado,
+ * porque a pergunta do nome sai sem ele. [withOldPrivacyMark] devolve só essa marca, para o resto continuar comparado.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -76,6 +79,17 @@ class ClosedStoreMediaAsIn034Test {
             java.security.MessageDigest.getInstance("SHA-256").digest(text.replace("\r\n", "\n").toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
 
+        private fun withOldPrivacyMark(label: String, decision: String): String {
+            assertTrue("$label: a mídia não mostra o aviso e não pode anotá-lo", "MarkLgpdNoticeShown" !in decision)
+            if (!label.startsWith("sem nome / START /")) return decision
+            val media = "effects=[MarkAttention(reason=MEDIA)]"
+            return if (media in decision) {
+                decision.replace(media, "effects=[MarkAttention(reason=MEDIA), MarkLgpdNoticeShown]")
+            } else {
+                decision.replace("effects=[]", "effects=[MarkLgpdNoticeShown]")
+            }
+        }
+
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */
         fun cases(): Map<String, String> {
             val registered = AdegaTestFixture.confirmedCustomer()
@@ -131,7 +145,8 @@ class ClosedStoreMediaAsIn034Test {
                             } else {
                                 // Desde a 0.4.5 o campo `rebuiltOutboxId` da referência se chama `screenOutboxId`; o resto
                                 // do texto tem de ser igual.
-                                case.append(decision.toString().replace("screenOutboxId=", "rebuiltOutboxId=")).append('\n')
+                                case.append(withOldPrivacyMark(label, decision.toString()).replace("screenOutboxId=", "rebuiltOutboxId="))
+                                    .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
                                     case.append("[emoji] ").append(withEmojis.format(reply)).append('\n')

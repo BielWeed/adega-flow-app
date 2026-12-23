@@ -318,6 +318,10 @@ class OrderConversationCoordinator(
                 id != null && dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
                     .any { it.id == id && it.mayHaveArrived() }
             }
+        // Aviso de privacidade escrito e nunca enviado (rajada, falha): o cliente não o viu, mesmo com a marca no cadastro.
+        val privacyNoticeUndelivered = dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
+            .filter { PRIVACY_NOTICE in it.body }
+            .let { notices -> notices.isNotEmpty() && notices.none { it.mayHaveArrived() } }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
         val outcome = runner.executeWithSession(
@@ -331,6 +335,7 @@ class OrderConversationCoordinator(
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screen != Screen.REACHED,
+            privacyNoticeUndelivered = privacyNoticeUndelivered,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }

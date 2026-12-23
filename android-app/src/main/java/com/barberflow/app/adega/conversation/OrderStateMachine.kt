@@ -51,12 +51,39 @@ class OrderStateMachine(
     ): OrderDecision {
         val decision = decide(state, input, ctx)
         if (decision !is OrderDecision.Reply) return decision
+        return withPrivacyNotice(withClosedNotice(state, decision, ctx), ctx)
+    }
+
+    private fun withClosedNotice(
+        state: OrderConversationState,
+        decision: OrderDecision.Reply,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
         val windowed = applyClosedNoticeWindow(state, decision, ctx)
         // Com a tela perdida, o "0" no cadastro e o APAGAR repetido trazem a pergunta inteira de novo: é ela que precisa sair.
         val asksAgain = windowed.reply is OrderReply.AskName ||
             windowed.reply is OrderReply.AskAge18 ||
             windowed.reply == OrderReply.LgpdConfirm
         return if (ctx.screenUndelivered && asksAgain) windowed.copy(menuRebuilt = true) else windowed
+    }
+
+    /**
+     * Único lugar que põe e anota o aviso de privacidade (LGPD): a pergunta do nome sempre o traz, e a da idade o traz para
+     * quem ainda não o viu (nome já confirmado, ou conversa começada por mídia ou localização, em que a pergunta do nome
+     * sai sem ele). Só anota quando a resposta do turno leva o aviso de verdade.
+     */
+    private fun withPrivacyNotice(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
+        val reply = decision.reply
+        val unseen = ctx.customer.lgpdNoticeShownAt == null || ctx.privacyNoticeUndelivered
+        return when {
+            !unseen -> decision
+            reply is OrderReply.AskName -> decision.copy(effects = decision.effects + OrderEffect.MarkLgpdNoticeShown)
+            reply is OrderReply.AskAge18 -> decision.copy(
+                reply = reply.copy(showPrivacyNotice = true),
+                effects = decision.effects + OrderEffect.MarkLgpdNoticeShown,
+            )
+            else -> decision
+        }
     }
 
     /**
@@ -236,7 +263,7 @@ class OrderStateMachine(
         draft: OrderDraft,
         result: CreateOrderResult,
         ctx: OrderTurnContext,
-    ): OrderDecision.Reply = OrderCheckout.handleAfterOrder(state, draft, result, ctx, newOrderKey)
+    ): OrderDecision.Reply = withPrivacyNotice(OrderCheckout.handleAfterOrder(state, draft, result, ctx, newOrderKey), ctx)
 
     /** Devolve a conversa ao robô após atendimento humano (`HANDOFF` → `START`, novo `orderKey`). */
     fun resumed(state: OrderConversationState): OrderConversationState =
@@ -371,7 +398,6 @@ class OrderStateMachine(
         val extraEffects = mutableListOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA))
         val targetState = when {
             state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
-                extraEffects += OrderEffect.MarkLgpdNoticeShown
                 state.copy(
                     step = OrderStep.ASK_NAME,
                     firstContact = true,
@@ -497,7 +523,6 @@ class OrderStateMachine(
                 val effects = mutableListOf<OrderEffect>()
                 val nextState = when {
                     state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
-                        effects += OrderEffect.MarkLgpdNoticeShown
                         state.copy(
                             step = OrderStep.ASK_NAME,
                             firstContact = true,
@@ -581,7 +606,6 @@ class OrderStateMachine(
             )
         }
         if (!ctx.customer.nameConfirmed) {
-            val effects = if (state.step == OrderStep.START) listOf(OrderEffect.MarkLgpdNoticeShown) else emptyList()
             return OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.ASK_NAME,
@@ -597,7 +621,6 @@ class OrderStateMachine(
                     softErrorCount = 0,
                 ),
                 reply = OrderReply.AskName(storeDisplayName(ctx.settings)),
-                effects = effects,
             )
         }
         if (ctx.customer.age18ConfirmedAt == null && !state.minorThisSession) {
@@ -630,7 +653,6 @@ class OrderStateMachine(
                     firstContact = true,
                 ),
                 reply = OrderReply.AskName(storeDisplayName(ctx.settings)),
-                effects = listOf(OrderEffect.MarkLgpdNoticeShown),
             )
         }
         if (ctx.customer.age18ConfirmedAt == null) {
@@ -691,7 +713,6 @@ class OrderStateMachine(
                     firstContact = true,
                 ),
                 reply = OrderReply.AskName(storeDisplayName(ctx.settings)),
-                effects = listOf(OrderEffect.MarkLgpdNoticeShown),
             )
         }
         if (ctx.customer.age18ConfirmedAt == null && !state.minorThisSession) {
@@ -1606,7 +1627,6 @@ class OrderStateMachine(
                     firstContact = true,
                 ),
                 reply = OrderReply.AskName(storeDisplayName(ctx.settings)),
-                effects = listOf(OrderEffect.MarkLgpdNoticeShown),
             )
         }
         if (ctx.customer.age18ConfirmedAt == null && !state.minorThisSession) {

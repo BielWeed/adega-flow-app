@@ -20,7 +20,10 @@ class NameAndHumanCommandTest {
 
     private fun askingName() = OrderConversationState(step = OrderStep.ASK_NAME, orderKey = "nm-0", firstContact = true)
 
-    private fun answer(text: String): OrderDecision.Reply = machine.handle(askingName(), OrderInput(text), newCtx) as OrderDecision.Reply
+    /** Quem responde o nome já recebeu a pergunta inteira, com o aviso de privacidade. */
+    private val askedCtx = newCtx.copy(customer = newCtx.customer.copy(lgpdNoticeShownAt = AdegaTestFixture.NOW))
+
+    private fun answer(text: String): OrderDecision.Reply = machine.handle(askingName(), OrderInput(text), askedCtx) as OrderDecision.Reply
 
     private fun assertCallsTheStore(text: String) {
         val d = answer(text)

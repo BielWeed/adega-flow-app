@@ -70,7 +70,11 @@ sealed interface OrderReply {
     data object NameInvalid : OrderReply
 
     /** Confirmação de maioridade 18+ após informar o nome (`ask_age_18`). */
-    data class AskAge18(val name: String) : OrderReply
+    data class AskAge18(
+        val name: String,
+        /** Traz o aviso de privacidade (LGPD) para quem ainda não o recebeu junto da pergunta do nome. */
+        val showPrivacyNotice: Boolean = false,
+    ) : OrderReply
 
     /** Restrição a itens sem álcool após declarar menos de 18 (`minor_restricted`). */
     data class MinorRestricted(

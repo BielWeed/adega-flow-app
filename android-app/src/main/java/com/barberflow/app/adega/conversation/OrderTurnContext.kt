@@ -53,6 +53,11 @@ data class OrderTurnContext(
      * cancelada, falha ou sumida). Aí a resposta dele não escolhe nada: a máquina reapresenta a tela de agora.
      */
     val screenUndelivered: Boolean = false,
+    /**
+     * true quando o aviso de privacidade foi escrito para este cliente, mas nenhuma mensagem com ele chegou a sair
+     * (cancelada na rajada, falha): o cliente não o viu, e a próxima pergunta que o traz precisa trazê-lo de novo.
+     */
+    val privacyNoticeUndelivered: Boolean = false,
     val withEmojis: Boolean = true,
 )
 

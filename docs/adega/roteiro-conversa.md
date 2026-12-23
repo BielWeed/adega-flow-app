@@ -143,6 +143,21 @@ Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento
 Responda com o *número* da opção.
 ```
 
+- **Com o aviso de privacidade (0.4.22, aprovado pelo dono em 23/12/2026):** quem ainda não viu o aviso junto da pergunta do
+  nome (nome já confirmado, ou conversa começada por áudio, foto ou localização) o recebe aqui, uma vez, entre as duas frases:
+```text
+Prazer, *{{name}}*! 🍻
+
+Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
+
+Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.
+
+1️⃣ *Sim, tenho 18 anos ou mais*
+2️⃣ *Não, tenho menos de 18*
+
+Responda com o *número* da opção.
+```
+
 #### `minor_restricted` (escolheu `2` em `ASK_AGE_18` — há itens sem álcool no cardápio)
 - **Com emojis:**
 ```text

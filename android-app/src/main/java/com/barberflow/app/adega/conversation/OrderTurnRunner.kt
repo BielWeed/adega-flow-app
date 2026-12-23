@@ -150,6 +150,7 @@ class OrderTurnRunner(
         reviewUndelivered: Boolean = false,
         closedNoticeDelivered: Boolean = false,
         screenUndelivered: Boolean = false,
+        privacyNoticeUndelivered: Boolean = false,
     ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
@@ -163,6 +164,7 @@ class OrderTurnRunner(
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screenUndelivered,
+            privacyNoticeUndelivered = privacyNoticeUndelivered,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -284,6 +286,7 @@ class OrderTurnRunner(
         reviewUndelivered: Boolean,
         closedNoticeDelivered: Boolean = false,
         screenUndelivered: Boolean = false,
+        privacyNoticeUndelivered: Boolean = false,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -313,6 +316,7 @@ class OrderTurnRunner(
             reviewUndelivered = reviewUndelivered,
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screenUndelivered,
+            privacyNoticeUndelivered = privacyNoticeUndelivered,
             withEmojis = withEmojis,
         )
     }
@@ -349,7 +353,8 @@ class OrderTurnRunner(
             savedReference = null,
             savedNeighborhoodId = null,
             age18ConfirmedAt = if (beforeNameConfirmed) null else raw.age18ConfirmedAt,
-            lgpdNoticeShownAt = null,
+            // O apagar zera a marca: se ela existe, o aviso saiu depois disso.
+            lgpdNoticeShownAt = raw.lgpdNoticeShownAt,
             createdAt = now,
             lastOrderAt = null,
             anonymizedAt = raw.anonymizedAt,

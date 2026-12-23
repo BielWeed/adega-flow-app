@@ -921,7 +921,8 @@ class OrderCheckoutTest {
             ctx,
         )
         assertEquals(OrderStep.ASK_AGE_18, mixedAfter.next.step)
-        assertEquals(OrderReply.AskAge18("Rafael"), mixedAfter.reply)
+        assertEquals("ainda não viu o aviso", OrderReply.AskAge18("Rafael", showPrivacyNotice = true), mixedAfter.reply)
+        assertEquals(listOf(OrderEffect.MarkLgpdNoticeShown), mixedAfter.effects)
         assertFalse(mixedAfter.reply is OrderReply.AlcoholCutoffMidOrder)
         assertFalse(mixedAfter.isConfirmation)
         assertNull(mixedAfter.orderId)
@@ -943,10 +944,11 @@ class OrderCheckoutTest {
             alcoholOnlyPlace.state,
             alcoholOnlyPlace.draft,
             CreateOrderResult.Rejected(OrderRejection.AgeNotConfirmed),
-            ctx,
+            ctx.copy(customer = unconfirmedCustomer.copy(lgpdNoticeShownAt = AdegaTestFixture.NOW)),
         )
         assertEquals(OrderStep.ASK_AGE_18, alcoholOnlyAfter.next.step)
-        assertEquals(OrderReply.AskAge18("Rafael"), alcoholOnlyAfter.reply)
+        assertEquals("já viu o aviso", OrderReply.AskAge18("Rafael"), alcoholOnlyAfter.reply)
+        assertTrue(alcoholOnlyAfter.effects.isEmpty())
         assertTrue(alcoholOnlyAfter.next.cart.isEmpty())
         assertNull(alcoholOnlyAfter.next.reviewedTotalCents)
 

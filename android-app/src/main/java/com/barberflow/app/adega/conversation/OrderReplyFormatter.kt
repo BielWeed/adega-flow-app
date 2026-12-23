@@ -14,6 +14,10 @@ import com.barberflow.app.messaging.truncateWithEllipsis
 internal const val MAX_MENU_LINE_LENGTH = 80
 private val MENU_LINE_BREAKS = Regex("[\r\n]+")
 
+/** Aviso de privacidade (LGPD): sai na pergunta do nome e, para quem não passou por ela, na da idade. */
+internal const val PRIVACY_NOTICE =
+    "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*."
+
 /**
  * Formata cada [OrderReply] nos textos exatos do roteiro da adega, nos dois estilos
  * suportados (com emojis decorativos ou sem emojis decorativos, sempre preservando `0️⃣..🔟`).
@@ -25,7 +29,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     fun format(reply: OrderReply): String = when (reply) {
         is OrderReply.AskName -> joinBlocks(
             "*Olá!* Bem-vindo à *${safe(reply.storeName)}*.${suffix(" 🍻")}",
-            "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.",
+            PRIVACY_NOTICE,
             "Antes de começarmos, qual é o seu *nome*?",
         )
 
@@ -36,6 +40,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.AskAge18 -> joinBlocks(
             "Prazer, *${safe(reply.name)}*!${suffix(" 🍻")}",
+            if (reply.showPrivacyNotice) PRIVACY_NOTICE else "",
             "Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.",
             options(reply),
         )

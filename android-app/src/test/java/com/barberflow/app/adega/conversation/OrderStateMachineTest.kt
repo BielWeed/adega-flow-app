@@ -823,8 +823,9 @@ class OrderStateMachineTest {
         assertEquals(OrderReply.AskName("Adega do Zé"), first.reply)
         assertEquals(listOf(OrderEffect.MarkLgpdNoticeShown), first.effects)
 
-        // Só na 2ª mensagem o nome é confirmado
-        val second = machine.handle(first.next, OrderInput("Lucas"), ctx) as OrderDecision.Reply
+        // Só na 2ª mensagem o nome é confirmado; o aviso de privacidade já saiu com a pergunta do nome
+        val noticed = ctx.copy(customer = ctx.customer.copy(lgpdNoticeShownAt = AdegaTestFixture.NOW))
+        val second = machine.handle(first.next, OrderInput("Lucas"), noticed) as OrderDecision.Reply
         assertEquals(OrderStep.ASK_AGE_18, second.next.step)
         assertEquals(OrderReply.AskAge18("Lucas"), second.reply)
         assertEquals(listOf(OrderEffect.ConfirmName("Lucas")), second.effects)

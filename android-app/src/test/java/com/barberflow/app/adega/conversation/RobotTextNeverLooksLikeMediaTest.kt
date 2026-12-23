@@ -69,6 +69,7 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.AskName("Adega Teste"))
         add(OrderReply.NameInvalid)
         add(OrderReply.AskAge18("Lucas"))
+        add(OrderReply.AskAge18("Lucas", showPrivacyNotice = true))
         add(OrderReply.MinorRestricted(categories.takeLast(3)))
         add(OrderReply.MinorRestricted(categories.takeLast(3), hasMore = true, hasPrevious = true))
         add(OrderReply.MinorNoItems)
