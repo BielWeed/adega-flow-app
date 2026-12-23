@@ -722,6 +722,76 @@ class RotationSaveDefectsTest : ShellHarness() {
         }
     }
 
+    /**
+     * A gravação termina depois do giro e antes de a tela nova ler a lista: a pessoa da ficha já não existe quando a lista
+     * chega, e a ação guardada no giro ficava para a próxima ficha aberta, de qualquer cliente, que se fechava sozinha.
+     */
+    @Test
+    fun `linking a stranger to a client while rotating does not close the next client sheet`() {
+        val estranho = "+55 34 99877-1203"
+        val chatEstranho = "wa:" + "e".repeat(64)
+        val segurar = AtomicBoolean(false)
+        val gravando = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val lendo = CountDownLatch(1)
+        val soltarLeitura = CountDownLatch(1)
+        clientesNowEpochMs = {
+            if (Looper.myLooper() != Looper.getMainLooper() && segurar.compareAndSet(true, false)) {
+                gravando.countDown()
+                soltar.segura()
+            }
+            fixedNow
+        }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c-bruno", "Bruno Lima", "(34) 99702-3344"))
+                db.dao().saveMessagingBinding(
+                    MessagingBindingEntity(
+                        conversationId = chatEstranho,
+                        displayLabel = estranho,
+                        clientId = null,
+                        paused = false,
+                        lastSeenAt = twoMinutesBeforeNow,
+                    ),
+                )
+            }
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.shows(estranho, "Bruno Lima")
+            activity.click(estranho)
+            activity.click("É um cliente que já tenho")
+            activity.click("Bruno Lima")
+            segurar.set(true)
+            activity.click("Confirmar")
+            assertTrue("esperava o vínculo entrar em execução", gravando.await(10, TimeUnit.SECONDS))
+
+            queryHook = { sql ->
+                if (sql.contains("FROM messaging_bindings ORDER BY lastSeenAt")) {
+                    lendo.countDown()
+                    soltarLeitura.segura()
+                }
+            }
+            val rotated = recreateActivity()
+            assertTrue("a tela nova precisa estar esperando a lista", lendo.await(10, TimeUnit.SECONDS))
+            soltar.countDown()
+            val vinculo = awaitDb({ db.dao().messagingBinding(chatEstranho) }) { it?.clientId == "c-bruno" }
+            assertEquals("girar não pode cancelar o vínculo", "c-bruno", vinculo?.clientId)
+            soltarLeitura.countDown()
+
+            assertTrue(
+                "o aviso precisa aparecer na tela nova; tem: ${texts(rotated)}",
+                awaitCondition { texts(rotated).any { it == "Bruno Lima" } && texts(rotated).any { it == "Cliente da conversa atualizado." } },
+            )
+            rotated.click("Bruno Lima")
+            rotated.shows("ROBÔ PARA ESTA PESSOA")
+            settle()
+            rotated.shows("ROBÔ PARA ESTA PESSOA")
+        } finally {
+            soltar.countDown()
+            soltarLeitura.countDown()
+        }
+    }
+
     @Test
     fun `rotating during database error with discarded sheet shows error once in host banner without claiming save`() {
         val repo = RoomCatalogRepository(db)

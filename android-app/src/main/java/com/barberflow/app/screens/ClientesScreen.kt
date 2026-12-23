@@ -706,26 +706,29 @@ internal fun ClientesTela(
             )
         }
         val candidatos = remember(data.clients, data.messagingBindings) { candidatosDeCliente(data.clients, data.messagingBindings) }
-        ClienteDetalheSheet(
-            detalhe = detalhe,
-            candidatos = candidatos,
-            acoes = acoes,
-            bindings = returnBindings,
-            host = host,
-            onFechar = { detalheChave = null },
-            onEditar = {
-                editarClienteId = detalhe.clientId
-                editarAberto = true
-                detalheChave = null
-            },
-            onBloqueou = { texto, bloqueadas ->
-                aviso = texto
-                fotos = bloqueadas
-                avisoId++
-            },
-            // Esta tela não liga o "Bloquear antes de escrever" da folha: sem o gancho o botão não aparece.
-            onBloquearAntes = null,
-        )
+        // Uma folha por pessoa: a ação guardada no giro para uma que sumiu da lista não pode fechar a ficha de outra.
+        key(detalheChave) {
+            ClienteDetalheSheet(
+                detalhe = detalhe,
+                candidatos = candidatos,
+                acoes = acoes,
+                bindings = returnBindings,
+                host = host,
+                onFechar = { detalheChave = null },
+                onEditar = {
+                    editarClienteId = detalhe.clientId
+                    editarAberto = true
+                    detalheChave = null
+                },
+                onBloqueou = { texto, bloqueadas ->
+                    aviso = texto
+                    fotos = bloqueadas
+                    avisoId++
+                },
+                // Esta tela não liga o "Bloquear antes de escrever" da folha: sem o gancho o botão não aparece.
+                onBloquearAntes = null,
+            )
+        }
     }
 
     if (editarAberto && (editarClienteId == null || (clienteEmEdicao != null && remocaoEmEdicao != null))) {
