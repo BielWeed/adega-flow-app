@@ -20,6 +20,10 @@ import java.util.UUID
 
 internal const val LOCATION_PLACEHOLDER: String = "Localização na conversa"
 
+/** Endereço que só se completa com a localização enviada na conversa; continua assim quando é reaproveitado noutro pedido. */
+private fun dependsOnLocationPin(address: String): Boolean =
+    address == LOCATION_PLACEHOLDER || address.startsWith("$LOCATION_PLACEHOLDER — ")
+
 /** Resultado da cotação oficial do carrinho via [OrderRules.quote]. */
 internal sealed interface CartQuote {
     data class Ok(val quote: OrderQuote, val refreshedCart: List<CartLine>) : CartQuote
@@ -1223,7 +1227,7 @@ internal object OrderCheckout {
             neighborhoodId = nb.id,
             deliveryAddress = address,
             deliveryReference = "",
-            hasLocationPin = state.hasLocationPin,
+            hasLocationPin = state.hasLocationPin || dependsOnLocationPin(address),
             paymentMethod = payment,
             cashChangeForCents = if (payment == PaymentMethod.CASH) changeFor else null,
             expectedTotalCents = reviewedTotal,
