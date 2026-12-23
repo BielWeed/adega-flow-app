@@ -414,6 +414,7 @@ internal fun ClienteDetalheSheet(
     var erro by rememberSaveable { mutableStateOf<String?>(null) }
     // Ação iniciada por esta folha: após giro, fecha quando gravar ou traz a falha para dentro da folha.
     var acaoEmCurso by rememberSaveable { mutableStateOf<String?>(null) }
+    var acaoAlvos by rememberSaveable { mutableStateOf<String?>(null) }
     var falhaSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
 
@@ -429,10 +430,11 @@ internal fun ClienteDetalheSheet(
     LaunchedEffect(executionState, host.busy, acaoEmCurso, falhaSeqAoIniciar, executionFailureSeq) {
         if (executionState == null || acaoEmCurso == null || host.busy) return@LaunchedEffect
         if (executionFailureSeq < falhaSeqAoIniciar) {
-            // O Android matou o app e o contador recomeçou: não se sabe se gravou, então a ficha fica aberta com o estado real.
+            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
             falhaSeqAoIniciar = executionFailureSeq
         } else if (executionFailureSeq != falhaSeqAoIniciar) {
             acaoEmCurso = null
+            acaoAlvos = null
             executionState.claimFailure()?.let { erro = it }
         }
     }
@@ -440,30 +442,47 @@ internal fun ClienteDetalheSheet(
         executionState,
         host.busy,
         acaoEmCurso,
+        acaoAlvos,
+        detalhe,
         falhaSeqAoIniciar,
         executionFailureSeq,
         commitSeqAoIniciar,
         executionCommitSeq,
     ) {
-        if (acaoEmCurso == null || executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+        val acao = acaoEmCurso ?: return@LaunchedEffect
+        if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
-        if (executionCommitSeq != commitSeqAoIniciar) {
+        val alvos = acaoAlvos.orEmpty().split("\u0000").filter { it.isNotEmpty() }
+        val concluidaNoBanco = when (acao) {
+            "devolver" -> alvos.singleOrNull()?.let { id -> detalhe.devolverConversaId != id } == true
+            "bloquear" -> alvos.any { it !in detalhe.bloquearConversaIds }
+            "desbloquear" -> alvos.any { it !in detalhe.desbloquearConversaIds }
+            "separar" -> alvos.singleOrNull()?.let { id -> itens.none { it.id == id } } == true
+            "religar" -> alvos.singleOrNull()?.let { id ->
+                itens.none { it.id == id } && detalhe.jaTenhoConversaId != id
+            } == true
+            else -> false
+        }
+        if (executionCommitSeq != commitSeqAoIniciar || concluidaNoBanco) {
             acaoEmCurso = null
+            acaoAlvos = null
             onFechar()
         }
     }
 
-    fun rodar(acao: String, bloco: suspend () -> String) {
+    fun rodar(acao: String, alvos: List<String>, bloco: suspend () -> String) {
         erro = null
         falhaSeqAoIniciar = executionState?.failureSeq ?: 0
         commitSeqAoIniciar = executionState?.commitSeq ?: 0
         acaoEmCurso = acao
+        acaoAlvos = alvos.joinToString("\u0000")
         host.execute {
             runInsideOverlay(
                 onError = {
                     acaoEmCurso = null
+                    acaoAlvos = null
                     erro = it
                 },
                 block = bloco,
@@ -482,6 +501,7 @@ internal fun ClienteDetalheSheet(
         executionState?.markCommitted()
         updateScreenAfterSave {
             acaoEmCurso = null
+            acaoAlvos = null
             onFechar()
         }
         return if (sobrou) ClientesTextos.DESBLOQUEADA_COM_MARCADOR else ClientesTextos.DESBLOQUEADA
@@ -525,12 +545,13 @@ internal fun ClienteDetalheSheet(
                     erro = erro,
                     onEditar = onEditar,
                     onDevolver = { id ->
-                        rodar("devolver") {
+                        rodar("devolver", listOf(id)) {
                             when (finishDespiteRotation { bindings.returnToRobot(id) }) {
                                 ReturnToRobotResult.RETURNED -> {
                                     executionState?.markCommitted()
                                     updateScreenAfterSave {
                                         acaoEmCurso = null
+                                        acaoAlvos = null
                                         onFechar()
                                     }
                                     ClientesTextos.DEVOLVIDA
@@ -547,7 +568,7 @@ internal fun ClienteDetalheSheet(
                         if (detalhe.desbloquearPedeConfirmacao) {
                             pedindoDesbloquear = true
                         } else {
-                            rodar("desbloquear") { desbloquear(ids) }
+                            rodar("desbloquear", ids) { desbloquear(ids) }
                         }
                     },
                     onJaTenho = { id ->
@@ -591,7 +612,7 @@ internal fun ClienteDetalheSheet(
                     onVoltar = { escolhendo = null },
                     onConfirmar = confirmar@{
                         val clienteId = escolhido ?: return@confirmar
-                        rodar("religar") {
+                        rodar("religar", listOf(id)) {
                             val (religou, outroCliente) = finishDespiteRotation {
                                 val ok = acoes.religarELimpar(id, clienteId, clientesNowEpochMs())
                                 val elsewhere = if (ok) false else bindings.clientLinkedElsewhere(id, clienteId)
@@ -602,6 +623,7 @@ internal fun ClienteDetalheSheet(
                                     executionState?.markCommitted()
                                     updateScreenAfterSave {
                                         acaoEmCurso = null
+                                        acaoAlvos = null
                                         onFechar()
                                     }
                                     ClientesTextos.CLIENTE_ATUALIZADO
@@ -627,13 +649,14 @@ internal fun ClienteDetalheSheet(
                 pedindoBloquear = false
                 val ids = detalhe.bloquearConversaIds
                 val avisoTexto = ClientesTextos.bloqueadoAviso(detalhe.nome)
-                rodar("bloquear") {
+                rodar("bloquear", ids) {
                     // Foto e bloqueio numa transação só: uma mensagem entre os dois não pode sumir no Desfazer.
                     val fotos = finishDespiteRotation { acoes.bloquearComFotos(ids) }
                     if (fotos.isEmpty()) throw FeedbackNotice(ClientesTextos.CONVERSA_NAO_ENCONTRADA)
                     executionState?.markCommitted()
                     val mostrouFaixa = updateScreenAfterSave {
                         acaoEmCurso = null
+                        acaoAlvos = null
                         onBloqueou(avisoTexto, fotos)
                         onFechar()
                     }
@@ -654,7 +677,7 @@ internal fun ClienteDetalheSheet(
             onConfirmar = {
                 pedindoDesbloquear = false
                 val ids = detalhe.desbloquearConversaIds
-                rodar("desbloquear") { desbloquear(ids) }
+                rodar("desbloquear", ids) { desbloquear(ids) }
             },
             onCancelar = { pedindoDesbloquear = false },
         )
@@ -670,13 +693,14 @@ internal fun ClienteDetalheSheet(
             ocupado = host.busy,
             onConfirmar = {
                 separando = null
-                rodar("separar") {
+                rodar("separar", listOf(idParaSeparar)) {
                     if (!finishDespiteRotation { bindings.separate(idParaSeparar, clientesNowEpochMs()) }) {
                         throw FeedbackNotice(ClientesTextos.SEPARAR_FALHOU)
                     }
                     executionState?.markCommitted()
                     updateScreenAfterSave {
                         acaoEmCurso = null
+                        acaoAlvos = null
                         onFechar()
                     }
                     ClientesTextos.CONVERSA_SEPARADA
