@@ -1698,8 +1698,8 @@ class ReconhecerNaPrimeiraMensagemTest {
         bindings.observe(chat, "Maria", clock + 2_000L)
 
         assertFalse("sem telefone no rótulo, o pedido da outra Maria não volta a bloquear", bindings.get(chat)!!.blocked)
-        assertEquals(1, db.dao().inboundEventCount(outraEventKey(pedido, chat)))
         assertEquals("a prova não vira desbloqueio da conversa inteira", 0, db.dao().inboundEventCount(soltaEventKey(chat)))
+        assertEquals(1, db.dao().inboundEventCount(outraEventKey(pedido, chat)))
         assertNotNull("o marcador da outra Maria segue intacto", bindings.get(pedido))
     }
 

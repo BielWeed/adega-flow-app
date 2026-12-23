@@ -152,8 +152,6 @@ class ProvaPorParEBordasTest {
             assertEquals(caso, SendResult.Sent, processador(t1).process(lote(inicial.conversationId, "Maria", "ev-1-$caso", "Oi", t1)))
             assertFalse("não bloqueia pelo homônimo ($caso)", requireNotNull(bindings.get(inicial.conversationId)).blocked)
             assertNotNull("marcador homônimo segue intacto ($caso)", bindings.get(mHomonimo))
-            assertEquals("grava outra: para o par ($caso)", t0 + 10_000L, dao.inboundEventAt(outraEventKey(mHomonimo, inicial.conversationId)))
-            assertNull("não grava solta: para a conversa inteira ($caso)", dao.inboundEventAt(soltaEventKey(inicial.conversationId)))
 
             // 2. Depois o rótulo vira "Maria Trabalho": o bloqueio mais antigo da própria pessoa CONTINUA valendo.
             val enviadasAntes = fake.sent.size
@@ -163,6 +161,8 @@ class ProvaPorParEBordasTest {
             assertEquals("robô fica calado ($caso)", enviadasAntes, fake.sent.size)
             assertNull("marcador antigo foi consumido ($caso)", bindings.get(mAntigo))
             assertNotNull("marcador da outra Maria segue guardado ($caso)", bindings.get(mHomonimo))
+            assertEquals("grava outra: para o par ($caso)", t0 + 10_000L, dao.inboundEventAt(outraEventKey(mHomonimo, inicial.conversationId)))
+            assertNull("não grava solta: para a conversa inteira ($caso)", dao.inboundEventAt(soltaEventKey(inicial.conversationId)))
 
             // Limpa marcadores para a próxima volta do laço.
             clientes.deleteMessagingBinding(mHomonimo)
@@ -185,8 +185,6 @@ class ProvaPorParEBordasTest {
         val t1 = t0 + 20_000L
         assertEquals(SendResult.Sent, processador(t1).process(lote(chat1, "Maria", "cli-1", "Oi", t1)))
         assertFalse(requireNotNull(bindings.get(chat1)).blocked)
-        assertEquals(t0 + 10_000L, dao.inboundEventAt(outraEventKey(mHomonimo, chat1)))
-        assertNull("não grava solta: global", dao.inboundEventAt(soltaEventKey(chat1)))
         assertNotNull(bindings.get(mHomonimo))
 
         val enviadasAntes = fake.sent.size
@@ -195,6 +193,8 @@ class ProvaPorParEBordasTest {
         assertTrue("bloqueio antigo continua valendo", requireNotNull(bindings.get(chat1)).blocked)
         assertEquals(enviadasAntes, fake.sent.size)
         assertNull(bindings.get(mAntigo))
+        assertEquals(t0 + 10_000L, dao.inboundEventAt(outraEventKey(mHomonimo, chat1)))
+        assertNull("não grava solta: global", dao.inboundEventAt(soltaEventKey(chat1)))
         assertNotNull(bindings.get(mHomonimo))
     }
 
