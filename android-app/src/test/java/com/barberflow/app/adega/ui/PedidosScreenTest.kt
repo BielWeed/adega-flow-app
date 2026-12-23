@@ -833,6 +833,11 @@ class PedidosScreenTest : ShellHarness() {
                 "tela não pode mostrar hora de Manaus (21:15); tem: ${texts(activity)}",
                 texts(activity).none { it.contains("21:15") },
             )
+
+            // As horas não batem com as do celular: a própria tela avisa e leva direto ao lugar de conferir.
+            activity.shows("O celular e a adega estão em horários diferentes.")
+            activity.click("Conferir")
+            activity.shows("Salvar horário")
         } finally {
             TimeZone.setDefault(previousTimeZone)
         }

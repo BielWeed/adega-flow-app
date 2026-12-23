@@ -476,17 +476,18 @@ internal fun OperationalApp(
                         com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
                 )
+                // Já apagou: marca antes de qualquer espera, para o giro não tratar como "cancelado antes de gravar".
+                executionState.markCommitted()
                 // Após "Apagar dados", comporta-se como aparelho novo (adota o fuso do Brasil sem religar o robô).
                 if (BancoDanificado.observar(appContext).value == null) {
                     try {
-                        initializeStoreTimezoneIfEmpty(db)
+                        finishDespiteRotation { initializeStoreTimezoneIfEmpty(db) }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         // Melhor esforço após apagar: nunca transforma a exclusão concluída em falha.
                     }
                 }
-                executionState.markCommitted()
                 when (completion) {
                     RestoreCompletion.COMPLETE -> ERASE_COMPLETE_MESSAGE
                     RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> throw FeedbackNotice(ERASE_PREFERENCES_CLEANUP_NOTICE)

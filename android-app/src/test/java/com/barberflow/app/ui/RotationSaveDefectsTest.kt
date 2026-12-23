@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.barberflow.app.ERASE_COMPLETE_MESSAGE
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
@@ -35,6 +36,7 @@ import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.screens.clientesNowEpochMs
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
+import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -51,6 +53,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -789,6 +792,43 @@ class RotationSaveDefectsTest : ShellHarness() {
         } finally {
             soltar.countDown()
             soltarLeitura.countDown()
+        }
+    }
+
+    /** Os dados já saíram do banco quando a tela gira: a dona precisa ver o resultado, e a loja adotar o fuso do celular. */
+    @Test
+    fun `rotating while erasing all data still shows the result once and adopts the device timezone`() {
+        val previousTimeZone = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Manaus"))
+            runBlocking {
+                db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = "America/Sao_Paulo"))
+                db.dao().saveClient(ClientEntity("c-bruno", "Bruno Lima", "(34) 99702-3344"))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.COPIA)))
+            activity.shows("Apagar dados do aparelho")
+            activity.click("Apagar dados do aparelho")
+            activity.shows("Apagar dados deste aparelho?")
+
+            val (apagando, soltar) = armSqlHold("VACUUM")
+            val rotated: ShellTestActivity
+            try {
+                activity.click("Apagar dados")
+                assertTrue("esperava a exclusão entrar em execução", apagando.await(10, TimeUnit.SECONDS))
+                rotated = recreateActivity()
+            } finally {
+                soltar.countDown()
+            }
+
+            assertTrue(
+                "o resultado da exclusão precisa aparecer na tela recriada; tem: ${texts(rotated)}",
+                awaitCondition { texts(rotated).any { it == ERASE_COMPLETE_MESSAGE } },
+            )
+            assertEquals("aviso precisa aparecer uma única vez", 1, countExactText(rotated, ERASE_COMPLETE_MESSAGE))
+            assertEquals("os clientes saíram do banco", 0, runBlocking { db.dao().clients().first() }.size)
+            assertEquals("America/Manaus", runBlocking { db.dao().settingsValue() }?.timezone)
+        } finally {
+            TimeZone.setDefault(previousTimeZone)
         }
     }
 

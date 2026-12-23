@@ -84,7 +84,9 @@ import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.StoreStatus
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ALERTS_OFF_TEXT
+import com.barberflow.app.instalacao.TIMEZONE_MISMATCH_TEXT
 import com.barberflow.app.instalacao.blockedAlertsText
+import com.barberflow.app.instalacao.hasBrazilianTimezoneMismatch
 import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.RobotAlertsState
 import com.barberflow.app.messaging.RobotStatus
@@ -273,6 +275,17 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
 
         if (zoneLoaded) {
+            // As horas daqui e do texto ao entregador são as da loja: se o celular marca outra, a dona precisa saber nesta tela.
+            if (hasBrazilianTimezoneMismatch(zone, ZoneId.systemDefault(), Instant.ofEpochMilli(nowEpochMs))) {
+                item(key = "timezone-mismatch") {
+                    PedidosActionBanner(
+                        text = TIMEZONE_MISMATCH_TEXT,
+                        actionLabel = "Conferir",
+                        onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)) },
+                    )
+                }
+            }
+
             // Aparelho ainda não ativado (ou teste/plano vencido): atalho direto para Ativação ou envio do código.
             buildActivationBanner(robotStatus, data.zone)?.let { banner ->
                 item(key = "activation-banner") {
