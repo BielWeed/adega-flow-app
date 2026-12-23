@@ -505,7 +505,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 nowEpochMs = nowEpochMs,
                 zone = zone,
                 tapGuard = tapGuard,
-                onDismiss = { selectedOrderId = null },
+                onDismiss = {
+                    tapGuard.screenChanged()
+                    selectedOrderId = null
+                },
             )
         }
     }

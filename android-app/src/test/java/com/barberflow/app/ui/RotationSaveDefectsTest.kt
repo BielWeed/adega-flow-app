@@ -49,6 +49,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -455,6 +456,7 @@ class RotationSaveDefectsTest : ShellHarness() {
             activity.shows("Cancelar pedido")
             activity.click("Cancelar pedido")
             activity.shows("Cancelar o pedido #1?", "Confirmar cancelamento")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
 
             val rotated: ShellTestActivity
             try {

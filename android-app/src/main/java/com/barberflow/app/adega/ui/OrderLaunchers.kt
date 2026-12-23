@@ -98,7 +98,8 @@ private suspend fun conversationDigits(db: AppDatabase, conversationId: String?)
     } catch (_: Exception) {
         null // sem conseguir ler, vale o telefone gravado no pedido
     }
-    return detected?.let(OrderMessages::waMeDigits)
+    // O número da conversa é guardado só em dígitos, já com o país: sem o "+", um dos EUA ganharia 55 na frente.
+    return detected?.let { OrderMessages.waMeDigits("+" + it.trimStart('+')) }
 }
 
 private suspend fun isClientErased(db: AppDatabase, clientId: String?): Boolean {

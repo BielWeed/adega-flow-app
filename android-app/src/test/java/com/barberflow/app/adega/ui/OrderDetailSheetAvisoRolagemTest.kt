@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.os.Looper
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -9,13 +10,16 @@ import com.barberflow.app.adega.data.OrderItemEntity
 import com.barberflow.app.testOrderEntity
 import com.barberflow.app.ui.ClientesSheetHarness
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.RAPID_TAP_MS
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * Folha do pedido (`OrderDetailSheet`) comprida o suficiente para obrigar a rolar:
@@ -235,6 +239,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
 
         clicar("Cancelar pedido")
         mostra("Cancelar o pedido #1?", "Confirmar cancelamento")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Confirmar cancelamento")
 
         esperarAvisoVisivel(erroDoBanco)

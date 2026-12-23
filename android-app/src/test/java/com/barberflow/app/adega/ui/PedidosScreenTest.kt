@@ -310,6 +310,8 @@ class PedidosScreenTest : ShellHarness() {
         activity.awaitEnabled("Cancelar pedido")
         activity.click("Cancelar pedido")
         activity.awaitEnabled("Confirmar cancelamento")
+        // Passa o intervalo da abertura do diálogo para testar o toque duplo em "Confirmar cancelamento".
+        tapAt += 500L
         activity.click("Confirmar cancelamento")
         awaitDb({ statusOf(ana) }) { it == OrderStatus.CANCELLED }
         activity.shows("Pedido #1 cancelado.")
@@ -357,6 +359,57 @@ class PedidosScreenTest : ShellHarness() {
         awaitDb({ statusOf(created.order.id) }) { it == OrderStatus.CANCELLED }
         assertEquals("um toque de verdade recusa o pedido", OrderStatus.CANCELLED, statusOf(created.order.id))
         activity.doesNotShow("Recusar o pedido #1?")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on cancel order opens confirmation and does not confirm it`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val ana = runBlocking { createAnaCashOrder().order.id }
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Cancelar pedido")
+        activity.click("Cancelar pedido")
+        activity.awaitEnabled("Confirmar cancelamento")
+
+        tapAt += 200L
+        activity.click("Confirmar cancelamento")
+        waitForAnyWrite()
+        activity.shows("Cancelar o pedido #1?", "Confirmar cancelamento")
+        assertEquals("o segundo toque em Cancelar pedido não pode confirmar o diálogo", OrderStatus.NEW, statusOf(ana))
+
+        tapAt += 500L
+        activity.click("Confirmar cancelamento")
+        awaitDb({ statusOf(ana) }) { it == OrderStatus.CANCELLED }
+        assertEquals("um toque de verdade cancela o pedido", OrderStatus.CANCELLED, statusOf(ana))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on close of a finished order does not reach the list`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val (ana, marcos) = runBlocking {
+            val first = createAnaCashOrder().order.id
+            val second = createMarcosPixOrder().order.id
+            assertTrue(OrderStore(db).moveStatus(first, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            first to second
+        }
+        val activity = launch(null)
+        activity.shows("ACEITO", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Cancelar pedido")
+        // O pedido termina com a folha aberta; ela passa a oferecer só "Fechar".
+        runBlocking {
+            val store = OrderStore(db)
+            assertTrue(store.moveStatus(ana, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(ana, OrderStatus.DELIVERED, fixedNow - 10_000L) is StatusChangeResult.Moved)
+        }
+        activity.awaitEnabled("Fechar")
+        activity.click("Fechar")
+        activity.secondTapDoesNotAccept(marcos) { tapAt += it }
     }
 
     private suspend fun createAnaCashOrder(orderKey: String = "ord-ana-1"): OrderWithItems {
@@ -694,6 +747,16 @@ class PedidosScreenTest : ShellHarness() {
         assertEquals(NotifyOutcome.OPENED_CHAT, outcome)
         val dataUrl = requireNotNull(startedIntents.single().dataString)
         assertTrue("veio $dataUrl", dataUrl.startsWith("https://wa.me/5534988880000?"))
+
+        // Número de outro país com 11 dígitos: não pode ganhar o 55 do Brasil na frente.
+        runBlocking {
+            db.dao().saveMessagingBinding(
+                requireNotNull(db.dao().messagingBinding(chatAna)).copy(detectedPhone = "14155550100"),
+            )
+            notifyCustomer(recordingContext, db, created, withEmojis = true)
+        }
+        val foreignUrl = requireNotNull(startedIntents.last().dataString)
+        assertTrue("veio $foreignUrl", foreignUrl.startsWith("https://wa.me/14155550100?"))
     }
 
     @Test
@@ -873,6 +936,7 @@ class PedidosScreenTest : ShellHarness() {
 
         activity.click("Cancelar pedido")
         activity.shows("Cancelar o pedido #1?", "O cliente não é avisado sozinho.", "Confirmar cancelamento")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Confirmar cancelamento")
 
         val cancelled = awaitDb({ OrderStore(db).order(created.order.id) }) {

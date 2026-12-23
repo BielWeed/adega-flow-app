@@ -802,6 +802,7 @@ class AdegaScreenTest : ShellHarness() {
         // 3) Telefone fixo com espaços nas pontas e Pix desligado: ligar pela chave pede outra chave.
         runBlocking { repo.saveSettings(StoreSettings(acceptPix = false, pixKey = " +553432101234 ")) }
         val landline = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.ADEGA)))
+        landline.shows("Pix com a chave da loja")
         landline.clickByContentDescription("Ativar Pix com a chave da loja")
         Thread.sleep(200)
         settle()

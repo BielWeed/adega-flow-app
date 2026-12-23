@@ -786,7 +786,11 @@ internal fun OrderDetailSheet(
 
             if (order.status.isOpen) {
                 TextButton(
-                    onClick = { confirmCancel = true },
+                    onClick = {
+                        // "Confirmar cancelamento" pode surgir sob o dedo, e pedido cancelado não volta.
+                        tapGuard.screenChanged()
+                        confirmCancel = true
+                    },
                     enabled = !host.busy,
                     modifier = Modifier
                         .fillMaxWidth()
