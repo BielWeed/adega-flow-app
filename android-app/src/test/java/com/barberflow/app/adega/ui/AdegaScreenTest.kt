@@ -388,6 +388,56 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `turning the schedule on opens a store that was closed, and turning it back leaves it as it was`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking {
+            repo.saveHours(StoreHours(id = "h-sexta", dayOfWeek = 5, openMinute = 17 * 60, closeMinute = 23 * 60))
+            repo.saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = false, useSchedule = false))
+        }
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+        activity.click("Horário de funcionamento")
+        activity.shows("Seguir horário")
+
+        activity.click("Seguir horário")
+        val on = awaitDb({ repo.settings() }, { it.useSchedule })
+        assertTrue("seguindo o horário, a loja abre nos turnos", on.useSchedule && on.isOpen)
+
+        activity.awaitEnabled("Seguir horário")
+        activity.click("Seguir horário")
+        val off = awaitDb({ repo.settings() }, { !it.useSchedule })
+        assertFalse("só quis ver como era: a loja fechada continua fechada", off.useSchedule || off.isOpen)
+    }
+
+    @Test
+    fun `a store closed for vacation stays closed when the schedule is turned off and on again or a shift is saved`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking {
+            repo.saveHours(StoreHours(id = "h-sexta", dayOfWeek = 5, openMinute = 17 * 60, closeMinute = 23 * 60))
+            repo.saveSettings(StoreSettings(storeName = "Adega Teste", isOpen = false, useSchedule = true))
+        }
+        val activity = launchAdega()
+        activity.shows("Horário de funcionamento")
+        activity.click("Horário de funcionamento")
+        activity.shows("Seguir horário")
+
+        activity.click("Seguir horário")
+        assertFalse(awaitDb({ repo.settings() }, { !it.useSchedule }).isOpen)
+        activity.awaitEnabled("Seguir horário")
+        activity.click("Seguir horário")
+        assertFalse(awaitDb({ repo.settings() }, { it.useSchedule }).isOpen)
+
+        activity.awaitEnabled("Sexta")
+        activity.click("Sexta")
+        activity.shows("Editar turno")
+        activity.click("18")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.hours() }, { it.single().openMinute == 18 * 60 })
+        assertEquals(18 * 60, saved.single().openMinute)
+        assertFalse(runBlocking { repo.settings() }.isOpen)
+    }
+
+    @Test
     fun `new shift without chosen hours shows error and does not save`() {
         val repo = RoomStoreRepository(db)
         val activity = launchAdega()

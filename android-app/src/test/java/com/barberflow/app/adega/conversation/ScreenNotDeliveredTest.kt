@@ -509,15 +509,23 @@ class ScreenNotDeliveredTest {
     }
 
     @Test
-    fun `a side reply does not mark a lost screen as delivered`() = runBlocking<Unit> {
+    fun `status over a lost erase question brings the question back, and 1 only erases after it goes out`() = runBlocking<Unit> {
         val chat = newChat()
         say(chat, "Oi")
         lose(chat, "APAGAR", "FAILED")
-        say(chat, "status")
+        lose(chat, "status", "FAILED")
         val result = turn(chat, "1")
         assertNull("o 1 não apaga: a pergunta nunca chegou", db.dao().client(chat.clientId)?.anonymizedAt)
         assertEquals(OrderStep.LGPD_CONFIRM, state(chat).step)
         assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("apagar meus dados"))
+
+        val shown = newChat()
+        say(shown, "Oi")
+        lose(shown, "APAGAR", "FAILED")
+        val again = say(shown, "status")
+        assertTrue(again.reply.orEmpty(), again.reply.orEmpty().contains("apagar meus dados"))
+        say(shown, "1")
+        assertNotNull(db.dao().client(shown.clientId)?.anonymizedAt)
     }
 
     @Test

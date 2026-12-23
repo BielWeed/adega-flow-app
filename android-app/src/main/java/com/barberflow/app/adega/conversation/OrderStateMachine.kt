@@ -145,8 +145,15 @@ class OrderStateMachine(
         // Tela do passo que não chegou: "3" e "4" também são número de uma tela que o cliente não leu.
         val screenLost = ctx.screenUndelivered && state.step.answersAScreen()
         val menuNumbers = !screenLost && menuNumberShortcutsActive(state, ctx)
+        // STATUS e mídia respondem antes da regra 7 e renovam a hora da conversa: sem isto, o pedido abandonado ontem
+        // voltava a valer e um "1" o confirmava.
+        val live = if (ctx.timedOut && state.step.holdsDraft()) {
+            OrderConversationState(step = OrderStep.START, orderKey = newOrderKey())
+        } else {
+            state
+        }
         if (isText && isStatusRequest(normalized, menuNumbers, input.text)) {
-            return handleStatus(state, ctx)
+            return handleStatus(live, ctx)
         }
 
         // 4. Pedido de atendimento humano — funciona em qualquer passo e com a loja fechada.
@@ -156,7 +163,7 @@ class OrderStateMachine(
 
         // 5. Mídia (localização, comprovante Pix, áudio/foto/figurinha/outros).
         if (!isText) {
-            return handleMedia(state, input.mediaKind, ctx)
+            return handleMedia(live, input.mediaKind, ctx)
         }
 
         // 6. 0 / menu / reiniciar.
@@ -270,7 +277,15 @@ class OrderStateMachine(
 
         if (latest == null) {
             // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
-            if (ctx.storeStatus.open) return OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
+            if (ctx.storeStatus.open) {
+                // O "não encontrei" traz as opções do menu principal. Onde o "1" do passo atual confirma algo (o pedido, os
+                // 18 anos, apagar os dados), o "1 Fazer pedido" cairia nessa confirmação: mostra de novo a própria pergunta.
+                return if (nextState.step in CONFIRMING_STEPS) {
+                    representScreen(nextState, ctx)
+                } else {
+                    OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
+                }
+            }
             // A resposta repete o aviso de loja fechada ("assim que abrirmos, é só mandar uma mensagem"), sem menu: o estado
             // tem de ser o desse aviso, em QUALQUER passo. Ficar no passo antigo faria o "oi" da reabertura virar "não consegui
             // entender", nome do cliente (ASK_NAME) ou endereço (ADDRESS_TEXT). É o mesmo reset do storeClosedDecision.
@@ -2460,6 +2475,15 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
 /** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */
 internal fun OrderStep.runsWithStoreClosed(): Boolean =
     this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18
+
+/** Passos em que o "1" confirma algo que não se desfaz com outro número. */
+private val CONFIRMING_STEPS = setOf(OrderStep.REVIEW, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM)
+
+/** Passos com pedido em montagem ou confirmação pendente, que o tempo esgotado descarta. Cadastro e menu não têm o que vencer. */
+internal fun OrderStep.holdsDraft(): Boolean = when (this) {
+    OrderStep.START, OrderStep.ASK_NAME, OrderStep.ASK_AGE_18, OrderStep.MAIN_MENU, OrderStep.COMPLETE, OrderStep.HANDOFF -> false
+    else -> true
+}
 
 /** Passos em que a mensagem do cliente responde a uma tela: só depois de ela chegar o número (ou o texto) vale. */
 internal fun OrderStep.answersAScreen(): Boolean =

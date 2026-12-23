@@ -777,6 +777,52 @@ class PedidosScreenTest : ShellHarness() {
         }
     }
 
+    /** Quinta às 21:40: com o turno 18:00–23:00 está dentro do horário, com 08:00–12:00 está fora. */
+    private fun storeWithShift(isOpen: Boolean, openHour: Int, closeHour: Int) = runBlocking<Unit> {
+        val repo = RoomStoreRepository(db)
+        repo.saveHours(StoreHours("h-qui", dayOfWeek = 4, openMinute = openHour * 60, closeMinute = closeHour * 60))
+        repo.saveSettings(repo.settings().copy(isOpen = isOpen, useSchedule = true))
+    }
+
+    /** Espera o toque terminar: só então o aviso daquele toque está (ou não) na tela. */
+    private fun ShellTestActivity.awaitFinished(label: String) {
+        var tries = 0
+        while (isButtonDisabled(label) && tries++ < 200) {
+            Thread.sleep(25)
+            settle()
+        }
+        assertFalse("'$label' continua ocupado", isButtonDisabled(label))
+        settle()
+    }
+
+    @Test
+    fun `opening the store outside the shift does not say it is open`() {
+        storeWithShift(isOpen = false, openHour = 8, closeHour = 12)
+        val activity = launch(null)
+        activity.shows("Loja fechada")
+        activity.click("Loja fechada")
+        assertTrue(awaitDb({ RoomStoreRepository(db).settings() }) { it.isOpen }.isOpen)
+        activity.shows("Fora do horário")
+        activity.awaitFinished("Fora do horário")
+        activity.doesNotShow("Loja aberta.", "Loja aberta")
+    }
+
+    @Test
+    fun `opening inside the shift says it is open, and tapping outside the shift closes for the day off`() {
+        storeWithShift(isOpen = false, openHour = 18, closeHour = 23)
+        val activity = launch(null)
+        activity.shows("Loja fechada")
+        activity.click("Loja fechada")
+        activity.shows("Loja aberta.", "Loja aberta")
+
+        storeWithShift(isOpen = true, openHour = 8, closeHour = 12)
+        activity.shows("Fora do horário")
+        activity.awaitFinished("Fora do horário")
+        activity.click("Fora do horário")
+        activity.shows("Loja fechada.", "Loja fechada")
+        assertFalse(runBlocking { RoomStoreRepository(db).settings() }.isOpen)
+    }
+
     @Test
     fun `store in Sao Paulo with device in Manaus keeps badge, card time and robot in agreement`() {
         val previousTimeZone = TimeZone.getDefault()

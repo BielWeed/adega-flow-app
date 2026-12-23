@@ -267,7 +267,18 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         val nextOpen = !currentSettings.isOpen
                         host.execute {
                             finishDespiteRotation { storeRepo.setOpen(nextOpen) }
-                            if (nextOpen) "Loja aberta." else "Loja fechada."
+                            // Fora do turno o toque só libera a loja para o próximo turno: dizer "Loja aberta." seria falso.
+                            val opened = StoreAvailability.evaluate(
+                                settings = currentSettings.copy(isOpen = nextOpen),
+                                hours = storeHoursOrNull.orEmpty(),
+                                now = Instant.ofEpochMilli(pedidosNowEpochMs()),
+                                zone = zone,
+                            ).open
+                            when {
+                                !nextOpen -> "Loja fechada."
+                                opened -> "Loja aberta."
+                                else -> ""
+                            }
                         }
                     }
                 },

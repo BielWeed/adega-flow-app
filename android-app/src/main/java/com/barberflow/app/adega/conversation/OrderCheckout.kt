@@ -1138,7 +1138,13 @@ internal object OrderCheckout {
                 if (savedAddressAndNeighborhood(ctx) != null) {
                     openAddressChoice(state, ctx).asRebuiltMenu()
                 } else {
-                    openNeighborhoods(state, ctx, page = 0, afterLocation = false).asRebuiltMenu()
+                    // Endereço novo: a localização mandada antes não vale para ele (igual à opção 2 do endereço salvo).
+                    openNeighborhoods(
+                        state.copy(address = null, hasLocationPin = false, addressLocked = false),
+                        ctx,
+                        page = 0,
+                        afterLocation = false,
+                    ).asRebuiltMenu()
                 }
             }
 
