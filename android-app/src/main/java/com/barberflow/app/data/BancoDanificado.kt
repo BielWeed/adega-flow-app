@@ -68,6 +68,9 @@ internal object BancoDanificado {
     /** Costura de teste: relógio usado para carimbar o dano e expirar arquivos guardados após 30 dias. */
     @Volatile internal var relogio: () -> Long = System::currentTimeMillis
 
+    /** Costura de teste: a última gravação do arquivo de dados. */
+    @Volatile internal var modificadoEm: (File) -> Long = File::lastModified
+
     val fabrica = SupportSQLiteOpenHelper.Factory { c ->
         FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(c.context)
@@ -113,6 +116,7 @@ internal object BancoDanificado {
         renomear = renomearPadrao
         reabrirApp = reabrirAppPadrao
         relogio = System::currentTimeMillis
+        modificadoEm = File::lastModified
     }
 
     /** A marca para a tela: acende também se o dano aparecer com o app aberto. */
@@ -170,7 +174,8 @@ internal object BancoDanificado {
 
     /**
      * Arquivos guardados têm dados de clientes e expiram 30 dias depois do dano.
-     * Roda ao abrir o app; ignora arquivos com carimbo futuro (relógio atrasado) e nunca lança.
+     * Roda ao abrir o app; ignora arquivos com carimbo futuro (relógio atrasado) e nunca lança. Enquanto a dona não escolheu
+     * não apaga nada: uma data errada do celular levaria a única cópia dos dados.
      */
     internal fun limparExpirados(
         context: Context,
@@ -178,6 +183,7 @@ internal object BancoDanificado {
     ) = synchronized(trava) {
         runCatching {
             val app = context.applicationContext ?: context
+            if (ler(app) != null) return@runCatching
             val agora = relogio()
             val principal = app.getDatabasePath(nome)
             val prefixo = principal.name + SUFIXO
@@ -232,7 +238,8 @@ internal object BancoDanificado {
         if (!db.isOpen && ultimaAberta()?.isOpen == true) return
         val app = context.applicationContext ?: context
         val principal = File(requireNotNull(db.path))
-        var horaArquivo = relogio()
+        // Celular que voltou de bateria zerada com data antiga: vale a última gravação, senão o prazo já nasceria vencido.
+        var horaArquivo = maxOf(relogio(), modificadoEm(principal), modificadoEm(File(principal.path + "-wal")))
         while (
             File(principal.path + SUFIXO + horaArquivo).exists() ||
             LADOS.any { File(principal.path + SUFIXO + horaArquivo + it).exists() }

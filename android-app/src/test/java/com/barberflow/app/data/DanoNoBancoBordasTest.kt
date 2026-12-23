@@ -307,6 +307,7 @@ class DanoNoBancoBordasTest {
         val vistos = mutableListOf<String>()
         var relogio = 1_797_500_000_000L
         BancoDanificado.relogio = { relogio }
+        BancoDanificado.modificadoEm = { 0L }
         repeat(3) {
             semear()
             estragarCabecalho()
@@ -340,6 +341,7 @@ class DanoNoBancoBordasTest {
     @Test fun `poda nunca apaga os dados do primeiro dano enquanto a dona nao escolheu`() {
         var relogio = 1_797_500_000_000L
         BancoDanificado.relogio = { relogio }
+        BancoDanificado.modificadoEm = { 0L }
 
         // 1) Dano A (grande) seguido de restauração (marca tirada).
         semear()
@@ -439,6 +441,7 @@ class DanoNoBancoBordasTest {
         val t0 = 1_797_500_000_000L
         var agora = t0
         BancoDanificado.relogio = { agora }
+        BancoDanificado.modificadoEm = { 0L }
         semear()
         estragarCabecalho()
 
@@ -446,6 +449,12 @@ class DanoNoBancoBordasTest {
         val nomePrincipal = requireNotNull(marca.getString("arquivo", null))
         plantarGuardado("$nomePrincipal-wal")
         assertEquals(listOf(nomePrincipal, "$nomePrincipal-wal"), nomesGuardados())
+
+        // A dona ainda não escolheu: nem uma data muito adiante apaga a única cópia dos dados.
+        agora = t0 + 2 * BancoDanificado.VALIDADE_GUARDADOS_MS
+        BancoDanificado.limparExpirados(context)
+        assertEquals(2, nomesGuardados().size)
+        assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, requireNotNull(BancoDanificado.observar(context).value)))
 
         // Relógio atrasado nunca apaga o guardado.
         agora = t0 - 24L * 60L * 60L * 1_000L
@@ -461,6 +470,25 @@ class DanoNoBancoBordasTest {
         agora = t0 + BancoDanificado.VALIDADE_GUARDADOS_MS
         BancoDanificado.limparExpirados(context)
         assertTrue("guardados vencidos devem sumir em 30 dias: ${nomesGuardados()}", nomesGuardados().isEmpty())
+    }
+
+    @Test fun `dano com a data do celular atrasada conta os 30 dias da ultima gravacao`() {
+        val t0 = 1_797_500_000_000L
+        var agora = t0 - 400L * 24L * 60L * 60L * 1_000L // bateria zerada: o celular voltou com data antiga
+        BancoDanificado.relogio = { agora }
+        BancoDanificado.modificadoEm = { t0 }
+        semear()
+        estragarCabecalho()
+        consultar(abrir()).getOrThrow()
+        assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, requireNotNull(BancoDanificado.observar(context).value)))
+
+        agora = t0 + 60L * 60L * 1_000L // a rede corrigiu a data
+        BancoDanificado.limparExpirados(context)
+        assertEquals("o arquivo guardado hoje não pode sumir", 1, nomesPrincipaisGuardados().size)
+
+        agora = t0 + BancoDanificado.VALIDADE_GUARDADOS_MS
+        BancoDanificado.limparExpirados(context)
+        assertTrue(nomesGuardados().isEmpty())
     }
 
     @Test fun `banco em memoria segue o comportamento de sempre`() {

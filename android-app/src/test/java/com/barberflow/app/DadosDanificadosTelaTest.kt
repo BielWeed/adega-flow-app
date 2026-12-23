@@ -574,6 +574,7 @@ class DadosDanificadosTelaTest {
         val t0 = 1_797_500_000_000L
         var agora = t0
         BancoDanificado.relogio = { agora }
+        BancoDanificado.modificadoEm = { 0L }
         semear()
         estragarCabecalho()
         val db = abrir()
