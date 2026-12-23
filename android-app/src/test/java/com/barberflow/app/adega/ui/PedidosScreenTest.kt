@@ -34,6 +34,7 @@ import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.ui.FreshSandboxRunner
@@ -634,6 +635,35 @@ class PedidosScreenTest : ShellHarness() {
         val dataUrl = requireNotNull(started.dataString)
         assertTrue("esperava wa.me com 5534999990000; veio $dataUrl", dataUrl.startsWith("https://wa.me/5534999990000"))
         assertEquals(expectedBody, Uri.parse(dataUrl).getQueryParameter("text"))
+    }
+
+    @Test
+    fun `notify opens the chat where the order was made even when the registered phone is another`() {
+        val created = runBlocking {
+            val order = createAnaCashOrder()
+            val store = OrderStore(db)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    chatAna, "Ana Paula", "cli-ana", paused = false, lastSeenAt = fixedNow, detectedPhone = "5534988880000",
+                ),
+            )
+            requireNotNull(store.order(order.order.id))
+        }
+        assertEquals("o cadastro tem outro número", "5534999990000", OrderMessages.waMeDigits(created.order.customerPhoneSnapshot))
+
+        val startedIntents = mutableListOf<Intent>()
+        val recordingContext = object : ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
+            override fun startActivity(intent: Intent) {
+                startedIntents += intent
+            }
+        }
+        val outcome = runBlocking { notifyCustomer(recordingContext, db, created, withEmojis = true) }
+
+        assertEquals(NotifyOutcome.OPENED_CHAT, outcome)
+        val dataUrl = requireNotNull(startedIntents.single().dataString)
+        assertTrue("veio $dataUrl", dataUrl.startsWith("https://wa.me/5534988880000?"))
     }
 
     @Test

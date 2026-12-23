@@ -1014,8 +1014,16 @@ class OrderStateMachine(
         }
     }
 
+    /**
+     * Com itens, volta ao carrinho, que também lista as categorias: a lista de categorias sozinha não tem saída para ele, e o
+     * cliente que só foi olhar outra categoria ficava entre escolher mais um produto e o "0", que apaga o pedido.
+     */
     private fun backFromProduct(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
-        openCategories(state, ctx, page = 0)
+        if (state.cart.isEmpty()) {
+            openCategories(state, ctx, page = 0)
+        } else {
+            openCart(state, state.cart, ctx, feedback = "")
+        }
 
     private fun backFromVariant(
         state: OrderConversationState,

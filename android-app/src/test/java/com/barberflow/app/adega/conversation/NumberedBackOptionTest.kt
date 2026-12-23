@@ -375,4 +375,24 @@ class NumberedBackOptionTest {
         assertEquals(newProductState, roundTripped)
         assertEquals(OrderStep.CATEGORY, send(roundTripped, "3", c).next.step)
     }
+
+    @Test
+    fun `back from products with items in the cart returns to the cart and keeps every item`() {
+        val c = ctx()
+        val cart = listOf(toCartLine(c.catalog.offer(pBrahma.id, vBrahmaLata.id, Temperature.COLD)!!, 3))
+        val withItems = mainMenu().copy(step = OrderStep.CART, cart = cart, menu = listOf("cat:${catCervejas.id}", "cat:${catRefris.id}"))
+
+        val looking = send(withItems, "4", c)
+        assertEquals(OrderStep.PRODUCT, looking.next.step)
+        assertEquals("back", looking.next.menu.last())
+
+        for (answer in listOf("${looking.next.menu.size}", "voltar")) {
+            val back = send(looking.next, answer, c)
+            assertEquals(answer, OrderStep.CART, back.next.step)
+            assertEquals(answer, cart, back.next.cart)
+            val summary = back.reply as OrderReply.CartSummary
+            assertEquals(answer, cart, summary.cart)
+            assertTrue("as categorias continuam à mão", summary.categoriesFrom4.isNotEmpty())
+        }
+    }
 }

@@ -74,7 +74,12 @@ internal suspend fun notifyCustomerDetailed(
         }
     }
 
-    val digits = if (erased) null else OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
+    // A conversa em que o pedido foi feito vale mais que o cadastro: quem tem dois números receberia o aviso no outro.
+    val digits = if (erased) {
+        null
+    } else {
+        conversationDigits(db, conversationId) ?: OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
+    }
     val outcome = withContext(Dispatchers.Main.immediate) {
         openWhatsAppBusiness(context, digits, text)
     }
@@ -82,6 +87,18 @@ internal suspend fun notifyCustomerDetailed(
         outcome = outcome,
         echoRecordFailed = echoRecordFailed,
     )
+}
+
+private suspend fun conversationDigits(db: AppDatabase, conversationId: String?): String? {
+    if (conversationId == null) return null
+    val detected = try {
+        db.dao().messagingBinding(conversationId)?.detectedPhone
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null // sem conseguir ler, vale o telefone gravado no pedido
+    }
+    return detected?.let(OrderMessages::waMeDigits)
 }
 
 private suspend fun isClientErased(db: AppDatabase, clientId: String?): Boolean {
