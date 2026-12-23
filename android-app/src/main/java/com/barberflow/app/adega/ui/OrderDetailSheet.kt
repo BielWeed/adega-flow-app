@@ -58,7 +58,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderStatus
@@ -73,10 +72,8 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
-import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -128,9 +125,6 @@ internal fun OrderDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val executionState = LocalOperationalExecutionState.current
-    val executionFailureSeq = executionState?.failureSeq ?: 0
-    val executionCommitSeq = executionState?.commitSeq ?: 0
     val orderStore = remember(db) { OrderStore(db) }
     var loadedOrder by remember(orderId) { mutableStateOf<OrderWithItems?>(null) }
     var loadCompleted by remember(orderId) { mutableStateOf(false) }
@@ -145,12 +139,6 @@ internal fun OrderDetailSheet(
     var noticeHeight by remember(orderId) { mutableIntStateOf(0) }
     var confirmCancel by rememberSaveable(orderId) { mutableStateOf(false) }
     var confirmBlock by rememberSaveable(orderId) { mutableStateOf(false) }
-    // Ação iniciada nesta folha: após giro, fecha ou traz o aviso/erro para dentro da folha recriada.
-    var acaoEmCurso by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
-    var acaoFechaFolha by rememberSaveable(orderId) { mutableStateOf(false) }
-    var acaoAlvoStatus by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
-    var falhaSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
-    var commitSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
     val allBindings by remember(db) {
         safeDatabaseFlow({ db.dao().messagingBindings() })
     }.collectAsState(initial = emptyList())
@@ -219,112 +207,39 @@ internal fun OrderDetailSheet(
         sheetNoticeSeq += 1
     }
 
-    fun clearPendingAction() {
-        acaoEmCurso = null
-        acaoFechaFolha = false
-        acaoAlvoStatus = null
-    }
-
-    fun startPendingAction(acao: String, closeOnSuccess: Boolean, targetStatus: OrderStatus? = null) {
-        falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-        commitSeqAoIniciar = executionState?.commitSeq ?: 0
-        acaoEmCurso = acao
-        acaoFechaFolha = closeOnSuccess
-        acaoAlvoStatus = targetStatus?.name
-    }
-
-    LaunchedEffect(executionState, host.busy, acaoEmCurso, falhaSeqAoIniciar, executionFailureSeq) {
-        if (executionState == null || acaoEmCurso == null || host.busy) return@LaunchedEffect
-        if (executionFailureSeq < falhaSeqAoIniciar) {
-            falhaSeqAoIniciar = executionFailureSeq
-        } else if (executionFailureSeq != falhaSeqAoIniciar) {
-            clearPendingAction()
-            executionState.claimFailure()?.let { showNotice(it, isWarning = true) }
-        }
-    }
-    LaunchedEffect(
-        executionState,
-        host.busy,
-        acaoEmCurso,
-        acaoFechaFolha,
-        acaoAlvoStatus,
-        order.status,
-        orderBinding?.blocked,
-        falhaSeqAoIniciar,
-        executionFailureSeq,
-        commitSeqAoIniciar,
-        executionCommitSeq,
-    ) {
-        val acao = acaoEmCurso ?: return@LaunchedEffect
-        if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
-        if (executionCommitSeq < commitSeqAoIniciar) {
-            commitSeqAoIniciar = executionCommitSeq
-        }
-        val concluidaNoHost = executionCommitSeq != commitSeqAoIniciar
-        val concluidaNoBanco = when (acao) {
-            "move" -> acaoAlvoStatus != null && order.status.name == acaoAlvoStatus
-            "block" -> orderBinding?.blocked == true
-            else -> false
-        }
-        if (concluidaNoHost || concluidaNoBanco) {
-            val fechar = acaoFechaFolha
-            clearPendingAction()
-            if (fechar) {
-                clearNotice()
-                onDismiss()
-            } else {
-                reloadTick += 1
-                executionState.claimNotice()?.let { showNotice(it, isWarning = false) }
-            }
-        }
-    }
-
     fun moveOrderFromSheet(target: OrderStatus, closeOnSuccess: Boolean, cancelReason: String? = null) {
         clearNotice()
-        startPendingAction(acao = "move", closeOnSuccess = closeOnSuccess, targetStatus = target)
         host.execute {
             runInsideOverlay(
-                onError = { message ->
-                    clearPendingAction()
-                    showNotice(message, isWarning = true)
-                },
+                onError = { message -> showNotice(message, isWarning = true) },
             ) {
-                val result = finishDespiteRotation {
-                    orderStore.moveStatus(orderId, target, pedidosNowEpochMs(), cancelReason)
-                }
-                when (result) {
+                when (val result = orderStore.moveStatus(orderId, target, pedidosNowEpochMs(), cancelReason)) {
                     is StatusChangeResult.Moved -> {
-                        executionState?.markCommitted()
                         val successText = statusMovedMessage(result.order.orderNumber, target)
                         if (closeOnSuccess) {
-                            updateScreenAfterSave {
-                                clearPendingAction()
+                            withContext(Dispatchers.Main) {
                                 clearNotice()
                                 onDismiss()
                             }
                             successText
                         } else {
-                            val atualizou = updateScreenAfterSave {
-                                clearPendingAction()
+                            withContext(Dispatchers.Main) {
                                 loadedOrder = currentOrder.copy(order = result.order)
                                 reloadTick += 1
                                 showNotice(successText, isWarning = false)
                             }
-                            if (atualizou) "" else successText
+                            ""
                         }
                     }
 
                     is StatusChangeResult.Unchanged -> {
-                        executionState?.markCommitted()
                         if (closeOnSuccess) {
-                            updateScreenAfterSave {
-                                clearPendingAction()
+                            withContext(Dispatchers.Main) {
                                 clearNotice()
                                 onDismiss()
                             }
                         } else {
-                            updateScreenAfterSave {
-                                clearPendingAction()
+                            withContext(Dispatchers.Main) {
                                 loadedOrder = currentOrder.copy(order = result.order)
                                 reloadTick += 1
                                 clearNotice()
@@ -335,7 +250,7 @@ internal fun OrderDetailSheet(
 
                     StatusChangeResult.NotFound,
                     is StatusChangeResult.NotAllowed -> {
-                        updateScreenAfterSave { reloadTick += 1 }
+                        withContext(Dispatchers.Main) { reloadTick += 1 }
                         throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
                     }
                 }
@@ -631,13 +546,9 @@ internal fun OrderDetailSheet(
                     OutlinedButton(
                         onClick = {
                             clearNotice()
-                            startPendingAction(acao = "share", closeOnSuccess = false)
                             host.execute {
                                 runInsideOverlay(
-                                    onError = { message ->
-                                        clearPendingAction()
-                                        showNotice(message, isWarning = true)
-                                    },
+                                    onError = { message -> showNotice(message, isWarning = true) },
                                 ) {
                                     val full = orderStore.order(orderId)
                                         ?: throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
@@ -648,7 +559,6 @@ internal fun OrderDetailSheet(
                                         zone = zone,
                                     )
                                     withContext(Dispatchers.Main.immediate) {
-                                        clearPendingAction()
                                         shareWithCourier(context, text)
                                     }
                                     ""
@@ -678,13 +588,9 @@ internal fun OrderDetailSheet(
                     Button(
                         onClick = {
                             clearNotice()
-                            startPendingAction(acao = "notify", closeOnSuccess = false)
                             host.execute {
                                 runInsideOverlay(
-                                    onError = { message ->
-                                        clearPendingAction()
-                                        showNotice(message, isWarning = true)
-                                    },
+                                    onError = { message -> showNotice(message, isWarning = true) },
                                 ) {
                                     val full = orderStore.order(orderId)
                                         ?: throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
@@ -700,10 +606,7 @@ internal fun OrderDetailSheet(
                                             throw FeedbackNotice(WHATSAPP_BUSINESS_MISSING_MESSAGE)
                                         result.echoRecordFailed ->
                                             throw FeedbackNotice(ECHO_RECORD_FAILED_WARNING)
-                                        else -> {
-                                            updateScreenAfterSave { clearPendingAction() }
-                                            ""
-                                        }
+                                        else -> ""
                                     }
                                 }
                             }
@@ -848,25 +751,18 @@ internal fun OrderDetailSheet(
             onConfirm = {
                 confirmBlock = false
                 clearNotice()
-                startPendingAction(acao = "block", closeOnSuccess = false)
                 host.execute {
                     runInsideOverlay(
-                        onError = { message ->
-                            clearPendingAction()
-                            showNotice(message, isWarning = true)
-                        },
+                        onError = { message -> showNotice(message, isWarning = true) },
                     ) {
-                        val blocked = finishDespiteRotation { ConversationBindings(db).block(conversationIdToBlock) }
+                        val blocked = ConversationBindings(db).block(conversationIdToBlock)
                         if (!blocked) {
                             throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
                         }
-                        executionState?.markCommitted()
-                        val aviso = "Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados."
-                        val atualizou = updateScreenAfterSave {
-                            clearPendingAction()
-                            showNotice(aviso, isWarning = false)
+                        withContext(Dispatchers.Main) {
+                            showNotice("Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados.", isWarning = false)
                         }
-                        if (atualizou) "" else aviso
+                        ""
                     }
                 }
             },

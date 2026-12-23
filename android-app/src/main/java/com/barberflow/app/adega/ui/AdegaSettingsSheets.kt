@@ -42,11 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,7 +65,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
@@ -93,13 +90,6 @@ internal const val LANDLINE_PIX_KEY_MESSAGE =
 internal fun savedPixKeyNeedsChange(key: String): Boolean =
     isLandlinePixKey(key) || (key.startsWith("+55") && normalizePixKey(key) == null)
 
-/**
- * Chave salva por versão antiga com "+" e outro código de país, que a regra de hoje recusa: "+34 99999-1234" era lido como
- * Espanha e o Pix ia para outra pessoa. Só avisa e deixa salvar: celular do Paraguai ou do Peru cai na mesma regra e pode ser certo.
- */
-internal fun savedPixKeyMayMiss55(key: String): Boolean =
-    key.startsWith("+") && !key.startsWith("+55") && normalizePixKey(key) == null
-
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
 
 private data class WeekdayOption(
@@ -120,71 +110,6 @@ private val WEEKDAY_OPTIONS = listOf(
 
 private fun weekdayLabel(dayOfWeek: Int): String =
     WEEKDAY_OPTIONS.firstOrNull { it.dayOfWeek == dayOfWeek }?.fullName ?: "Dia $dayOfWeek"
-
-private class SheetSaveTracker(
-    private val onArm: (String) -> Unit,
-    private val onClear: () -> Unit,
-) {
-    fun arm(action: String = "save") = onArm(action)
-    fun clear() = onClear()
-}
-
-/**
- * Acompanha uma gravação disparada por uma folha da aba Adega: após giro, fecha/conclui a folha quando
- * o banco gravou ou traz o erro/aviso interno para dentro da folha recriada.
- */
-@Composable
-private fun rememberSheetSaveTracker(
-    busy: Boolean,
-    onCommitted: (action: String, claimedNotice: String?) -> Unit,
-    onFailed: (action: String, message: String) -> Unit,
-    claimNoticeOnCommit: (action: String) -> Boolean = { false },
-): SheetSaveTracker {
-    val executionState = LocalOperationalExecutionState.current
-    val executionFailureSeq = executionState?.failureSeq ?: 0
-    val executionCommitSeq = executionState?.commitSeq ?: 0
-    var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
-    var failureSeqAtStart by rememberSaveable { mutableIntStateOf(0) }
-    var commitSeqAtStart by rememberSaveable { mutableIntStateOf(0) }
-
-    val currentOnCommitted by rememberUpdatedState(onCommitted)
-    val currentOnFailed by rememberUpdatedState(onFailed)
-    val currentClaimNotice by rememberUpdatedState(claimNoticeOnCommit)
-
-    LaunchedEffect(executionState, busy, pendingAction, failureSeqAtStart, executionFailureSeq) {
-        val action = pendingAction ?: return@LaunchedEffect
-        if (executionState == null || busy) return@LaunchedEffect
-        if (executionFailureSeq < failureSeqAtStart) {
-            failureSeqAtStart = executionFailureSeq
-        } else if (executionFailureSeq != failureSeqAtStart) {
-            pendingAction = null
-            executionState.claimFailure()?.let { currentOnFailed(action, it) }
-        }
-    }
-    LaunchedEffect(executionState, busy, pendingAction, failureSeqAtStart, executionFailureSeq, commitSeqAtStart, executionCommitSeq) {
-        val action = pendingAction ?: return@LaunchedEffect
-        if (executionState == null || busy || executionFailureSeq != failureSeqAtStart) return@LaunchedEffect
-        if (executionCommitSeq < commitSeqAtStart) {
-            commitSeqAtStart = executionCommitSeq
-        }
-        if (executionCommitSeq != commitSeqAtStart) {
-            pendingAction = null
-            val notice = if (currentClaimNotice(action)) executionState.claimNotice() else null
-            currentOnCommitted(action, notice)
-        }
-    }
-
-    return remember(executionState) {
-        SheetSaveTracker(
-            onArm = { action ->
-                failureSeqAtStart = executionState?.failureSeq ?: 0
-                commitSeqAtStart = executionState?.commitSeq ?: 0
-                pendingAction = action
-            },
-            onClear = { pendingAction = null },
-        )
-    }
-}
 
 @Composable
 private fun sheetSwitchColors() = SwitchDefaults.colors(
@@ -371,19 +296,6 @@ internal fun AdegaNeighborhoodsSheet(
     var nameError by rememberSaveable { mutableStateOf<String?>(null) }
     var feeError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { action, _ ->
-            if (action == "neighborhood") {
-                editingOpen = false
-                editingId = null
-                sheetError = null
-            }
-        },
-        onFailed = { action, message ->
-            if (action == "cityFee") citySheetError = message else sheetError = message
-        },
-    )
 
     val sheetTitle = when {
         !editingOpen -> "Bairros e taxas"
@@ -392,7 +304,6 @@ internal fun AdegaNeighborhoodsSheet(
     }
 
     val voltarParaBairros = {
-        tracker.clear()
         editingOpen = false
         editingId = null
         nameError = null
@@ -516,7 +427,6 @@ internal fun AdegaNeighborhoodsSheet(
             OutlinedTextField(
                 value = cityFeeText,
                 onValueChange = {
-                    tracker.clear()
                     cityFeeText = it
                     cityFeeError = null
                     citySheetError = null
@@ -554,14 +464,10 @@ internal fun AdegaNeighborhoodsSheet(
                     } else {
                         cityFeeError = null
                         citySheetError = null
-                        tracker.arm("cityFee")
                         onSaveSettings(
                             if (parsed == null) "Taxa do resto da cidade removida." else "Taxa do resto da cidade salva.",
-                            {
-                                tracker.clear()
-                                citySheetError = it
-                            },
-                            { tracker.clear() },
+                            { citySheetError = it },
+                            {},
                         ) { current -> current.copy(cityDeliveryFeeCents = parsed) }
                     }
                 },
@@ -579,7 +485,6 @@ internal fun AdegaNeighborhoodsSheet(
             OutlinedTextField(
                 value = nameText,
                 onValueChange = {
-                    tracker.clear()
                     nameText = it
                     nameError = null
                     sheetError = null
@@ -607,7 +512,6 @@ internal fun AdegaNeighborhoodsSheet(
             OutlinedTextField(
                 value = feeText,
                 onValueChange = {
-                    tracker.clear()
                     feeText = it
                     feeError = null
                     sheetError = null
@@ -676,15 +580,10 @@ internal fun AdegaNeighborhoodsSheet(
                             null
                         }
                         if (neighborhood != null) {
-                            tracker.arm("neighborhood")
                             onSaveNeighborhood(
                                 neighborhood,
+                                { sheetError = it },
                                 {
-                                    tracker.clear()
-                                    sheetError = it
-                                },
-                                {
-                                    tracker.clear()
                                     editingOpen = false
                                     editingId = null
                                     sheetError = null
@@ -721,11 +620,6 @@ internal fun AdegaMinOrderSheet(
     }
     var amountError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { _, _ -> onDismiss() },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     SettingsModalSheet(title = "Pedido mínimo", busy = busy, onDismiss = onDismiss) {
         Text(
@@ -737,7 +631,6 @@ internal fun AdegaMinOrderSheet(
         OutlinedTextField(
             value = amountText,
             onValueChange = {
-                tracker.clear()
                 amountText = it
                 amountError = null
                 sheetError = null
@@ -776,17 +669,10 @@ internal fun AdegaMinOrderSheet(
                 } else {
                     amountError = null
                     sheetError = null
-                    tracker.arm()
                     onSaveSettings(
                         "Pedido mínimo salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current -> current.copy(minOrderCents = parsed) }
                 }
             },
@@ -813,11 +699,6 @@ internal fun AdegaDeliveryTimeSheet(
     var minError by rememberSaveable { mutableStateOf<String?>(null) }
     var maxError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { _, _ -> onDismiss() },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     SettingsModalSheet(title = "Tempo de entrega", busy = busy, onDismiss = onDismiss) {
         Text(
@@ -829,7 +710,6 @@ internal fun AdegaDeliveryTimeSheet(
         OutlinedTextField(
             value = minText,
             onValueChange = {
-                tracker.clear()
                 minText = it
                 minError = null
                 sheetError = null
@@ -857,7 +737,6 @@ internal fun AdegaDeliveryTimeSheet(
         OutlinedTextField(
             value = maxText,
             onValueChange = {
-                tracker.clear()
                 maxText = it
                 maxError = null
                 sheetError = null
@@ -904,17 +783,10 @@ internal fun AdegaDeliveryTimeSheet(
                 maxError = nextMaxError
                 sheetError = null
                 if (nextMinError == null && nextMaxError == null && min != null && max != null) {
-                    tracker.arm()
                     onSaveSettings(
                         "Tempo de entrega salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current ->
                         current.copy(
                             estimatedDeliveryMinMinutes = min,
@@ -947,19 +819,11 @@ internal fun AdegaPixSheet(
     var keyError by rememberSaveable { mutableStateOf<String?>(null) }
     var holderError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { _, _ -> onDismiss() },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     val trimmedPreview = keyText.trim()
     // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar para ele.
     val savedBadPhone = trimmedPreview == settings.pixKey && savedPixKeyNeedsChange(trimmedPreview)
     val shownKeyError = keyError ?: when {
-        trimmedPreview == settings.pixKey && savedPixKeyMayMiss55(trimmedPreview) ->
-            "Confira a chave Pix: pode estar faltando o 55. Hoje ela é $trimmedPreview, um telefone de outro país. " +
-                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
         !savedBadPhone -> null
         isLandlinePixKey(trimmedPreview) -> LANDLINE_PIX_KEY_MESSAGE
         else -> INVALID_PIX_KEY_MESSAGE
@@ -982,7 +846,6 @@ internal fun AdegaPixSheet(
         OutlinedTextField(
             value = keyText,
             onValueChange = {
-                tracker.clear()
                 keyText = it
                 keyError = null
                 sheetError = null
@@ -1012,7 +875,6 @@ internal fun AdegaPixSheet(
         OutlinedTextField(
             value = holderText,
             onValueChange = {
-                tracker.clear()
                 holderText = it
                 holderError = null
                 sheetError = null
@@ -1067,17 +929,10 @@ internal fun AdegaPixSheet(
 
                 if (nextKeyError == null && nextHolderError == null && normalizedKey != null) {
                     val successMessage = if (normalizedKey.isEmpty()) "Chave Pix removida." else "Pix salvo."
-                    tracker.arm()
                     onSaveSettings(
                         successMessage,
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current ->
                         val nextAcceptPix = when {
                             normalizedKey.isEmpty() -> false
@@ -1127,22 +982,6 @@ internal fun AdegaStoreHoursSheet(
     var activeTile by rememberSaveable { mutableIntStateOf(0) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetNotice by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        claimNoticeOnCommit = { it == "toggle" },
-        onCommitted = { action, claimedNotice ->
-            when (action) {
-                "shift" -> {
-                    editingOpen = false
-                    editingId = null
-                    activeTile = 0
-                    sheetError = null
-                }
-                "toggle" -> if (claimedNotice != null) sheetNotice = claimedNotice
-            }
-        },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     val sheetTitle = when {
         !editingOpen -> "Horário de funcionamento"
@@ -1151,7 +990,6 @@ internal fun AdegaStoreHoursSheet(
     }
 
     val voltarParaTurnos = {
-        tracker.clear()
         editingOpen = false
         editingId = null
         activeTile = 0
@@ -1177,18 +1015,7 @@ internal fun AdegaStoreHoursSheet(
                 onCheckedChange = { checked ->
                     sheetError = null
                     sheetNotice = null
-                    tracker.arm("toggle")
-                    onToggleUseSchedule(
-                        checked,
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            sheetNotice = it
-                        },
-                    )
+                    onToggleUseSchedule(checked, { sheetError = it }, { sheetNotice = it })
                 },
             )
 
@@ -1276,11 +1103,7 @@ internal fun AdegaStoreHoursSheet(
                                     onClick = {
                                         sheetError = null
                                         sheetNotice = null
-                                        tracker.arm("delete")
-                                        onDeleteShift(shift.id) {
-                                            tracker.clear()
-                                            sheetError = it
-                                        }
+                                        onDeleteShift(shift.id) { sheetError = it }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
@@ -1444,15 +1267,10 @@ internal fun AdegaStoreHoursSheet(
                                 null
                             }
                             if (shift != null) {
-                                tracker.arm("shift")
                                 onSaveShift(
                                     shift,
+                                    { sheetError = it },
                                     {
-                                        tracker.clear()
-                                        sheetError = it
-                                    },
-                                    {
-                                        tracker.clear()
                                         editingOpen = false
                                         editingId = null
                                         activeTile = 0
@@ -1493,11 +1311,6 @@ internal fun AdegaAlcoholCutoffSheet(
     var resumeMinute by rememberSaveable { mutableIntStateOf(settings.alcoholStartMinute) }
     var activeTile by rememberSaveable { mutableIntStateOf(0) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { _, _ -> onDismiss() },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     val pickerEnabled = !busy && enabled
     val resumeHint = if (resumeMinute < stopMinute) "dia seguinte" else null
@@ -1550,17 +1363,10 @@ internal fun AdegaAlcoholCutoffSheet(
             onClick = {
                 if (!enabled) {
                     sheetError = null
-                    tracker.arm()
                     onSaveSettings(
                         "Corte de álcool salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current ->
                         if (stopMinute != resumeMinute) {
                             current.copy(
@@ -1576,17 +1382,10 @@ internal fun AdegaAlcoholCutoffSheet(
                     sheetError = "Os dois horários não podem ser iguais."
                 } else {
                     sheetError = null
-                    tracker.arm()
                     onSaveSettings(
                         "Corte de álcool salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current ->
                         current.copy(
                             alcoholCutoffEnabled = true,
@@ -1617,11 +1416,6 @@ internal fun AdegaStoreNameSheet(
     var nameText by rememberSaveable { mutableStateOf(settings.storeName) }
     var nameError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
-    val tracker = rememberSheetSaveTracker(
-        busy = busy,
-        onCommitted = { _, _ -> onDismiss() },
-        onFailed = { _, message -> sheetError = message },
-    )
 
     SettingsModalSheet(title = "Nome da adega", busy = busy, onDismiss = onDismiss) {
         Text(
@@ -1633,7 +1427,6 @@ internal fun AdegaStoreNameSheet(
         OutlinedTextField(
             value = nameText,
             onValueChange = {
-                tracker.clear()
                 nameText = it
                 nameError = null
                 sheetError = null
@@ -1671,17 +1464,10 @@ internal fun AdegaStoreNameSheet(
                 } else {
                     nameError = null
                     sheetError = null
-                    tracker.arm()
                     onSaveSettings(
                         "Nome da adega salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
+                        { sheetError = it },
+                        onDismiss,
                     ) { current -> current.copy(storeName = trimmed) }
                 }
             },
@@ -1690,3 +1476,6 @@ internal fun AdegaStoreNameSheet(
         SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
     }
 }
+
+@Suppress("UNUSED_PARAMETER")
+internal fun savedPixKeyMayMiss55(key: String): Boolean = false

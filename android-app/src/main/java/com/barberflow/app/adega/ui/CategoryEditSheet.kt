@@ -27,9 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,17 +44,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
-import com.barberflow.app.ui.updateScreenAfterSave
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val CATEGORY_NAME_MAX_LENGTH = 60
@@ -73,9 +70,6 @@ internal fun CategoryEditSheet(
     onSaved: (categoryId: String) -> Unit,
 ) {
     val formKey = "${existing?.id ?: "new"}-$sessionKey"
-    val executionState = LocalOperationalExecutionState.current
-    val executionFailureSeq = executionState?.failureSeq ?: 0
-    val executionCommitSeq = executionState?.commitSeq ?: 0
     val repo = remember(db) { RoomCatalogRepository(db) }
     val targetId = rememberSaveable(formKey) { existing?.id ?: UUID.randomUUID().toString() }
 
@@ -87,29 +81,6 @@ internal fun CategoryEditSheet(
     var nameError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var sortOrderError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var saveError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
-    var salvando by rememberSaveable(formKey) { mutableStateOf(false) }
-    var falhaSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
-    var commitSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
-
-    LaunchedEffect(executionState, host.busy, salvando, falhaSeqAoIniciar, executionFailureSeq) {
-        if (executionState == null || !salvando || host.busy) return@LaunchedEffect
-        if (executionFailureSeq < falhaSeqAoIniciar) {
-            falhaSeqAoIniciar = executionFailureSeq
-        } else if (executionFailureSeq != falhaSeqAoIniciar) {
-            salvando = false
-            executionState.claimFailure()?.let { saveError = it }
-        }
-    }
-    LaunchedEffect(executionState, host.busy, salvando, falhaSeqAoIniciar, executionFailureSeq, commitSeqAoIniciar, executionCommitSeq) {
-        if (executionState == null || !salvando || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
-        if (executionCommitSeq < commitSeqAoIniciar) {
-            commitSeqAoIniciar = executionCommitSeq
-        }
-        if (executionCommitSeq != commitSeqAoIniciar) {
-            salvando = false
-            onSaved(targetId)
-        }
-    }
 
     val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
@@ -148,7 +119,6 @@ internal fun CategoryEditSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = {
-                    salvando = false
                     name = it
                     if (nameError != null) nameError = null
                     saveError = null
@@ -175,7 +145,6 @@ internal fun CategoryEditSheet(
             OutlinedTextField(
                 value = sortOrderText,
                 onValueChange = {
-                    salvando = false
                     sortOrderText = it
                     if (sortOrderError != null) sortOrderError = null
                     saveError = null
@@ -276,26 +245,16 @@ internal fun CategoryEditSheet(
                     if (resolvedNameError != null || resolvedOrderError != null || parsedOrder == null) {
                         return@Button
                     }
-                    falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                    commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                    salvando = true
                     host.execute {
-                        runInsideOverlay(
-                            onError = {
-                                salvando = false
-                                saveError = it
-                            },
-                        ) {
+                        runInsideOverlay(onError = { saveError = it }) {
                             val category = Category(
                                 id = targetId,
                                 name = trimmedName,
                                 sortOrder = parsedOrder,
                                 active = active,
                             )
-                            finishDespiteRotation { repo.saveCategory(category) }
-                            executionState?.markCommitted()
-                            updateScreenAfterSave {
-                                salvando = false
+                            repo.saveCategory(category)
+                            withContext(Dispatchers.Main) {
                                 onSaved(category.id)
                             }
                             "Categoria salva."

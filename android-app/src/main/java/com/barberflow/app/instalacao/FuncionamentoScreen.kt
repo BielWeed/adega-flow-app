@@ -60,8 +60,6 @@ import com.barberflow.app.messaging.UNSAFE_METADATA_DIAGNOSTIC
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
-import com.barberflow.app.ui.finishDespiteRotation
-import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -260,11 +258,10 @@ internal fun FuncionamentoPanel(
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 execute {
-                                    val (cleared, nextDiagnostic, nextDiagnosticAt) = finishDespiteRotation {
-                                        val count = settings.clearDismissedConfirmationWarnings()
-                                        Triple(count, settings.lastDiagnostic, settings.lastDiagnosticAt)
-                                    }
-                                    updateScreenAfterSave {
+                                    val cleared = settings.clearDismissedConfirmationWarnings()
+                                    val (nextDiagnostic, nextDiagnosticAt) =
+                                        settings.lastDiagnostic to settings.lastDiagnosticAt
+                                    withContext(Dispatchers.Main) {
                                         dismissedWarnings = emptyList()
                                         lastDiagnostic = nextDiagnostic
                                         lastDiagnosticAt = nextDiagnosticAt
@@ -369,8 +366,8 @@ internal fun FuncionamentoPanel(
                     val chosenZoneId = selectedZoneId.trim()
                     execute {
                         val validZone = ZoneId.of(chosenZoneId)
-                        finishDespiteRotation { saveBusinessTimezone(db, validZone) }
-                        updateScreenAfterSave {
+                        saveBusinessTimezone(db, validZone)
+                        withContext(Dispatchers.Main) {
                             timezoneTouched = false
                             selectedZoneId = validZone.id
                         }

@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.adega.data.isStoreRegistered
@@ -65,14 +64,13 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
-import com.barberflow.app.ui.askOnScreen
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.runInsideOverlay
-import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.ScreenColumn
 import com.barberflow.app.ui.shell.TabHeader
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
@@ -101,7 +99,6 @@ private data class LoadedPreferences(
 @Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
-    val executionState = LocalOperationalExecutionState.current
     val repo = remember(db) { RoomStoreRepository(db) }
     var readRetry by remember(db) { mutableIntStateOf(0) }
     var readFailed by remember(db, readRetry) { mutableStateOf(false) }
@@ -156,11 +153,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         update: (StoreSettings) -> StoreSettings,
     ) {
         host.execute {
-            val guarded = finishDespiteRotation {
-                val current = repo.settings()
-                val candidate = update(current)
-                applyPixGuard(current, candidate).also { repo.saveSettings(it.settings) }
-            }
+            val current = repo.settings()
+            val candidate = update(current)
+            val guarded = applyPixGuard(current, candidate)
+            repo.saveSettings(guarded.settings)
             guarded.notice?.let { throw FeedbackNotice(it) }
             successMessage
         }
@@ -175,14 +171,12 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         host.execute {
             var pixNotice: String? = null
             val result = runInsideOverlay(onError = onError) {
-                val guarded = finishDespiteRotation {
-                    val current = repo.settings()
-                    val candidate = update(current)
-                    applyPixGuard(current, candidate).also { repo.saveSettings(it.settings) }
-                }
-                executionState?.markCommitted()
+                val current = repo.settings()
+                val candidate = update(current)
+                val guarded = applyPixGuard(current, candidate)
+                repo.saveSettings(guarded.settings)
                 pixNotice = guarded.notice
-                updateScreenAfterSave { onSuccess() }
+                withContext(Dispatchers.Main) { onSuccess() }
                 successMessage
             }
             pixNotice?.let { throw FeedbackNotice(it) }
@@ -192,15 +186,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     fun saveEmojisEnabled(enabled: Boolean) {
         host.execute {
-            finishDespiteRotation {
-                db.withTransaction {
-                    val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
-                    db.dao().saveConversationPreferences(
-                        current.copy(
-                            stylePresetId = if (enabled) ConversationStyles.PADRAO else ConversationStyles.ENXUTO,
-                        ),
-                    )
-                }
+            db.withTransaction {
+                val current = db.dao().conversationPreferences() ?: ConversationPreferencesEntity()
+                db.dao().saveConversationPreferences(
+                    current.copy(
+                        stylePresetId = if (enabled) ConversationStyles.PADRAO else ConversationStyles.ENXUTO,
+                    ),
+                )
             }
             if (enabled) "Mensagens com emojis ativadas." else "Mensagens sem emojis ativadas."
         }
@@ -295,9 +287,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     PixRow(
                         checked = pixAccepted,
                         keyWarning = when {
-                            !pixAccepted -> null
-                            savedPixKeyMayMiss55(settings.pixKey) -> "Confira a chave Pix: pode estar faltando o 55. Toque aqui."
-                            !savedPixKeyNeedsChange(settings.pixKey) -> null
+                            !pixAccepted || !savedPixKeyNeedsChange(settings.pixKey) -> null
                             isLandlinePixKey(settings.pixKey) -> "Telefone fixo não recebe Pix. Toque aqui para trocar a chave."
                             else -> "Este telefone não recebe Pix. Toque aqui para trocar a chave."
                         },
@@ -314,24 +304,17 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     activeSheetName = AdegaSheet.PIX.name
                                 } else {
                                     host.execute {
-                                        val (saved, notice) = finishDespiteRotation {
-                                            val current = repo.settings()
-                                            if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
-                                                false to null
-                                            } else {
-                                                val guarded = applyPixGuard(current, current.copy(acceptPix = true))
-                                                repo.saveSettings(guarded.settings)
-                                                true to guarded.notice
-                                            }
-                                        }
-                                        if (!saved) {
-                                            askOnScreen {
+                                        val current = repo.settings()
+                                        if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
+                                            withContext(Dispatchers.Main) {
                                                 pixActivateOnSave = true
                                                 activeSheetName = AdegaSheet.PIX.name
                                             }
                                             ""
                                         } else {
-                                            notice?.let { throw FeedbackNotice(it) }
+                                            val guarded = applyPixGuard(current, current.copy(acceptPix = true))
+                                            repo.saveSettings(guarded.settings)
+                                            guarded.notice?.let { throw FeedbackNotice(it) }
                                             "Pix ativado."
                                         }
                                     }
@@ -438,9 +421,8 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 onSaveNeighborhood = { neighborhood, onError, onSaved ->
                     host.execute {
                         runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.saveNeighborhood(neighborhood) }
-                            executionState?.markCommitted()
-                            updateScreenAfterSave { onSaved() }
+                            repo.saveNeighborhood(neighborhood)
+                            withContext(Dispatchers.Main) { onSaved() }
                             ""
                         }
                     }
@@ -474,31 +456,22 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 busy = host.busy,
                 onToggleUseSchedule = { useSchedule, onError, onNotice ->
                     host.execute {
-                        var postCommitNotice: String? = null
-                        val result = runInsideOverlay(onError = onError) {
-                            val guarded = finishDespiteRotation {
-                                val current = repo.settings()
-                                applyPixGuard(current, current.copy(useSchedule = useSchedule)).also {
-                                    repo.saveSettings(it.settings)
-                                }
-                            }
-                            executionState?.markCommitted()
+                        runInsideOverlay(onError = onError) {
+                            val current = repo.settings()
+                            val guarded = applyPixGuard(current, current.copy(useSchedule = useSchedule))
+                            repo.saveSettings(guarded.settings)
                             guarded.notice?.let { notice ->
-                                val mostrou = updateScreenAfterSave { onNotice(notice) }
-                                if (!mostrou) postCommitNotice = notice
+                                withContext(Dispatchers.Main) { onNotice(notice) }
                             }
                             ""
                         }
-                        postCommitNotice?.let { throw FeedbackNotice(it) }
-                        result
                     }
                 },
                 onSaveShift = { shift, onError, onSaved ->
                     host.execute {
                         runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.saveHours(shift) }
-                            executionState?.markCommitted()
-                            updateScreenAfterSave { onSaved() }
+                            repo.saveHours(shift)
+                            withContext(Dispatchers.Main) { onSaved() }
                             ""
                         }
                     }
@@ -506,8 +479,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 onDeleteShift = { id, onError ->
                     host.execute {
                         runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.deleteHours(id) }
-                            executionState?.markCommitted()
+                            repo.deleteHours(id)
                             ""
                         }
                     }

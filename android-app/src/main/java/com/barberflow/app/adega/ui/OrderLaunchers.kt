@@ -11,7 +11,6 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
-import com.barberflow.app.ui.finishDespiteRotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -66,7 +65,7 @@ internal suspend fun notifyCustomerDetailed(
     val conversationId = order.order.conversationId.takeUnless { erased }
     if (conversationId != null) {
         try {
-            finishDespiteRotation { ManualNotifyEcho.record(db, conversationId, text) }
+            ManualNotifyEcho.record(db, conversationId, text)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

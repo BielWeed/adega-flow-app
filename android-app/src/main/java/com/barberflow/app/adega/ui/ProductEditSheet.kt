@@ -48,7 +48,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,7 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
@@ -93,11 +91,11 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
-import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 private const val PRODUCT_NAME_MAX_LENGTH = 80
@@ -535,9 +533,6 @@ internal fun ProductEditSheet(
     onCopyProduct: (() -> Unit)? = null,
 ) {
     val formKey = "${existing?.id ?: "new"}-$sessionKey"
-    val executionState = LocalOperationalExecutionState.current
-    val executionFailureSeq = executionState?.failureSeq ?: 0
-    val executionCommitSeq = executionState?.commitSeq ?: 0
     val repo = remember(db) { RoomCatalogRepository(db) }
     val targetProductId = rememberSaveable(formKey) { existing?.id ?: UUID.randomUUID().toString() }
 
@@ -622,51 +617,8 @@ internal fun ProductEditSheet(
     var categoryError by remember(formKey) { mutableStateOf<String?>(null) }
     var variantsError by remember(formKey) { mutableStateOf<String?>(null) }
     var variantErrors by remember(formKey) { mutableStateOf<Map<String, VariantFieldErrors>>(emptyMap()) }
-    var sheetError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var sheetError by remember(formKey) { mutableStateOf<String?>(null) }
     var confirmArchive by rememberSaveable(formKey) { mutableStateOf(false) }
-    var salvandoAcao by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
-    var salvandoCategoriaId by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
-    var falhaSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
-    var commitSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
-
-    LaunchedEffect(executionState, host.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
-        if (executionState == null || salvandoAcao == null || host.busy) return@LaunchedEffect
-        if (executionFailureSeq < falhaSeqAoIniciar) {
-            falhaSeqAoIniciar = executionFailureSeq
-        } else if (executionFailureSeq != falhaSeqAoIniciar) {
-            salvandoAcao = null
-            salvandoCategoriaId = null
-            executionState.claimFailure()?.let { sheetError = it }
-        }
-    }
-    LaunchedEffect(
-        executionState,
-        host.busy,
-        salvandoAcao,
-        salvandoCategoriaId,
-        existing?.active,
-        falhaSeqAoIniciar,
-        executionFailureSeq,
-        commitSeqAoIniciar,
-        executionCommitSeq,
-    ) {
-        val acao = salvandoAcao ?: return@LaunchedEffect
-        if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
-        if (executionCommitSeq < commitSeqAoIniciar) {
-            commitSeqAoIniciar = executionCommitSeq
-        }
-        val concluida = executionCommitSeq != commitSeqAoIniciar || (acao == "arquivar" && existing?.active == false)
-        if (concluida) {
-            val savedCategoryId = salvandoCategoriaId
-            salvandoAcao = null
-            salvandoCategoriaId = null
-            if (acao == "arquivar") {
-                onArchived()
-            } else {
-                onSaved(savedCategoryId ?: categoryId)
-            }
-        }
-    }
 
     val nameSuggestions = remember(name, suggestionsDismissed) {
         if (suggestionsDismissed) emptyList() else ProductSuggestions.suggest(name)
@@ -732,8 +684,6 @@ internal fun ProductEditSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = {
-                    salvandoAcao = null
-                    salvandoCategoriaId = null
                     name = it
                     suggestionsDismissed = false
                     if (nameError != null) nameError = null
@@ -1026,54 +976,39 @@ internal fun ProductEditSheet(
                             val existingVariantsById = existingVariants.associateBy { it.id }
                             val stockSeenById = variants.associate { it.id to it.stockCountSeen }
 
-                            falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                            commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                            salvandoAcao = "salvar"
-                            salvandoCategoriaId = productToSave.categoryId
                             host.execute {
-                                runInsideOverlay(
-                                    onError = {
-                                        salvandoAcao = null
-                                        salvandoCategoriaId = null
-                                        sheetError = it
-                                    },
-                                ) {
-                                    finishDespiteRotation {
-                                        db.withTransaction {
-                                            val latestProduct = if (existing != null) {
-                                                repo.snapshot().product(productToSave.id)
-                                            } else {
-                                                null
+                                runInsideOverlay(onError = { sheetError = it }) {
+                                    db.withTransaction {
+                                        val latestProduct = if (existing != null) {
+                                            repo.snapshot().product(productToSave.id)
+                                        } else {
+                                            null
+                                        }
+                                        val finalProduct = if (latestProduct != null) {
+                                            productToSave.copy(
+                                                inStock = latestProduct.inStock,
+                                                description = latestProduct.description,
+                                                sortOrder = latestProduct.sortOrder,
+                                            )
+                                        } else {
+                                            productToSave
+                                        }
+                                        if (!repo.saveProduct(finalProduct)) {
+                                            throw FeedbackNotice("Categoria não encontrada.")
+                                        }
+                                        for (variant in variantsToSave) {
+                                            if (!repo.saveVariantSeeing(variant, stockSeenById[variant.id])) {
+                                                throw FeedbackNotice("Não foi possível salvar a embalagem ${variant.label}.")
                                             }
-                                            val finalProduct = if (latestProduct != null) {
-                                                productToSave.copy(
-                                                    inStock = latestProduct.inStock,
-                                                    description = latestProduct.description,
-                                                    sortOrder = latestProduct.sortOrder,
-                                                )
-                                            } else {
-                                                productToSave
-                                            }
-                                            if (!repo.saveProduct(finalProduct)) {
-                                                throw FeedbackNotice("Categoria não encontrada.")
-                                            }
-                                            for (variant in variantsToSave) {
-                                                if (!repo.saveVariantSeeing(variant, stockSeenById[variant.id])) {
-                                                    throw FeedbackNotice("Não foi possível salvar a embalagem ${variant.label}.")
-                                                }
-                                            }
-                                            for (removedId in removedIds) {
-                                                val original = existingVariantsById[removedId] ?: continue
-                                                if (original.active) {
-                                                    repo.saveVariantSeeing(original.copy(active = false), original.stockCount)
-                                                }
+                                        }
+                                        for (removedId in removedIds) {
+                                            val original = existingVariantsById[removedId] ?: continue
+                                            if (original.active) {
+                                                repo.saveVariantSeeing(original.copy(active = false), original.stockCount)
                                             }
                                         }
                                     }
-                                    executionState?.markCommitted()
-                                    updateScreenAfterSave {
-                                        salvandoAcao = null
-                                        salvandoCategoriaId = null
+                                    withContext(Dispatchers.Main) {
                                         onSaved(productToSave.categoryId)
                                     }
                                     "Produto salvo."
@@ -1280,28 +1215,13 @@ internal fun ProductEditSheet(
                         confirmArchive = false
                         val targetId = existing.id
                         val targetName = existing.name
-                        falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                        commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                        salvandoAcao = "arquivar"
-                        salvandoCategoriaId = null
                         host.execute {
-                            runInsideOverlay(
-                                onError = {
-                                    salvandoAcao = null
-                                    salvandoCategoriaId = null
-                                    sheetError = it
-                                },
-                            ) {
-                                finishDespiteRotation {
-                                    val latest = repo.snapshot().product(targetId) ?: existing
-                                    if (!repo.saveProduct(latest.copy(active = false))) {
-                                        throw FeedbackNotice("Não foi possível atualizar o produto.")
-                                    }
+                            runInsideOverlay(onError = { sheetError = it }) {
+                                val latest = repo.snapshot().product(targetId) ?: existing
+                                if (!repo.saveProduct(latest.copy(active = false))) {
+                                    throw FeedbackNotice("Não foi possível atualizar o produto.")
                                 }
-                                executionState?.markCommitted()
-                                updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoCategoriaId = null
+                                withContext(Dispatchers.Main) {
                                     onArchived()
                                 }
                                 "$targetName tirado do cardápio."

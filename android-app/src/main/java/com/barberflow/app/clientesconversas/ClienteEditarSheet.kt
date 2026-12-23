@@ -33,9 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.CircleShape
-import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.clientes.clientPhoneErrorText
 import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.adega.data.RoomCustomerRepository
@@ -80,10 +77,10 @@ import com.barberflow.app.screens.saveAdegaClient
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
-import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
-import com.barberflow.app.ui.updateScreenAfterSave
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -127,11 +124,8 @@ internal fun ClienteEditarSheet(
     onUsarCliente: (String) -> Unit,
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
-    val executionState = LocalOperationalExecutionState.current
-    val executionFailureSeq = executionState?.failureSeq ?: 0
-    val executionCommitSeq = executionState?.commitSeq ?: 0
     // O nome de quando a folha abriu: se o robô renomear o cliente enquanto a folha está aberta, salvar só o telefone não pode
-    // desfazer o nome novo (saveAdegaClient compara o nome enviado com ESTE, não com o que o banco tem agora).
+    // desfazer o nome novo (mergeEditedClient compara o nome enviado com ESTE, não com o que o banco tem agora).
     val nomeInicial = rememberSaveable(cliente?.id) { cliente?.name.orEmpty() }
     var nome by rememberSaveable { mutableStateOf(nomeInicial) }
     var telefone by rememberSaveable { mutableStateOf(cliente?.phone.orEmpty()) }
@@ -148,75 +142,6 @@ internal fun ClienteEditarSheet(
     // A recusa de agora (dentro da transação) vale mais que a que a folha calculou ao abrir.
     var recusaAgora by rememberSaveable { mutableStateOf<String?>(null) }
     val recusa = recusaAgora ?: textoRemocaoRecusada(remocao)
-    // Ação iniciada por esta folha: após giro, fecha quando gravar ou traz a falha/recusa para dentro dela.
-    var salvandoAcao by rememberSaveable { mutableStateOf<String?>(null) }
-    var salvandoAlvoId by rememberSaveable { mutableStateOf<String?>(null) }
-    var salvandoNome by rememberSaveable { mutableStateOf("") }
-    var salvandoTelefone by rememberSaveable { mutableStateOf("") }
-    var salvandoSemMudanca by rememberSaveable { mutableStateOf(false) }
-    var falhaSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
-    var commitSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
-
-    LaunchedEffect(executionState, host.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
-        val acao = salvandoAcao ?: return@LaunchedEffect
-        if (executionState == null || host.busy) return@LaunchedEffect
-        if (executionFailureSeq < falhaSeqAoIniciar) {
-            // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
-            falhaSeqAoIniciar = executionFailureSeq
-        } else if (executionFailureSeq != falhaSeqAoIniciar) {
-            salvandoAcao = null
-            salvandoAlvoId = null
-            executionState.claimFailure()?.let { mensagem ->
-                // Recusa de remoção volta para a faixa própria na folha (não duplica em ErroDaFolha).
-                if (acao == "remover" &&
-                    (mensagem == ClientesTextos.REMOVER_RECUSADO_PEDIDOS || mensagem == ClientesTextos.CLIENTE_APAGADO)
-                ) {
-                    recusaAgora = mensagem
-                } else {
-                    erro = mensagem
-                }
-            }
-        }
-    }
-    LaunchedEffect(
-        executionState,
-        host.busy,
-        salvandoAcao,
-        salvandoAlvoId,
-        clientes,
-        cliente,
-        falhaSeqAoIniciar,
-        executionFailureSeq,
-        commitSeqAoIniciar,
-        executionCommitSeq,
-    ) {
-        val acao = salvandoAcao ?: return@LaunchedEffect
-        val alvoId = salvandoAlvoId ?: return@LaunchedEffect
-        if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
-        if (executionCommitSeq < commitSeqAoIniciar) {
-            commitSeqAoIniciar = executionCommitSeq
-        }
-        val concluidaNoBanco = when (acao) {
-            "novo" -> clientes.any { it.id == alvoId }
-            "editar" -> {
-                val atual = cliente?.takeIf { it.id == alvoId } ?: clientes.firstOrNull { it.id == alvoId }
-                atual != null && (
-                    salvandoSemMudanca || (
-                        atual.phone == salvandoTelefone &&
-                            (salvandoNome == nomeInicial.trim() || atual.name == salvandoNome)
-                        )
-                    )
-            }
-            "remover" -> clientes.none { it.id == alvoId }
-            "apagar" -> clientes.none { it.id == alvoId && it.anonymizedAt == null }
-            else -> false
-        }
-        if (executionCommitSeq != commitSeqAoIniciar || concluidaNoBanco) {
-            salvandoAcao = null
-            salvandoAlvoId = null
-            onFechar()
-        }
-    }
 
     fun salvar() {
         val nomeLimpo = nome.trim()
@@ -229,39 +154,19 @@ internal fun ClienteEditarSheet(
         if (!nomeOk || !telefoneOk) return
         val existenteId = cliente?.id
         val alvoId = existenteId ?: idNovo
-        falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-        commitSeqAoIniciar = executionState?.commitSeq ?: 0
-        salvandoAcao = if (existenteId == null) "novo" else "editar"
-        salvandoAlvoId = alvoId
-        salvandoNome = nomeLimpo
-        salvandoTelefone = telefoneLimpo
-        salvandoSemMudanca = cliente != null && cliente.name == nomeLimpo && cliente.phone == telefoneLimpo
         host.execute {
-            runInsideOverlay(
-                onError = {
-                    salvandoAcao = null
-                    salvandoAlvoId = null
-                    erro = it
-                },
-            ) {
-                finishDespiteRotation {
-                    // Cliente apagado ou anonimizado enquanto a folha estava aberta: saveAdegaClient recusa, na própria transação.
-                    saveAdegaClient(
-                        db = db,
-                        editingClientId = existenteId,
-                        name = nomeLimpo,
-                        phone = telefoneLimpo,
-                        nowEpochMs = clientesNowEpochMs(),
-                        newClientId = alvoId,
-                        initialName = if (existenteId != null) nomeInicial else null,
-                    )
-                }
-                executionState?.markCommitted()
-                updateScreenAfterSave {
-                    salvandoAcao = null
-                    salvandoAlvoId = null
-                    onFechar()
-                }
+            runInsideOverlay(onError = { erro = it }) {
+                // Cliente apagado ou anonimizado enquanto a folha estava aberta: saveAdegaClient recusa, na própria transação.
+                saveAdegaClient(
+                    db = db,
+                    editingClientId = existenteId,
+                    name = nomeLimpo,
+                    phone = telefoneLimpo,
+                    nowEpochMs = clientesNowEpochMs(),
+                    newClientId = alvoId,
+                    initialName = if (existenteId != null) nomeInicial else null,
+                )
+                withContext(Dispatchers.Main) { onFechar() }
                 ClientesTextos.CLIENTE_SALVO
             }
         }
@@ -321,8 +226,6 @@ internal fun ClienteEditarSheet(
             OutlinedTextField(
                 value = nome,
                 onValueChange = {
-                    salvandoAcao = null
-                    salvandoAlvoId = null
                     nome = it
                     if (erroNome && it.isNotBlank()) erroNome = false
                     erro = null
@@ -341,8 +244,6 @@ internal fun ClienteEditarSheet(
             OutlinedTextField(
                 value = telefone,
                 onValueChange = {
-                    salvandoAcao = null
-                    salvandoAlvoId = null
                     telefone = it
                     duplicadoId = null
                     if (erroTelefone && isValidClientPhone(it)) erroTelefone = false
@@ -480,45 +381,17 @@ internal fun ClienteEditarSheet(
             onConfirmar = {
                 confirmandoApagar = false
                 erro = null
-                falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                salvandoAcao = "apagar"
-                salvandoAlvoId = cliente.id
                 host.execute {
-                    runInsideOverlay(
-                        onError = {
-                            salvandoAcao = null
-                            salvandoAlvoId = null
-                            erro = it
-                        },
-                    ) {
-                        val resultado = finishDespiteRotation {
-                            val atual = db.adegaCustomers().client(cliente.id)
-                                ?: throw FeedbackNotice(ClientesTextos.CLIENTE_APAGADO)
-                            if (atual.anonymizedAt != null) {
-                                null
-                            } else {
-                                RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
-                            }
+                    runInsideOverlay(onError = { erro = it }) {
+                        val atual = db.adegaCustomers().client(cliente.id) ?: throw FeedbackNotice(ClientesTextos.CLIENTE_APAGADO)
+                        if (atual.anonymizedAt != null) {
+                            withContext(Dispatchers.Main) { onFechar() }
+                            return@runInsideOverlay ClientesTextos.DADOS_JA_APAGADOS
                         }
-                        when (resultado) {
-                            null -> {
-                                executionState?.markCommitted()
-                                updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoAlvoId = null
-                                    onFechar()
-                                }
-                                ClientesTextos.DADOS_JA_APAGADOS
-                            }
+                        when (val r = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())) {
                             is EraseResult.Erased -> {
-                                executionState?.markCommitted()
-                                updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoAlvoId = null
-                                    onFechar()
-                                }
-                                if (resultado.openOrdersKept > 0) ClientesTextos.DADOS_APAGADOS_PEDIDO_ABERTO else ClientesTextos.DADOS_APAGADOS
+                                withContext(Dispatchers.Main) { onFechar() }
+                                if (r.openOrdersKept > 0) ClientesTextos.DADOS_APAGADOS_PEDIDO_ABERTO else ClientesTextos.DADOS_APAGADOS
                             }
                             EraseResult.NotFound -> throw FeedbackNotice(ClientesTextos.CLIENTE_APAGADO)
                         }
@@ -542,36 +415,15 @@ internal fun ClienteEditarSheet(
             onConfirmar = {
                 confirmandoRemocao = false
                 erro = null
-                falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                salvandoAcao = "remover"
-                salvandoAlvoId = cliente.id
                 host.execute {
-                    runInsideOverlay(
-                        onError = {
-                            salvandoAcao = null
-                            salvandoAlvoId = null
-                            erro = it
-                        },
-                    ) {
-                        when (val r = finishDespiteRotation { acoes.removerCliente(cliente.id, clientesNowEpochMs()) }) {
+                    runInsideOverlay(onError = { erro = it }) {
+                        when (val r = acoes.removerCliente(cliente.id, clientesNowEpochMs())) {
                             ResultadoRemocao.Removido -> {
-                                executionState?.markCommitted()
-                                updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoAlvoId = null
-                                    onFechar()
-                                }
+                                withContext(Dispatchers.Main) { onFechar() }
                                 ClientesTextos.CLIENTE_REMOVIDO
                             }
                             is ResultadoRemocao.Recusado -> {
-                                val texto = textoRemocaoRecusada(r.motivo)
-                                val atualizou = updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoAlvoId = null
-                                    recusaAgora = texto
-                                }
-                                if (!atualizou && !texto.isNullOrBlank()) throw FeedbackNotice(texto)
+                                recusaAgora = textoRemocaoRecusada(r.motivo)
                                 ""
                             }
                         }
