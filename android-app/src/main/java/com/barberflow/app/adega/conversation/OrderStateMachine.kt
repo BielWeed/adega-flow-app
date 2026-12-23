@@ -2133,7 +2133,7 @@ private fun noStockLeft(
             cart = state.cart,
             ctx = ctx,
             feedback = "Você já tem no carrinho todas as unidades disponíveis de $header",
-        ).asRebuiltMenu()
+        )
     }
     return openProducts(
         state = state,
