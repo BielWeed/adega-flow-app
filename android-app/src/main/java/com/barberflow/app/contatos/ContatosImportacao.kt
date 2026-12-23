@@ -475,7 +475,7 @@ internal class ContatosImportacao(
                 escolha.tipo != TipoEscolha.CLIENTE -> 3
                 atual == null -> 2
                 atual.provisorioId != null -> 0
-                atual.reconhecimento is Reconhecimento.JaConversou && conversaParaLigar(atual) != null -> 1
+                atual.reconhecimento is Reconhecimento.JaConversou && conversaParaLigar(atual, conversasDoNome(atual.contato)) != null -> 1
                 else -> 2
             }
         }
@@ -579,7 +579,7 @@ internal class ContatosImportacao(
          */
         private suspend fun conversaParaLigar(
             atual: ContatoReconhecido,
-            doNome: List<MessagingBindingEntity> = conversasDoNome(atual.contato),
+            doNome: List<MessagingBindingEntity>,
         ): MessagingBindingEntity? =
             doNome.singleOrNull()?.takeIf { !atual.nomeRepetido && semCliente(it) }
 
