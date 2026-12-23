@@ -252,6 +252,27 @@ internal fun saoMesmaPessoa(contatos: List<ContatoCelular>): Boolean {
 }
 
 /**
+ * A conversa é PROVADA de outra pessoa: o WhatsApp informou número com DDD ([telefonesComDddDaConversa] sem o cliente),
+ * o contato tem ao menos um número comparável, e nenhum número do contato casa ([mesmoTelefone]) com ele nem com o telefone
+ * do cadastro ([clienteDaConversa], ignorado se anonimizado). Só o telefone do cadastro diferente não é prova (pode estar velho).
+ */
+internal fun conversaProvadaDeOutraPessoa(
+    contato: ContatoCelular,
+    conversa: MessagingBindingEntity,
+    clienteDaConversa: ClientEntity?,
+): Boolean {
+    if (contato.numeros.none { it.formasParaComparar().isNotEmpty() }) return false
+    val doWhatsApp = telefonesComDddDaConversa(conversa, clienteDaConversa = null)
+    if (doWhatsApp.isEmpty()) return false
+    val ativo = clienteDaConversa?.takeIf { it.anonymizedAt == null }
+    val telefoneCadastro = ativo?.phone?.let(::contactDisplayName).orEmpty()
+    val doCadastro = telefoneCadastro.takeIf { it.isNotEmpty() }?.let { NumeroContato(it, null, 0, null) }
+    return contato.numeros.none { n ->
+        doWhatsApp.any { mesmoTelefone(n, it) } || (doCadastro != null && mesmoTelefone(n, doCadastro))
+    }
+}
+
+/**
  * Cruza os contatos do celular com os clientes e as conversas do robô. Função pura: nada de banco, relógio ou tela.
  * A lista volta na mesma ordem dos [contatos].
  *
@@ -266,8 +287,8 @@ internal fun saoMesmaPessoa(contatos: List<ContatoCelular>): Boolean {
  * - Senão: [Reconhecimento.Livre].
  *
  * Nomes que não servem para reconhecer (vazio, "Conversa", começando com "~", com cara de número) nunca casam. Marcador
- * de "bloquear antes de escrever" não é conversa. Comparação de nome ignora maiúscula, espaço e marcas invisíveis, mas
- * não tira acento (veja [contactNameKey]).
+ * de "bloquear antes de escrever" não é conversa. Conversa provada de outra pessoa ([conversaProvadaDeOutraPessoa]) não casa
+ * pelo nome. Comparação de nome ignora maiúscula, espaço e marcas invisíveis, mas não tira acento (veja [contactNameKey]).
  */
 internal fun reconhecerContatos(
     contatos: List<ContatoCelular>,
@@ -293,7 +314,15 @@ internal fun reconhecerContatos(
         val chaveDoNome = contactNameKey(contato.nome)
         val grupo = contatosPorNome.getValue(chaveDoNome)
         val repetido = chaveDoNome in nomesRepetidos
-        val conversasDoNome = if (isMatchableLabel(contato.nome)) conversasPorNome[chaveDoNome].orEmpty() else emptyList()
+        val candidatasDoNome = if (isMatchableLabel(contato.nome)) conversasPorNome[chaveDoNome] else null
+        val conversasDoNome = if (candidatasDoNome.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            // Só roda para contato cujo nome casa com alguma conversa: ignora a que o WhatsApp provou ser de outra pessoa.
+            candidatasDoNome.filterNot { conversa ->
+                conversaProvadaDeOutraPessoa(contato, conversa, conversa.clientId?.let { clientesPorId[it] })
+            }
+        }
         val provisorio = if (repetido) null else {
             conversasDoNome.singleOrNull()?.clientId?.let { clientesPorId[it] }
                 ?.takeIf { it.ehProvisorioDoRobo() && conversasPorCliente[it.id] == 1 && (it.phone.isBlank() || grupo.all { c -> c.temOTelefone(it.phone) }) }
