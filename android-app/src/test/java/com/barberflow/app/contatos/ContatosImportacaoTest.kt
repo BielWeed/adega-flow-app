@@ -4663,8 +4663,9 @@ class ContatosImportacaoTest {
 
         runBlocking {
             dao.saveClient(cliente("c-ana-sem-tel", "Ana", "", source = "whatsapp", confirmado = false))
+            // Freguesa bloqueada antes à mão; a importação cria o marcador da outra Ana sem ligar os dois.
             dao.saveMessagingBinding(
-                conversa(chatCliente, "Ana", "c-ana-sem-tel").copy(lastSeenAt = relogio - 1_000L, detectedPhone = "5534993000003"),
+                conversa(chatCliente, "Ana", "c-ana-sem-tel", bloqueada = true).copy(lastSeenAt = relogio - 1_000L, detectedPhone = "5534993000003"),
             )
         }
         val anaBloqueada = contato("k-ana-bloq-det", "Ana", "(34) 99100-0001", "(34) 99200-0002")
@@ -4769,5 +4770,294 @@ class ContatosImportacaoTest {
         assertNotNull(runBlocking { dao.messagingBinding(mAna) })
         assertEquals("com duas conversas de mesmo nome nenhuma ganha junto:", 0, runBlocking { dao.inboundEventCount(juntoEventKey(mAna, chat1)) })
         assertEquals("com duas conversas de mesmo nome nenhuma ganha junto:", 0, runBlocking { dao.inboundEventCount(juntoEventKey(mAna, chat2)) })
+    }
+
+    // ------------------------------------------------------------------ bloqueio não atinge homônima provada de outra pessoa
+
+    @Test
+    fun `blocking a single-number contact does not block a registered client with the same name and another phone and still blocks the contact`() {
+        configurarRobo()
+        val chatFreguesa = "wa:" + "f4".repeat(32)
+        val chatContato = "wa:" + "f5".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio }, conversationEngine = adegaRoomEngine())
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "hom-a-${++sequencia}" }, onLeftWaiting = { avisos += it })
+
+        runBlocking {
+            dao.saveClient(cliente("c-ana-freguesa", "Ana", "(34) 99300-0003"))
+            dao.saveMessagingBinding(conversa(chatFreguesa, "Ana", "c-ana-freguesa").copy(lastSeenAt = relogio - 1_000L, detectedPhone = "5534993000003"))
+        }
+        val anaBloqueada = contato("k-ana-outra", "Ana", "(34) 99100-0001")
+        val mAna = preBlockId(anaBloqueada.chave)
+        fonte.leitura = lidos(listOf(anaBloqueada))
+
+        val recibo = recibo(runBlocking { imp.gravar(daTela(listOf(anaBloqueada), cliqueBloquear(anaBloqueada))) })
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertFalse("freguesa com outro telefone não é bloqueada", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+        assertTrue(avisos.isEmpty())
+        val marcador = requireNotNull(runBlocking { dao.messagingBinding(mAna) })
+        assertTrue(isContactPreBlock(marcador))
+        assertEquals("Ana", marcador.displayLabel)
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mAna)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAna, chatFreguesa)) })
+
+        // Próxima mensagem da freguesa com o mesmo nome: o marcador não a bloqueia e o robô responde.
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chatFreguesa, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-freg-a", "Oi", relogio, false))),
+                )
+            },
+        )
+        assertFalse(runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+        assertEquals(1, mensagensLocais.sent.size)
+        assertNotNull("o marcador continua guardado para a outra Ana", runBlocking { dao.messagingBinding(mAna) })
+
+        // A outra Ana escreve por conversa nova: nasce bloqueada e o robô fica calado.
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chatContato, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-cont-a", "Oi", relogio, false))),
+                )
+            },
+        )
+        assertTrue(runBlocking { dao.messagingBinding(chatContato) }!!.blocked)
+        assertNull("marcador de um número é consumido", runBlocking { dao.messagingBinding(mAna) })
+        assertEquals("o robô não responde à Ana bloqueada", 1, mensagensLocais.sent.size)
+    }
+
+    @Test
+    fun `blocking a single-number contact does not block a conversation with another detectedPhone and still blocks the contact`() {
+        configurarRobo()
+        val chatFreguesa = "wa:" + "f6".repeat(32)
+        val chatContato = "wa:" + "f7".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio }, conversationEngine = adegaRoomEngine())
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "hom-b-${++sequencia}" }, onLeftWaiting = { avisos += it })
+
+        runBlocking {
+            dao.saveClient(cliente("c-ana-det", "Ana", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(
+                conversa(chatFreguesa, "Ana", "c-ana-det").copy(lastSeenAt = relogio - 1_000L, detectedPhone = "5534993000003"),
+            )
+        }
+        val anaBloqueada = contato("k-ana-outra-det", "Ana", "(34) 99100-0001")
+        val mAna = preBlockId(anaBloqueada.chave)
+        fonte.leitura = lidos(listOf(anaBloqueada))
+
+        val recibo = recibo(runBlocking { imp.gravar(daTela(listOf(anaBloqueada), cliqueBloquear(anaBloqueada))) })
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertFalse("conversa com outro detectedPhone não é bloqueada", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+        assertTrue(avisos.isEmpty())
+        assertTrue(isContactPreBlock(requireNotNull(runBlocking { dao.messagingBinding(mAna) })))
+        assertEquals(0, runBlocking { dao.inboundEventCount(variosEventKey(mAna)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAna, chatFreguesa)) })
+
+        relogio += 5_000L
+        assertEquals(
+            SendResult.Sent,
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chatFreguesa, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-freg-b", "Oi", relogio, false))),
+                )
+            },
+        )
+        assertFalse(runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+        assertEquals(1, mensagensLocais.sent.size)
+        assertNotNull(runBlocking { dao.messagingBinding(mAna) })
+
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(
+                    OperationalBatch(chatContato, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-cont-b", "Oi", relogio, false))),
+                )
+            },
+        )
+        assertTrue(runBlocking { dao.messagingBinding(chatContato) }!!.blocked)
+        assertNull(runBlocking { dao.messagingBinding(mAna) })
+        assertEquals(1, mensagensLocais.sent.size)
+    }
+
+    @Test
+    fun `blocking a single-number contact still blocks a same-name conversation without any known phone and creates no marker`() {
+        val chatAna = "wa:" + "f8".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-sem-tel", "Ana", "", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatAna, "Ana", "c-ana-sem-tel"))
+        }
+        val ana = contato("k-ana-sem-tel", "Ana", "(34) 99100-0001")
+        fonte.leitura = lidos(listOf(ana))
+
+        val recibo = recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana))))
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertTrue("sem telefone conhecido não há prova: bloqueia como hoje", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
+        assertNull("sem marcador quando a conversa foi bloqueada", runBlocking { dao.messagingBinding(preBlockId(ana.chave)) })
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(listOf(chatAna), avisos)
+    }
+
+    @Test
+    fun `blocking a single-number contact matching a provisional client phone blocks the conversation without marker`() {
+        val chatAna = "wa:" + "f9".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-prov", "Ana", "(34) 99100-0001", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatAna, "Ana", "c-ana-prov"))
+        }
+        val ana = contato("k-ana-prov", "Ana", "(34) 99100-0001")
+        fonte.leitura = lidos(listOf(ana))
+
+        val recibo = recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana))))
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertTrue("mesmo telefone do cadastro provisório: bloqueia como hoje", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(listOf(chatAna), avisos)
+    }
+
+    @Test
+    fun `blocking a contact when the client phone has no area code and the same final digits has no proof and still blocks`() {
+        val chatAna = "wa:" + "fa".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-sem-ddd", "Ana", "99100-0001", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatAna, "Ana", "c-ana-sem-ddd"))
+        }
+        val ana = contato("k-ana-com-ddd", "Ana", "(34) 99100-0001")
+        fonte.leitura = lidos(listOf(ana))
+
+        val recibo = recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana))))
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertTrue("sem DDD e com os mesmos dígitos finais não há prova: bloqueia como hoje", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+        assertEquals(listOf(chatAna), avisos)
+    }
+
+    @Test
+    fun `blocking a two-number contact with a proven homonym leaves the client free and marks varios on the marker`() {
+        configurarRobo()
+        val chatFreguesa = "wa:" + "fb".repeat(32)
+        val chatContato1 = "wa:" + "fc".repeat(32)
+        val chatContato2 = "wa:" + "fd".repeat(32)
+        val mensagensLocais = FakeMessagingAdapter()
+        var relogio = Instant.parse("2026-09-16T12:00:00Z").toEpochMilli()
+        val proc = OperationalMessageProcessor(db, mensagensLocais, { true }, now = { relogio }, conversationEngine = adegaRoomEngine())
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "hom-f-${++sequencia}" }, onLeftWaiting = { avisos += it })
+
+        runBlocking {
+            dao.saveClient(cliente("c-ana-freg-2", "Ana", "(34) 99300-0003"))
+            dao.saveMessagingBinding(conversa(chatFreguesa, "Ana", "c-ana-freg-2").copy(lastSeenAt = relogio - 1_000L, detectedPhone = "5534993000003"))
+        }
+        val anaDois = contato("k-ana-dois", "Ana", "(34) 99100-0001", "(34) 99200-0002")
+        val mAna = preBlockId(anaDois.chave)
+        fonte.leitura = lidos(listOf(anaDois))
+
+        val recibo = recibo(runBlocking { imp.gravar(daTela(listOf(anaDois), cliqueBloquear(anaDois))) })
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertFalse("freguesa continua livre", runBlocking { dao.messagingBinding(chatFreguesa) }!!.blocked)
+        assertTrue(avisos.isEmpty())
+        assertTrue(isContactPreBlock(requireNotNull(runBlocking { dao.messagingBinding(mAna) })))
+        assertEquals("marcador nasce com varios: para barrar os dois números", 1, runBlocking { dao.inboundEventCount(variosEventKey(mAna)) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(juntoEventKey(mAna, chatFreguesa)) })
+
+        // Os dois números da outra Ana nascem bloqueados sem resposta do robô.
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(OperationalBatch(chatContato1, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-f-1", "Oi", relogio, false))))
+            },
+        )
+        relogio += 5_000L
+        assertNull(
+            runBlocking {
+                proc.process(OperationalBatch(chatContato2, OperationalIdentitySource.SHORTCUT, "Ana", listOf(OperationalEvent("ev-f-2", "Oi 2", relogio, false))))
+            },
+        )
+        assertTrue(runBlocking { dao.messagingBinding(chatContato1) }!!.blocked)
+        assertTrue(runBlocking { dao.messagingBinding(chatContato2) }!!.blocked)
+        assertNotNull(runBlocking { dao.messagingBinding(mAna) })
+        assertTrue(mensagensLocais.sent.isEmpty())
+    }
+
+    @Test
+    fun `undoing the block of a single-number contact with a proven homonym removes the marker and leaves the client untouched`() {
+        val chatFreguesa = "wa:" + "fe".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-undo", "Ana", "(34) 99300-0003"))
+            dao.saveMessagingBinding(conversa(chatFreguesa, "Ana", "c-ana-undo").copy(detectedPhone = "5534993000003"))
+            dao.saveConversation(sessao(chatFreguesa, "c-ana-undo"))
+        }
+        val conversaAntes = runBlocking { dao.messagingBinding(chatFreguesa) }
+        val sessaoAntes = runBlocking { dao.conversation(chatFreguesa) }
+        val anaBloqueada = contato("k-ana-undo", "Ana", "(34) 99100-0001")
+        val mAna = preBlockId(anaBloqueada.chave)
+        fonte.leitura = lidos(listOf(anaBloqueada))
+
+        val recibo = recibo(gravar(daTela(listOf(anaBloqueada), cliqueBloquear(anaBloqueada))))
+        assertNotNull(runBlocking { dao.messagingBinding(mAna) })
+        assertEquals(conversaAntes, runBlocking { dao.messagingBinding(chatFreguesa) })
+
+        val previsao = runBlocking { importacao.preverDesfazer(recibo) }
+        val efeito = desfazer(recibo)
+
+        assertEquals(previsao, efeito)
+        assertEquals(listOf("Ana"), efeito.desbloqueados)
+        assertTrue(efeito.seguemBloqueados.isEmpty())
+        assertTrue(efeito.desbloqueadosEmParte.isEmpty())
+        assertNull("o marcador foi apagado", runBlocking { dao.messagingBinding(mAna) })
+        assertEquals(0, runBlocking { dao.inboundEventCount(marcadoEventKey(mAna)) })
+        assertEquals("a conversa da freguesa não foi tocada", conversaAntes, runBlocking { dao.messagingBinding(chatFreguesa) })
+        assertEquals("a sessão da freguesa não foi tocada", sessaoAntes, runBlocking { dao.conversation(chatFreguesa) })
+    }
+
+    @Test
+    fun `an old phone in the client record is not a proof so the block still reaches the conversation`() {
+        val chatAna = "wa:" + "ff".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-velho", "Ana", "(34) 99300-0003"))
+            dao.saveMessagingBinding(conversa(chatAna, "Ana", "c-ana-velho"))
+        }
+        val ana = contato("k-ana-velho", "Ana", "(34) 99100-0001")
+
+        val recibo = recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana)), listOf(ana)))
+
+        assertEquals(listOf(LinhaImportacao.Bloqueado("Ana", jaEstava = false)), recibo.linhas)
+        assertTrue("o telefone do cadastro pode estar velho: na dúvida bloqueia", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+    }
+
+    @Test
+    fun `the number informed by whatsapp without the ninth digit is the same person and is blocked`() {
+        val chatAna = "wa:" + "e1".repeat(32)
+        runBlocking { dao.saveMessagingBinding(conversa(chatAna, "Ana").copy(detectedPhone = "553491000001")) }
+        val ana = contato("k-ana-nono", "Ana", "(34) 99100-0001")
+
+        recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana)), listOf(ana)))
+
+        assertTrue(runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
+        assertTrue(runBlocking { clientes.contactPreBlocks() }.isEmpty())
+    }
+
+    @Test
+    fun `a client record phone equal to the contact keeps the block even when whatsapp informed another number`() {
+        val chatAna = "wa:" + "e2".repeat(32)
+        runBlocking {
+            dao.saveClient(cliente("c-ana-dois", "Ana", "(34) 99100-0001", source = "whatsapp", confirmado = false))
+            dao.saveMessagingBinding(conversa(chatAna, "Ana", "c-ana-dois").copy(detectedPhone = "5534993000003"))
+        }
+        val ana = contato("k-ana-duas", "Ana", "(34) 99100-0001")
+
+        recibo(gravar(daTela(listOf(ana), cliqueBloquear(ana)), listOf(ana)))
+
+        assertTrue("é a mesma pessoa com dois números", runBlocking { dao.messagingBinding(chatAna) }!!.blocked)
     }
 }
