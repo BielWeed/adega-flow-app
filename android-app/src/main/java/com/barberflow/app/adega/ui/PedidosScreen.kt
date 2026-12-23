@@ -96,6 +96,7 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
@@ -239,6 +240,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     var showClosedToday by rememberSaveable { mutableStateOf(false) }
     var selectedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val tapGuard = remember { RapidTapGuard() }
     var rejectCandidateId by rememberSaveable { mutableStateOf<String?>(null) }
     var rejectCandidateNumber by rememberSaveable { mutableIntStateOf(0) }
 
@@ -397,22 +399,24 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     busy = host.busy,
                     onOpenSheet = { selectedOrderId = order.id },
                     onAccept = {
-                        host.execute {
-                            val result = finishDespiteRotation {
-                                orderStore.moveStatus(
-                                    orderId = order.id,
-                                    to = OrderStatus.ACCEPTED,
-                                    now = pedidosNowEpochMs(),
-                                    cancelReason = null,
-                                )
-                            }
-                            when (result) {
-                                is StatusChangeResult.Moved ->
-                                    statusMovedMessage(result.order.orderNumber, OrderStatus.ACCEPTED)
-                                is StatusChangeResult.Unchanged -> ""
-                                StatusChangeResult.NotFound,
-                                is StatusChangeResult.NotAllowed ->
-                                    throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                        tapGuard.tap {
+                            host.execute {
+                                val result = finishDespiteRotation {
+                                    orderStore.moveStatus(
+                                        orderId = order.id,
+                                        to = OrderStatus.ACCEPTED,
+                                        now = pedidosNowEpochMs(),
+                                        cancelReason = null,
+                                    )
+                                }
+                                when (result) {
+                                    is StatusChangeResult.Moved ->
+                                        statusMovedMessage(result.order.orderNumber, OrderStatus.ACCEPTED)
+                                    is StatusChangeResult.Unchanged -> ""
+                                    StatusChangeResult.NotFound,
+                                    is StatusChangeResult.NotAllowed ->
+                                        throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                                }
                             }
                         }
                     },
@@ -421,22 +425,24 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         rejectCandidateNumber = order.orderNumber
                     },
                     onNotifyCustomer = {
-                        host.execute {
-                            val full = orderStore.order(order.id)
-                                ?: throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
-                            val withEmojis = readOrderMessagesUseEmojis(db)
-                            val result = notifyCustomerDetailed(
-                                context = context,
-                                db = db,
-                                order = full,
-                                withEmojis = withEmojis,
-                            )
-                            when {
-                                result.outcome == NotifyOutcome.WHATSAPP_MISSING ->
-                                    throw FeedbackNotice(WHATSAPP_BUSINESS_MISSING_MESSAGE)
-                                result.echoRecordFailed ->
-                                    throw FeedbackNotice(ECHO_RECORD_FAILED_WARNING)
-                                else -> ""
+                        tapGuard.tap {
+                            host.execute {
+                                val full = orderStore.order(order.id)
+                                    ?: throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                                val withEmojis = readOrderMessagesUseEmojis(db)
+                                val result = notifyCustomerDetailed(
+                                    context = context,
+                                    db = db,
+                                    order = full,
+                                    withEmojis = withEmojis,
+                                )
+                                when {
+                                    result.outcome == NotifyOutcome.WHATSAPP_MISSING ->
+                                        throw FeedbackNotice(WHATSAPP_BUSINESS_MISSING_MESSAGE)
+                                    result.echoRecordFailed ->
+                                        throw FeedbackNotice(ECHO_RECORD_FAILED_WARNING)
+                                    else -> ""
+                                }
                             }
                         }
                     },
@@ -496,6 +502,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 liveOrder = liveOrder,
                 nowEpochMs = nowEpochMs,
                 zone = zone,
+                tapGuard = tapGuard,
                 onDismiss = { selectedOrderId = null },
             )
         }

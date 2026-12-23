@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -38,6 +39,7 @@ import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
+import com.barberflow.app.ui.rapidTapClock
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -172,6 +174,91 @@ class PedidosScreenTest : ShellHarness() {
     @After
     fun resetClock() {
         pedidosNowEpochMs = System::currentTimeMillis
+        rapidTapClock = SystemClock::uptimeMillis
+    }
+
+    private fun statusOf(orderId: String): OrderStatus? = runBlocking { OrderStore(db).order(orderId)?.order?.status }
+
+    private fun ShellTestActivity.awaitEnabled(label: String) {
+        shows(label)
+        var tries = 0
+        while (isButtonDisabled(label) && tries++ < 40) {
+            Thread.sleep(25)
+            settle()
+        }
+        assertFalse("'$label' precisa estar ligado para o toque valer", isButtonDisabled(label))
+    }
+
+    /** Tempo de sobra para uma gravação indevida aparecer no banco. */
+    private fun waitForAnyWrite() = repeat(10) {
+        Thread.sleep(30)
+        settle()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap on accept does not accept the order that moved up`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val ids = runBlocking { listOf(createAnaCashOrder().order.id, createMarcosPixOrder().order.id) }
+        fun accepted() = ids.count { statusOf(it) == OrderStatus.ACCEPTED }
+        val activity = launch(null)
+        activity.shows("#1", "#2", "Ana Paula", "Marcos Silva")
+
+        activity.click("Aceitar")
+        awaitDb({ accepted() }) { it == 1 }
+        assertEquals("o primeiro toque aceita um pedido", 1, accepted())
+        activity.shows("ACEITO")
+        activity.awaitEnabled("Aceitar")
+
+        tapAt += 200L
+        activity.click("Aceitar")
+        waitForAnyWrite()
+        assertEquals("o segundo toque do toque duplo não aceita o outro pedido", 1, accepted())
+
+        tapAt += 500L
+        activity.click("Aceitar")
+        awaitDb({ accepted() }) { it == 2 }
+        assertEquals("um toque de verdade aceita o outro", 2, accepted())
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `double tap in the order sheet moves one step and does not reach the list behind`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val (ana, marcos) = runBlocking {
+            val first = createAnaCashOrder().order.id
+            val second = createMarcosPixOrder().order.id
+            assertTrue(OrderStore(db).moveStatus(first, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            first to second
+        }
+        val activity = launch(null)
+        activity.shows("ACEITO", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Saiu para entrega")
+
+        activity.click("Saiu para entrega")
+        awaitDb({ statusOf(ana) }) { it == OrderStatus.OUT_FOR_DELIVERY }
+        activity.shows("Pedido #1 saiu para entrega.")
+        activity.awaitEnabled("Entregue")
+
+        tapAt += 200L
+        activity.click("Entregue")
+        waitForAnyWrite()
+        assertEquals("o toque duplo em Saiu não vira Entregue", OrderStatus.OUT_FOR_DELIVERY, statusOf(ana))
+
+        tapAt += 500L
+        activity.click("Entregue")
+        awaitDb({ statusOf(ana) }) { it == OrderStatus.DELIVERED }
+        assertEquals(OrderStatus.DELIVERED, statusOf(ana))
+        activity.shows("Pedido #1 entregue.")
+        activity.awaitEnabled("Aceitar")
+
+        tapAt += 200L
+        activity.click("Aceitar")
+        waitForAnyWrite()
+        assertEquals("a folha fechou e o toque duplo não aceita o pedido da lista", OrderStatus.NEW, statusOf(marcos))
     }
 
     private suspend fun createAnaCashOrder(orderKey: String = "ord-ana-1"): OrderWithItems {

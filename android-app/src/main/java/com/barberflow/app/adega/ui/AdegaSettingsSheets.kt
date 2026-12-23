@@ -78,6 +78,7 @@ import com.barberflow.app.mensagens.isUnpayableSavedPhone
 import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.ui.FolhaSemVoltarProprio
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.theme.BarberColors
@@ -1130,6 +1131,7 @@ internal fun AdegaStoreHoursSheet(
 ) {
     var editingOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val removeTapGuard = remember { RapidTapGuard() }
     var selectedDay by rememberSaveable { mutableIntStateOf(1) }
     var openMinute by rememberSaveable { mutableStateOf<Int?>(null) }
     var closeMinute by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -1283,12 +1285,14 @@ internal fun AdegaStoreHoursSheet(
                                 TextButton(
                                     enabled = !busy,
                                     onClick = {
-                                        sheetError = null
-                                        sheetNotice = null
-                                        tracker.arm("delete")
-                                        onDeleteShift(shift.id) {
-                                            tracker.clear()
-                                            sheetError = it
+                                        removeTapGuard.tap {
+                                            sheetError = null
+                                            sheetNotice = null
+                                            tracker.arm("delete")
+                                            onDeleteShift(shift.id) {
+                                                tracker.clear()
+                                                sheetError = it
+                                            }
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),

@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -18,6 +19,7 @@ import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.ui.AdegaNeighborhoodsSheet
 import com.barberflow.app.adega.ui.AdegaStoreHoursSheet
@@ -207,6 +209,49 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
     fun `back in the shift form returns to the hours before closing the sheet`() {
         abrirHorarios()
         confereUmPasso(abrirEtapa = "+ Turno", dentroDaEtapa = "Novo turno", antesDaEtapa = "Horário de funcionamento")
+    }
+
+    @Test
+    fun `double tap on remove does not delete the shift that moved up`() {
+        var toqueEm = 10_000L
+        rapidTapClock = { toqueEm }
+        try {
+            var turnos by mutableStateOf(
+                listOf("seg", "ter", "qua").mapIndexed { i, id -> StoreHours(id, dayOfWeek = i + 1, openMinute = 600, closeMinute = 1_200) },
+            )
+            val removidos = mutableListOf<String>()
+            mostrar {
+                AdegaStoreHoursSheet(
+                    settings = StoreSettings(storeName = "Adega Teste"),
+                    hours = turnos,
+                    busy = ocupado,
+                    onToggleUseSchedule = { _, _, _ -> },
+                    onSaveShift = { _, _, _ -> },
+                    onDeleteShift = { id, _ ->
+                        removidos += id
+                        turnos = turnos.filterNot { it.id == id }
+                        Snapshot.sendApplyNotifications()
+                    },
+                    onDismiss = { fechadas++ },
+                )
+            }
+            esperarTexto("Remover")
+            clicar("Remover")
+            assentar()
+            assertEquals(listOf("seg"), removidos)
+
+            toqueEm += 200L
+            clicar("Remover")
+            assentar()
+            assertEquals("o segundo toque do toque duplo não apaga o turno seguinte", listOf("seg"), removidos)
+
+            toqueEm += 500L
+            clicar("Remover")
+            assentar()
+            assertEquals("um toque de verdade apaga", listOf("seg", "ter"), removidos)
+        } finally {
+            rapidTapClock = SystemClock::uptimeMillis
+        }
     }
 
     @Test

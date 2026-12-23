@@ -144,6 +144,7 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.shell.TabHeader
@@ -352,6 +353,7 @@ internal fun ClientesTela(
     val onCancelledConfirmations: suspend (String?, List<OutboxEntity>) -> Unit = remember(db, settings) {
         { clientId, confirmations -> recordUnsentConfirmationWarning(db, settings, clientId, confirmations) }
     }
+    val returnTapGuard = remember { RapidTapGuard() }
     val returnBindings = remember(db, alerts, onCancelledConfirmations) {
         ConversationBindings(
             db,
@@ -515,13 +517,15 @@ internal fun ClientesTela(
                         busy = host.busy,
                         stackButton = stackWaitingButton,
                         onReturn = { request ->
-                            host.execute {
-                                when (finishDespiteRotation { returnBindings.returnToRobot(request.conversationId, requireWaitingForStore = true) }) {
-                                    ReturnToRobotResult.RETURNED -> ClientesTextos.DEVOLVIDA
-                                    ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE -> throw FeedbackNotice(CLIENT_LINKED_ELSEWHERE_MESSAGE)
-                                    ReturnToRobotResult.NOT_WAITING -> throw FeedbackNotice(ClientesTextos.ESPERANDO_JA_NAO)
-                                    ReturnToRobotResult.MAINTENANCE -> throw FeedbackNotice(ClientesTextos.AGUARDE_COPIA)
-                                    ReturnToRobotResult.FAILED -> throw FeedbackNotice(ClientesTextos.DEVOLVER_FALHOU)
+                            returnTapGuard.tap {
+                                host.execute {
+                                    when (finishDespiteRotation { returnBindings.returnToRobot(request.conversationId, requireWaitingForStore = true) }) {
+                                        ReturnToRobotResult.RETURNED -> ClientesTextos.DEVOLVIDA
+                                        ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE -> throw FeedbackNotice(CLIENT_LINKED_ELSEWHERE_MESSAGE)
+                                        ReturnToRobotResult.NOT_WAITING -> throw FeedbackNotice(ClientesTextos.ESPERANDO_JA_NAO)
+                                        ReturnToRobotResult.MAINTENANCE -> throw FeedbackNotice(ClientesTextos.AGUARDE_COPIA)
+                                        ReturnToRobotResult.FAILED -> throw FeedbackNotice(ClientesTextos.DEVOLVER_FALHOU)
+                                    }
                                 }
                             }
                         },

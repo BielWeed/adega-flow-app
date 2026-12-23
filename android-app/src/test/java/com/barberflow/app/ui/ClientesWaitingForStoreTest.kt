@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -55,6 +56,7 @@ class ClientesWaitingForStoreTest : ShellHarness() {
 
     @After fun resetClock() {
         clientesNowEpochMs = System::currentTimeMillis
+        rapidTapClock = SystemClock::uptimeMillis
     }
 
     /** Conversa ligada ao cliente; [step] é o passo da sessão e [reason] o motivo gravado no vínculo (null = nenhum). */
@@ -161,6 +163,40 @@ class ClientesWaitingForStoreTest : ShellHarness() {
         }
         activity.shows("Esperando atendimento (1)")
         assertEquals(1, activity.returnButtons().size)
+    }
+
+    @Test fun `double tap on the return button does not hand back the client that moved up`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        seedConversation(chatMaria, maria, askedAt = now - 60 * 60_000L)
+        seedConversation(chatJose, jose)
+        val activity = clientes()
+        activity.shows("Esperando atendimento (2)")
+        activity.clickReturn("Maria Teste")
+        assertNull("Maria volta ao robô", awaitDb({ db.dao().conversation(chatMaria) }, { it == null }))
+        activity.shows("Esperando atendimento (1)")
+        fun ligado() = activity.returnButtons().single().config.getOrNull(SemanticsProperties.Disabled) == null
+        var tentativas = 0
+        while (!ligado() && tentativas++ < 40) {
+            Thread.sleep(25)
+            settle()
+        }
+        assertTrue("o botão do José precisa estar ligado para o toque valer", ligado())
+
+        tapAt += 200L
+        activity.clickReturn("José Teste")
+        repeat(10) {
+            Thread.sleep(30)
+            settle()
+        }
+        runBlocking {
+            assertEquals("José continua esperando a loja", "HANDOFF", db.dao().conversation(chatJose)?.step)
+            assertNotNull(db.dao().messagingBinding(chatJose)?.attentionReason)
+        }
+
+        tapAt += 500L
+        activity.clickReturn("José Teste")
+        assertNull("um toque de verdade devolve o José", awaitDb({ db.dao().conversation(chatJose) }, { it == null }))
     }
 
     @Test fun `on a 360dp phone the return button goes below the name so the name is never squeezed`() {

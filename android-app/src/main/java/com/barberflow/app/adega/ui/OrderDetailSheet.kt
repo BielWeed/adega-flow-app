@@ -75,6 +75,7 @@ import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
@@ -128,6 +129,8 @@ internal fun OrderDetailSheet(
     liveOrder: Order?,
     nowEpochMs: Long,
     zone: ZoneId,
+    // O mesmo da lista: "Entregue" fecha a folha e deixa os botões da lista sob o dedo.
+    tapGuard: RapidTapGuard = remember { RapidTapGuard() },
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -604,7 +607,7 @@ internal fun OrderDetailSheet(
                 } ?: return@let
 
                 Button(
-                    onClick = { moveOrderFromSheet(target = targetStatus, closeOnSuccess = closeOnSuccess) },
+                    onClick = { tapGuard.tap { moveOrderFromSheet(target = targetStatus, closeOnSuccess = closeOnSuccess) } },
                     enabled = !host.busy,
                     modifier = Modifier
                         .fillMaxWidth()
