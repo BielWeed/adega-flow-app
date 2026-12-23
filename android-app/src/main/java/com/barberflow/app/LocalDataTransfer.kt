@@ -13,6 +13,7 @@ import com.barberflow.app.adega.conversation.OrderConversationState
 import com.barberflow.app.adega.conversation.OrderStateCodec
 import com.barberflow.app.adega.conversation.OrderStep
 import com.barberflow.app.adega.conversation.RoomOrderSessionStore
+import com.barberflow.app.adega.data.ANONYMIZED_CLIENT_NAME
 import com.barberflow.app.adega.data.CategoryEntity
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.data.ErasedClientEntity
@@ -96,15 +97,30 @@ class BackupValidationException(
     val userMessage: String get() = error.userMessage
 }
 
-class LocalDataTransfer(
+class LocalDataTransfer internal constructor(
     private val db: AppDatabase,
     private val now: () -> Long = { Instant.now().toEpochMilli() },
     private val context: Context? = null,
+    private val maxRestoreBytes: Int = MAX_RESTORE_BYTES,
+    private val maxRestoreRecords: Int = MAX_RESTORE_RECORDS,
 ) {
+    constructor(
+        db: AppDatabase,
+        now: () -> Long = { Instant.now().toEpochMilli() },
+        context: Context? = null,
+    ) : this(db, now, context, MAX_RESTORE_BYTES, MAX_RESTORE_RECORDS)
+
+    init {
+        require(maxRestoreBytes > 0 && maxRestoreRecords > 0)
+    }
+
     companion object {
         const val BACKUP_FORMAT_VERSION = 1
         const val MAX_RESTORE_BYTES = 25 * 1024 * 1024
         const val MAX_RESTORE_RECORDS = 60_000
+        /** Pedidos recentes que a cópia leva sempre. A janela só encolhe na adega que vende tanto que nem 90 dias cabem. */
+        internal val RECENT_ORDERS_WINDOWS_MS = listOf(90L, 30L, 7L).map { it * 24L * 60L * 60L * 1_000L }
+        private const val PRUNE_TARGET_PERCENT = 90L
         private const val APPLICATION_NAME = "Adega Flow"
         private const val MIN_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
         private const val MAX_SUPPORTED_SCHEMA_VERSION = BACKUP_FORMAT_VERSION.toLong()
@@ -219,10 +235,18 @@ class LocalDataTransfer(
         val byteCount: Long,
         val restorableRecordCount: Long,
         val supportsRestore: Boolean,
+        /** Data (epoch ms) a partir da qual os pedidos foram levados; null = todos os pedidos. */
+        val ordersFromEpochMs: Long? = null,
+        /** O pedido mais novo que ficou de fora; o dia dele não está inteiro na cópia. */
+        val lastLeftOutEpochMs: Long? = null,
     )
 
     /** Size/record eligibility only; restore still validates row contents before changing any data. */
-    data class ExportReport(val json: String, val supportsRestore: Boolean)
+    data class ExportReport(
+        val json: String,
+        val supportsRestore: Boolean,
+        val ordersFromEpochMs: Long? = null,
+    )
 
     class ValidatedBackup internal constructor(
         internal val clients: List<ClientEntity>,
@@ -314,6 +338,33 @@ class LocalDataTransfer(
             delegate.close()
         }
     }
+
+    /** Conta bytes UTF-8 sem guardar nada em memória (passada de medição antes de gravar). */
+    private class CountingNullOutputStream : OutputStream() {
+        var byteCount: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            byteCount += 1L
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            byteCount += len.toLong()
+        }
+    }
+
+    private class PrunableOrder(
+        val id: String,
+        val createdAt: Long,
+        var recordCount: Long,
+        var byteCount: Long,
+    )
+
+    private class PruningPlan(
+        val excludedOrderIds: Set<String>,
+        val ordersFromEpochMs: Long?,
+        val lastLeftOutEpochMs: Long? = null,
+    )
 
     private class BoundedInputStream(
         private val delegate: InputStream,
@@ -424,12 +475,14 @@ class LocalDataTransfer(
         return ExportReport(
             json = buffer.toString("UTF-8"),
             supportsRestore = summary.supportsRestore,
+            ordersFromEpochMs = summary.ordersFromEpochMs,
         )
     }
 
     /**
-     * Writes the full v1 backup JSON directly to [output] using streaming [JsonWriter] inside a
-     * single consistent read transaction, without building the whole document in memory.
+     * Grava a cópia v1 compacta em streaming no [output] dentro de uma única transação consistente.
+     * Se tudo couber, leva tudo; se passar dos limites, deixa de fora os pedidos encerrados mais velhos
+     * (com itens e eventos deles) até caber com folga de 10%, preservando sempre o que é protegido.
      */
     suspend fun exportToStream(
         output: OutputStream,
@@ -437,75 +490,308 @@ class LocalDataTransfer(
     ): ExportSummary {
         coroutineContext.ensureActive()
         return withContext(Dispatchers.IO + NonCancellable) {
+            val exportNowMs = now().coerceAtLeast(0L)
+            val exportedAt = Instant.ofEpochMilli(exportNowMs).toString()
             val counting = CountingOutputStream(output)
-            val buffered = BufferedOutputStream(counting, STREAM_BUFFER_BYTES)
-            val restorableRecordCount = db.withTransaction {
+            val (restorableRecordCount, corte) = db.withTransaction {
                 val readable = db.openHelper.readableDatabase
-                val writer = JsonWriter(OutputStreamWriter(buffered, Charsets.UTF_8))
-                writer.setIndent("  ")
-                var restorableCount = 0L
-                writer.beginObject()
-                writer.name("application").value(APPLICATION_NAME)
-                writer.name("databaseVersion").value(BACKUP_FORMAT_VERSION.toLong())
-                writer.name("exportedAt").value(Instant.ofEpochMilli(now().coerceAtLeast(0L)).toString())
-                writer.name("tables").beginObject()
-                for (name in EXPORT_TABLES) {
-                    writer.name(name).beginArray()
-                    readable.query("SELECT * FROM $name").use { cursor ->
-                        val columns = cursor.columnNames
-                        val columnCount = columns.size
-                        while (cursor.moveToNext()) {
-                            writer.beginObject()
-                            for (index in 0 until columnCount) {
-                                writer.name(columns[index])
-                                when (cursor.getType(index)) {
-                                    Cursor.FIELD_TYPE_NULL -> writer.nullValue()
-                                    Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(index))
-                                    Cursor.FIELD_TYPE_FLOAT -> {
-                                        val value = cursor.getDouble(index)
-                                        if (value.isFinite()) writer.value(value) else writer.nullValue()
-                                    }
-                                    else -> writer.value(cursor.getString(index))
-                                }
-                            }
-                            writer.endObject()
-                            restorableCount += 1L
-                        }
-                    }
-                    writer.endArray()
+                // Passada 1: mede registros e bytes reais em streaming, sem montar o JSON em memória.
+                val measureOut = CountingNullOutputStream()
+                val fullRecords = writeBackupStream(readable, measureOut, exportedAt, emptySet())
+                val fullBytes = measureOut.byteCount
+                val plan = if (fullRecords > maxRestoreRecords.toLong() || fullBytes > maxRestoreBytes.toLong()) {
+                    // Nem na menor janela coube: leva tudo e avisa que passa do limite.
+                    RECENT_ORDERS_WINDOWS_MS.firstNotNullOfOrNull {
+                        planOrderPruning(readable, exportNowMs, fullRecords, fullBytes, it)
+                    } ?: PruningPlan(excludedOrderIds = emptySet(), ordersFromEpochMs = null)
+                } else {
+                    PruningPlan(excludedOrderIds = emptySet(), ordersFromEpochMs = null)
                 }
-                writer.endObject()
-                writer.name("ownerMarks").beginArray()
-                for ((lower, upper) in OWNER_MARK_KEY_RANGES) {
-                    readable.query(
-                        SimpleSQLiteQuery(
-                            "SELECT eventKey, receivedAt FROM inbound_events WHERE eventKey >= ? AND eventKey < ? ORDER BY eventKey",
-                            arrayOf<Any>(lower, upper),
-                        ),
-                    ).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            writer.beginObject()
-                            writer.name("key").value(cursor.getString(0))
-                            writer.name("at").value(cursor.getLong(1))
-                            writer.endObject()
-                            restorableCount += 1L
-                        }
-                    }
-                }
-                writer.endArray()
-                writer.endObject()
-                writer.flush()
-                buffered.flush()
-                restorableCount
+                // Passada 2: grava no destino já com o corte decidido, no mesmo retrato do banco.
+                val writtenRecords = writeBackupStream(readable, counting, exportedAt, plan.excludedOrderIds)
+                writtenRecords to plan
             }
             val totalBytes = counting.byteCount
             ExportSummary(
                 byteCount = totalBytes,
                 restorableRecordCount = restorableRecordCount,
-                supportsRestore = restorableRecordCount <= MAX_RESTORE_RECORDS.toLong() &&
-                    totalBytes <= MAX_RESTORE_BYTES.toLong(),
+                supportsRestore = restorableRecordCount <= maxRestoreRecords.toLong() &&
+                    totalBytes <= maxRestoreBytes.toLong(),
+                ordersFromEpochMs = corte.ordersFromEpochMs,
+                lastLeftOutEpochMs = corte.lastLeftOutEpochMs,
             )
         }
+    }
+
+    private fun writeCursorRow(writer: JsonWriter, cursor: Cursor, columns: Array<String>) {
+        writer.beginObject()
+        for (index in columns.indices) {
+            writer.name(columns[index])
+            when (cursor.getType(index)) {
+                Cursor.FIELD_TYPE_NULL -> writer.nullValue()
+                Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(index))
+                Cursor.FIELD_TYPE_FLOAT -> {
+                    val value = cursor.getDouble(index)
+                    if (value.isFinite()) writer.value(value) else writer.nullValue()
+                }
+                else -> writer.value(cursor.getString(index))
+            }
+        }
+        writer.endObject()
+    }
+
+    /** Escreve o JSON compacto v1 no [destination], pulando os pedidos em [excludedOrderIds] e os filhos deles. */
+    private fun writeBackupStream(
+        readable: SupportSQLiteDatabase,
+        destination: OutputStream,
+        exportedAt: String,
+        excludedOrderIds: Set<String>,
+    ): Long {
+        val buffered = BufferedOutputStream(destination, STREAM_BUFFER_BYTES)
+        val writer = JsonWriter(OutputStreamWriter(buffered, Charsets.UTF_8))
+        var restorableCount = 0L
+        writer.beginObject()
+        writer.name("application").value(APPLICATION_NAME)
+        writer.name("databaseVersion").value(BACKUP_FORMAT_VERSION.toLong())
+        writer.name("exportedAt").value(exportedAt)
+        writer.name("tables").beginObject()
+        for (name in EXPORT_TABLES) {
+            writer.name(name).beginArray()
+            val filterColumn = if (excludedOrderIds.isEmpty()) {
+                null
+            } else {
+                when (name) {
+                    "orders" -> "id"
+                    "order_items", "order_events" -> "orderId"
+                    else -> null
+                }
+            }
+            readable.query("SELECT * FROM $name").use { cursor ->
+                val columns = cursor.columnNames
+                val filterColIndex = filterColumn?.let { cursor.getColumnIndexOrThrow(it) } ?: -1
+                while (cursor.moveToNext()) {
+                    if (filterColIndex >= 0 && !cursor.isNull(filterColIndex) &&
+                        cursor.getString(filterColIndex) in excludedOrderIds
+                    ) {
+                        continue
+                    }
+                    writeCursorRow(writer, cursor, columns)
+                    restorableCount += 1L
+                }
+            }
+            writer.endArray()
+        }
+        writer.endObject()
+        writer.name("ownerMarks").beginArray()
+        for ((lower, upper) in OWNER_MARK_KEY_RANGES) {
+            readable.query(
+                SimpleSQLiteQuery(
+                    "SELECT eventKey, receivedAt FROM inbound_events WHERE eventKey >= ? AND eventKey < ? ORDER BY eventKey",
+                    arrayOf<Any>(lower, upper),
+                ),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    writer.beginObject()
+                    writer.name("key").value(cursor.getString(0))
+                    writer.name("at").value(cursor.getLong(1))
+                    writer.endObject()
+                    restorableCount += 1L
+                }
+            }
+        }
+        writer.endArray()
+        writer.endObject()
+        writer.flush()
+        buffered.flush()
+        return restorableCount
+    }
+
+    /**
+     * Escolhe os pedidos encerrados mais velhos para deixar de fora até caber com folga de 10%.
+     * Nunca ficam de fora: abertos, os da janela [recentWindowMs] e, de cada cliente, o último pedido não cancelado e o último
+     * entregue (sem ele, quem já comprou voltaria a contar como cliente novo).
+     * `null` = com esta janela não cabe.
+     */
+    private fun planOrderPruning(
+        readable: SupportSQLiteDatabase,
+        exportNowMs: Long,
+        fullRecords: Long,
+        fullBytes: Long,
+        recentWindowMs: Long,
+    ): PruningPlan? {
+        // Ancora a janela no histórico real quando o relógio do celular está adiantado ou atrás de todos os pedidos.
+        var minActivityMs = Long.MAX_VALUE
+        var maxActivityMs = Long.MIN_VALUE
+        var hasOrders = false
+        readable.query(
+            "SELECT createdAt, acceptedAt, dispatchedAt, deliveredAt, cancelledAt FROM orders",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                hasOrders = true
+                var activity = cursor.getLong(0)
+                for (col in 1..4) {
+                    if (!cursor.isNull(col)) {
+                        val ts = cursor.getLong(col)
+                        if (ts > activity) activity = ts
+                    }
+                }
+                if (activity < minActivityMs) minActivityMs = activity
+                if (activity > maxActivityMs) maxActivityMs = activity
+            }
+        }
+        if (!hasOrders) return null
+        val referenceNowMs = if (exportNowMs > maxActivityMs || exportNowMs < minActivityMs) maxActivityMs else exportNowMs
+        val recentCutoff = (referenceNowMs - recentWindowMs).coerceAtLeast(0L)
+
+        // Pedido criado com o relógio atrasado depois de um pedido recente tem orderNumber maior e também fica protegido.
+        val minRecentOrderNumber = readable.query(
+            SimpleSQLiteQuery(
+                "SELECT MIN(orderNumber) FROM orders WHERE createdAt >= ? AND createdAt <= ?",
+                arrayOf<Any>(recentCutoff, referenceNowMs),
+            ),
+        ).use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else null
+        }
+
+        // Último pedido não cancelado de cada cliente ("Repetir o último"), sem window functions (SQLite 3.18 / API 26).
+        val protectedLastOrderIds = HashSet<String>()
+        readable.query(
+            "SELECT id, clientId, status FROM orders " +
+                "WHERE clientId IS NOT NULL AND status != 'CANCELLED' " +
+                "ORDER BY clientId, createdAt DESC, orderNumber DESC, id DESC",
+        ).use { cursor ->
+            var lastClientId: String? = null
+            var deliveredFound = false
+            while (cursor.moveToNext()) {
+                val clientId = cursor.getString(1)
+                val delivered = cursor.getString(2) == "DELIVERED"
+                val firstOfClient = clientId != lastClientId
+                if (firstOfClient) {
+                    lastClientId = clientId
+                    deliveredFound = false
+                }
+                if (firstOfClient || (delivered && !deliveredFound)) protectedLastOrderIds.add(cursor.getString(0))
+                if (delivered) deliveredFound = true
+            }
+        }
+
+        // Pedidos encerrados podáveis (mais velhos primeiro por orderNumber, imune a relógio), medindo bytes exatos sem guardar conteúdo.
+        val prunableOrders = ArrayList<PrunableOrder>()
+        val prunableById = HashMap<String, PrunableOrder>()
+        val orderMeterOut = CountingNullOutputStream()
+        val orderMeterWriter = JsonWriter(OutputStreamWriter(orderMeterOut, Charsets.UTF_8))
+        orderMeterWriter.beginArray()
+        orderMeterWriter.nullValue()
+        orderMeterWriter.flush()
+        readable.query(
+            "SELECT * FROM orders " +
+                "WHERE status IN ('DELIVERED', 'CANCELLED') " +
+                "ORDER BY orderNumber ASC, createdAt ASC, id ASC",
+        ).use { cursor ->
+            val columns = cursor.columnNames
+            val idIdx = cursor.getColumnIndexOrThrow("id")
+            val orderNumberIdx = cursor.getColumnIndexOrThrow("orderNumber")
+            val createdAtIdx = cursor.getColumnIndexOrThrow("createdAt")
+            val acceptedAtIdx = cursor.getColumnIndexOrThrow("acceptedAt")
+            val dispatchedAtIdx = cursor.getColumnIndexOrThrow("dispatchedAt")
+            val deliveredAtIdx = cursor.getColumnIndexOrThrow("deliveredAt")
+            val cancelledAtIdx = cursor.getColumnIndexOrThrow("cancelledAt")
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(idIdx)
+                if (id in protectedLastOrderIds) continue
+                val orderNumber = cursor.getInt(orderNumberIdx)
+                if (minRecentOrderNumber != null && orderNumber >= minRecentOrderNumber) continue
+                val createdAt = cursor.getLong(createdAtIdx)
+                val recent = createdAt >= recentCutoff ||
+                    (!cursor.isNull(acceptedAtIdx) && cursor.getLong(acceptedAtIdx) >= recentCutoff) ||
+                    (!cursor.isNull(dispatchedAtIdx) && cursor.getLong(dispatchedAtIdx) >= recentCutoff) ||
+                    (!cursor.isNull(deliveredAtIdx) && cursor.getLong(deliveredAtIdx) >= recentCutoff) ||
+                    (!cursor.isNull(cancelledAtIdx) && cursor.getLong(cancelledAtIdx) >= recentCutoff)
+                if (recent) continue
+                val before = orderMeterOut.byteCount
+                writeCursorRow(orderMeterWriter, cursor, columns)
+                orderMeterWriter.flush()
+                val entry = PrunableOrder(
+                    id = id,
+                    createdAt = createdAt,
+                    recordCount = 1L,
+                    byteCount = orderMeterOut.byteCount - before,
+                )
+                prunableOrders.add(entry)
+                prunableById[id] = entry
+            }
+        }
+        orderMeterWriter.endArray()
+        orderMeterWriter.flush()
+
+        if (prunableOrders.isEmpty()) {
+            return null
+        }
+
+        measurePrunableChildren(readable, "SELECT * FROM order_items", prunableById)
+        measurePrunableChildren(readable, "SELECT * FROM order_events WHERE orderId IS NOT NULL", prunableById)
+
+        val targetRecords = (maxRestoreRecords.toLong() * PRUNE_TARGET_PERCENT) / 100L
+        val targetBytes = (maxRestoreBytes.toLong() * PRUNE_TARGET_PERCENT) / 100L
+        var estRecords = fullRecords
+        // Folga de 3 bytes caso orders, order_items ou order_events fiquem vazios (sem a última vírgula).
+        var estBytes = fullBytes + 3L
+        val excludedOrderIds = HashSet<String>()
+        var cutIndex = 0
+        while (cutIndex < prunableOrders.size && (estRecords > targetRecords || estBytes > targetBytes)) {
+            val candidate = prunableOrders[cutIndex]
+            excludedOrderIds.add(candidate.id)
+            estRecords -= candidate.recordCount
+            estBytes -= candidate.byteCount
+            cutIndex += 1
+        }
+
+        if (cutIndex == 0 || estRecords > maxRestoreRecords.toLong() || estBytes > maxRestoreBytes.toLong()) {
+            return null
+        }
+
+        val lastLeftOutEpochMs = (0 until cutIndex).maxOf { prunableOrders[it].createdAt }
+        val ordersFromEpochMs = (cutIndex until prunableOrders.size)
+            .asSequence()
+            .map { prunableOrders[it].createdAt }
+            .filter { it >= lastLeftOutEpochMs }
+            .minOrNull()
+            ?: readable.query(
+                SimpleSQLiteQuery(
+                    "SELECT MIN(createdAt) FROM orders WHERE createdAt >= ?",
+                    arrayOf<Any>(recentCutoff),
+                ),
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else recentCutoff
+            }
+        return PruningPlan(excludedOrderIds, ordersFromEpochMs, lastLeftOutEpochMs = lastLeftOutEpochMs)
+    }
+
+    private fun measurePrunableChildren(
+        readable: SupportSQLiteDatabase,
+        sql: String,
+        prunableById: Map<String, PrunableOrder>,
+    ) {
+        val meterOut = CountingNullOutputStream()
+        val meterWriter = JsonWriter(OutputStreamWriter(meterOut, Charsets.UTF_8))
+        meterWriter.beginArray()
+        meterWriter.nullValue()
+        meterWriter.flush()
+        readable.query(sql).use { cursor ->
+            val columns = cursor.columnNames
+            val orderIdIdx = cursor.getColumnIndexOrThrow("orderId")
+            while (cursor.moveToNext()) {
+                if (cursor.isNull(orderIdIdx)) continue
+                val entry = prunableById[cursor.getString(orderIdIdx)] ?: continue
+                val before = meterOut.byteCount
+                writeCursorRow(meterWriter, cursor, columns)
+                meterWriter.flush()
+                entry.recordCount += 1L
+                entry.byteCount += meterOut.byteCount - before
+            }
+        }
+        meterWriter.endArray()
+        meterWriter.flush()
     }
 
     /** Valida a cópia inteira sem alterar o banco nem pausar nada. Lança [BackupValidationException] se inválida. */
@@ -518,7 +804,7 @@ class LocalDataTransfer(
      * e devolve o resultado pronto para [restoreValidated] sem precisar fazer parse uma segunda vez.
      */
     internal fun validateBackupStream(input: InputStream): ValidatedBackup = try {
-        val bounded = BoundedInputStream(input, MAX_RESTORE_BYTES)
+        val bounded = BoundedInputStream(input, maxRestoreBytes)
         val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), STREAM_BUFFER_BYTES)
         parseAndValidateReader(reader)
     } catch (oom: OutOfMemoryError) {
@@ -562,6 +848,12 @@ class LocalDataTransfer(
                     val currentTombstones = customers.erasedClients()
                     val mergedTombstones = mergeTombstones(currentTombstones, validated.erasedClients)
                     val erasedClientIds = mergedTombstones.mapTo(HashSet()) { it.clientId }
+                    // Lidos também antes de limpar: uma cópia antiga não reabre pedido já encerrado de cliente apagado.
+                    val currentClosedOrdersById = validated.orders
+                        .filter { it.clientId != null && it.clientId in erasedClientIds }
+                        .mapNotNull { ordersDao.order(it.id) }
+                        .filter { it.status == "DELIVERED" || it.status == "CANCELLED" }
+                        .associateBy { it.id }
 
                     // Table identifiers are fixed in code; no SQL is ever assembled from backup keys.
                     for (name in RESTORE_REQUIRED_WIPE_TABLES) {
@@ -575,7 +867,18 @@ class LocalDataTransfer(
                     store.upsertSettings(validated.storeSettings)
                     validated.storeHours.forEach { store.upsertHours(it) }
                     validated.clients.forEach { dao.saveClient(it) }
-                    validated.orders.forEach { ordersDao.insertOrder(it) }
+                    validated.orders.forEach { order ->
+                        val toInsert = currentClosedOrdersById[order.id]?.copy(
+                            orderNumber = order.orderNumber,
+                            clientId = null,
+                            conversationId = null,
+                            customerNameSnapshot = ANONYMIZED_CLIENT_NAME,
+                            customerPhoneSnapshot = "",
+                            deliveryAddress = "",
+                            deliveryReference = "",
+                        ) ?: order
+                        ordersDao.insertOrder(toInsert)
+                    }
                     if (validated.orderItems.isNotEmpty()) {
                         ordersDao.insertItems(validated.orderItems)
                     }
@@ -625,7 +928,7 @@ class LocalDataTransfer(
     }
 
     private fun parseAndValidate(json: String): ValidatedBackup {
-        if (json.length > MAX_RESTORE_BYTES || utf8ByteLength(json) > MAX_RESTORE_BYTES.toLong()) {
+        if (json.length > maxRestoreBytes || utf8ByteLength(json) > maxRestoreBytes.toLong()) {
             throw BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
         }
         return parseAndValidateReader(StringReader(json))
@@ -669,7 +972,7 @@ class LocalDataTransfer(
 
             fun countRestorableRow() {
                 restorableCount += 1
-                if (restorableCount > MAX_RESTORE_RECORDS) {
+                if (restorableCount > maxRestoreRecords) {
                     throw BackupValidationException(BackupValidationError.TOO_MANY_RECORDS)
                 }
             }
