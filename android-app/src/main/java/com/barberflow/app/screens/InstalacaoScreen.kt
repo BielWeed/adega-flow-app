@@ -70,8 +70,7 @@ import com.barberflow.app.instalacao.RobotToggleRow
 import com.barberflow.app.instalacao.buildChecklistItems
 import com.barberflow.app.instalacao.etapasPendentes
 import com.barberflow.app.instalacao.evaluateRobotSwitch
-import com.barberflow.app.instalacao.funcionamentoRowPresentation
-import com.barberflow.app.instalacao.hasBrazilianTimezoneMismatch
+import com.barberflow.app.instalacao.funcionamentoStatusLabel
 import com.barberflow.app.instalacao.readInstallationHealth
 import com.barberflow.app.instalacao.rotuloBotao
 import com.barberflow.app.instalacao.shouldShowSummaryCard
@@ -96,8 +95,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import java.time.Instant
-import java.time.ZoneId
 
 internal const val PRIVACY_POLICY_URL = "https://bielweed.github.io/privacidade/"
 private const val PRIVACY_POLICY_FALLBACK_MESSAGE = "Abra no navegador: bielweed.github.io/privacidade"
@@ -140,14 +137,10 @@ internal fun InstalacaoScreen(
 
     var health by remember(db) { mutableStateOf(InstallationHealth()) }
     var healthRefresh by remember { mutableIntStateOf(0) }
-    var deviceZone by remember { mutableStateOf(ZoneId.systemDefault()) }
-    var timezoneCheckAt by remember { mutableStateOf(Instant.now()) }
 
     LaunchedEffect(db, owner, healthRefresh) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                deviceZone = ZoneId.systemDefault()
-                timezoneCheckAt = Instant.now()
                 health = try {
                     readInstallationHealth(context, db)
                 } catch (cancelled: CancellationException) {
@@ -192,17 +185,7 @@ internal fun InstalacaoScreen(
         }
     }
     val switchState = remember(robot) { evaluateRobotSwitch(robot) }
-    val timezoneMismatch = remember(data.botSettingsLoaded, data.zone, deviceZone, timezoneCheckAt) {
-        data.botSettingsLoaded && hasBrazilianTimezoneMismatch(
-            savedZone = data.zone,
-            deviceZone = deviceZone,
-            now = timezoneCheckAt,
-        )
-    }
-    val funcionamentoRow = remember(summary, timezoneMismatch) {
-        funcionamentoRowPresentation(summary, timezoneMismatch)
-    }
-    val funcionamentoStatusColor = when (funcionamentoRow.status) {
+    val funcionamentoStatusColor = when (summary.status) {
         InstallStatus.OK -> BarberColors.OkText
         InstallStatus.ATTENTION -> MaterialTheme.colorScheme.onPrimaryContainer
         InstallStatus.CHECKING -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -329,8 +312,8 @@ internal fun InstalacaoScreen(
                 InstalacaoActionRow(
                     icon = Icons.Outlined.HealthAndSafety,
                     title = InstallItem.FUNCIONAMENTO.label,
-                    subtitle = funcionamentoRow.subtitle,
-                    trailingLabel = funcionamentoRow.trailingLabel,
+                    subtitle = "Diagnóstico e fuso horário",
+                    trailingLabel = funcionamentoStatusLabel(summary),
                     trailingColor = funcionamentoStatusColor,
                     onClick = { onOpen(InstallItem.FUNCIONAMENTO) },
                 )
@@ -449,13 +432,7 @@ internal fun InstalacaoItemScreen(
                         onVoltar = safeOnBack,
                         zone = data.zone,
                     )
-                    InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(
-                        db = db,
-                        zone = data.zone,
-                        busy = host.busy,
-                        execute = host.execute,
-                        zoneLoaded = data.botSettingsLoaded,
-                    )
+                    InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(db, data.zone, host.busy, host.execute)
                     InstallItem.ATUALIZACOES -> UpdatePanel()
                     InstallItem.COPIA -> CopiaPanel(host.busy, copia)
                     InstallItem.AJUDA -> AdegaOnboarding(

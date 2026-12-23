@@ -85,7 +85,6 @@ internal fun FuncionamentoPanel(
     zone: ZoneId,
     busy: Boolean,
     execute: Execute,
-    zoneLoaded: Boolean = true,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -365,8 +364,7 @@ internal fun FuncionamentoPanel(
 
             GuiaPrimaryStepButton(
                 label = "Salvar horário",
-                // Antes de ler o banco, a tela mostra o fuso padrão: salvar aqui trocaria Manaus por São Paulo.
-                enabled = !busy && zoneLoaded,
+                enabled = !busy,
                 onClick = {
                     val chosenZoneId = selectedZoneId.trim()
                     execute {

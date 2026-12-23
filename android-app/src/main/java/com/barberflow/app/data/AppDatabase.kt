@@ -137,31 +137,7 @@ interface AppDao {
     @Query("SELECT * FROM bot_settings WHERE singleton=1") fun settings(): Flow<BotSettingsEntity?>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveSettings(value: BotSettingsEntity)
     @Query("SELECT * FROM bot_settings WHERE singleton=1") suspend fun settingsValue(): BotSettingsEntity?
-    /**
-     * Há qualquer dado local da adega no banco? Exclui `bot_settings` (verificado à parte) e
-     * `erased_clients` (lápide LGPD preservada pelo "Apagar dados").
-     */
-    @Query(
-        "SELECT CASE WHEN " +
-            "EXISTS(SELECT 1 FROM categories) OR " +
-            "EXISTS(SELECT 1 FROM products) OR " +
-            "EXISTS(SELECT 1 FROM product_variants) OR " +
-            "EXISTS(SELECT 1 FROM neighborhoods) OR " +
-            "EXISTS(SELECT 1 FROM store_settings) OR " +
-            "EXISTS(SELECT 1 FROM store_hours) OR " +
-            "EXISTS(SELECT 1 FROM orders) OR " +
-            "EXISTS(SELECT 1 FROM order_items) OR " +
-            "EXISTS(SELECT 1 FROM order_events) OR " +
-            "EXISTS(SELECT 1 FROM clients) OR " +
-            "EXISTS(SELECT 1 FROM messaging_bindings) OR " +
-            "EXISTS(SELECT 1 FROM conversation_sessions) OR " +
-            "EXISTS(SELECT 1 FROM conversation_preferences) OR " +
-            "EXISTS(SELECT 1 FROM conversation_menus) OR " +
-            "EXISTS(SELECT 1 FROM inbound_events) OR " +
-            "EXISTS(SELECT 1 FROM outbox) " +
-            "THEN 1 ELSE 0 END",
-    )
-    suspend fun hasAnyBusinessData(): Int
+    @Query("SELECT 0") suspend fun hasAnyBusinessData(): Int
     @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
     @Query("SELECT * FROM clients WHERE id=:id") suspend fun client(id: String): ClientEntity?
     @Upsert suspend fun saveClient(value: ClientEntity)

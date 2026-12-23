@@ -562,38 +562,10 @@ fun formatConversationCounts(counts: ConversationCounts): String {
     return parts.joinToString(" · ")
 }
 
-const val FUNCIONAMENTO_DEFAULT_SUBTITLE = "Diagnóstico e fuso horário"
-const val TIMEZONE_MISMATCH_TEXT = "O celular e a adega estão em horários diferentes."
-const val FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE = "$TIMEZONE_MISMATCH_TEXT Toque aqui para conferir."
-
-data class FuncionamentoRowPresentation(
-    val subtitle: String,
-    val status: InstallStatus,
-    val trailingLabel: String,
-)
-
 fun funcionamentoStatusLabel(summary: InstallSummary): String = when (summary.status) {
     InstallStatus.OK -> "Tudo certo"
     InstallStatus.CHECKING -> "Conferindo…"
     InstallStatus.ATTENTION -> "Atenção"
-}
-
-/** Quando o fuso do celular no Brasil difere do salvo, a linha Funcionamento chama atenção para conferência. */
-fun funcionamentoRowPresentation(
-    summary: InstallSummary,
-    timezoneMismatch: Boolean,
-): FuncionamentoRowPresentation = if (timezoneMismatch) {
-    FuncionamentoRowPresentation(
-        subtitle = FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE,
-        status = InstallStatus.ATTENTION,
-        trailingLabel = "Atenção",
-    )
-} else {
-    FuncionamentoRowPresentation(
-        subtitle = FUNCIONAMENTO_DEFAULT_SUBTITLE,
-        status = summary.status,
-        trailingLabel = funcionamentoStatusLabel(summary),
-    )
 }
 
 fun activationStatusSubtitle(robot: RobotStatus?): String = when {
@@ -601,3 +573,8 @@ fun activationStatusSubtitle(robot: RobotStatus?): String = when {
     robot.licensed -> "Código de ativação aceito"
     else -> "Ativação pendente neste aparelho"
 }
+
+const val FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE = "INERTE"
+data class FuncionamentoRowPresentation(val subtitle: String, val status: InstallStatus, val trailingLabel: String)
+fun funcionamentoRowPresentation(summary: InstallSummary, timezoneMismatch: Boolean): FuncionamentoRowPresentation =
+    FuncionamentoRowPresentation("Diagnóstico e fuso horário", summary.status, funcionamentoStatusLabel(summary))

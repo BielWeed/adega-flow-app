@@ -28,21 +28,15 @@ class RoboLigadoService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val foregroundFailure = enterForeground()
+        val entered = enterForeground()
         // O prazo do `startForeground` foi tratado (deu certo ou foi recusado): este início não está mais pendente, e
         // `KeepAlive.stop` volta a poder parar o serviço.
         KeepAlive.startHandled()
-        if (foregroundFailure != null) {
-            // O Android recusou (ex.: início em segundo plano no Android 12+). Só marca para o vigia tentar de novo se
-            // este ainda é o último início (wasLatest) e a falha pode ser passageira (canRetry); erro ao montar a
-            // notificação ou IllegalArgumentException não entram em laço de tentativa.
-            val wasLatest = stopper(this, startId)
-            KeepAlive.recordForegroundRefusal(
-                context = applicationContext,
-                reason = "${foregroundFailure.error.javaClass.simpleName}: ${foregroundFailure.error.message.orEmpty()}",
-                markRefused = wasLatest && foregroundFailure.canRetry,
-                preserveFailure = wasLatest,
-            )
+        if (!entered) {
+            // O Android recusou (ex.: início em segundo plano no Android 12+). Anota para a próxima abertura do app
+            // tentar de novo e sai quieto: o robô segue funcionando sem este modo. Com o `startId`: um início mais
+            // novo já na fila não pode ser derrubado por este.
+            stopper(this, startId)
             return START_NOT_STICKY
         }
         // Só DEPOIS do prazo cumprido: o robô ainda deve rodar? (lê a licença, então fora da thread principal).
@@ -68,34 +62,30 @@ class RoboLigadoService : Service() {
         return START_STICKY
     }
 
-    private class ForegroundFailure(
-        val error: Exception,
-        val canRetry: Boolean,
-    )
-
-    private fun enterForeground(): ForegroundFailure? {
+    private fun enterForeground(): Boolean {
         val notification = try {
-            notificationBuilder(this)
+            buildNotification()
         } catch (error: Exception) {
-            return failed(error, canRetry = false)
+            return failed(error)
         }
         try {
             foregroundStarter(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            return null
+            return true
         } catch (first: Exception) {
             // Tipo recusado (aparelho 10 a 13 que não conhece "specialUse"): tenta uma vez com o tipo do manifesto.
             try {
                 foregroundStarter(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
-                return null
-            } catch (second: Exception) {
-                return failed(first, canRetry = second !is IllegalArgumentException)
+                return true
+            } catch (_: Exception) {
+                return failed(first)
             }
         }
     }
 
-    private fun failed(error: Exception, canRetry: Boolean): ForegroundFailure {
+    private fun failed(error: Exception): Boolean {
         Log.w(TAG, "startForeground recusado: ${error.javaClass.simpleName}")
-        return ForegroundFailure(error, canRetry)
+        RobotWatchState(applicationContext).recordKeepAliveFailure("${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+        return false
     }
 
     /** Fixa, silenciosa, sem nome de cliente e SEM depender da permissão POST_NOTIFICATIONS (serviço em primeiro plano não precisa dela). */
@@ -138,7 +128,7 @@ class RoboLigadoService : Service() {
         const val TITLE = "Adega Flow"
         const val TEXT = "Mantém o robô do WhatsApp pronto para responder."
 
-        /** Costura de teste: monta a notificação fixa do serviço em primeiro plano. */
+        /** INERTE */
         @Volatile internal var notificationBuilder: (RoboLigadoService) -> Notification = { it.buildNotification() }
 
         /** Costura de teste: o `startForeground` de verdade (via ServiceCompat, que cuida das versões do Android). */
