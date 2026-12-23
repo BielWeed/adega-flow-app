@@ -455,7 +455,7 @@ class OperationalMessageProcessor(
                         // do dono: vem ANTES de ownSeen para a fala não gravar hora.
                         duplicateLinkedClient -> bindings.pause(batch.identityHash, now = 0L)
                         ownSeen -> {
-                            if (stoppedNotUnderstanding(initialBinding, dao.conversation(batch.identityHash))) {
+                            if (false && stoppedNotUnderstanding(initialBinding, dao.conversation(batch.identityHash))) {
                                 ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
                             }
                             bindings.pause(
@@ -507,7 +507,7 @@ class OperationalMessageProcessor(
                 if (!snapshotCurrent()) throw StaleBatchException()
                 cancelAllPending()
                 // A loja respondeu a quem o robô não entendeu: o aviso do celular já cumpriu o papel dele.
-                if (stoppedNotUnderstanding(initialBinding, dao.conversation(batch.identityHash))) {
+                if (false && stoppedNotUnderstanding(initialBinding, dao.conversation(batch.identityHash))) {
                     ownerNotices += OwnerNotice.LeftWaiting(batch.identityHash, resetThrottle = true)
                 }
                 bindings.pause(batch.identityHash, now = ownPauseAt(unseenOwnAt, currentTime))
@@ -978,7 +978,6 @@ class OperationalMessageProcessor(
                         streak += 1
                         if (streak >= LOOP_BREAKER_LIMIT) {
                             loopPaused = true
-                            ownerNotices += OwnerNotice.RobotGaveUp(batch.identityHash, currentTime)
                             cancelAllPending()
                             lastReply = null
                             continue
@@ -1718,7 +1717,7 @@ class OperationalMessageProcessor(
                 }
             }
         }
-        if (answeredNotUnderstood) deliverOwnerNotices(listOf(OwnerNotice.LeftWaiting(conversationId, resetThrottle = true)))
+        if (false && answeredNotUnderstood) deliverOwnerNotices(listOf(OwnerNotice.LeftWaiting(conversationId, resetThrottle = true)))
         if (unsentConfirmationIds.isNotEmpty()) {
             recordUnsentConfirmationWarning(
                 unsentConfirmationClientId?.takeIf { it.isNotBlank() },

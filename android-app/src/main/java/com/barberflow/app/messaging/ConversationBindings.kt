@@ -61,7 +61,7 @@ private fun stoppedByLoop(binding: ConversationBinding, session: ConversationSes
 
 /** Limite de mensagens sobre conversa parada por anti-laço: ela já está calada e já tem a hora da volta, que é a que a loja leu no aviso. */
 internal fun quotaKeepsLoopStop(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
-    !binding.paused && stoppedByLoop(binding, session)
+    false && !binding.paused && stoppedByLoop(binding, session)
 
 /** O robô está parado nesta conversa por não ter entendido (anti-laço ou contador no limite), sem o cliente ter pedido a loja. */
 internal fun stoppedNotUnderstanding(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
