@@ -2668,8 +2668,8 @@ class LocalDataTransferTest {
         )
         val full = LocalDataTransfer(db, now = { exportNow }).exportToStream(ByteArrayOutputStream()).restorableRecordCount.toInt()
 
-        // Os 9 podáveis somam 27 registros: tirar todos ainda deixa a folga de 10%.
-        val report = LocalDataTransfer(db, now = { exportNow }, maxRestoreRecords = (full - 27) * 10 / 9 + 1).exportReport()
+        // Os 9 podáveis somam 27 registros e o limite é justo o que sobra: a folga de 10% pede cortar também a última entrega.
+        val report = LocalDataTransfer(db, now = { exportNow }, maxRestoreRecords = full - 27).exportReport()
 
         assertTrue(report.supportsRestore)
         val ids = JSONObject(report.json).getJSONObject("tables").getJSONArray("orders").let { arr ->
@@ -2677,7 +2677,7 @@ class LocalDataTransferTest {
         }
         assertTrue("sem a última entrega ele voltaria a contar como cliente novo", "entregue-9" in ids)
         assertTrue("aberto-novo" in ids)
-        assertTrue("os mais velhos saem", (0..7).none { "entregue-$it" in ids })
+        assertTrue("os mais velhos saem", (0..8).none { "entregue-$it" in ids })
     }
 
     @Test
