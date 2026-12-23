@@ -197,8 +197,8 @@ private const val NOME_MAX = 120
 
 /**
  * O cliente trazido dos contatos entra com o nome NÃO confirmado. Na Adega o aviso LGPD ("usamos seu nome e endereço só para entregar
- * seus pedidos...") sai junto da pergunta do nome, e a pergunta só é feita para quem não tem o nome confirmado: com `true` (como no Barber
- * Flow) o cliente trazido dos contatos nunca mais veria o aviso. Decisão de produto sinalizada no inventário (5.1); o lado seguro é o fluxo de hoje.
+ * seus pedidos...") sai junto da pergunta do nome; quem já tem o nome confirmado o recebe na pergunta dos 18 anos (0.4.22). Com `true`
+ * (como no Barber Flow) o cliente trazido dos contatos pularia a pergunta do nome. Decisão de produto sinalizada no inventário (5.1); o lado seguro é o fluxo de hoje.
  */
 internal const val NOME_CONFIRMADO_AO_IMPORTAR = false
 

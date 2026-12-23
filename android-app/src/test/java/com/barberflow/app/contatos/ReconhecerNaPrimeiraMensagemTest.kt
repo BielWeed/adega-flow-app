@@ -261,7 +261,16 @@ class ReconhecerNaPrimeiraMensagemTest {
             OrigemCliente.Contatos(nomeNoWhatsApp = null, apelido = "Gu do gelo", chaveHash = chave),
             decodeOrigem(depois.source),
         )
-        assertEquals("só a origem muda no cliente", antes.copy(source = depois.source), depois)
+        // Nome confirmado pula a pergunta do nome: o aviso de privacidade sai na da idade e só por isso fica anotado (0.4.22).
+        val resposta = fake.sent.single().second
+        assertTrue("pergunta a idade: $resposta", resposta.contains("você tem *18 anos ou mais*"))
+        assertTrue("com o aviso: $resposta", resposta.contains("Usamos seu nome e endereço só para entregar seus pedidos"))
+        assertNotNull("o aviso mostrado fica anotado", depois.lgpdNoticeShownAt)
+        assertEquals(
+            "só a origem e o aviso mostrado mudam no cliente",
+            antes.copy(source = depois.source, lgpdNoticeShownAt = depois.lgpdNoticeShownAt),
+            depois,
+        )
     }
 
     @Test fun `linking keeps the saved address and the age and lgpd marks of the client`() = runBlocking {
