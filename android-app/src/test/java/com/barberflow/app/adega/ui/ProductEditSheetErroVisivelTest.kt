@@ -195,6 +195,42 @@ class ProductEditSheetErroVisivelTest : ClientesSheetHarness() {
     }
 
     @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h360dp-xhdpi")
+    fun `failing to take the product off the menu shows the error whole and keeps the sheet open`() {
+        var arquivados = 0
+        // Banco vazio: a categoria do produto não existe e "Tirar do cardápio" não consegue gravar.
+        mostrar(fontScale = 2f) {
+            ProductEditSheet(
+                db = db,
+                host = hostAgora(),
+                categories = listOf(categoria),
+                existing = produto,
+                existingVariants = listOf(lata),
+                initialCategoryId = null,
+                defaultSortOrder = 1,
+                sessionKey = 1,
+                onDismiss = {},
+                onSaved = {},
+                onArchived = { arquivados++ },
+                onCopyProduct = {},
+            )
+        }
+        repeat(3) { settle() }
+        rolarFolhaDoTopoAteOFim()
+        clicar("Tirar do cardápio")
+        clicar("Confirmar")
+
+        val mensagem = "Não foi possível atualizar o produto."
+        esperar("esperava o erro na folha") { nosNaFolhaComTexto(mensagem).isNotEmpty() }
+        repeat(6) { settle() }
+        val raiz = roots().last().boundsInRoot
+        val area = rolavelDaFolha().boundsInRoot
+        assertTrue("a folha precisa continuar aberta: área=$area, raiz=$raiz", area.top < raiz.bottom - 1f)
+        confereVisivelEInteiroNaFolha(nosNaFolhaComTexto(mensagem).single(), "erro ao tirar do cardápio")
+        assertEquals(0, arquivados)
+    }
+
+    @Test
     fun `saving at the bottom without name and category shows both errors, re-announces on repeat, and clears on edit`() {
         var salvos = 0
         mostrar(fontScale = 2f) {

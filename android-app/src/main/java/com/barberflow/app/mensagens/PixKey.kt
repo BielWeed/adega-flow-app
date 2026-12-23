@@ -19,6 +19,7 @@ private val EMAIL_REGEX = Regex(
 )
 private val PHONE_CHARS = Regex("^\\+?[\\d\\s()\\-]+$")
 private val AREA_CODE_55_FIRST = Regex("^\\(\\s*55\\s*\\)")
+private val AREA_CODE_AFTER_55 = Regex("^55\\s*\\(\\s*\\d{2}\\s*\\)")
 
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
@@ -52,6 +53,9 @@ internal fun normalizePixKey(raw: String): String? {
         // Nenhum código de país começa com 0 (E.164: +[1-9]...).
         return if (digits.length in 10..15 && digits[0] != '0') "+$digits" else null
     }
+    // "55 99234-56780": celular do DDD 55 com um dígito sobrando, ou fixo do DDD 99 com o 55 do país? Duas leituras: recusa.
+    // Só passa com o DDD no próprio parêntese, "55 (99) 3521-1234".
+    if (digits.length == 12 && digits.startsWith("559") && !AREA_CODE_AFTER_55.containsMatchIn(trimmed)) return null
     if ('(' in trimmed || ')' in trimmed) {
         // "(55)" na frente é o DDD do Rio Grande do Sul, não o código do país: com dígito sobrando, tirar o 55 mandaria o
         // Pix para o DDD formado pelos números seguintes.

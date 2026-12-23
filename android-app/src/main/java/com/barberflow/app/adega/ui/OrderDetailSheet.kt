@@ -276,13 +276,7 @@ internal fun OrderDetailSheet(
         val scrollState = rememberScrollState()
         LaunchedEffect(orderId, sheetNoticeSeq, noticePlaced) {
             if (sheetNoticeSeq > 0 && noticePlaced && !sheetNotice.isNullOrBlank()) {
-                val visibleTop = scrollState.value
-                val visibleBottom = visibleTop + scrollState.viewportSize
-                // Rola até um ponto calculado: o que sobrasse de um "traga para a vista" seria repassado à folha, que
-                // poderia descer e fechar.
-                if (noticeTop < visibleTop || noticeTop + noticeHeight > visibleBottom) {
-                    scrollState.animateScrollTo(noticeTop)
-                }
+                scrollState.rolarAteMostrar { noticeTop to noticeHeight }
             }
         }
         Column(

@@ -1,7 +1,6 @@
 package com.barberflow.app.adega.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -24,8 +23,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -63,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -106,6 +104,7 @@ private const val INVALID_PRICE_MESSAGE = "Preço inválido. Ex.: 6,50"
 // Revisão Opus T4: preço 0 faria o robô dar a bebida (ou o casco) de graça.
 private const val ZERO_PRICE_MESSAGE = "O preço precisa ser maior que zero."
 private const val MISSING_DEPOSIT_MESSAGE = "Informe o preço do casco."
+private val SHEET_VERTICAL_PADDING = 8.dp
 internal const val VARIANT_ERRORS_NOTICE = "Confira as embalagens marcadas em vermelho."
 private const val MISSING_STOCK_COUNT_MESSAGE = "Diga quantas ainda tem."
 private const val STOCK_HELP_TEXT =
@@ -515,7 +514,7 @@ private fun validateProductEditForm(
 private suspend fun RoomCatalogRepository.saveVariantSeeing(variant: ProductVariant, stockCountSeen: Int?): Boolean =
     saveVariant(variant, stockCountSeen = stockCountSeen)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProductEditSheet(
     db: AppDatabase,
@@ -672,7 +671,7 @@ internal fun ProductEditSheet(
                 .verticalScroll(scrollState)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(horizontal = 24.dp, vertical = SHEET_VERTICAL_PADDING),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
@@ -907,18 +906,24 @@ internal fun ProductEditSheet(
             sheetError?.takeIf { it.isNotBlank() }?.let { message ->
                 // O aviso nasce no fim da folha: com letra grande só o começo dele cabia na tela. A folha rola até ele
                 // inteiro, e só depois de ele ter lugar (pedir antes não faz nada).
-                val errorOnScreen = remember { BringIntoViewRequester() }
                 var errorPlaced by remember { mutableStateOf(false) }
+                var errorTop by remember { mutableStateOf(0) }
+                var errorHeight by remember { mutableStateOf(0) }
+                // O recuo de cima da coluna fica fora de `positionInParent`.
+                val columnTopPadding = with(LocalDensity.current) { SHEET_VERTICAL_PADDING.roundToPx() }
                 LaunchedEffect(message, errorPlaced) {
-                    if (errorPlaced) errorOnScreen.bringIntoView()
+                    if (errorPlaced) scrollState.rolarAteMostrar { (columnTopPadding + errorTop) to errorHeight }
                 }
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
-                        .bringIntoViewRequester(errorOnScreen)
-                        .onPlaced { errorPlaced = true }
+                        .onPlaced { coordinates ->
+                            errorTop = coordinates.positionInParent().y.toInt()
+                            errorHeight = coordinates.size.height
+                            errorPlaced = true
+                        }
                         .semantics { liveRegion = LiveRegionMode.Assertive },
                 )
             }
