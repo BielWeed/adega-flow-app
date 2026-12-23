@@ -807,10 +807,11 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         clientSays("ask", "atendente", 3)
         clientSays("zero", "0", 4)
         assertNull(posted())
-        clientSays("n3", "xyz", 40)
+        // Mais de 30 min do toque do "atendente" e ainda dentro dos 30 min da conversa, que senão recomeçaria do menu.
+        clientSays("n3", "xyz", 34)
         assertTrue("o contador do vínculo pausou a conversa", bindings.get(chat)!!.paused)
         assertTrue(rings(posted()))
-        assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:40.", posted()!!.bigText())
+        assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:34.", posted()!!.bigText())
     }
 
     @Test fun `a give up answered or returned before the delivery raises nothing`() = runBlocking {

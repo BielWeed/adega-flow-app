@@ -1443,11 +1443,14 @@ class ConversationBindingsTest {
         assertNull(back.attentionReason)
     }
 
-    @Test fun `message limit over the loop breaker keeps a deadline, and over a store request it does not`() = runBlocking {
+    @Test fun `message limit over the loop breaker keeps the hour it already had, and over a store request there is no deadline`() = runBlocking {
         val t0 = 1_700_000_000_000L
         parkedInHandoff(id, "c1", "LOOP", t0)
         assertTrue(bindings.pause(id, needsAttention = true, now = t0 + 1_000L))
-        assertEquals(t0 + 1_000L, requireNotNull(bindings.get(id)).pausedAt)
+        val stopped = requireNotNull(bindings.get(id))
+        assertFalse("o limite não troca a parada por uma pausa", stopped.paused)
+        assertEquals(t0, stopped.attentionAt)
+        assertTrue(loopHandoffExpired(stopped, db.dao().conversation(id), t0 + PAUSE_AUTO_RESUME_MS))
         parkedInHandoff(other, "c2", "HUMAN", t0)
         assertTrue(bindings.pause(other, needsAttention = true, now = t0 + 1_000L))
         assertEquals(0L, requireNotNull(bindings.get(other)).pausedAt)
