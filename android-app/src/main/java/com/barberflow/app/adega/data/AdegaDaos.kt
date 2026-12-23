@@ -152,7 +152,11 @@ interface OrderDao {
     @Update
     suspend fun updateOrder(value: OrderEntity)
 
-    @Query("SELECT * FROM orders WHERE createdAt >= :from ORDER BY createdAt DESC, orderNumber DESC")
+    @Query(
+        "SELECT * FROM orders " +
+            "WHERE createdAt >= :from OR acceptedAt >= :from OR deliveredAt >= :from OR cancelledAt >= :from " +
+            "ORDER BY createdAt DESC, orderNumber DESC",
+    )
     fun ordersSinceFlow(from: Long): Flow<List<OrderEntity>>
 
     @Query("SELECT * FROM orders WHERE status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY createdAt ASC, orderNumber ASC")

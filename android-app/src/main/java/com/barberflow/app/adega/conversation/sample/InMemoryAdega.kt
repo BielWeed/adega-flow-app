@@ -403,7 +403,12 @@ class InMemoryAdega(
 
     override fun observeOrdersSince(fromEpochMs: Long): Flow<List<Order>> =
         ordersFlow.map { list ->
-            list.filter { it.createdAt >= fromEpochMs }
+            list.filter { order ->
+                order.createdAt >= fromEpochMs ||
+                    order.acceptedAt?.let { it >= fromEpochMs } == true ||
+                    order.deliveredAt?.let { it >= fromEpochMs } == true ||
+                    order.cancelledAt?.let { it >= fromEpochMs } == true
+            }
                 .sortedWith(compareByDescending<Order> { it.createdAt }.thenByDescending { it.orderNumber })
         }
 

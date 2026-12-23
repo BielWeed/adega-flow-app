@@ -908,4 +908,57 @@ class OrderStoreTest {
         assertNotNull(db.menus().get("wa:conv-2"))
         assertEquals("Ana Teste", orderStore.order("ord-other-client")?.order?.customerNameSnapshot)
     }
+
+    @Test
+    fun `observeOrdersSince includes previous day orders accepted delivered or cancelled since from and excludes earlier closed ones`() =
+        runBlocking {
+            val from = baseNow
+            val yesterday = baseNow - 60L * 60_000L
+
+            // Entregue antes de from (e torna cli-1 cliente conhecido para criar os demais pedidos abertos sem limite).
+            val finishedDelivered = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-finished-delivered"), yesterday)
+                    as CreateOrderResult.Created
+                ).order.order
+            assertTrue(orderStore.moveStatus(finishedDelivered.id, OrderStatus.ACCEPTED, yesterday + 1_000L) is StatusChangeResult.Moved)
+            assertTrue(orderStore.moveStatus(finishedDelivered.id, OrderStatus.OUT_FOR_DELIVERY, yesterday + 2_000L) is StatusChangeResult.Moved)
+            assertTrue(orderStore.moveStatus(finishedDelivered.id, OrderStatus.DELIVERED, from - 1L) is StatusChangeResult.Moved)
+
+            val finishedCancelled = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-finished-cancelled"), yesterday + 10_000L)
+                    as CreateOrderResult.Created
+                ).order.order
+            assertTrue(orderStore.moveStatus(finishedCancelled.id, OrderStatus.CANCELLED, from - 1L) is StatusChangeResult.Moved)
+
+            val acceptedAfter = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-accepted-after"), yesterday + 20_000L)
+                    as CreateOrderResult.Created
+                ).order.order
+            assertTrue(orderStore.moveStatus(acceptedAfter.id, OrderStatus.ACCEPTED, from) is StatusChangeResult.Moved)
+
+            val deliveredAfter = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-delivered-after"), yesterday + 30_000L)
+                    as CreateOrderResult.Created
+                ).order.order
+            assertTrue(orderStore.moveStatus(deliveredAfter.id, OrderStatus.ACCEPTED, yesterday + 31_000L) is StatusChangeResult.Moved)
+            assertTrue(orderStore.moveStatus(deliveredAfter.id, OrderStatus.OUT_FOR_DELIVERY, yesterday + 32_000L) is StatusChangeResult.Moved)
+            assertTrue(orderStore.moveStatus(deliveredAfter.id, OrderStatus.DELIVERED, from + 1_000L) is StatusChangeResult.Moved)
+
+            val cancelledAfter = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-cancelled-after"), yesterday + 40_000L)
+                    as CreateOrderResult.Created
+                ).order.order
+            assertTrue(orderStore.moveStatus(cancelledAfter.id, OrderStatus.CANCELLED, from + 2_000L) is StatusChangeResult.Moved)
+
+            val createdAfter = (
+                orderStore.createOrder(baseDraft(orderKey = "ord-created-after"), from + 3_000L)
+                    as CreateOrderResult.Created
+                ).order.order
+
+            val sinceFrom = orderStore.observeOrdersSince(from).first()
+            assertEquals(
+                listOf(createdAfter.id, cancelledAfter.id, deliveredAfter.id, acceptedAfter.id),
+                sinceFrom.map { it.id },
+            )
+        }
 }
