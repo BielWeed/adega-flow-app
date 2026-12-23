@@ -185,6 +185,11 @@ internal object RobotWatchdog {
                     }
                 }
             }
+            // A licença voltou a valer depois de um aviso de ativação/teste/plano vencido (ex.: data corrigida):
+            // religa o modo "robô ligado" que a falta de licença havia parado (KeepAlive.start já respeita a flag do modo).
+            if (RobotAlerts.isActivationKind(watchState.activeAlertKind)) {
+                KeepAlive.start(app)
+            }
             robotActive = true
             runRobotChecks(app)
         } catch (error: Exception) {
@@ -343,12 +348,19 @@ internal object RobotWatchdog {
 
     /**
      * A hora do celular mudou. Com uma data errada o plano parece vencido e o modo "robô ligado" para; quando ela é corrigida
-     * o robô volta a responder, então o modo volta junto, sem ninguém abrir o app. Sem licença não faz nada: quem avisa é a rodada.
+     * o robô volta a responder, então o modo volta junto, sem ninguém abrir o app. Se o aviso ativo é de ativação, teste ou
+     * plano vencido, roda uma rodada do vigia (que já arma o alarme, religa o modo e tira o aviso falso na hora). Sem licença
+     * não faz nada: quem avisa é a rodada.
      */
     fun onClockChanged(context: Context) {
         val app = context.applicationContext
         try {
-            if (robotShouldRun(app)) reconcileRobotExtras(app)
+            if (!robotShouldRun(app)) return
+            if (RobotAlerts.isActivationKind(RobotWatchState(app).activeAlertKind)) {
+                run(app)
+            } else {
+                reconcileRobotExtras(app)
+            }
         } catch (error: Exception) {
             Log.w(TAG, "mudança de hora no vigia falhou: ${error.javaClass.simpleName}")
         }

@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.provider.Settings
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -296,5 +297,84 @@ class PaidRobotTest {
         } finally {
             db.close()
         }
+    }
+
+    // ---- recuperação após data errada ----
+
+    @Test fun `wrong phone date stops keep-alive and alerts, and fixing the date with onClockChanged clears the alert and restarts keep-alive`() {
+        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
+        runBlocking { controller.initialize() }
+        ActivationRuntime.setForTest(controller)
+        val expires = activatePaid(1)
+        val starts = mutableListOf<Intent>()
+        KeepAlive.starter = { _, intent -> starts += intent }
+
+        // Data errada no futuro: avisa plano vencido e para o modo "robô ligado".
+        now = expires.plus(Duration.ofDays(3))
+        RobotWatchdog.run(context)
+        assertEquals(RobotAlerts.TEXT_PLANO_VENCIDO, requireNotNull(alert()).text())
+        assertNotNull("com a data errada o modo robô ligado é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertTrue(starts.isEmpty())
+
+        // Data corrigida + aviso de hora mudada: o aviso falso sai na hora e o modo volta.
+        now = t0.plus(Duration.ofHours(1))
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertNull("onClockChanged tira o aviso falso na hora", alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+        assertEquals("o modo robô ligado volta", 1, starts.size)
+        assertEquals(1, alarms().size)
+    }
+
+    @Test fun `fixing the wrong date and running only the watchdog round clears the alert and restarts keep-alive only when enabled`() {
+        controller = ActivationController(store, keys.verifier, { device }, clockStore, uptime = { 0L }) { now }
+        runBlocking { controller.initialize() }
+        ActivationRuntime.setForTest(controller)
+        val expires = activatePaid(1)
+        val starts = mutableListOf<Intent>()
+        KeepAlive.starter = { _, intent -> starts += intent }
+
+        // Data errada -> aviso e modo parado.
+        now = expires.plus(Duration.ofDays(3))
+        RobotWatchdog.run(context)
+        assertEquals(RobotAlerts.TEXT_PLANO_VENCIDO, requireNotNull(alert()).text())
+        assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
+        assertTrue(starts.isEmpty())
+
+        // Data certa + só a rodada do vigia -> aviso some e modo volta.
+        now = t0.plus(Duration.ofHours(1))
+        RobotWatchdog.run(context)
+        assertNull("a rodada do vigia tira o aviso falso", alert())
+        assertNull(RobotWatchState(context).activeAlertKind)
+        assertEquals("a rodada do vigia religa o modo robô ligado", 1, starts.size)
+        assertEquals(1, alarms().size)
+
+        // Com o modo "robô ligado" desligado, a recuperação tira o aviso mas nunca inicia o serviço.
+        KeepAlive.resetPendingForTest()
+        starts.clear()
+        KeepAlive.enabled = { false }
+        now = expires.plus(Duration.ofDays(3))
+        RobotWatchdog.run(context)
+        assertEquals(RobotAlerts.TEXT_PLANO_VENCIDO, requireNotNull(alert()).text())
+
+        now = t0.plus(Duration.ofHours(2))
+        RobotWatchdog.run(context)
+        assertNull(alert())
+        assertTrue("com o modo desligado não chama KeepAlive.start", starts.isEmpty())
+    }
+
+    @Test fun `watchdog run with a non-activation alert like disconnected never calls KeepAlive start`() {
+        activatePaid(1)
+        val starts = mutableListOf<Intent>()
+        KeepAlive.starter = { _, intent -> starts += intent }
+        MessagingSettings(context).setListenerConnected(false)
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.DESCONECTADO))
+
+        RobotWatchdog.run(context)
+        assertTrue("aviso de ouvinte caído não chama KeepAlive.start", starts.isEmpty())
+
+        MessagingSettings(context).setListenerConnected(true)
+        RobotWatchdog.run(context)
+        assertNull(alert())
+        assertTrue("limpar aviso de ouvinte caído também não chama KeepAlive.start", starts.isEmpty())
     }
 }

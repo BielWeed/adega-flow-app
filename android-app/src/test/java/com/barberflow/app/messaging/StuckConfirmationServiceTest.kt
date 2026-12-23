@@ -36,6 +36,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -436,5 +438,39 @@ class StuckConfirmationServiceTest {
 
         awaitState(line, "SENT")
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test(timeout = 60_000)
+    fun `an unreadable tray on all tries closes an older confirmation not in the new batch only on the last try and warns once`() = runBlocking<Unit> {
+        val oldId = "reply:lote-anterior"
+        queuedConfirmation(oldId)
+        connect()
+        val value = sbn("oi" to now - 1_000L)
+        assertTrue("o evento antigo não está no lote novo", oldId !in lineIds(value))
+        val reads = AtomicInteger(0)
+        val lastTryReached = CountDownLatch(1)
+        val releaseLastTry = CountDownLatch(1)
+        service.activeNotificationsProvider = {
+            if (reads.incrementAndGet() > OperationalEventDispatcher.MAX_RETRIES) {
+                lastTryReached.countDown()
+                releaseLastTry.await(10, TimeUnit.SECONDS)
+            }
+            throw SecurityException("ouvinte indisponível")
+        }
+
+        try {
+            service.onNotificationPosted(value)
+
+            // Só chega na última tentativa depois que as tentativas anteriores (0 e 1) já rodaram sem encerrar nada.
+            assertTrue("a última tentativa precisa rodar", lastTryReached.await(15, TimeUnit.SECONDS))
+            assertEquals("enquanto há tentativa sobrando nada é encerrado", "PENDING", state(oldId))
+            assertTrue("sem aviso antes da última tentativa", settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            releaseLastTry.countDown()
+        }
+
+        assertClosedAndWarned(oldId)
+        assertEquals("o aviso de confirmação não enviada sai uma vez", 1, settings.dismissedConfirmationWarnings.size)
+        assertEquals(0, shadowOf(context).broadcastIntents.size)
     }
 }
