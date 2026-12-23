@@ -440,7 +440,7 @@ internal class ContatosImportacao(
             jaBloqueadasNoInicio = conversas.filter { !isContactPreBlock(it) && it.blocked }.mapTo(HashSet()) { it.conversationId }
             conversasPorTelefone = conversas.mapNotNull { conversa ->
                 // Conversa com nome comparável só entra pelo nome: usar detectedPhone aqui bloquearia outro contato com número em comum.
-                if (isContactPreBlock(conversa) || isMatchableLabel(conversa.displayLabel)) return@mapNotNull null
+                if (isContactPreBlock(conversa) || !pareceRotuloDeTelefone(contactDisplayName(conversa.displayLabel))) return@mapNotNull null
                 val telefones = telefonesComDddDaConversa(conversa, clienteDaConversa = null)
                 if (telefones.isEmpty()) return@mapNotNull null
                 conversa to telefones
