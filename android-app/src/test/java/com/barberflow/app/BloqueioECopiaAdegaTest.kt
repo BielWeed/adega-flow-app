@@ -337,7 +337,7 @@ class BloqueioECopiaAdegaTest {
             listOf(NumeroContato("(34) 99111-1111", null, 2, null), NumeroContato("(34) 99222-2222", null, 2, null)),
         )
         val importacao = ContatosImportacao(db, Agenda(gustavo), agora = { t0 })
-        val reconhecido = reconhecerContatos(listOf(gustavo), emptyList(), emptyList()).single()
+        val reconhecido = reconhecerContatos(listOf(gustavo), emptyList(), emptyList(), truncado = false).single()
         val gravado = importacao.gravar(
             ContatosEscolhas(listOf(EscolhaContato(reconhecido, TipoEscolha.BLOQUEAR, numero = null)), emptyList()),
         ) as ResultadoGravacao.Gravado
@@ -360,7 +360,7 @@ class BloqueioECopiaAdegaTest {
 
     private suspend fun bloquearNosContatos(vararg contatos: ContatoCelular): Pair<ContatosImportacao, ResultadoGravacao.Gravado> {
         val importacao = ContatosImportacao(db, Agenda(*contatos), agora = { t0 })
-        val escolhas = reconhecerContatos(contatos.toList(), emptyList(), emptyList())
+        val escolhas = reconhecerContatos(contatos.toList(), emptyList(), emptyList(), truncado = false)
             .map { EscolhaContato(it, TipoEscolha.BLOQUEAR, numero = null) }
         val gravado = importacao.gravar(ContatosEscolhas(escolhas, emptyList())) as ResultadoGravacao.Gravado
         return importacao to gravado

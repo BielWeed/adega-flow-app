@@ -106,6 +106,8 @@ internal class MarcadorGravado(val id: String, val nomeContato: String, val umNu
 internal class BloqueioGravado(val nomeContato: String, val foto: FotoBloqueio)
 /** Marcador já existente cuja hora `marcado:` esta importação renovou: o Desfazer devolve [antesEm] (ou apaga) se ainda for [gravadoEm]. */
 internal class MarcadorRenovado(val id: String, val antesEm: Long?, val gravadoEm: Long)
+/** Marca `junto:` criada por esta importação: o Desfazer só a apaga se continuar com [gravadoEm], preservando as anteriores. */
+internal class JuntoGravado(val marcadorId: String, val conversaId: String, val gravadoEm: Long)
 
 /**
  * O que a importação fez, para a tela de resultado e para o Desfazer. Vive SÓ em memória (a foto de quem foi bloqueado
@@ -121,6 +123,7 @@ internal class ReciboImportacao internal constructor(
     internal val jaBloqueadasAoGravar: Set<String> = emptySet(),
     internal val jaBloqueadasAlcancadas: Map<String, Set<String>> = emptyMap(),
     internal val marcadoresRenovados: List<MarcadorRenovado> = emptyList(),
+    internal val juntosCriados: List<JuntoGravado> = emptyList(),
 ) {
     val clientesNovos: Int get() = linhas.count { it is LinhaImportacao.ClienteNovo }
     val telefonesCompletados: Int get() = linhas.count { it is LinhaImportacao.TelefoneCompletado }
@@ -361,6 +364,7 @@ internal class ContatosImportacao(
         private val completados = ArrayList<TelefoneGravado>()
         private val marcadores = ArrayList<MarcadorGravado>()
         private val marcadoresRenovados = LinkedHashMap<String, MarcadorRenovado>()
+        private val juntosCriados = ArrayList<JuntoGravado>()
         private val bloqueios = ArrayList<BloqueioGravado>()
         /** Fotos das conversas bloqueadas nesta importação: contatos que alcançam o mesmo telefone compartilham a foto. */
         private val fotosPorConversa = HashMap<String, FotoBloqueio>()
@@ -384,6 +388,8 @@ internal class ContatosImportacao(
 
         private lateinit var todosClientes: List<ClientEntity>
         private lateinit var conversas: List<MessagingBindingEntity>
+        /** Telefones com DDD (rótulo ou número informado pelo WhatsApp) de conversas reais bloqueadas. */
+        private lateinit var telefonesDeConversasBloqueadas: List<NumeroContato>
         /** Conversas reais (não marcadores) cujo rótulo tem cara de telefone com DDD, ordenadas por id. */
         private lateinit var conversasPorTelefone: List<Pair<MessagingBindingEntity, NumeroContato>>
         private lateinit var porChave: Map<String, ContatoReconhecido>
@@ -413,7 +419,10 @@ internal class ContatosImportacao(
                 if (!numero.temDdd()) return@mapNotNull null
                 conversa to numero
             }.sortedBy { it.first.conversationId }
-            val lista = reconhecerContatos(contatos, todosClientes, conversas)
+            telefonesDeConversasBloqueadas = conversas
+                .filter { !isContactPreBlock(it) && it.blocked }
+                .flatMap { telefonesComDddDaConversa(it, clienteDaConversa = null) }
+            val lista = reconhecerContatos(contatos, todosClientes, conversas, agendaTruncada)
             porChave = lista.associateBy { it.chave }
             chavesRepetidas = lista.groupingBy { it.chave }.eachCount().filterValues { it > 1 }.keys
             comConversa = lista.filter { it.conversaId != null }
@@ -461,6 +470,7 @@ internal class ContatosImportacao(
                 jaBloqueadasAoGravar = jaBloqueadasNoInicio,
                 jaBloqueadasAlcancadas = jaBloqueadasPorNome,
                 marcadoresRenovados = marcadoresRenovados.values.toList(),
+                juntosCriados = juntosCriados,
             )
         }
 
@@ -628,12 +638,16 @@ internal class ContatosImportacao(
 
             val doNome = conversasDoNome(contato)
             val conversaDoContato = atual.conversaId?.let { dao.messagingBinding(it) }
-            if (doNome.any { it.blocked } || conversaDoContato?.blocked == true) return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
-            val conversaParaLigar = conversaParaLigar(atual, doNome)
-            // Achado só pelo telefone da conversa (rótulo ou número informado pelo WhatsApp), o provisório é de quem usa
+            // Achado só pelo telefone da conversa (rótulo ou número informado pelo WhatsApp), o vínculo é de quem usa
             // AQUELE número. Escolhido o outro número do contato, a conversa pode ser da mãe, e o cadastro com os pedidos dela viraria o dele.
             val provisorioEhDoNumero = doNome.isNotEmpty() ||
                 (conversaDoContato != null && telefonesComDddDaConversa(conversaDoContato, null).any { mesmoTelefoneSemDuvidaDeDdd(numero, it) })
+            // Conversa bloqueada com este número (no rótulo ou informado pelo WhatsApp) nem sempre entra em `atual.conversaId`, mas é o mesmo WhatsApp, mesmo de pai e filho.
+            val bloqueadaPeloTelefone = telefonesDeConversasBloqueadas.any { mesmoTelefoneSemDuvidaDeDdd(numero, it) }
+            if (doNome.any { it.blocked } || conversaDoContato?.blocked == true || bloqueadaPeloTelefone) {
+                return pular(nome, MotivoPulo.CONVERSA_BLOQUEADA)
+            }
+            val conversaParaLigar = conversaParaLigar(atual, doNome)
             val antesProprio = atual.provisorioId?.takeIf { provisorioEhDoNumero }
                 ?.let { dao.client(it) }
                 ?.takeIf { it.anonymizedAt == null && it.ehProvisorioDoRobo() }
@@ -743,7 +757,9 @@ internal class ContatosImportacao(
                 if (dao.messagingBinding(id)?.let { isContactPreBlock(it) } == true) {
                     // A que a dona já tinha bloqueado antes desta importação fica de fora: sem a ligação, o marcador fica quando ela a solta.
                     for (conversa in conversasParaJunto(contato, id, alcancadas).filter { it.conversationId !in jaBloqueadas }) {
-                        dao.insertEvent(InboundEventEntity(juntoEventKey(id, conversa.conversationId), agoraMs))
+                        if (dao.insertEvent(InboundEventEntity(juntoEventKey(id, conversa.conversationId), agoraMs)) != -1L) {
+                            juntosCriados += JuntoGravado(id, conversa.conversationId, agoraMs)
+                        }
                     }
                 }
                 val mudou = fotosDoContato.isNotEmpty() || faltaOutroNumero
@@ -1033,8 +1049,18 @@ internal class ContatosImportacao(
             for (gravado in recibo.clientes) desfazerCliente(gravado)
             for (gravado in recibo.telefones) desfazerTelefone(gravado)
             desfazerBloqueios()
-            if (executar) desfazerMarcadoresRenovados()
+            if (executar) {
+                desfazerMarcadoresRenovados()
+                desfazerJuntosCriados()
+            }
             return EfeitoDesfazer(saem, desbloqueados, continuam, ficam, seguem, voltam, voltamComPedido, parciais)
+        }
+
+        private suspend fun desfazerJuntosCriados() {
+            for (gravado in recibo.juntosCriados) {
+                val evento = juntoEventKey(gravado.marcadorId, gravado.conversaId)
+                if (dao.inboundEventAt(evento) == gravado.gravadoEm) dao.deleteInboundEvent(evento)
+            }
         }
 
         private suspend fun desfazerMarcadoresRenovados() {

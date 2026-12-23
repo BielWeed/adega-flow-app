@@ -136,6 +136,7 @@ class ContatosRenomeSyncTest {
             listOf(contato("k-diego", "Diego Costa Jr", "(34) 99811-2020")),
             listOf(requireNotNull(dao.client("c-diego"))),
             listOf(marcador),
+            truncado = false,
         ).single()
         assertEquals(idDoMarcador, reconhecido.marcadorId)
         // O cliente também aprendeu o nome novo e guardou o antigo como apelido.
