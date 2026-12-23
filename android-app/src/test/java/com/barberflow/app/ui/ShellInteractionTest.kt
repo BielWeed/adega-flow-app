@@ -553,8 +553,10 @@ class ShellInteractionTest : ShellHarness() {
         // Controle do teste acima: o mesmo mecanismo de espera fecha a mensagem de sucesso sozinho.
         runBlocking { db.dao().saveClient(ClientEntity("c1", "Maria", "34999990000")) }
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+        activity.shows("Maria")
         activity.click("Maria")
         activity.click("Editar")
+        activity.shows("Editar cliente", "Salvar cliente")
         activity.click("Salvar cliente")
         activity.shows("Cliente salvo.")
         Thread.sleep(4_500)
