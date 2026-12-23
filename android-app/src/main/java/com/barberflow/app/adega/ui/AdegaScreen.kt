@@ -59,7 +59,6 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
-import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
@@ -286,11 +285,6 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 SettingsCard {
                     PixRow(
                         checked = pixAccepted,
-                        keyWarning = when {
-                            !pixAccepted || !savedPixKeyNeedsChange(settings.pixKey) -> null
-                            isLandlinePixKey(settings.pixKey) -> "Telefone fixo não recebe Pix. Toque aqui para trocar a chave."
-                            else -> "Este telefone não recebe Pix. Toque aqui para trocar a chave."
-                        },
                         enabled = enabled,
                         onOpenSheet = {
                             pixActivateOnSave = false
@@ -298,14 +292,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         },
                         onToggle = { turnOn ->
                             if (turnOn) {
-                                // Telefone salvo por versão antiga que não recebe Pix: abre a folha, que explica e pede outra chave.
-                                if (settings.pixKey.isBlank() || savedPixKeyNeedsChange(settings.pixKey)) {
+                                if (settings.pixKey.isBlank()) {
                                     pixActivateOnSave = true
                                     activeSheetName = AdegaSheet.PIX.name
                                 } else {
                                     host.execute {
                                         val current = repo.settings()
-                                        if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
+                                        if (current.pixKey.isBlank()) {
                                             withContext(Dispatchers.Main) {
                                                 pixActivateOnSave = true
                                                 activeSheetName = AdegaSheet.PIX.name
@@ -622,7 +615,6 @@ private fun SettingsValueRow(
 @Composable
 private fun PixRow(
     checked: Boolean,
-    keyWarning: String?,
     enabled: Boolean,
     onOpenSheet: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -641,23 +633,13 @@ private fun PixRow(
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
-                Text(
-                    text = "Pix com a chave da loja",
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
-                if (keyWarning != null) {
-                    Text(
-                        text = keyWarning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+            Text(
+                text = "Pix com a chave da loja",
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Box(
             modifier = Modifier.padding(end = 16.dp),
