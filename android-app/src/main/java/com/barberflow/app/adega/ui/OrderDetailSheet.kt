@@ -1,7 +1,6 @@
 package com.barberflow.app.adega.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,8 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -115,7 +113,7 @@ internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste p
  * pagamento, aviso de documento, ação principal, "Mandar ao entregador", "Avisar cliente" (só
  * habilitado depois de "Saiu"), "Bloquear número" e "Cancelar pedido" com confirmação.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OrderDetailSheet(
     db: AppDatabase,
@@ -137,7 +135,8 @@ internal fun OrderDetailSheet(
     // não puxa a rolagem. Cada ação nova incrementa e faz a folha rolar até o aviso.
     var sheetNoticeSeq by remember(orderId) { mutableIntStateOf(0) }
     var noticePlaced by remember(orderId) { mutableStateOf(false) }
-    val noticeBringIntoView = remember(orderId) { BringIntoViewRequester() }
+    var noticeTop by remember(orderId) { mutableIntStateOf(0) }
+    var noticeHeight by remember(orderId) { mutableIntStateOf(0) }
     var confirmCancel by rememberSaveable(orderId) { mutableStateOf(false) }
     var confirmBlock by rememberSaveable(orderId) { mutableStateOf(false) }
     val allBindings by remember(db) {
@@ -274,15 +273,22 @@ internal fun OrderDetailSheet(
         dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
     ) {
         VoltarDaFolha(fechamento)
+        val scrollState = rememberScrollState()
         LaunchedEffect(orderId, sheetNoticeSeq, noticePlaced) {
             if (sheetNoticeSeq > 0 && noticePlaced && !sheetNotice.isNullOrBlank()) {
-                noticeBringIntoView.bringIntoView()
+                val visibleTop = scrollState.value
+                val visibleBottom = visibleTop + scrollState.viewportSize
+                // Rola até um ponto calculado: o que sobrasse de um "traga para a vista" seria repassado à folha, que
+                // poderia descer e fechar.
+                if (noticeTop < visibleTop || noticeTop + noticeHeight > visibleBottom) {
+                    scrollState.animateScrollTo(noticeTop)
+                }
             }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
@@ -476,9 +482,10 @@ internal fun OrderDetailSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .bringIntoViewRequester(noticeBringIntoView)
                         .onPlaced { coordinates ->
                             if (coordinates.size.height > 0) {
+                                noticeTop = coordinates.positionInParent().y.toInt()
+                                noticeHeight = coordinates.size.height
                                 noticePlaced = true
                             }
                         }

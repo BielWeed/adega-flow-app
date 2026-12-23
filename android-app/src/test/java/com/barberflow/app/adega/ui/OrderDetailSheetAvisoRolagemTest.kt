@@ -166,6 +166,8 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
     private fun confereForaDaAreaVisivel(no: SemanticsNode, nome: String) {
         val areaRolavel = rolavelDaFolha().boundsInRoot
         val b = no.boundsInRoot
+        val raiz = roots().last().boundsInRoot
+        assertTrue("a folha precisa continuar aberta na tela: área=$areaRolavel, raiz=$raiz", areaRolavel.top < raiz.bottom - 1f)
         assertTrue(
             "$nome deveria estar fora da área visível ($areaRolavel), mas veio bounds=$b",
             b.height <= 0.5f || b.bottom <= areaRolavel.top + 0.5f || b.top >= areaRolavel.bottom - 0.5f,
@@ -253,7 +255,10 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         clicar("Bloquear número")
         esperarAvisoVisivel(ORDER_CONVERSATION_NOT_FOUND)
 
-        // Ao girar, sheetNotice volta pelo rememberSaveable, mas o contador (remember) recomeça em 0 e não rola.
+        // A pessoa já leu e voltou ao rodapé. Ao girar, sheetNotice volta pelo rememberSaveable, mas o contador (remember)
+        // recomeça em 0 e a folha não é puxada de novo até o aviso.
+        rolarFolhaDoTopoAteOFim()
+        confereForaDaAreaVisivel(requireNotNull(noNaFolhaComTextoOrNull(ORDER_CONVERSATION_NOT_FOUND)), "aviso antes de girar")
         recriar()
         esperarPedidoCarregado()
         repeat(6) { settle() }
@@ -261,12 +266,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         val avisoRestaurado = requireNotNull(noNaFolhaComTextoOrNull(ORDER_CONVERSATION_NOT_FOUND)) {
             "esperava o aviso antigo preservado após girar; textos=${texts()}"
         }
-        val rolagemAposGirar = posicaoRolagem()
-        assertTrue(
-            "aviso antigo ao girar não pode puxar a folha para baixo; scroll=$rolagemAposGirar",
-            rolagemAposGirar <= 1f,
-        )
-        confereForaDaAreaVisivel(avisoRestaurado, "aviso antigo após girar no topo da folha")
+        confereForaDaAreaVisivel(avisoRestaurado, "aviso antigo depois de girar")
 
         // Depois de girar, uma nova ação no rodapé volta a rolar até o aviso.
         rolarFolhaDoTopoAteOFim()
