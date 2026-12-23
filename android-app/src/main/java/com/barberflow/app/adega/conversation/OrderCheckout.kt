@@ -1135,15 +1135,10 @@ internal object OrderCheckout {
             // Alterar itens ou endereço a partir do resumo reabre uma lista numerada: segura números até a tela sair.
             2 -> openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
             3 -> {
-                // Trocar o endereço: a localização mandada antes não vale mais (igual à opção 2 do endereço salvo).
                 if (savedAddressAndNeighborhood(ctx) != null) {
-                    val base = if (state.hasLocationPin) {
-                        state.copy(address = null, hasLocationPin = false, addressLocked = false)
-                    } else {
-                        state
-                    }
-                    openAddressChoice(base, ctx).asRebuiltMenu()
+                    openAddressChoice(state, ctx).asRebuiltMenu()
                 } else {
+                    // Endereço novo: a localização mandada antes não vale para ele (igual à opção 2 do endereço salvo).
                     openNeighborhoods(
                         state.copy(address = null, hasLocationPin = false, addressLocked = false),
                         ctx,

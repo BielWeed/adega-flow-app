@@ -2489,12 +2489,9 @@ internal fun OrderStep.holdsDraft(): Boolean = when (this) {
 internal fun OrderStep.answersAScreen(): Boolean =
     this != OrderStep.START && this != OrderStep.COMPLETE && this != OrderStep.HANDOFF
 
-/**
- * Marca a resposta como "lista refeita" quando ela deixa uma lista numerada no estado (só aí há o que segurar). A lista que
- * sobrou com uma opção só cai direto na quantidade: o número digitado para a lista velha não pode virar quantidade.
- */
+/** Marca a resposta como "lista refeita" quando ela deixa uma lista numerada no estado (só aí há o que segurar). */
 internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
-    if (next.hasSelectableMenu() || next.step == OrderStep.QUANTITY) copy(menuRebuilt = true) else this
+    if (next.hasSelectableMenu()) copy(menuRebuilt = true) else this
 
 /**
  * Marca a paginação ("Ver mais"/"Anteriores") como lista refeita só quando a página ou a lista exibida
