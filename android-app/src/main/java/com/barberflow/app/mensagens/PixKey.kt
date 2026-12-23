@@ -18,7 +18,6 @@ private val EMAIL_REGEX = Regex(
         "([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$",
 )
 private val PHONE_CHARS = Regex("^\\+?[\\d\\s()\\-]+$")
-private val AREA_CODE_55_FIRST = Regex("^\\(\\s*55\\s*\\)")
 
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
@@ -52,12 +51,7 @@ internal fun normalizePixKey(raw: String): String? {
         // Nenhum código de país começa com 0 (E.164: +[1-9]...).
         return if (digits.length in 10..15 && digits[0] != '0') "+$digits" else null
     }
-    if ('(' in trimmed || ')' in trimmed) {
-        // "(55)" na frente é o DDD do Rio Grande do Sul, não o código do país: com dígito sobrando, tirar o 55 mandaria o
-        // Pix para o DDD formado pelos números seguintes.
-        if (AREA_CODE_55_FIRST.containsMatchIn(trimmed)) return if (digits.length in 10..11) brazilianPhone(digits) else null
-        return brazilianPhone(digits)
-    }
+    if ('(' in trimmed || ')' in trimmed) return brazilianPhone(digits)
 
     return when (digits.length) {
         // 11 números sem máscara de CPF: se fecha CPF E tem cara de celular, é ambíguo — recusa. Só CPF, é CPF;
@@ -82,8 +76,6 @@ private fun brazilianPhone(digits: String): String? {
     }
     if (national.length !in 10..11 || national[0] == '0' || national[1] == '0') return null
     if (national.length == 11 && national[2] != '9') return null
-    // Com 8 dígitos só existe telefone fixo (começa de 2 a 5); 9 na frente é celular com dígito faltando ou sobrando.
-    if (national.length == 10 && national[2] !in '2'..'5') return null
     return "+55$national"
 }
 
