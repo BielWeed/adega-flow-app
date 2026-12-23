@@ -1,6 +1,7 @@
 package com.barberflow.app.ui
 
 import android.content.Context
+import android.os.Bundle
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -28,6 +29,7 @@ import com.barberflow.app.adega.ui.pedidosNowEpochMs
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.screens.clientesNowEpochMs
@@ -42,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
@@ -788,6 +791,74 @@ class RotationSaveDefectsTest : ShellHarness() {
             rotated.shows("ROBÔ PARA ESTA PESSOA")
         } finally {
             soltar.countDown()
+            soltarLeitura.countDown()
+        }
+    }
+
+    /**
+     * O Android fecha o app no meio de "Devolver ao robô", antes de gravar. Ao reabrir, a ficha não pode fechar como se tivesse
+     * devolvido enquanto a lista de conversas ainda não chegou: o cliente ficaria sem resposta e a dona acharia que resolveu.
+     */
+    @Test
+    fun `app killed before returning a chat to the robot reopens the sheet still open and still waiting`() {
+        val gravando = CountDownLatch(1)
+        val morrer = CountDownLatch(1)
+        val soltarLeitura = CountDownLatch(1)
+        val umaVez = AtomicBoolean(true)
+        clientesNowEpochMs = { fixedNow }
+        try {
+            runBlocking {
+                db.dao().saveClient(ClientEntity("c-bruno", "Bruno Lima", "(34) 99702-3344"))
+                db.dao().saveMessagingBinding(
+                    MessagingBindingEntity(
+                        conversationId = chatAna,
+                        displayLabel = "Bruno Lima",
+                        clientId = "c-bruno",
+                        paused = false,
+                        lastSeenAt = twoMinutesBeforeNow,
+                        attentionReason = "HUMAN",
+                        attentionAt = twoMinutesBeforeNow,
+                    ),
+                )
+                db.dao().saveConversation(ConversationSessionEntity(chatAna, "c-bruno", "HANDOFF", twoMinutesBeforeNow, "ord-bruno"))
+            }
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.shows("Bruno Lima")
+            activity.click("Bruno Lima")
+            activity.shows("ROBÔ PARA ESTA PESSOA", "Devolver ao robô")
+
+            queryHook = { sql ->
+                if (sql.contains("FROM messaging_bindings WHERE conversationId=") && umaVez.compareAndSet(true, false)) {
+                    gravando.countDown()
+                    morrer.segura()
+                    error("o app morreu antes de gravar")
+                }
+            }
+            activity.click("Devolver ao robô")
+            assertTrue("esperava a devolução entrar em execução", gravando.await(10, TimeUnit.SECONDS))
+
+            val guardado = Bundle()
+            val antigo = requireNotNull(controller)
+            antigo.pause().stop().saveInstanceState(guardado)
+            antigo.destroy()
+            morrer.countDown()
+
+            queryHook = { sql -> if (sql.contains("FROM conversation_sessions ORDER BY updatedAt")) soltarLeitura.segura() }
+            ShellTestActivity.initial = null
+            val novo = Robolectric.buildActivity(ShellTestActivity::class.java).setup(guardado)
+            controller = novo
+            settle()
+            val reaberta = novo.get()
+            reaberta.shows("ROBÔ PARA ESTA PESSOA")
+            settle()
+            reaberta.shows("ROBÔ PARA ESTA PESSOA")
+
+            soltarLeitura.countDown()
+            reaberta.shows("ROBÔ PARA ESTA PESSOA", "Devolver ao robô")
+            reaberta.doesNotShow("Conversa devolvida ao robô.")
+            assertEquals("nada foi gravado", "HANDOFF", runBlocking { db.dao().conversation(chatAna) }?.step)
+        } finally {
+            morrer.countDown()
             soltarLeitura.countDown()
         }
     }
