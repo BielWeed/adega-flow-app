@@ -142,24 +142,14 @@ internal fun parseStockCountInput(raw: String): Int? {
     return trimmed.toIntOrNull()?.takeIf { it in 0..ProductVariant.MAX_STOCK_COUNT }
 }
 
-/**
- * Monta o texto exibido junto de "Salvar produto" quando a validação falha.
- * Junta os textos já existentes na ordem da tela (nome, categoria, embalagens), um por linha, sem duplicar.
- */
+/** PROVA: inerte, repete a regra da 0.4.11 (so as embalagens). */
+@Suppress("UNUSED_PARAMETER")
 internal fun productSaveErrorSummary(
     nameError: String? = null,
     categoryError: String? = null,
     variantsError: String? = null,
     hasVariantErrors: Boolean = false,
-): String? {
-    val lines = buildList {
-        nameError?.takeIf { it.isNotBlank() }?.let(::add)
-        categoryError?.takeIf { it.isNotBlank() }?.let(::add)
-        variantsError?.takeIf { it.isNotBlank() }?.let(::add)
-        if (hasVariantErrors) add(VARIANT_ERRORS_NOTICE)
-    }.distinct()
-    return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
-}
+): String? = if (hasVariantErrors) VARIANT_ERRORS_NOTICE else null
 
 private fun formatMaxStockCount(): String {
     val digits = ProductVariant.MAX_STOCK_COUNT.toString()
@@ -628,13 +618,9 @@ internal fun ProductEditSheet(
             // Só categorias ativas: uma "(oculta)" some do cardápio.
             val activeCategories = categories.filter { it.active }
             val bestName = ProductSuggestions.bestCategory(suggestion.kind, activeCategories.map { it.name })
-            activeCategories.firstOrNull { it.name == bestName }?.let {
-                categoryId = it.id
-                categoryError = null
-            }
+            activeCategories.firstOrNull { it.name == bestName }?.let { categoryId = it.id }
         }
         if (!alcoholTouched) isAlcoholic = suggestion.alcoholic
-        sheetError = null
     }
 
     val scrollState = rememberScrollState()
@@ -870,10 +856,7 @@ internal fun ProductEditSheet(
                     onOpen = { draft -> openVariantSheet(draft, isNew = false) },
                 )
 
-                val currentVariantsError = variantsError
-                val variantsErrorAlreadyInSheet = currentVariantsError != null &&
-                    sheetError?.replace("\u200B", "")?.lineSequence()?.any { it == currentVariantsError } == true
-                currentVariantsError?.takeIf { !variantsErrorAlreadyInSheet }?.let { message ->
+                variantsError?.let { message ->
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
@@ -936,18 +919,11 @@ internal fun ProductEditSheet(
                     categoryError = validation.categoryError
                     variantsError = validation.variantsError
                     variantErrors = validation.variantErrors
-                    val validationSummary = productSaveErrorSummary(
-                        nameError = validation.nameError,
-                        categoryError = validation.categoryError,
-                        variantsError = validation.variantsError,
-                        hasVariantErrors = validation.variantErrors.isNotEmpty(),
-                    )
-                    if (validationSummary != null) {
-                        // Com a folha rolada até o fim, os erros do topo ficam fora da vista; este resumo junto
-                        // do botão (liveRegion) mostra o que falta e faz o leitor de tela anunciar.
+                    if (validation.variantErrors.isNotEmpty()) {
+                        // A tela do produto só mostra a linha; este aviso (liveRegion) diz ao leitor de tela que há erro.
                         // O caractere invisível alterna a cada Salvar: texto igual não seria anunciado de novo.
                         noticeTick += 1
-                        sheetError = validationSummary + if (noticeTick % 2 == 0) "\u200B" else ""
+                        sheetError = VARIANT_ERRORS_NOTICE + if (noticeTick % 2 == 0) "\u200B" else ""
                     }
                     if (validation.isValid) {
                         val productToSave = validation.parsedProduct

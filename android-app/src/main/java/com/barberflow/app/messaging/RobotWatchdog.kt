@@ -190,19 +190,13 @@ internal object RobotWatchdog {
             val licensed = licenseConfirmed(app)
             if (licensed) {
                 // Licença confirmada válida (não erro passageiro de leitura): limpa eventual aviso de licença vencida
-                // mesmo pausado ou com ouvinte desconectado, e religa o modo "robô ligado" se parou por licença.
+                // mesmo pausado ou com ouvinte desconectado, e religa uma única vez o modo "robô ligado" se parou por licença.
                 val stoppedForLicense = watchState.keepAliveStoppedForLicense ||
                     RobotAlerts.isActivationKind(watchState.activeAlertKind)
                 RobotAlerts(app).clearActivationAlert()
                 if (stoppedForLicense) {
-                    // Se não era para ligar (modo desativado ou robô desligado) ou o pedido foi aceito, apaga a marca;
-                    // se o Android recusou em segundo plano, mantém/grava a marca para a próxima rodada tentar de novo.
-                    // Na Adega o modo "robô ligado" continua ligado com o robô em pausa, de propósito.
-                    val started = KeepAlive.enabled() && settings.operationalEnabled && KeepAlive.start(app)
-                    val retryLater = !started && KeepAlive.enabled() && settings.operationalEnabled
-                    if (watchState.keepAliveStoppedForLicense != retryLater) {
-                        watchState.keepAliveStoppedForLicense = retryLater
-                    }
+                    watchState.keepAliveStoppedForLicense = false
+                    KeepAlive.start(app)
                 }
             }
             robotActive = true
@@ -357,10 +351,8 @@ internal object RobotWatchdog {
             }
             if (licensed) {
                 if (!state.keepAliveStoppedForLicense || licenseConfirmed(app)) {
-                    val started = KeepAlive.enabled() && settings.operationalEnabled && KeepAlive.start(app)
-                    if (started || !KeepAlive.enabled() || !settings.operationalEnabled) {
-                        if (state.keepAliveStoppedForLicense) state.keepAliveStoppedForLicense = false
-                    }
+                    state.keepAliveStoppedForLicense = false
+                    KeepAlive.start(app)
                 }
             } else {
                 state.keepAliveStoppedForLicense = true
