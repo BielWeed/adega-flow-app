@@ -166,7 +166,7 @@ class RestoreExpiredPauseTest {
         val loopSession = requireNotNull(db.dao().conversation(loopChat))
         val loopMenu = requireNotNull(db.menus().get(loopChat))
         assertFalse("o laço volta com paused = false; a sessão HANDOFF + menu ORDER_STATE mantêm o robô calado", loop.paused)
-        assertEquals("sem prazo: só o Devolver tira", 0L, loop.pausedAt)
+        assertEquals("sem pausa no vínculo: a hora vem de attentionAt", 0L, loop.pausedAt)
         assertEquals("LOOP", loop.attentionReason)
         assertEquals(OrderStep.HANDOFF.name, loopSession.step)
         assertEquals(RoomOrderSessionStore.MENU_KIND_ORDER_STATE, loopMenu.kind)
@@ -185,6 +185,26 @@ class RestoreExpiredPauseTest {
         assertNull(db.menus().get(loopOldPauseChat))
         assertFalse("aviso de mídia não segura o robô", requireNotNull(db.dao().messagingBinding(mediaChat)).paused)
         assertNull(db.dao().conversation(mediaChat))
+    }
+
+    @Test fun `conversa em laco (LOOP) sem hora que valha conta 1 hora da restauracao`() = withDatabase { db ->
+        seed(db)
+        val hour = 3_600_000L
+        val t0 = 1_700_000_000_000L
+        val restoreNow = t0 + 60_000L
+        val loopChat = "wa:" + "d".repeat(64)
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(loopChat, "Marina", "client", paused = false, lastSeenAt = t0, attentionReason = "LOOP", attentionAt = t0 + 48 * hour),
+        )
+        val exported = LocalDataTransfer(db, now = { t0 }).exportJson()
+        LocalDataTransfer(db, now = { restoreNow }).restoreJson(exported)
+
+        val loop = requireNotNull(db.dao().messagingBinding(loopChat))
+        assertEquals(restoreNow, loop.attentionAt)
+        assertEquals(
+            ConversaEstado.NaoEntendeu(restoreNow + hour),
+            estadoDaConversa(loop, db.dao().conversation(loopChat), emptySet(), restoreNow, roboGeralLigado = true),
+        )
     }
 
     @Test fun `conversa em laco (LOOP) recente restaurada mostra hora da volta e volta ao robo apos 1 hora`() = withDatabase { db ->

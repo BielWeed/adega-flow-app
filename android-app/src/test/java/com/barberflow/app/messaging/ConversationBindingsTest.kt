@@ -1422,6 +1422,11 @@ class ConversationBindingsTest {
         val recent = requireNotNull(bindings.get(other))
         assertTrue(recent.paused)
         assertEquals(t0, recent.pausedAt)
+        assertEquals(
+            "a dona não respondeu nada: o motivo na tela continua sendo o robô",
+            ConversationDisplayState.NEEDS_YOU,
+            conversationDisplayState(recent, db.dao().conversation(other), now = t0 + 11 * 60_000L),
+        )
         assertFalse(pauseExpired(recent, t0 + PAUSE_AUTO_RESUME_MS - 1L))
         assertTrue(pauseExpired(recent, t0 + PAUSE_AUTO_RESUME_MS))
     }

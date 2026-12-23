@@ -1165,7 +1165,9 @@ class LocalDataTransfer(
                 exportedAtMs - raw.pausedAt >= PAUSE_AUTO_RESUME_MS
             val wasPaused = raw.wasPaused && !pauseAlreadyExpired
             // Cópia antiga sem `pausedAt`: limite sobre pedido da loja ainda sem resposta nunca expira (mesma regra da MIGRATION_3_4).
+            // Anti-laço não é pedido: a pausa dele sempre tem hora.
             val legacyHandoffLimitPause = hasHandoffAttention &&
+                raw.attentionReason != AttentionReason.LOOP.name &&
                 wasPaused &&
                 raw.pausedAt == null &&
                 raw.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT
