@@ -707,7 +707,7 @@ internal fun ClientesTela(
         }
         val candidatos = remember(data.clients, data.messagingBindings) { candidatosDeCliente(data.clients, data.messagingBindings) }
         // Uma folha por pessoa: a ação guardada no giro para uma que sumiu da lista não pode fechar a ficha de outra.
-        key(detalheChave) {
+        run {
             ClienteDetalheSheet(
                 detalhe = detalhe,
                 candidatos = candidatos,
