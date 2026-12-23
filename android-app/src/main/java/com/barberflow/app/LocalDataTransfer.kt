@@ -670,7 +670,7 @@ class LocalDataTransfer internal constructor(
                     lastClientId = clientId
                     deliveredFound = false
                 }
-                if (firstOfClient || (delivered && !deliveredFound)) protectedLastOrderIds.add(cursor.getString(0))
+                if (firstOfClient || (delivered && deliveredFound && clientId.isEmpty())) protectedLastOrderIds.add(cursor.getString(0))
                 if (delivered) deliveredFound = true
             }
         }
