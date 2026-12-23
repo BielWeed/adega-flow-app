@@ -283,9 +283,7 @@ internal fun ordersBoardFrom(nowEpochMs: Long, zone: ZoneId): Long {
  * - caixa calculado exclusivamente via [summarizeOrders] no dia comercial de [nowEpochMs];
  * - `queue`: todos os pedidos em aberto (mesmo os da véspera), ordenados por NEW, ACCEPTED,
  *   OUT_FOR_DELIVERY e, dentro de cada etapa, mais antigos primeiro;
- * - `closedToday`: entregues e cancelados encerrados no dia comercial atual (`maxOf(createdAt,
- *   deliveredAt ?: createdAt, cancelledAt ?: createdAt)` na janela de hoje), mais novos primeiro
- *   por `createdAt`.
+ * - `closedToday`: entregues e cancelados criados no dia comercial atual, mais novos primeiro.
  */
 internal fun buildOrdersBoard(rawOrders: List<OrderWithItems>, nowEpochMs: Long, zone: ZoneId): OrdersBoard {
     // A tela junta "abertos" e "do dia": o mesmo pedido pode vir duas vezes e não pode somar duas vezes no caixa.
@@ -315,16 +313,7 @@ internal fun buildOrdersBoard(rawOrders: List<OrderWithItems>, nowEpochMs: Long,
         )
 
     val closedToday = orders
-        .filter { entry ->
-            val order = entry.order
-            if (order.status.isOpen) return@filter false
-            val closedAt = maxOf(
-                order.createdAt,
-                order.deliveredAt ?: order.createdAt,
-                order.cancelledAt ?: order.createdAt,
-            )
-            closedAt >= window.fromEpochMs && closedAt < window.untilEpochMs
-        }
+        .filter { !it.order.status.isOpen && it.order.createdAt >= window.fromEpochMs && it.order.createdAt < window.untilEpochMs }
         .sortedWith(
             compareByDescending<OrderWithItems> { it.order.createdAt }
                 .thenByDescending { it.order.orderNumber }

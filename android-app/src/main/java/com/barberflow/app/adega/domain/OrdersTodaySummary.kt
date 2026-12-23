@@ -44,12 +44,10 @@ data class OrdersTodaySummary(
 )
 
 /**
- * Resumo puro do dia comercial na janela `[06:00, próximo dia 06:00)` em [zone]. Pedidos em status
- * `countsInCashier` (`ACCEPTED`, `OUT_FOR_DELIVERY`, `DELIVERED`) usam `maxOf(createdAt,
- * acceptedAt ?: createdAt)` (contam no dia em que foram aceitos, uma vez só, sem mudar de dia ao
- * sair ou ser entregues) e entram em `cashierOrderCount`, `cashierTotalCents` e `byPayment`
- * (sempre contendo todas as formas de pagamento, inclusive com zero). Os demais status (`NEW` e
- * `CANCELLED`) continuam usando `createdAt`.
+ * Resumo puro do dia comercial: considera somente pedidos com `createdAt` dentro da janela
+ * `[06:00, próximo dia 06:00)` em [zone]. Somente status `countsInCashier` (`ACCEPTED`,
+ * `OUT_FOR_DELIVERY`, `DELIVERED`) entram em `cashierOrderCount`, `cashierTotalCents` e
+ * `byPayment` (sempre contendo todas as formas de pagamento, inclusive com zero).
  */
 fun summarizeOrders(
     orders: List<Order>,
@@ -65,12 +63,7 @@ fun summarizeOrders(
     val totalsByPayment = mutableMapOf<PaymentMethod, Long>()
 
     for (order in orders) {
-        val referenceAt = if (order.status.countsInCashier) {
-            maxOf(order.createdAt, order.acceptedAt ?: order.createdAt)
-        } else {
-            order.createdAt
-        }
-        if (referenceAt < window.fromEpochMs || referenceAt >= window.untilEpochMs) continue
+        if (order.createdAt < window.fromEpochMs || order.createdAt >= window.untilEpochMs) continue
         if (order.status.countsInCashier) {
             cashierOrderCount++
             cashierTotalCents = Cents.plus(cashierTotalCents, order.totalCents)
