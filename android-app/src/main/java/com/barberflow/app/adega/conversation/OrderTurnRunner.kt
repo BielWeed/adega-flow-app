@@ -77,6 +77,8 @@ data class OrderTurnOutcome(
     val suggestsStoreNumber: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
+    /** O robô desistiu neste turno por não entender (efeito `MarkAttention(LOOP)`): ninguém pediu a loja. */
+    val robotGaveUp: Boolean = false,
     /** Id do pedido gravado AGORA por este turno (`CreateOrderResult.Created`); `AlreadyCreated` e recusas ficam null. */
     val createdOrderId: String? = null,
     /**
@@ -228,6 +230,7 @@ class OrderTurnRunner(
             showsWhatToAnswer = finalReply?.showsWhatToAnswer(finalState.step) == true,
             suggestsStoreNumber = (finalReply as? OrderReply.OrderStatusReply)?.let { it.hiddenCount > 0 && it.menuShortcuts } == true,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
+            robotGaveUp = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.LOOP },
             createdOrderId = createdOrderId,
             pixReceiptOrderId = (finalReply as? OrderReply.MediaPixReceipt)?.let { receipt ->
                 // O comprovante nasce de um pedido aberto de `ctx.openOrders`; sem achá-lo pelo número, o número serve de marca.

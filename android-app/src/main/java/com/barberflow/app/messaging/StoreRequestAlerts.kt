@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
@@ -20,7 +21,8 @@ import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
 
 /**
- * Aviso no celular quando um cliente pede para falar com a loja (plano 18/12/2026, adaptado do Barber Flow).
+ * Aviso no celular quando um cliente pede para falar com a loja (plano 18/12/2026, adaptado do Barber Flow) ou quando o
+ * robô para por não entender o cliente (23/12/2026).
  *
  * Regras que esta classe garante:
  * - Uma notificação POR CONVERSA (`tag = conversationId`, id 7105): o mesmo pedido de novo substitui o primeiro.
@@ -40,8 +42,14 @@ internal class StoreRequestAlerts(
     /**
      * Devolve `true` só se a notificação saiu de verdade. Nunca lança.
      * [silent]: fica na bandeja (o dono sempre vê quem espera) mas sem som nem vibração, para o celular não tocar de novo.
+     * [notUnderstoodReturnsAt]: o robô parou porque não entendeu (o cliente NÃO pediu ninguém) e volta sozinho nessa hora ("11:12").
      */
-    fun raise(conversationId: String, displayName: String, silent: Boolean = false): Boolean = try {
+    fun raise(
+        conversationId: String,
+        displayName: String,
+        silent: Boolean = false,
+        notUnderstoodReturnsAt: String? = null,
+    ): Boolean = try {
         if (!RobotAlerts.canPost(context)) {
             false
         } else {
@@ -51,7 +59,7 @@ internal class StoreRequestAlerts(
             if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
                 false
             } else {
-                deliver(conversationId, build(conversationId, displayName, silent))
+                deliver(conversationId, build(conversationId, displayName, silent, notUnderstoodReturnsAt))
                 true
             }
         }
@@ -94,11 +102,20 @@ internal class StoreRequestAlerts(
         }
     }
 
-    private fun build(conversationId: String, displayName: String, silent: Boolean = false): Notification {
+    private fun build(conversationId: String, displayName: String, silent: Boolean, notUnderstoodReturnsAt: String?): Notification {
         // Sem nome de verdade (rótulo que o próprio app inventa, ou vazio): título genérico e "essa pessoa" no corpo.
         val named = !isPlaceholderName(displayName)
-        val title = if (named) title(displayName) else PUBLIC_TITLE
-        val text = text(if (named) firstNameOf(displayName) else null)
+        val publicTitle = if (notUnderstoodReturnsAt != null) ClientesTextos.ROBO_NAO_ENTENDEU else PUBLIC_TITLE
+        val title = when {
+            !named -> publicTitle
+            notUnderstoodReturnsAt != null -> displayName
+            else -> title(displayName)
+        }
+        val text = if (notUnderstoodReturnsAt != null) {
+            ClientesTextos.statusNaoEntendeuTexto(notUnderstoodReturnsAt)
+        } else {
+            text(if (named) firstNameOf(displayName) else null)
+        }
         val data = dataFor(conversationId)
         val open = PendingIntent.getActivity(
             context,
@@ -114,17 +131,15 @@ internal class StoreRequestAlerts(
         )
         val generic = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_robo)
-            .setContentTitle(PUBLIC_TITLE)
+            .setContentTitle(publicTitle)
             .build()
-        return NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_robo)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .addAction(NotificationCompat.Action.Builder(0, ACTION_VIEW, open).build())
-            // Desfaz o silêncio do robô naquela conversa: no Android 12+ pede o desbloqueio do celular antes.
-            .addAction(NotificationCompat.Action.Builder(0, ACTION_GIVE_BACK, giveBack).setAuthenticationRequired(true).build())
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -132,7 +147,12 @@ internal class StoreRequestAlerts(
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setSilent(silent)
-            .build()
+        // Só para quem PEDIU a loja: no "não entendeu" o robô volta sozinho, e o caminho seguro do botão recusaria (NOT_WAITING).
+        if (notUnderstoodReturnsAt == null) {
+            // Desfaz o silêncio do robô naquela conversa: no Android 12+ pede o desbloqueio do celular antes.
+            builder.addAction(NotificationCompat.Action.Builder(0, ACTION_GIVE_BACK, giveBack).setAuthenticationRequired(true).build())
+        }
+        return builder.build()
     }
 
     private fun ensureChannel() {

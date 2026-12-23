@@ -11,9 +11,11 @@ import androidx.core.app.NotificationCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
 import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.adega.domain.OrderItem
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.ui.AdegaMoney
+import com.barberflow.app.clientesconversas.horaCurta
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.ui.shell.MainTab
@@ -27,9 +29,12 @@ sealed interface OwnerNotice {
     /** O cliente desta conversa pediu uma pessoa (a conversa foi para o atendimento da loja). */
     data class StoreRequested(val conversationId: String, val at: Long = System.currentTimeMillis()) : OwnerNotice
 
+    /** O robô parou nesta conversa por não entender o cliente (ninguém pediu a loja). [at] é a hora do lote. */
+    data class RobotGaveUp(val conversationId: String, val at: Long = System.currentTimeMillis()) : OwnerNotice
+
     /**
-     * A conversa deixou de esperar a loja (o cliente mandou "0" ou a pausa de 1 hora acabou sozinha): o aviso do pedido sai
-     * da bandeja só depois da gravação. Com [resetThrottle] (volta automática depois de 1 hora) age igual ao "Devolver ao
+     * A conversa deixou de esperar a loja (o cliente mandou "0", a pausa de 1 hora acabou sozinha, ou a loja respondeu depois
+     * que o robô não entendeu): o aviso sai da bandeja só depois da gravação. Com [resetThrottle] (volta automática depois de 1 hora) age igual ao "Devolver ao
      * robô" (`ownerReturned`), limpando também a janela de som de 30 min.
      */
     data class LeftWaiting(val conversationId: String, val resetThrottle: Boolean = false) : OwnerNotice
@@ -63,6 +68,7 @@ internal object OwnerNoticeDelivery {
         try {
             when (notice) {
                 is OwnerNotice.StoreRequested -> deliverStoreRequest(context, db, notice.conversationId, notice.at)
+                is OwnerNotice.RobotGaveUp -> deliverRobotGaveUp(context, db, notice.conversationId, notice.at)
                 is OwnerNotice.LeftWaiting -> if (notice.resetThrottle) {
                     StoreRequestAlerts(context).ownerReturned(notice.conversationId)
                 } else {
@@ -83,13 +89,37 @@ internal object OwnerNoticeDelivery {
         val binding = dao.messagingBinding(conversationId) ?: return
         // Devolvida ou bloqueada entre a gravação e agora: o aviso nasceria velho.
         if (!isWaitingForStore(binding, dao.conversation(conversationId))) return
-        val client = binding.clientId?.let { dao.client(it) }
+        post(context, db, binding, at, notUnderstoodReturnsAt = null)
+    }
+
+    private suspend fun deliverRobotGaveUp(context: Context, db: AppDatabase, conversationId: String, at: Long) {
+        val dao = db.dao()
+        val binding = dao.messagingBinding(conversationId) ?: return
+        // Devolvida, bloqueada ou já respondida pela loja entre a gravação e agora: o aviso nasceria velho.
+        val returnsAt = notUnderstoodReturnsAt(binding, dao.conversation(conversationId)) ?: return
+        post(context, db, binding, at, notUnderstoodReturnsAt = horaCurta(returnsAt, resolveStoreTimeZone(db)))
+    }
+
+    private suspend fun post(
+        context: Context,
+        db: AppDatabase,
+        binding: ConversationBinding,
+        at: Long,
+        notUnderstoodReturnsAt: String?,
+    ) {
+        val conversationId = binding.conversationId
+        val client = binding.clientId?.let { db.dao().client(it) }
         // A mesma regra de nome da tela Conversas: nome confirmado do cadastro, senão o rótulo do contato (nunca o nome provisório).
         // Cliente que alterna "atendente" e "0" não faz o celular do dono tocar sem parar: o aviso TOCA no máximo 1 vez por
         // conversa a cada 30 min. Dentro da janela ele continua aparecendo na bandeja, só que sem som nem vibração.
         val throttle = StoreRequestThrottle(context)
         val rings = throttle.allows(conversationId, at)
-        val posted = StoreRequestAlerts(context).raise(conversationId, safeConversationName(binding, client), silent = !rings)
+        val posted = StoreRequestAlerts(context).raise(
+            conversationId,
+            safeConversationName(binding, client),
+            silent = !rings,
+            notUnderstoodReturnsAt = notUnderstoodReturnsAt,
+        )
         if (posted && rings) throttle.record(conversationId, at)
     }
 

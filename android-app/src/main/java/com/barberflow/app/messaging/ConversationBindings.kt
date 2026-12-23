@@ -59,6 +59,31 @@ internal fun loopHandoffExpired(
 private fun stoppedByLoop(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
     session?.step == "HANDOFF" && binding.attentionReason == AttentionReason.LOOP.name
 
+/** Limite de mensagens sobre conversa parada por anti-laço: ela já está calada e já tem a hora da volta, que é a que a loja leu no aviso. */
+internal fun quotaKeepsLoopStop(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
+    !binding.paused && stoppedByLoop(binding, session)
+
+/** O robô está parado nesta conversa por não ter entendido (anti-laço ou contador no limite), sem o cliente ter pedido a loja. */
+internal fun stoppedNotUnderstanding(binding: ConversationBinding, session: ConversationSessionEntity?): Boolean =
+    !binding.blocked &&
+        !isWaitingForStore(binding, session) &&
+        !isLegacyHumanStep(session) &&
+        (stoppedByLoop(binding, session) || (binding.paused && binding.invalidStreak >= OperationalMessageProcessor.LOOP_BREAKER_LIMIT))
+
+/**
+ * A hora em que o robô volta sozinho depois de desistir por não entender, a mesma que a tela Clientes mostra; nulo quando
+ * não é esse o caso ou quando a loja já respondeu (a pausa dela não é notícia para ela).
+ */
+internal fun notUnderstoodReturnsAt(binding: ConversationBinding, session: ConversationSessionEntity?): Long? {
+    if (!stoppedNotUnderstanding(binding, session)) return null
+    val from = when {
+        !binding.paused -> binding.attentionAt ?: 0L
+        stoppedByLoop(binding, session) -> 0L
+        else -> binding.pausedAt
+    }
+    return if (from > 0L) from + PAUSE_AUTO_RESUME_MS else null
+}
+
 /** Conversa que só volta ao robô pela mão da dona: o cliente pediu uma pessoa e ninguém respondeu. O anti-laço não entra: volta em 1 hora. */
 internal fun parkedWithoutDeadline(binding: ConversationBinding?, session: ConversationSessionEntity?): Boolean =
     stepNeedsOwner(session?.step) && (binding == null || !stoppedByLoop(binding, session))
@@ -338,11 +363,16 @@ class ConversationBindings(
      *
      * [now] é a hora que começa a contar a 1 hora da pausa (`pausedAt`); `0` faz a pausa nunca acabar sozinha. Limite
      * ([needsAttention]) sobre pedido que está com a loja e ainda sem resposta (HANDOFF/HUMAN, vínculo não pausado) também
-     * grava `0`: quando a loja responder, a fala dela grava a hora. Limite sobre conversa já pausada mantém a hora que ela tinha.
+     * grava `0`: quando a loja responder, a fala dela grava a hora. Limite sobre conversa já pausada mantém a hora que ela tinha,
+     * e sobre conversa parada por anti-laço não muda nada além de esvaziar a fila (ver [quotaKeepsLoopStop]).
      */
     suspend fun pause(id: String, needsAttention: Boolean = false, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
+        if (needsAttention && quotaKeepsLoopStop(current, db.dao().conversation(id))) {
+            db.dao().cancelPendingOutbox(id)
+            return@withTransaction true
+        }
         val nextStreak = if (needsAttention) {
             maxOf(current.invalidStreak, OperationalMessageProcessor.LOOP_BREAKER_LIMIT)
         } else {

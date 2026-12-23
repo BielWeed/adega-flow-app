@@ -702,8 +702,126 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         clientSays("l2", "xyz", 2)
         clientSays("l3", "xyz", 3)
         assertTrue("o robô respondeu ao cliente antes de parar", sent().size > before)
-        assertNull("não é pedido de pessoa: nenhum aviso de espera", posted())
+        assertTrue(sent().last().startsWith("Não consegui entender sua escolha. Já avisei a *Adega do Zé*"))
         assertTrue(bindings.get(chat)!!.attentionReason != "HUMAN")
+        assertTrue("não é pedido de pessoa: ninguém espera a loja", !isWaitingForStoreNow(db, chat))
+    }
+
+    // ---------- o robô desistiu por não entender: o celular da loja toca ----------
+
+    /** Três respostas que o robô não entende, nos minutos 1, 2 e 3 (o robô para às 21:03). */
+    private suspend fun giveUp() {
+        say(chat, "Oi")
+        clientSays("l1", "xyz", 1)
+        clientSays("l2", "xyz", 2)
+        assertNull("duas não bastam", posted())
+        clientSays("l3", "xyz", 3)
+        assertEquals("HANDOFF", step())
+        assertEquals("LOOP", bindings.get(chat)!!.attentionReason)
+    }
+
+    @Test fun `giving up on a customer rings the owner with the hour the robot returns and no give back button`() = runBlocking {
+        giveUp()
+        val notification = requireNotNull(posted())
+        assertTrue("o celular toca", rings(notification))
+        assertEquals("Lucas Teste", notification.title())
+        assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:03.", notification.bigText())
+        assertEquals("pedido_loja", notification.channelId)
+        assertEquals(
+            "tela bloqueada sem o nome",
+            "O robô não entendeu",
+            requireNotNull(notification.publicVersion).extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
+        )
+        assertEquals("ninguém pediu a loja: sem \"Já atendi, devolver ao robô\"", listOf("Ver conversa"), notification.actions.map { it.title.toString() })
+        assertEquals(1, shadowManager().allNotifications.size)
+        // O cliente insiste: o robô segue calado e o celular não recebe outro aviso.
+        val before = sent().size
+        clientSays("l4", "alô", 4)
+        assertEquals(before, sent().size)
+        assertEquals(1, shadowManager().allNotifications.size)
+    }
+
+    @Test fun `giving up on a contact without a real name uses the generic title`() {
+        assertTrue(StoreRequestAlerts(context).raise(chat, "Conversa", notUnderstoodReturnsAt = "22:03"))
+        assertEquals("O robô não entendeu", requireNotNull(posted()).title())
+    }
+
+    @Test fun `the hour in the notice follows the store timezone`() = runBlocking {
+        db.dao().saveSettings(requireNotNull(db.dao().settingsValue()).copy(timezone = "America/Manaus"))
+        giveUp()
+        assertTrue(requireNotNull(posted()).bigText().endsWith("às 21:03."))
+    }
+
+    @Test fun `the store answering a customer the robot did not understand clears the notice and keeps the pause`() = runBlocking {
+        giveUp()
+        t = clock + 5 * 60_000L
+        proc().process(batch(chat, event("store", "Oi, já vou te atender", t, own = true)))
+        assertNull("a loja já respondeu: o aviso sai", posted())
+        val answered = requireNotNull(bindings.get(chat))
+        assertTrue(answered.paused)
+        assertEquals("a hora conta da fala da loja", t, answered.pausedAt)
+        assertFalse("a tela não diz que o cliente pediu a loja", isWaitingForStoreNow(db, chat))
+    }
+
+    @Test fun `the store answering in a notification that vanished clears the notice too`() = runBlocking {
+        giveUp()
+        t = clock + 5 * 60_000L
+        proc(snapshotCurrent = { false }).process(batch(chat, event("store", "Oi, já vou te atender", t, own = true)))
+        assertTrue(bindings.get(chat)!!.paused)
+        assertNull(posted())
+    }
+
+    @Test fun `the robot coming back after one hour clears the notice and giving up again rings again`() = runBlocking {
+        giveUp()
+        clientSays("back", "oi", 63)
+        assertEquals("MAIN_MENU", step())
+        assertNull("o robô voltou: o aviso sai", posted())
+        clientSays("m1", "xyz", 64)
+        clientSays("m2", "xyz", 65)
+        clientSays("m3", "xyz", 66)
+        assertEquals("HANDOFF", step())
+        assertTrue(rings(posted()))
+        assertTrue(posted()!!.bigText().endsWith("às 23:06."))
+    }
+
+    @Test fun `the message limit does not move the hour promised in the notice`() = runBlocking {
+        giveUp()
+        val stoppedAt = clock + 3 * 60_000L
+        repeat(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES) {
+            settings.claimOperationalReply(chat, clock + 4 * 60_000L, bindings.get(chat)!!.automationSince)
+        }
+        clientSays("limit", "alô", 4)
+        assertTrue(bindings.pause(chat, needsAttention = true, now = t))
+        val stopped = requireNotNull(bindings.get(chat))
+        assertFalse(stopped.paused)
+        assertEquals(stoppedAt, stopped.attentionAt)
+        assertNotNull("a loja ainda não respondeu: o aviso fica", posted())
+        clientSays("back", "oi", 63)
+        assertEquals("voltou na hora prometida", "MAIN_MENU", step())
+    }
+
+    @Test fun `alternating atendente and zero with nonsense also rings when the robot finally stops`() = runBlocking {
+        say(chat, "Oi")
+        clientSays("n1", "xyz", 1)
+        clientSays("n2", "xyz", 2)
+        clientSays("ask", "atendente", 3)
+        clientSays("zero", "0", 4)
+        assertNull(posted())
+        clientSays("n3", "xyz", 40)
+        assertTrue("o contador do vínculo pausou a conversa", bindings.get(chat)!!.paused)
+        assertTrue(rings(posted()))
+        assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:40.", posted()!!.bigText())
+    }
+
+    @Test fun `a give up answered or returned before the delivery raises nothing`() = runBlocking {
+        giveUp()
+        StoreRequestAlerts(context).ownerReturned(chat)
+        assertTrue(bindings.pause(chat, now = clock + 4 * 60_000L))
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.RobotGaveUp(chat, clock + 3 * 60_000L))
+        assertNull("a loja já respondeu", posted())
+        assertTrue(bindings.resume(chat, clock + 5 * 60_000L))
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.RobotGaveUp(chat, clock + 3 * 60_000L))
+        assertNull("já devolvida", posted())
     }
 
     // ---------- o aviso ao dono: toca uma vez por 30 min, sempre aparece ----------
