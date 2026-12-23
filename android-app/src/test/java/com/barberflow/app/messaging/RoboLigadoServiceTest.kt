@@ -372,4 +372,22 @@ class RoboLigadoServiceTest {
         MessagingSettings(context).clearLocalData()
         assertFalse(robotShouldRun(context))
     }
+
+    @Test fun `self-stop records keepAliveStoppedForLicense only when configured and stopped for license`() {
+        robotLicenseProvider = { false }
+        val service = service()
+        service.onStartCommand(Intent(), 0, 1)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertTrue(
+            "parou por falta de licença com robô configurado: lembra para religar depois",
+            RobotWatchState(context).keepAliveStoppedForLicense,
+        )
+
+        RobotWatchState(context).keepAliveStoppedForLicense = false
+        MessagingSettings(context).clearLocalData()
+        val unconfigured = service()
+        unconfigured.onStartCommand(Intent(), 0, 2)
+        assertTrue(shadowOf(unconfigured).isStoppedBySelf)
+        assertFalse("robô desligado não marca parada por licença", RobotWatchState(context).keepAliveStoppedForLicense)
+    }
 }

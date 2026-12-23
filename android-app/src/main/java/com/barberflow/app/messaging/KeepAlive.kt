@@ -115,7 +115,22 @@ object KeepAlive {
     /** Liga se o robô deve rodar, para se não deve. Lê a licença: chamar só fora da thread principal. */
     fun reconcile(context: Context) {
         if (!enabled()) return
-        if (robotShouldRun(context)) start(context) else stop(context)
+        val app = context.applicationContext
+        val state = RobotWatchState(app)
+        if (robotShouldRun(app)) {
+            val stoppedForLicense = state.keepAliveStoppedForLicense ||
+                RobotAlerts.isActivationKind(state.activeAlertKind)
+            if (stoppedForLicense && !licenseConfirmed(app)) return
+            start(app)
+            state.keepAliveStoppedForLicense = false
+        } else {
+            if (MessagingSettings(app).operationalEnabled) {
+                state.keepAliveStoppedForLicense = true
+            } else if (state.keepAliveStoppedForLicense) {
+                state.keepAliveStoppedForLicense = false
+            }
+            stop(app)
+        }
     }
 
     private const val TAG = "KeepAlive"
@@ -156,6 +171,23 @@ internal fun readLicenseFromActivation(context: Context): Boolean =
 internal var robotLicenseProvider: (Context) -> Boolean = ::readLicenseFromActivation
 
 /**
+ * Confirma que a ativação está válida de verdade (separa licença ativa de erro passageiro de leitura).
+ * Quando um teste troca [robotLicenseProvider], confia na costura (quem chama já passou por ela).
+ */
+internal fun licenseConfirmed(context: Context): Boolean {
+    if (robotLicenseProvider != ::readLicenseFromActivation) return true
+    return try {
+        runBlocking {
+            val activation = ActivationRuntime.get(context)
+            activation.initialize()
+            activation.view().automationAllowed
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
  * Apagar os dados locais ou restaurar uma cópia desliga o robô: o aviso de parada, o modo "robô ligado" e o vigia
  * não podem ficar na bandeja/rodando até o próximo alarme. Cada passo nunca lança. Chamar DEPOIS de `clearLocalData`,
  * por [clearLocalDataAndStopRobotExtras] (e nunca de dentro de uma trava de `MessagingSettings`).
@@ -164,6 +196,7 @@ internal fun stopRobotExtras(context: Context) {
     val app = context.applicationContext
     try {
         RobotAlerts(app).clear()
+        RobotWatchState(app).keepAliveStoppedForLicense = false
     } catch (error: RuntimeException) {
         Log.w("KeepAlive", "não consegui limpar o aviso: ${error.javaClass.simpleName}")
     }
