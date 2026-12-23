@@ -928,7 +928,7 @@ class OperationalMessageProcessor(
             var retiredInBatch = false
             for (event in eligibleInbound) {
                 if (externallyBlocked(batch.identityHash, clientId, generation)) throw StaleBatchException()
-                if (retiredInBatch) {
+                if (retiredInBatch && event.eventKey.isEmpty()) {
                     // Mandada junto com a confirmação do APAGAR: processá-la gravaria de novo o telefone de quem acabou de sair.
                     dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
                     continue

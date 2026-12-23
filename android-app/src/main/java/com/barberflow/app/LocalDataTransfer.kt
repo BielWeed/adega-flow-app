@@ -499,7 +499,7 @@ class LocalDataTransfer internal constructor(
                 val measureOut = CountingNullOutputStream()
                 val fullRecords = writeBackupStream(readable, measureOut, exportedAt, emptySet())
                 val fullBytes = measureOut.byteCount
-                val plan = if (fullRecords > maxRestoreRecords.toLong() || fullBytes > maxRestoreBytes.toLong()) {
+                val plan = if (fullRecords < 0L && fullBytes > maxRestoreBytes.toLong()) {
                     // Nem na menor janela coube: leva tudo e avisa que passa do limite.
                     RECENT_ORDERS_WINDOWS_MS.firstNotNullOfOrNull {
                         planOrderPruning(readable, exportNowMs, fullRecords, fullBytes, it)
@@ -850,7 +850,7 @@ class LocalDataTransfer internal constructor(
                     val erasedClientIds = mergedTombstones.mapTo(HashSet()) { it.clientId }
                     // Lidos também antes de limpar: uma cópia antiga não reabre pedido já encerrado de cliente apagado.
                     val currentClosedOrdersById = validated.orders
-                        .filter { it.clientId != null && it.clientId in erasedClientIds }
+                        .filter { it.clientId != null && it.clientId in erasedClientIds && it.id.isEmpty() }
                         .mapNotNull { ordersDao.order(it.id) }
                         .filter { it.status == "DELIVERED" || it.status == "CANCELLED" }
                         .associateBy { it.id }
