@@ -26,7 +26,6 @@ internal data class DanoNoBanco(
 internal enum class SaidaDoDano {
     LIBERADO,
     MARCA_MANTIDA,
-    REABRIR_MANUALMENTE,
 }
 
 /**
@@ -50,9 +49,11 @@ internal object BancoDanificado {
 
     private val renomearPadrao: (File, File) -> Boolean = { de, para -> de.renameTo(para) }
     private val reabrirAppPadrao: (Context) -> Unit = { context ->
-        val tela = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)?.component)
-        Thread.sleep(300) // O que foi gravado com apply() ainda pode estar a caminho do disco.
-        context.startActivity(Intent.makeRestartActivityTask(tela))
+        runCatching { Thread.sleep(300) } // O que foi gravado com apply() ainda pode estar a caminho do disco.
+        runCatching {
+            val tela = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component ?: return@runCatching
+            context.startActivity(Intent.makeRestartActivityTask(tela))
+        }
         Runtime.getRuntime().exit(0)
     }
 
@@ -76,18 +77,29 @@ internal object BancoDanificado {
         )
     }
 
-    private class Guarda(
+    internal class Guarda(
         private val context: Context,
         private val nome: String?,
         private val dono: SupportSQLiteOpenHelper.Callback,
     ) : SupportSQLiteOpenHelper.Callback(dono.version) {
+        // Última conexão aberta neste helper: um aviso atrasado da conexão velha chega num invólucro novo,
+        // já fechado, e não pode levar embora o arquivo novo que está em uso.
+        private var ultimaAberta: SupportSQLiteDatabase? = null
+
         override fun onConfigure(db: SupportSQLiteDatabase) = dono.onConfigure(db)
         override fun onCreate(db: SupportSQLiteDatabase) = dono.onCreate(db)
         override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = dono.onUpgrade(db, oldVersion, newVersion)
         override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = dono.onDowngrade(db, oldVersion, newVersion)
-        override fun onOpen(db: SupportSQLiteDatabase) = dono.onOpen(db)
+        override fun onOpen(db: SupportSQLiteDatabase) {
+            synchronized(trava) { ultimaAberta = db }
+            dono.onOpen(db)
+        }
         override fun onCorruption(db: SupportSQLiteDatabase) {
-            if (nome == null || nome == ":memory:") dono.onCorruption(db) else guardar(context, db)
+            if (nome == null || nome == ":memory:") {
+                dono.onCorruption(db)
+            } else {
+                guardar(context, db) { ultimaAberta }
+            }
         }
     }
 
@@ -122,7 +134,7 @@ internal object BancoDanificado {
         return synchronized(trava) { mesmaMarca(ler(app), vista) }
     }
 
-    private fun mesmaMarca(atual: DanoNoBanco?, vista: DanoNoBanco): Boolean =
+    internal fun mesmaMarca(atual: DanoNoBanco?, vista: DanoNoBanco): Boolean =
         atual == vista || (atual != null && !vista.guardado && atual.guardado && atual.hora == vista.hora)
 
     /** Tira a marca só se ainda for a que a dona viu: um dano novo no meio do caminho fica. */
@@ -138,20 +150,14 @@ internal object BancoDanificado {
             emUso
         }
         if (!precisaReabrir) return SaidaDoDano.LIBERADO
-        return try {
-            reabrirApp(app)
-            synchronized(trava) {
-                if (ler(app) == null) {
-                    trocadoEmUso = false
-                    estado.value = null
-                }
+        reabrirApp(app)
+        synchronized(trava) {
+            if (ler(app) == null) {
+                trocadoEmUso = false
+                estado.value = null
             }
-            SaidaDoDano.LIBERADO
-        } catch (_: Throwable) {
-            // A marca já saiu do disco, mas o processo não reiniciou: não zera `estado` para não soltar o app
-            // com o InvalidationTracker do Room morto; a tela pede para fechar e abrir o app.
-            SaidaDoDano.REABRIR_MANUALMENTE
         }
+        return SaidaDoDano.LIBERADO
     }
 
     /** Arquivos já guardados ao lado do banco [nome]. */
@@ -198,17 +204,28 @@ internal object BancoDanificado {
     }
 
     private fun gravar(context: Context, dano: DanoNoBanco?): Boolean {
-        val e = preferencias(context).edit().clear()
-        if (dano != null) {
-            e.putLong("hora", dano.hora)
-                .putString("arquivo", dano.arquivo)
-                .putBoolean("guardado", dano.guardado)
+        val p = preferencias(context)
+        val anterior = ler(context)
+        fun montar(valor: DanoNoBanco?) = p.edit().clear().apply {
+            if (valor != null) {
+                putLong("hora", valor.hora)
+                    .putString("arquivo", valor.arquivo)
+                    .putBoolean("guardado", valor.guardado)
+            }
         }
-        return e.commit()
+        if (montar(dano).commit()) return true
+        // commit() muda a memória antes do disco e não desfaz ao falhar: repõe o que estava antes.
+        montar(anterior).apply()
+        return false
     }
 
-    internal fun guardar(context: Context, db: SupportSQLiteDatabase): Unit = synchronized(trava) {
+    internal fun guardar(
+        context: Context,
+        db: SupportSQLiteDatabase,
+        ultimaAberta: () -> SupportSQLiteDatabase? = { null },
+    ): Unit = synchronized(trava) {
         if (db in tratadas) return
+        if (!db.isOpen && ultimaAberta()?.isOpen == true) return
         val app = context.applicationContext ?: context
         val principal = File(requireNotNull(db.path))
         var horaArquivo = relogio()
@@ -240,8 +257,10 @@ internal object BancoDanificado {
             }
         }
         val aberta = db.isOpen
-        runCatching { db.close() }
-        if (aberta) trocadoEmUso = true
+        if (aberta) {
+            runCatching { db.close() }
+            trocadoEmUso = true
+        }
 
         try {
             // O SQLite pode já ter consumido o -wal ao fechar a conexão com defeito (as páginas válidas vão para o
@@ -258,11 +277,17 @@ internal object BancoDanificado {
         val marcaFinal = if (gravar(app, danoGuardado)) danoGuardado else danoPendente
         estado.value = marcaFinal
         RobotAlerts(app).raiseDataDamaged()
-        // Fica o de agora e, dos outros, o maior: num dano atrás do outro, os novos nascem quase vazios.
-        aoLado(principal).groupBy { it.name.removePrefix(principal.name + SUFIXO).substringBefore('-') }
+        val prefixo = principal.name + SUFIXO
+        val chavePendente = anterior?.arquivo
+            ?.takeIf { it.startsWith(prefixo) }
+            ?.removePrefix(prefixo)
+            ?.substringBefore('-')
+        // Fica o de agora e, dos outros, primeiro o apontado pela marca pendente (se existir) e depois o maior.
+        aoLado(principal).groupBy { it.name.removePrefix(prefixo).substringBefore('-') }
             .filterKeys { it != horaArquivo.toString() }
             .entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<File>>> { c -> c.value.sumOf { it.length() } }
+                compareByDescending<Map.Entry<String, List<File>>> { it.key == chavePendente }
+                    .thenByDescending { c -> c.value.sumOf { it.length() } }
                     .thenByDescending { it.key.toLongOrNull() },
             )
             .drop(CONJUNTOS_GUARDADOS - 1)
@@ -284,13 +309,23 @@ internal object BancoDanificado {
                     par.first.copyTo(par.second)
                 }
             }
+            copiados.forEach {
+                if (!it.first.delete() && it.first.exists()) throw SQLiteException("Arquivo copiado, mas o original não saiu")
+            }
         } catch (falha: Exception) {
-            copiados.forEach { it.second.delete() }
+            // Um original que já saiu volta da cópia; só se apaga a cópia de quem continua no lugar.
+            copiados.forEach { (original, copia) ->
+                if (original.exists()) {
+                    copia.delete()
+                } else if (!copia.renameTo(original)) {
+                    runCatching {
+                        copia.copyTo(original)
+                        copia.delete()
+                    }
+                }
+            }
             renomeados.forEach { it.second.renameTo(it.first) }
             throw SQLiteException("Não deu para guardar o arquivo danificado; nada foi apagado", falha)
-        }
-        copiados.forEach {
-            if (!it.first.delete() && it.first.exists()) throw SQLiteException("Arquivo copiado, mas o original não saiu")
         }
     }
 }

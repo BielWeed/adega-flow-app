@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.DanoNoBanco
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.SaidaDoDano
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
@@ -53,13 +53,32 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val TITULO_DADOS_DANIFICADOS = "Os dados deste celular se danificaram"
-internal const val TITULO_REABRIR_APP = "Feche e abra o Adega Flow"
+internal const val MENSAGEM_FALHA_CONCLUIR = "Não deu para concluir. Tente de novo."
 internal const val TEXTO_LIMPEZA_PENDENTE_RESTAURACAO =
     "Os pedidos, o cardápio, os clientes e as configurações da cópia foram restaurados — o que mudou depois da última cópia se perdeu. " +
         "Não deu para limpar todas as configurações do robô; confira em Instalação › Ligar o robô antes de religar."
 internal const val TEXTO_LIMPEZA_PENDENTE_ZERAR =
-    "Os pedidos, o cardápio, os clientes e as configurações da adega começaram vazios. " +
+    "Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começaram vazios. " +
         "Não deu para limpar todas as configurações do robô; confira em Instalação › Ligar o robô antes de religar."
+
+internal data class LimpezaPendenteDoDano(
+    val dano: DanoNoBanco,
+    val titulo: String,
+    val texto: String,
+)
+
+/** Vale para o processo, não para a tela: girar o celular no meio não pode liberar "Começar do zero" sobre a cópia que está entrando. */
+internal object EstadoSaidaDoDano {
+    var emCurso by mutableStateOf(false)
+    var falha by mutableStateOf<Pair<DanoNoBanco, String>?>(null)
+    var limpezaPendente by mutableStateOf<LimpezaPendenteDoDano?>(null)
+
+    fun limpar() {
+        emCurso = false
+        falha = null
+        limpezaPendente = null
+    }
+}
 
 /** Toma o lugar do app enquanto a marca de dano existir: só sai restaurando uma cópia ou começando do zero. */
 @Composable
@@ -67,52 +86,51 @@ internal fun DadosDanificadosTela(
     db: AppDatabase,
     dano: DanoNoBanco,
     restaurar: suspend (Context, Uri) -> RestoreCompletion = { context, uri -> restaurarCopia(context, db, uri) },
-    zerar: suspend (Context) -> RestoreCompletion = { context -> comecarDoZero(context, db) },
+    zerar: suspend (Context) -> RestoreCompletion = { context -> comecarDoZero(context, db, dano) },
 ) {
     val context = LocalContext.current.let { it.applicationContext ?: it }
     val scope = rememberCoroutineScope()
-    var ocupado by remember { mutableStateOf(false) }
-    var aviso by rememberSaveable { mutableStateOf("") }
+    val ocupado = EstadoSaidaDoDano.emCurso
+    val aviso = EstadoSaidaDoDano.falha?.takeIf { BancoDanificado.mesmaMarca(dano, it.first) }?.second.orEmpty()
+    val limpeza = EstadoSaidaDoDano.limpezaPendente?.takeIf { BancoDanificado.mesmaMarca(dano, it.dano) }
     var confirmar by rememberSaveable { mutableStateOf(false) }
     var horaDoAviso by rememberSaveable { mutableStateOf(dano.hora) }
-    var limpezaPendenteTitulo by rememberSaveable { mutableStateOf("") }
-    var limpezaPendenteTexto by rememberSaveable { mutableStateOf("") }
-    var precisaReabrirManual by rememberSaveable { mutableStateOf(false) }
-    var veioDeLimpezaPendente by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(dano.hora) {
         if (dano.hora != horaDoAviso) {
             horaDoAviso = dano.hora
-            limpezaPendenteTitulo = ""
-            limpezaPendenteTexto = ""
-            precisaReabrirManual = false
-            veioDeLimpezaPendente = false
             confirmar = false
-            aviso = ""
         }
     }
 
     fun concluirSaida(vista: DanoNoBanco) {
-        if (ocupado) return
-        ocupado = true
+        if (EstadoSaidaDoDano.emCurso) return
+        EstadoSaidaDoDano.emCurso = true
+        EstadoSaidaDoDano.falha = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val saida = withContext(NonCancellable + Dispatchers.IO) {
-                BancoDanificado.tirar(context, vista)
-            }
-            when (saida) {
-                SaidaDoDano.LIBERADO -> Unit
-                SaidaDoDano.MARCA_MANTIDA -> {
-                    limpezaPendenteTitulo = ""
-                    limpezaPendenteTexto = ""
-                    veioDeLimpezaPendente = false
+            withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    when (BancoDanificado.tirar(context, vista)) {
+                        SaidaDoDano.LIBERADO -> {
+                            EstadoSaidaDoDano.limpezaPendente = null
+                            EstadoSaidaDoDano.falha = null
+                        }
+                        SaidaDoDano.MARCA_MANTIDA -> {
+                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+                                EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                            } else {
+                                EstadoSaidaDoDano.limpezaPendente = null
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                } finally {
+                    EstadoSaidaDoDano.emCurso = false
                 }
-                SaidaDoDano.REABRIR_MANUALMENTE -> {
-                    limpezaPendenteTitulo = ""
-                    limpezaPendenteTexto = ""
-                    precisaReabrirManual = true
-                }
             }
-            ocupado = false
         }
     }
 
@@ -123,40 +141,41 @@ internal fun DadosDanificadosTela(
         textoLimpeza: String,
         falha: (Throwable?) -> String,
     ) {
-        if (ocupado) return
-        ocupado = true
-        aviso = ""
+        if (EstadoSaidaDoDano.emCurso) return
+        EstadoSaidaDoDano.emCurso = true
+        EstadoSaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val resultado = withContext(NonCancellable + Dispatchers.IO) {
+            withContext(NonCancellable + Dispatchers.IO) {
                 try {
                     when (trabalho()) {
                         RestoreCompletion.COMPLETE -> {
                             when (BancoDanificado.tirar(context, vista)) {
-                                SaidaDoDano.LIBERADO, SaidaDoDano.MARCA_MANTIDA -> ""
-                                SaidaDoDano.REABRIR_MANUALMENTE -> "REABRIR"
+                                SaidaDoDano.LIBERADO -> {
+                                    EstadoSaidaDoDano.falha = null
+                                    EstadoSaidaDoDano.limpezaPendente = null
+                                }
+                                SaidaDoDano.MARCA_MANTIDA -> {
+                                    if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+                                        EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                                    }
+                                }
                             }
                         }
                         RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> {
-                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) "LIMPEZA" else ""
+                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+                                EstadoSaidaDoDano.limpezaPendente = LimpezaPendenteDoDano(vista, tituloLimpeza, textoLimpeza)
+                            }
                         }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (erro: Throwable) {
-                    "ERRO:${falha(erro)}"
+                    EstadoSaidaDoDano.falha = vista to falha(erro)
+                } finally {
+                    EstadoSaidaDoDano.emCurso = false
                 }
             }
-            when {
-                resultado == "REABRIR" -> precisaReabrirManual = true
-                resultado == "LIMPEZA" -> {
-                    limpezaPendenteTitulo = tituloLimpeza
-                    limpezaPendenteTexto = textoLimpeza
-                    veioDeLimpezaPendente = true
-                }
-                resultado.startsWith("ERRO:") -> aviso = resultado.removePrefix("ERRO:")
-            }
-            ocupado = false
         }
     }
 
@@ -182,104 +201,86 @@ internal fun DadosDanificadosTela(
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            when {
-                precisaReabrirManual -> {
+            if (limpeza != null) {
+                Text(
+                    limpeza.titulo,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    limpeza.texto,
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+                if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (aviso.isNotEmpty()) {
                     Text(
-                        TITULO_REABRIR_APP,
-                        style = MaterialTheme.typography.headlineSmall,
+                        aviso,
+                        color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
                     )
-                    val textoReabrir = buildString {
-                        append("Os dados já foram atualizados, mas não deu para reabrir o app sozinho. ")
-                        append("Feche o Adega Flow e abra de novo para continuar.")
-                        if (veioDeLimpezaPendente) {
-                            append("\n\nNão deu para limpar todas as configurações do robô; depois confira em Instalação › Ligar o robô antes de religar.")
-                        }
-                    }
+                }
+                GuiaPrimaryStepButton(
+                    label = "Continuar",
+                    onClick = { concluirSaida(dano) },
+                    enabled = !ocupado,
+                )
+            } else {
+                Text(
+                    TITULO_DADOS_DANIFICADOS,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                val explicacao = if (dano.guardado) {
+                    "O arquivo danificado foi guardado neste celular por até 30 dias e o robô do WhatsApp foi desligado, " +
+                        "para não responder clientes sem o cardápio e os pedidos.\n\n" +
+                        "Se você tem uma cópia salva, toque em Restaurar uma cópia — o que mudou depois da última cópia se perde. " +
+                        "Se não tem, toque em Começar do zero. Depois ligue o robô de novo em Instalação."
+                } else {
+                    "Não deu para guardar o arquivo danificado porque o celular pode estar sem espaço, mas nada foi apagado " +
+                        "e o robô do WhatsApp foi desligado, para não responder clientes sem o cardápio e os pedidos.\n\n" +
+                        "Libere espaço no celular. Se você tem uma cópia salva, toque em Restaurar uma cópia — o que mudou depois da última cópia se perde. " +
+                        "Se não tem, toque em Começar do zero. Depois ligue o robô de novo em Instalação."
+                }
+                Text(
+                    explicacao,
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                )
+                if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (aviso.isNotEmpty()) {
                     Text(
-                        textoReabrir,
-                        style = MaterialTheme.typography.bodyLarge,
+                        aviso,
+                        color = MaterialTheme.colorScheme.error,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
                     )
                 }
-
-                limpezaPendenteTexto.isNotEmpty() -> {
-                    Text(
-                        limpezaPendenteTitulo,
-                        style = MaterialTheme.typography.headlineSmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        limpezaPendenteTexto,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                    if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    GuiaPrimaryStepButton(
-                        label = "Continuar",
-                        onClick = { concluirSaida(dano) },
-                        enabled = !ocupado,
-                    )
-                }
-
-                else -> {
-                    Text(
-                        TITULO_DADOS_DANIFICADOS,
-                        style = MaterialTheme.typography.headlineSmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    val explicacao = if (dano.guardado) {
-                        "O arquivo danificado foi guardado neste celular por até 30 dias e o robô do WhatsApp foi desligado, " +
-                            "para não responder clientes sem o cardápio e os pedidos.\n\n" +
-                            "Se você tem uma cópia salva, toque em Restaurar uma cópia — o que mudou depois da última cópia se perde. " +
-                            "Se não tem, toque em Começar do zero. Depois ligue o robô de novo em Instalação."
-                    } else {
-                        "Não deu para guardar o arquivo danificado porque o celular pode estar sem espaço, mas nada foi apagado " +
-                            "e o robô do WhatsApp foi desligado, para não responder clientes sem o cardápio e os pedidos.\n\n" +
-                            "Libere espaço no celular. Se você tem uma cópia salva, toque em Restaurar uma cópia — o que mudou depois da última cópia se perde. " +
-                            "Se não tem, toque em Começar do zero. Depois ligue o robô de novo em Instalação."
-                    }
-                    Text(
-                        explicacao,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (aviso.isNotEmpty()) {
-                        Text(
-                            aviso,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                        )
-                    }
-                    GuiaPrimaryStepButton(
-                        label = "Restaurar uma cópia",
-                        onClick = { escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-                        enabled = !ocupado,
-                    )
-                    OutlinedButton(
-                        onClick = { confirmar = true },
-                        enabled = !ocupado,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp),
-                    ) { Text("Começar do zero") }
-                }
+                GuiaPrimaryStepButton(
+                    label = "Restaurar uma cópia",
+                    onClick = { escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                    enabled = !ocupado,
+                )
+                OutlinedButton(
+                    onClick = { confirmar = true },
+                    enabled = !ocupado,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp),
+                ) { Text("Começar do zero") }
             }
         }
     }
 
-    if (confirmar) {
+    if (confirmar && !ocupado && limpeza == null) {
         val textoConfirmacao = if (dano.guardado) {
-            "Os pedidos, o cardápio, os clientes e as configurações da adega começam vazios. O arquivo danificado continua guardado por até 30 dias."
+            "Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começam vazios. O arquivo danificado continua guardado por até 30 dias."
         } else {
-            "Os pedidos, o cardápio, os clientes e as configurações da adega começam vazios. Se já houver espaço livre, o arquivo danificado será guardado antes."
+            "Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começam vazios. Se já houver espaço livre, o arquivo danificado será guardado antes."
         }
         AlertDialog(
             onDismissRequest = { if (!ocupado) confirmar = false },
@@ -317,13 +318,18 @@ private suspend fun restaurarCopia(context: Context, db: AppDatabase, uri: Uri):
         clearLocalDataAndStopRobotExtras(context) { MessagingSettings(context).clearLocalData() }
     })
 
-private suspend fun comecarDoZero(context: Context, db: AppDatabase): RestoreCompletion {
-    val robo = MessagingSettings(context)
-    val pausa = MaintenancePause(robo)
-    return eraseAllLocalData(
-        pauseBeforeWrite = pausa::pause,
-        undoPauseOnFailure = pausa::undo,
-        erase = { LocalDataTransfer(db, context = context).erase(context, manterGuardados = true) },
-        clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
-    )
-}
+internal suspend fun comecarDoZero(context: Context, db: AppDatabase, vista: DanoNoBanco): RestoreCompletion =
+    DataMaintenanceLock.withMaintenance {
+        if (!BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+            DataMaintenanceLock.markDatabaseUntouched()
+            return@withMaintenance RestoreCompletion.COMPLETE
+        }
+        val robo = MessagingSettings(context)
+        val pausa = MaintenancePause(robo)
+        eraseAllLocalData(
+            pauseBeforeWrite = pausa::pause,
+            undoPauseOnFailure = pausa::undo,
+            erase = { LocalDataTransfer(db, context = context).erase(context, manterGuardados = true) },
+            clearPreferences = { clearLocalDataAndStopRobotExtras(context) { robo.clearLocalData() } },
+        )
+    }

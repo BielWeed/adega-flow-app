@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteFullException
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -30,12 +31,17 @@ import com.barberflow.app.data.AppMigrations
 import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.messaging.BrokenDisk
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.seedAdegaCatalog
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.theme.BarberTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -87,6 +93,8 @@ class DadosDanificadosTelaTest {
 
     @Before fun preparar() {
         limparEstado()
+        // Sem isto a barra de progresso anima sem fim e o relógio do Robolectric não devolve o controle com um trabalho em curso.
+        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         reaberturas.clear()
         BancoDanificado.reabrirApp = { reaberturas += marca.contains("arquivo") }
         context.getSharedPreferences("onboarding", Context.MODE_PRIVATE).edit().putBoolean("completed", true).commit()
@@ -109,6 +117,7 @@ class DadosDanificadosTelaTest {
         bancoAvulso = null
         AppDatabase.closeForTest()
         BancoDanificado.resetForTest()
+        EstadoSaidaDoDano.limpar()
         marca.edit().clear().commit()
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
@@ -250,6 +259,17 @@ class DadosDanificadosTelaTest {
         dano?.let { DadosDanificadosTela(db, it, restaurar = { _, _ -> restaurar() }, zerar = { zerar() }) }
     }
 
+    private fun girar(): DadosDanificadosTestActivity {
+        val girada = requireNotNull(controller).recreate().get()
+        assentar()
+        return girada
+    }
+
+    private fun desligado(rotulo: String) = nos().any { no ->
+        no.config.contains(SemanticsProperties.Disabled) &&
+            no.arvore().any { f -> f.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == rotulo } }
+    }
+
     @Test fun `dano na abertura mostra a tela propria no lugar do app sem termo tecnico nem de barbearia`() {
         val (_, tela) = appInteiroComDano()
 
@@ -282,7 +302,7 @@ class DadosDanificadosTelaTest {
 
         tela.tocar("Começar do zero")
         tela.mostra("Começar do zero?")
-        tela.mostra("Os pedidos, o cardápio, os clientes e as configurações da adega começam vazios.")
+        tela.mostra("Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começam vazios.")
         val dialogo = textos().joinToString("\n").lowercase()
         assertFalse("diálogo não pode falar de barbearia: $dialogo", dialogo.contains("agend") || dialogo.contains("serviço"))
         assertTrue(marca.contains("arquivo"))
@@ -326,6 +346,118 @@ class DadosDanificadosTelaTest {
         esperar({ "a marca devia ter saído ao tocar Continuar" }) { marca.all.isEmpty() }
     }
 
+    @Test fun `limpeza pendente ao zerar cita contatos bloqueados e avisa se falhar ao concluir`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val tela = telaComSaidas(db, zerar = { RestoreCompletion.PREFERENCES_CLEANUP_PENDING })
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+
+        tela.mostra("Dados apagados")
+        tela.mostra("e os contatos bloqueados")
+        tela.mostra(TEXTO_LIMPEZA_PENDENTE_ZERAR)
+
+        val disco = BrokenDisk(marca)
+        disco.breakIt()
+        try {
+            tela.tocar("Continuar")
+            tela.mostra(MENSAGEM_FALHA_CONCLUIR)
+            assertTrue("a marca continua pendente enquanto não dá para gravar", marca.contains("arquivo"))
+        } finally {
+            disco.heal()
+        }
+
+        tela.tocar("Continuar")
+        esperar({ "a marca devia ter saído ao tentar Continuar de novo" }) { marca.all.isEmpty() }
+    }
+
+    @Test fun `quando nao da para tirar a marca mostra erro para tentar de novo e libera quando o disco volta`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val tela = telaComSaidas(db)
+        val disco = BrokenDisk(marca)
+        disco.breakIt()
+        try {
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+
+            tela.mostra(MENSAGEM_FALHA_CONCLUIR)
+            assertTrue("a marca continua ativa quando o disco recusa", marca.contains("arquivo"))
+        } finally {
+            disco.heal()
+        }
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+        esperar({ "a marca devia ter saído quando o disco voltou" }) { marca.all.isEmpty() }
+    }
+
+    @Test fun `girar durante a restauracao nao libera comecar do zero`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        telaComSaidas(db, restaurar = { solta.await(); RestoreCompletion.COMPLETE }).escolherArquivo(ByteArray(1))
+        try {
+            girar()
+
+            assertTrue("a cópia ainda está entrando; tem: ${textos()}", desligado("Começar do zero") && desligado("Restaurar uma cópia"))
+        } finally {
+            solta.complete(Unit)
+        }
+        esperar({ "a marca não saiu" }) { !marca.contains("arquivo") && !EstadoSaidaDoDano.emCurso }
+    }
+
+    @Test fun `copia ruim avisa mesmo se o celular girou no meio`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        telaComSaidas(db, restaurar = { solta.await(); error("cópia ruim") }).escolherArquivo(ByteArray(1))
+        val girada = try {
+            girar()
+        } finally {
+            solta.complete(Unit)
+        }
+
+        girada.mostra("Não deu para restaurar essa cópia")
+        esperar({ "dá para tentar de novo" }) { !desligado("Restaurar uma cópia") }
+    }
+
+    @Test fun `comecar do zero nao apaga dados restaurados se a marca saiu enquanto esperava a trava`() = runBlocking {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        assertTrue(clientes(db).isEmpty())
+        val vista = requireNotNull(BancoDanificado.observar(context).value)
+        val entrouNaTrava = CompletableDeferred<Unit>()
+        val soltarTrava = CompletableDeferred<Unit>()
+
+        val restauracao = launch(Dispatchers.IO) {
+            DataMaintenanceLock.withMaintenance {
+                entrouNaTrava.complete(Unit)
+                soltarTrava.await()
+                db.dao().saveClient(ClientEntity("restaurado", "Carlos Mendes", "(34) 99111-2222"))
+                BancoDanificado.tirar(context, vista)
+            }
+        }
+        entrouNaTrava.await()
+        val zerando = async(Dispatchers.IO) { comecarDoZero(context, db, vista) }
+        delay(50)
+        soltarTrava.complete(Unit)
+        restauracao.join()
+        zerando.await()
+
+        assertEquals(listOf("Carlos Mendes"), clientes(db))
+    }
+
     @Test fun `copia que nao presta mantem a marca sem prometer dados preservados`() {
         val (_, tela) = appInteiroComDano()
 
@@ -362,6 +494,7 @@ class DadosDanificadosTelaTest {
 
         assertTrue(marca.getString("arquivo", null) != null && marca.getString("arquivo", null) != primeira)
         tela.mostra(TITULO_DADOS_DANIFICADOS)
+        assertFalse("dano novo não mostra erro de conclusão", textos().any { it.contains(MENSAGEM_FALHA_CONCLUIR) })
     }
 
     @Test fun `novo dano no meio do comecar do zero mantem a marca`() {
@@ -380,6 +513,7 @@ class DadosDanificadosTelaTest {
 
         assertTrue(marca.getString("arquivo", null) != null && marca.getString("arquivo", null) != primeira)
         tela.mostra(TITULO_DADOS_DANIFICADOS)
+        assertFalse("dano novo não mostra erro de conclusão", textos().any { it.contains(MENSAGEM_FALHA_CONCLUIR) })
     }
 
     @Test fun `dano com o app aberto reabre o app ao sair, com a marca ja fora do disco`() {
@@ -396,24 +530,6 @@ class DadosDanificadosTelaTest {
         tela.mostra("Pedidos")
 
         assertEquals("reabre uma vez, já sem a marca", listOf(false), reaberturas)
-    }
-
-    @Test fun `quando a reabertura do app falha a tela pede para fechar e abrir o app`() {
-        BancoDanificado.reabrirApp = { throw IllegalStateException("bloqueado pelo aparelho") }
-        val db = abrir()
-        clientes(db)
-        val tela = montar { OperationalApp(db) }
-        tela.mostra("Pedidos")
-        danificarDeNovo(db)
-        tela.mostra(TITULO_DADOS_DANIFICADOS)
-
-        tela.tocar("Começar do zero")
-        tela.tocar("Sim, começar do zero")
-
-        tela.mostra(TITULO_REABRIR_APP)
-        tela.mostra("Feche o Adega Flow e abra de novo")
-        assertTrue("a marca já saiu do disco para a próxima abertura normal", marca.all.isEmpty())
-        assertFalse("não devolve o app com o Room morto", textos().any { it == "Pedidos" })
     }
 
     @Test fun `dano achado ao abrir o app nao precisa reabrir e a lista acompanha o que se grava`() {

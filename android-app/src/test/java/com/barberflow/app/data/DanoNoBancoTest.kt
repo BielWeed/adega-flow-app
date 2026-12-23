@@ -7,6 +7,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteFullException
+import android.database.sqlite.SQLiteReadOnlyDatabaseException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCatalogRepository
@@ -228,16 +229,31 @@ class DanoNoBancoTest {
         ligarRobo()
         val db = abrir()
         val writable = db.openHelper.writableDatabase
+        // No WAL, query()/execSQL() soltos de PRAGMA podem cair numa conexão de leitura do pool; a transação prende a principal.
+        fun naConexaoPrincipal(bloco: () -> Unit) {
+            writable.beginTransaction()
+            try {
+                bloco()
+                writable.setTransactionSuccessful()
+            } finally {
+                writable.endTransaction()
+            }
+        }
 
         // 1) Disco cheio real no SQLite (trava o teto de páginas no tamanho atual e tenta crescer o arquivo).
-        val paginasAtuais = writable.query("PRAGMA page_count").use { c -> require(c.moveToFirst()); c.getInt(0) }
-        writable.query("PRAGMA max_page_count = $paginasAtuais").use { it.moveToFirst() }
+        naConexaoPrincipal {
+            val paginasAtuais = writable.query("PRAGMA page_count").use { c -> require(c.moveToFirst()); c.getInt(0) }
+            writable.query("PRAGMA max_page_count = $paginasAtuais").use { c ->
+                require(c.moveToFirst())
+                assertEquals(paginasAtuais, c.getInt(0))
+            }
+        }
         val erroCheio = runCatching {
             for (i in 1..500) {
                 db.dao().saveClient(ClientEntity("cheio-$i", "Diego Costa $i ${"x".repeat(400)}", "(34) 99444-${1000 + i}"))
             }
         }.exceptionOrNull()
-        assertTrue("esperava falha de disco cheio; veio $erroCheio", erroCheio is SQLiteFullException || erroCheio is SQLiteException)
+        assertTrue("esperava SQLiteFullException de disco cheio; veio $erroCheio", erroCheio is SQLiteFullException)
         assertFalse("disco cheio não é corrupção: $erroCheio", erroCheio is SQLiteDatabaseCorruptException)
         assertTrue(guardados().isEmpty())
         assertTrue(marca.all.isEmpty())
@@ -246,13 +262,17 @@ class DanoNoBancoTest {
         assertEquals(false, diskBoolean(roboNoDisco(), "paused"))
         assertNull(avisos.getNotification(RobotAlerts.DATA_DAMAGED_ID))
 
-        // 2) Banco somente leitura (sem permissão de escrita), depois de devolver o limite de páginas.
-        writable.query("PRAGMA max_page_count = 1073741823").use { it.moveToFirst() }
-        writable.execSQL("PRAGMA query_only = ON")
+        // 2) Banco somente leitura (sem permissão de escrita), depois de devolver o limite de páginas na conexão principal.
+        naConexaoPrincipal {
+            writable.query("PRAGMA max_page_count = 1073741823").use { it.moveToFirst() }
+            writable.execSQL("PRAGMA query_only = ON")
+            val ativo = writable.query("PRAGMA query_only").use { c -> require(c.moveToFirst()); c.getInt(0) }
+            assertEquals(1, ativo)
+        }
         val erroSomenteLeitura = runCatching {
             db.dao().saveClient(ClientEntity("somente-leitura", "Gustavo Reis", "(34) 99222-2222"))
         }.exceptionOrNull()
-        assertTrue("esperava falha de escrita somente leitura; veio $erroSomenteLeitura", erroSomenteLeitura is SQLiteException)
+        assertTrue("esperava SQLiteReadOnlyDatabaseException de somente leitura; veio $erroSomenteLeitura", erroSomenteLeitura is SQLiteReadOnlyDatabaseException)
         assertFalse("somente leitura não é corrupção: $erroSomenteLeitura", erroSomenteLeitura is SQLiteDatabaseCorruptException)
         assertTrue(guardados().isEmpty())
         assertTrue(marca.all.isEmpty())

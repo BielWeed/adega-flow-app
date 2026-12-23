@@ -11,6 +11,7 @@ import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.LocalDataTransfer
 import com.barberflow.app.RestoreCompletion
@@ -31,6 +32,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -39,6 +41,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 
 /** Os limites do guardar: disco que falha, aviso no boot, expiração em 30 dias, poda, e o que o "Apagar dados" leva junto. */
@@ -75,6 +78,7 @@ class DanoNoBancoBordasTest {
         context.getSystemService(NotificationManager::class.java)?.cancelAll()
         principal.parentFile?.listFiles { f -> f.name.startsWith("${AppDatabase.DATABASE_NAME}.danificado-") }
             .orEmpty().forEach { it.deleteRecursively() }
+        File(principal.path + "-journal").deleteRecursively()
         context.deleteDatabase(AppDatabase.DATABASE_NAME)
     }
 
@@ -83,6 +87,30 @@ class DanoNoBancoBordasTest {
     private fun nomesGuardados(): List<String> =
         principal.parentFile?.listFiles { f -> f.name.startsWith("${AppDatabase.DATABASE_NAME}.danificado-") }
             .orEmpty().map { it.name }.sorted()
+
+    private fun nomesPrincipaisGuardados(): List<String> =
+        nomesGuardados().filterNot { it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal") }
+
+    private fun novoInvolucro(
+        alvo: SupportSQLiteDatabase,
+        isOpen: (() -> Boolean)? = null,
+        aoFechar: (() -> Unit)? = null,
+    ): SupportSQLiteDatabase = Proxy.newProxyInstance(
+        SupportSQLiteDatabase::class.java.classLoader,
+        arrayOf(SupportSQLiteDatabase::class.java),
+    ) { proxy, metodo, args ->
+        when (metodo.name) {
+            "equals" -> proxy === args?.firstOrNull()
+            "hashCode" -> System.identityHashCode(proxy)
+            "toString" -> "Involucro(${alvo.path})"
+            "isOpen" -> isOpen?.invoke() ?: alvo.isOpen
+            "close" -> {
+                if (aoFechar != null) aoFechar() else alvo.close()
+                null
+            }
+            else -> if (args == null) metodo.invoke(alvo) else metodo.invoke(alvo, *args)
+        }
+    } as SupportSQLiteDatabase
 
     private fun semear() = runBlocking {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
@@ -129,6 +157,29 @@ class DanoNoBancoBordasTest {
         assertNull(BancoDanificado.observar(context).value)
     }
 
+    @Test fun `tirar a marca quando o disco recusa mantem a marca e libera quando o disco volta`() {
+        semear()
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val dano = requireNotNull(BancoDanificado.observar(context).value)
+        val disco = BrokenDisk(marca)
+        disco.breakIt()
+        try {
+            assertEquals(SaidaDoDano.MARCA_MANTIDA, BancoDanificado.tirar(context, dano))
+            assertTrue("a marca continua pendente após falha ao limpar", BancoDanificado.temDanoPendente(context))
+            assertEquals(dano, BancoDanificado.observar(context).value)
+            assertEquals(dano.arquivo, marca.getString("arquivo", null))
+            assertEquals(SaidaDoDano.MARCA_MANTIDA, BancoDanificado.tirar(context, dano))
+        } finally {
+            disco.heal()
+        }
+
+        assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, dano))
+        assertFalse(BancoDanificado.temDanoPendente(context))
+        assertNull(BancoDanificado.observar(context).value)
+        assertTrue(marca.all.isEmpty())
+    }
+
     @Test fun `trocar o nome falhando copia e so depois apaga o original`() {
         semear()
         val estragado = estragarCabecalho()
@@ -165,6 +216,43 @@ class DanoNoBancoBordasTest {
         assertEquals(RobotAlerts.CHANNEL_PARADO, aviso.channelId)
     }
 
+    @Test fun `copiado mas sem conseguir apagar um original tudo volta ao lugar`() {
+        semear()
+        ligarRobo()
+        val estragado = estragarCabecalho()
+        // Um dos arquivos ao lado não sai: vira uma pasta com coisa dentro logo antes da vez dele.
+        BancoDanificado.renomear = { _, _ -> File(principal.path + "-journal/preso").mkdirs(); false }
+
+        val resultado = consultar(abrir())
+
+        assertTrue("a falha tem de subir para a tela de erro: $resultado", resultado.exceptionOrNull() is SQLiteException)
+        assertArrayEquals(estragado, principal.readBytes())
+        assertTrue("a cópia do que voltou não sobra", nomesGuardados().isEmpty())
+        assertTrue("na Adega a marca durável continua ativa com guardado=false", BancoDanificado.temDanoPendente(context))
+        val dano = requireNotNull(BancoDanificado.observar(context).value)
+        assertFalse(dano.guardado)
+        assertEquals("", dano.arquivo)
+        assertEquals("robô fica desligado no disco", false, diskBoolean(roboNoDisco(), "operational"))
+        assertEquals("robô fica pausado no disco", true, diskBoolean(roboNoDisco(), "paused"))
+    }
+
+    @Test fun `guardar nao fecha conexao que nunca abriu`() {
+        semear()
+        val semente = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
+            .addMigrations(*AppMigrations.ALL).build()
+        val conexao = semente.openHelper.writableDatabase
+        semente.close()
+        estragarCabecalho()
+        var fechou = false
+        val nuncaAbriu = novoInvolucro(conexao, isOpen = { false }, aoFechar = { fechou = true })
+
+        BancoDanificado.guardar(context, nuncaAbriu)
+
+        assertFalse("não pode fechar conexão que não estava aberta", fechou)
+        assertTrue(nomesGuardados().isNotEmpty())
+        assertTrue(BancoDanificado.temDanoPendente(context))
+    }
+
     @Test fun `segundo aviso da mesma conexao nao leva o arquivo novo`() {
         semear()
         val db = abrir()
@@ -177,6 +265,42 @@ class DanoNoBancoBordasTest {
 
         assertEquals(primeiro, nomesGuardados())
         assertTrue(principal.exists())
+    }
+
+    @Test fun `aviso atrasado da conexao velha em involucro diferente nao leva o arquivo novo`() {
+        semear()
+        var guarda: SupportSQLiteOpenHelper.Callback? = null
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
+            .openHelperFactory { c ->
+                val g = BancoDanificado.Guarda(c.context, c.name, c.callback).also { guarda = it }
+                FrameworkSQLiteOpenHelperFactory().create(
+                    SupportSQLiteOpenHelper.Configuration.builder(c.context)
+                        .name(c.name)
+                        .callback(g)
+                        .noBackupDirectory(c.useNoBackupDirectory)
+                        .allowDataLossOnRecovery(c.allowDataLossOnRecovery)
+                        .build(),
+                )
+            }
+            .addMigrations(*AppMigrations.ALL)
+            .build().also { abertoAvulso = it }
+        val velha = db.openHelper.writableDatabase
+
+        requireNotNull(guarda).onCorruption(velha)
+        val primeiro = nomesGuardados()
+        assertTrue(consultar(db).getOrThrow().isEmpty())
+        runBlocking { db.dao().saveClient(ClientEntity("novo", "Carlos Mendes", "(34) 99111-2222")) }
+
+        val outroInvolucro = novoInvolucro(velha)
+        assertNotSame(velha, outroInvolucro)
+        assertFalse("invólucro diferente não iguala o antigo", outroInvolucro == velha)
+        assertFalse("conexão velha já foi fechada", outroInvolucro.isOpen)
+
+        requireNotNull(guarda).onCorruption(outroInvolucro)
+
+        assertEquals(primeiro, nomesGuardados())
+        assertTrue(principal.exists())
+        assertEquals(listOf("Carlos Mendes"), consultar(db).getOrThrow().map { it.name })
     }
 
     @Test fun `terceira corrupcao mantem so os dois conjuntos mais novos`() {
@@ -211,6 +335,40 @@ class DanoNoBancoBordasTest {
             setOf("${AppDatabase.DATABASE_NAME}.danificado-1000", marca.getString("arquivo", "")!!),
             nomesGuardados().toSet(),
         )
+    }
+
+    @Test fun `poda nunca apaga o conjunto apontado pela marca pendente`() {
+        var relogio = 1_797_500_000_000L
+        BancoDanificado.relogio = { relogio }
+
+        // 1) Dano A (grande) seguido de restauração (marca tirada).
+        semear()
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val danoA = requireNotNull(BancoDanificado.observar(context).value)
+        File(principal.parentFile, danoA.arquivo).writeBytes(ByteArray(3_000_000))
+        assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, danoA))
+        AppDatabase.closeForTest()
+        context.deleteDatabase(AppDatabase.DATABASE_NAME)
+
+        // 2) Dano B (menor, dados até hoje): a marca continua pendente (dona ainda não escolheu).
+        relogio += 1_000L
+        semear()
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val arquivoB = requireNotNull(marca.getString("arquivo", null))
+        assertTrue("B é menor que A", File(principal.parentFile, arquivoB).length() < 3_000_000L)
+        AppDatabase.closeForTest()
+
+        // 3) Antes de a dona escolher, o arquivo novo também se danifica (C): B não pode ser podado.
+        relogio += 1_000L
+        estragarCabecalho()
+        assertTrue(consultar(abrir()).getOrThrow().isEmpty())
+        val arquivoC = requireNotNull(marca.getString("arquivo", null))
+
+        assertEquals(setOf(arquivoB, arquivoC), nomesPrincipaisGuardados().toSet())
+        assertFalse("A já resolvido sai na poda", File(principal.parentFile, danoA.arquivo).exists())
+        assertTrue("B apontado pela marca pendente continua guardado", File(principal.parentFile, arquivoB).exists())
     }
 
     @Test fun `o dono e avisado mesmo com o app fechado e o aviso sai quando ele escolhe`() {

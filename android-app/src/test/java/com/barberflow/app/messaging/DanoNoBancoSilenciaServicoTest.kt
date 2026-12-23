@@ -5,7 +5,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.app.RemoteInput
+import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
@@ -20,6 +23,7 @@ import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.licensing.DeviceCode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -47,6 +51,7 @@ import java.util.concurrent.atomic.AtomicReference
 class DanoNoBancoSilenciaServicoTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private val principal: File get() = context.getDatabasePath(AppDatabase.DATABASE_NAME)
+    private val safetyPrefs get() = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
     private var keysDir: File? = null
 
     @Before fun preparar() {
@@ -65,8 +70,8 @@ class DanoNoBancoSilenciaServicoTest {
             setListenerConnected(false)
             clearLocalData()
         }
-        context.getSharedPreferences("banco_danificado", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("robot_watch", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("banco_danificado", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSystemService(NotificationManager::class.java)?.cancelAll()
         File(context.noBackupFilesDir, "activation.v1").delete()
         File(context.noBackupFilesDir, ActivationRuntime.CLOCK_FILE_NAME).delete()
@@ -92,6 +97,35 @@ class DanoNoBancoSilenciaServicoTest {
     private fun guardados(): List<File> =
         principal.parentFile?.listFiles { f -> f.name.startsWith("${AppDatabase.DATABASE_NAME}.danificado-") }
             .orEmpty().sortedBy { it.name }
+
+    /** Estraga a folha de `clients` que guarda o cliente 140: o resto do arquivo continua abrindo. */
+    private fun estragarPaginaDoMeio() {
+        val bytes = principal.readBytes()
+        val tamanho = (((bytes[16].toInt() and 0xFF) shl 8) or (bytes[17].toInt() and 0xFF)).let { if (it == 1) 65_536 else it }
+        val achado = String(bytes, Charsets.ISO_8859_1).indexOf("Bruno Lima 140 ", tamanho)
+        assertTrue("esperava a página de clientes depois do cabeçalho", achado >= tamanho)
+        val inicio = achado / tamanho * tamanho
+        for (i in inicio until inicio + 256) bytes[i] = 0xFF.toByte()
+        principal.writeBytes(bytes)
+    }
+
+    /**
+     * Com o robô desligado, o serviço ainda encaminha a notificação ao [TestReplyProcessor] em fundo, que grava
+     * o diagnóstico ao concluir (mesmo padrão de [NotificationObservationTest.awaitBackgroundReply]).
+     */
+    private suspend fun postarComRoboDesligadoEEsperar(
+        service: WhatsAppNotificationService,
+        sbn: StatusBarNotification,
+    ) {
+        safetyPrefs.edit().remove("diagnostic").commit()
+        service.onNotificationPosted(sbn)
+        withTimeout(10_000) {
+            while (safetyPrefs.getString("diagnostic", null) != "Evento observado; respostas de teste desativadas.") {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10)
+            }
+        }
+    }
 
     private fun notificacaoCliente(
         requestCode: Int,
@@ -140,6 +174,40 @@ class DanoNoBancoSilenciaServicoTest {
     @Test(timeout = 60_000)
     fun `servico de notificacoes responde antes do dano e nao responde nenhum cliente depois dele`() = runBlocking {
         ativarAparelho()
+        val now = System.currentTimeMillis()
+        val registeredAt = now - 86_400_000L
+        val sbnAntes = notificacaoCliente(1, "chat-joao-dano", "João Silva", "Oi", now - 2_000L)
+        val batchAntes = requireNotNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbnAntes.notification))
+
+        // Semeia no disco (com páginas extras de clientes) e estraga só a folha do cliente 140: o banco abre e atende
+        // João Silva normalmente, e o dano dispara pelo caminho real quando a leitura encosta na página estragada.
+        val semente = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
+            .addMigrations(*AppMigrations.ALL).build()
+        semente.dao().saveSettings(BotSettingsEntity(paused = false))
+        seedAdegaCatalog(semente)
+        semente.dao().saveClient(
+            ClientEntity(
+                id = "cli-joao",
+                name = "João Silva",
+                phone = "",
+                source = "whatsapp",
+                nameConfirmed = true,
+                age18ConfirmedAt = registeredAt,
+                lgpdNoticeShownAt = registeredAt,
+                createdAt = registeredAt,
+            ),
+        )
+        for (i in 1..220) {
+            semente.dao().saveClient(ClientEntity("cli-$i", "Bruno Lima $i ${"z".repeat(120)}", "(34) 99333-${1000 + i}"))
+        }
+        val bindings = ConversationBindings(semente)
+        bindings.observe(batchAntes.identityHash, "João Silva", now - 60_000L)
+        assertTrue(bindings.link(batchAntes.identityHash, "cli-joao"))
+        assertTrue(bindings.resume(batchAntes.identityHash, 0L))
+        semente.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+        semente.close()
+        estragarPaginaDoMeio()
+
         val settings = MessagingSettings(context).apply {
             setListenerConnected(false)
             clearLocalData()
@@ -149,30 +217,6 @@ class DanoNoBancoSilenciaServicoTest {
         val db = AppDatabase.open(context)
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
-            val now = System.currentTimeMillis()
-            val registeredAt = now - 86_400_000L
-            db.dao().saveSettings(BotSettingsEntity(paused = false))
-            seedAdegaCatalog(db)
-            db.dao().saveClient(
-                ClientEntity(
-                    id = "cli-joao",
-                    name = "João Silva",
-                    phone = "",
-                    source = "whatsapp",
-                    nameConfirmed = true,
-                    age18ConfirmedAt = registeredAt,
-                    lgpdNoticeShownAt = registeredAt,
-                    createdAt = registeredAt,
-                ),
-            )
-
-            val sbnAntes = notificacaoCliente(1, "chat-joao-dano", "João Silva", "Oi", now - 2_000L)
-            val batchAntes = requireNotNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbnAntes.notification))
-            val bindings = ConversationBindings(db)
-            bindings.observe(batchAntes.identityHash, "João Silva", now - 60_000L)
-            assertTrue(bindings.link(batchAntes.identityHash, "cli-joao"))
-            assertTrue(bindings.resume(batchAntes.identityHash, 0L))
-
             val bandeja = AtomicReference<Array<StatusBarNotification>>(emptyArray())
             val service = controller.get()
             service.databaseProvider = { db }
@@ -181,16 +225,25 @@ class DanoNoBancoSilenciaServicoTest {
             service.activeNotificationsProvider = { bandeja.get() }
             service.onListenerConnected()
 
-            // Controle positivo: antes do dano, o serviço responde ao cliente de verdade.
+            // Controle positivo: antes do dano, o serviço responde ao cliente de verdade e conclui a tentativa.
             bandeja.set(arrayOf(sbnAntes))
             service.onNotificationPosted(sbnAntes)
+            val replyId = "reply:${batchAntes.events.single().eventKey}"
             withTimeout(20_000) {
-                while (shadowOf(context).broadcastIntents.isEmpty()) delay(50)
+                while (
+                    shadowOf(context).broadcastIntents.isEmpty() ||
+                    db.dao().outboxMessage(replyId)?.state != "SENT" ||
+                    !settings.lastDiagnostic.startsWith("Resposta encaminhada")
+                ) {
+                    delay(20)
+                }
             }
             assertEquals("antes do dano o robô respondia normalmente", 1, shadowOf(context).broadcastIntents.size)
+            assertFalse("antes de encostar na página estragada não há marca", BancoDanificado.temDanoPendente(context))
 
-            // Dano no banco com o serviço em operação.
-            BancoDanificado.guardar(context, db.openHelper.writableDatabase)
+            // Dano real com o serviço em operação: a leitura encosta na página estragada e o SQLite aciona onCorruption.
+            val falha = runCatching { db.dao().clients().first() }.exceptionOrNull()
+            assertTrue("esperava corrupção real na leitura; veio $falha", falha is SQLiteDatabaseCorruptException)
             assertFalse("robô foi desligado", settings.operationalEnabled)
             assertTrue("robô foi pausado", settings.paused)
             assertTrue("marca durável gravada", BancoDanificado.temDanoPendente(context))
@@ -199,13 +252,14 @@ class DanoNoBancoSilenciaServicoTest {
                 shadowOf(context.getSystemService(NotificationManager::class.java)).getNotification(RobotAlerts.DATA_DAMAGED_ID),
             )
 
-            // Depois do dano, nem o cliente anterior nem um novo cliente recebem qualquer resposta.
+            // Depois do dano, espera o serviço concluir o tratamento de cada notificação antes de afirmar silêncio.
             val depois1 = notificacaoCliente(2, "chat-joao-dano", "João Silva", "1", System.currentTimeMillis() - 500L)
+            bandeja.set(arrayOf(depois1))
+            postarComRoboDesligadoEEsperar(service, depois1)
+
             val depois2 = notificacaoCliente(3, "chat-bruno-dano", "Bruno Lima", "Oi, quero pedir cerveja", System.currentTimeMillis() - 400L)
             bandeja.set(arrayOf(depois1, depois2))
-            service.onNotificationPosted(depois1)
-            service.onNotificationPosted(depois2)
-            delay(500)
+            postarComRoboDesligadoEEsperar(service, depois2)
 
             assertEquals("nenhuma resposta pode sair depois do dano", 1, shadowOf(context).broadcastIntents.size)
             assertFalse(settings.operationalEnabled)
@@ -251,15 +305,19 @@ class DanoNoBancoSilenciaServicoTest {
             bandeja.set(arrayOf(sbn1))
             service.onNotificationPosted(sbn1)
 
+            // Espera o dano ser gravado E o processador encerrar o tratamento desta notificação (silêncio registrado).
             withTimeout(20_000) {
-                while (!BancoDanificado.temDanoPendente(context)) delay(50)
+                while (
+                    !BancoDanificado.temDanoPendente(context) ||
+                    settings.lastDiagnostic != "Robô desligado; não respondeu (Diego Costa)"
+                ) {
+                    delay(20)
+                }
             }
-            delay(400)
 
             val sbn2 = notificacaoCliente(11, "chat-carlos-dano", "Carlos Mendes", "Oi", System.currentTimeMillis() - 200L)
             bandeja.set(arrayOf(sbn1, sbn2))
-            service.onNotificationPosted(sbn2)
-            delay(400)
+            postarComRoboDesligadoEEsperar(service, sbn2)
 
             assertTrue("nenhuma resposta pode sair ao achar o arquivo danificado", shadowOf(context).broadcastIntents.isEmpty())
             assertFalse(settings.operationalEnabled)
