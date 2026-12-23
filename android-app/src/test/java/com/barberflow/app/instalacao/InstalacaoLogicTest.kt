@@ -770,4 +770,35 @@ class InstalacaoLogicTest {
         assertEquals(InstallItem.ATIVACAO, summarizeInstallation(semAtivacao, cleanOutbox, false).actionItem)
         assertEquals(Destination.InstalacaoItem(InstallItem.ATIVACAO), evaluateRobotSwitch(semAtivacao).fixDestination)
     }
+
+    @Test
+    fun `funcionamentoRowPresentation raises attention with adega mismatch subtitle only when timezone differs`() {
+        val okSummary = summarizeInstallation(activeRobot, cleanOutbox, batteryRestricted = false)
+        val checkingSummary = summarizeInstallation(null, null, batteryRestricted = null)
+
+        val normal = funcionamentoRowPresentation(okSummary, timezoneMismatch = false)
+        assertEquals(
+            FuncionamentoRowPresentation(
+                subtitle = "Diagnóstico e fuso horário",
+                status = InstallStatus.OK,
+                trailingLabel = "Tudo certo",
+            ),
+            normal,
+        )
+
+        val mismatch = funcionamentoRowPresentation(okSummary, timezoneMismatch = true)
+        assertEquals(
+            FuncionamentoRowPresentation(
+                subtitle = "O celular e a adega estão em horários diferentes. Toque aqui para conferir.",
+                status = InstallStatus.ATTENTION,
+                trailingLabel = "Atenção",
+            ),
+            mismatch,
+        )
+
+        val mismatchWhileChecking = funcionamentoRowPresentation(checkingSummary, timezoneMismatch = true)
+        assertEquals(InstallStatus.ATTENTION, mismatchWhileChecking.status)
+        assertEquals("Atenção", mismatchWhileChecking.trailingLabel)
+        assertEquals(FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE, mismatchWhileChecking.subtitle)
+    }
 }

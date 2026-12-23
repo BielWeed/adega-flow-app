@@ -611,4 +611,68 @@ class AdegaScreenTest : ShellHarness() {
         activity.shows("ADEGA DA PRAÇA")
         activity.doesNotShow(warning)
     }
+
+    @Test
+    fun `typing a foreign phone warns before saving and still allows saving`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.click("Pix com a chave da loja")
+        activity.shows("Chave Pix", "Salvar")
+
+        activity.setText("Chave Pix", "+1 (555) 123-4567")
+        activity.setText("Nome do titular", "José da Silva")
+
+        // Antes de salvar: avisa claramente que vai como telefone de outro país, nunca como "Celular".
+        activity.shows(
+            "Vai como telefone de outro país: +15551234567. " +
+                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234.",
+        )
+        activity.doesNotShow("Celular: +15551234567")
+
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.settings() }, { it.pixKey == "+15551234567" })
+        assertEquals("+15551234567", saved.pixKey)
+        assertEquals("José da Silva", saved.pixHolderName)
+        assertTrue(saved.acceptPix)
+    }
+
+    @Test
+    fun `restored saved pix keys with outer spaces still trigger warnings on row, sheet and switch`() {
+        val repo = RoomStoreRepository(db)
+
+        // 1) Possível falta do 55 com espaços nas pontas: avisa na linha, avisa na folha e ainda permite salvar.
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = " +34999991234 ")) }
+        val missing55 = launchAdega()
+        missing55.shows("Confira a chave Pix: pode estar faltando o 55. Toque aqui.")
+        missing55.click("Pix com a chave da loja")
+        missing55.shows(
+            "Confira a chave Pix: pode estar faltando o 55. Hoje ela é +34999991234, um telefone de outro país. " +
+                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234.",
+        )
+        missing55.setText("Nome do titular", "Maria da Silva")
+        missing55.click("Salvar")
+        val kept = awaitDb({ repo.settings() }, { it.pixHolderName == "Maria da Silva" })
+        assertEquals("+34999991234", kept.pixKey)
+
+        // 2) Telefone +55 impagável com espaços nas pontas: avisa na linha, na folha e recusa re-salvar.
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = " +553478121234 ")) }
+        val unpayable = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.ADEGA)))
+        unpayable.shows("Este telefone não recebe Pix. Toque aqui para trocar a chave.")
+        unpayable.click("Pix com a chave da loja")
+        unpayable.shows("Chave Pix inválida.")
+        unpayable.setText("Nome do titular", "José da Silva")
+        unpayable.click("Salvar")
+        Thread.sleep(200)
+        settle()
+        assertEquals("", runBlocking { repo.settings().pixHolderName })
+
+        // 3) Telefone fixo com espaços nas pontas e Pix desligado: ligar pela chave pede outra chave.
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = false, pixKey = " +553432101234 ")) }
+        val landline = relaunch(AppNavigationState().navigate(Destination.Tab(MainTab.ADEGA)))
+        landline.clickByContentDescription("Ativar Pix com a chave da loja")
+        Thread.sleep(200)
+        settle()
+        assertFalse(runBlocking { repo.settings().acceptPix })
+        landline.shows(landlineNotice)
+    }
 }

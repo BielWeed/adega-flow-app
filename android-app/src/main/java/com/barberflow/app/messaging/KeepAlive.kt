@@ -10,6 +10,7 @@ import com.barberflow.app.activation.ActivationProblem
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.DataMaintenanceLock
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -37,6 +38,13 @@ object KeepAlive {
     /** Pedir e parar sob a MESMA trava: conferir "há início pendente?" e chamar `stopService` viram um passo só. */
     private val startStopLock = Any()
     @Volatile private var lastStartAt = 0L
+    /**
+     * Sequência de pedidos de início: impede que a limpeza ao fim de [start] sobrescreva uma recusa ou falha
+     * recém-registrada por [RoboLigadoService] no mesmo pedido.
+     */
+    private val startSequence = AtomicLong(0L)
+    @Volatile private var lastForegroundRefusedSequence = 0L
+    @Volatile private var lastForegroundFailureSequence = 0L
 
     /**
      * Há um `startForegroundService` que ainda não chegou ao `startForeground`? Parar o serviço NESSA janela derruba o
@@ -56,8 +64,39 @@ object KeepAlive {
 
     /** Só para teste: esquece qualquer início pendente de um teste anterior. */
     internal fun resetPendingForTest() {
-        pendingStarts.set(0)
-        lastStartAt = 0L
+        synchronized(startStopLock) {
+            pendingStarts.set(0)
+            lastStartAt = 0L
+            lastForegroundRefusedSequence = 0L
+            lastForegroundFailureSequence = 0L
+        }
+    }
+
+    /**
+     * Registra recusa de `startForeground` dentro de [RoboLigadoService], sob [startStopLock] para não
+     * perder corrida com a limpeza de [start]. Na Adega o modo segue ligado na pausa da dona.
+     */
+    internal fun recordForegroundRefusal(
+        context: Context,
+        reason: String,
+        markRefused: Boolean,
+        preserveFailure: Boolean = markRefused,
+    ) {
+        val app = context.applicationContext
+        synchronized(startStopLock) {
+            val currentSeq = startSequence.get()
+            if (preserveFailure) {
+                lastForegroundFailureSequence = currentSeq
+            }
+            if (markRefused) {
+                lastForegroundRefusedSequence = currentSeq
+            }
+            val watchState = RobotWatchState(app)
+            watchState.recordKeepAliveFailure(reason)
+            if (markRefused) {
+                watchState.keepAliveStartRefused = enabled() && MessagingSettings(app).operationalEnabled
+            }
+        }
     }
 
     /**
@@ -72,7 +111,9 @@ object KeepAlive {
             RobotWatchState(app).keepAliveStartRefused = false
             return false
         }
+        var attempt = 0L
         val failure: Exception? = synchronized(startStopLock) {
+            attempt = startSequence.incrementAndGet()
             // Marca ANTES de pedir: um stop concorrente já enxerga o início a caminho.
             pendingStarts.incrementAndGet()
             lastStartAt = clock()
@@ -85,17 +126,26 @@ object KeepAlive {
             }
         }
         if (failure == null) {
-            val watchState = RobotWatchState(app)
-            watchState.clearKeepAliveFailure()
-            // Apaga só a recusa: nunca mexe em keepAliveStoppedForLicense (o serviço pode tê-la ligado ao conferir a licença).
-            watchState.keepAliveStartRefused = false
+            synchronized(startStopLock) {
+                val watchState = RobotWatchState(app)
+                if (lastForegroundFailureSequence < attempt) {
+                    watchState.clearKeepAliveFailure()
+                }
+                if (lastForegroundRefusedSequence < attempt) {
+                    // Apaga só a recusa: nunca mexe em keepAliveStoppedForLicense (o serviço pode tê-la ligado ao conferir a licença).
+                    watchState.keepAliveStartRefused = false
+                }
+            }
             return true
         }
         // Marcado aqui para valer em todo caminho (ouvinte que voltou, dona ligou, boot): o vigia tenta de novo.
-        RobotWatchState(app).keepAliveStartRefused = true
-        val recorded = RobotWatchState(app).recordKeepAliveFailure(
-            "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
-        )
+        val recorded = synchronized(startStopLock) {
+            val watchState = RobotWatchState(app)
+            watchState.keepAliveStartRefused = true
+            watchState.recordKeepAliveFailure(
+                "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
+            )
+        }
         if (recorded) Log.w(TAG, "modo robô ligado recusado: ${failure.javaClass.simpleName}")
         return false
     }

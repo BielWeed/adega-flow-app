@@ -920,4 +920,51 @@ class RobotWatchdogTest {
         assertEquals("mudança de hora comum não aumenta disconnectedStrikes", 1, state.disconnectedStrikes)
         assertNull(alert())
     }
+
+    @Test fun `clock change clearing an activation alert does not count as a disconnection round or raise DESCONECTADO`() {
+        var nowMs = 1_700_000_000_000L
+        RobotWatchdog.clock = { nowMs }
+        val state = RobotWatchState(context)
+
+        for (kind in listOf(RobotAlertKind.ATIVACAO, RobotAlertKind.TESTE_VENCIDO, RobotAlertKind.PLANO_VENCIDO)) {
+            RobotAlerts(context).clear()
+            RobotWatchdog.cancel(context)
+            KeepAlive.resetPendingForTest()
+            starts.clear()
+            rebinds = 0
+            MessagingSettings(context).setListenerConnected(false)
+
+            assertTrue(RobotAlerts(context).raise(kind))
+            state.disconnectedStrikes = 1
+
+            nowMs += 60_000L
+            RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+
+            // Efeito observável primeiro: tira o aviso de ativação, tenta religar e NÃO levanta DESCONECTADO.
+            assertNull("${kind.name}: mudança de hora não pode levantar aviso de desconexão", alert())
+            assertEquals("${kind.name}: ainda tenta religar o ouvinte", 1, rebinds)
+            assertEquals("${kind.name}: religa o modo robô ligado", 1, starts.size)
+            assertEquals("${kind.name}: arma o próximo alarme do vigia", 1, alarms().size)
+            // Marca interna depois: aviso limpo e strikes preservados em 1.
+            assertNull(state.activeAlertKind)
+            assertEquals("${kind.name}: mudança de hora não soma strike de desconexão", 1, state.disconnectedStrikes)
+        }
+
+        // Controle: na rodada normal de 10 minutos seguinte, o strike 1 ainda permite levantar DESCONECTADO.
+        nowMs += RobotWatchdog.INTERVAL_MS
+        RobotWatchdog.run(context)
+        val raised = requireNotNull(alert())
+        assertEquals(RobotAlerts.TEXT_DESCONECTADO, raised.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+        assertEquals(2, state.disconnectedStrikes)
+
+        // Se o AppStartup.recover reconectar o ouvinte durante a mudança de hora, zera strikes normalmente.
+        RobotAlerts(context).clear()
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.PLANO_VENCIDO))
+        state.disconnectedStrikes = 1
+        AppStartup.listenerRebinder = { MessagingSettings(context).setListenerConnected(true) }
+        nowMs += 60_000L
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        assertNull(alert())
+        assertEquals(0, state.disconnectedStrikes)
+    }
 }

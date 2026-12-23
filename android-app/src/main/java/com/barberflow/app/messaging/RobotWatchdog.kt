@@ -118,7 +118,7 @@ internal object RobotWatchdog {
      * [expectedTickAt] vem do receptor quando o alarme disparou (ele zera `nextTickAt` antes de sair de `onReceive`);
      * fora disso, lê de `watchState.nextTickAt` antes de zerar.
      */
-    fun run(context: Context, expectedTickAt: Long? = null) {
+    fun run(context: Context, expectedTickAt: Long? = null, countsAsRound: Boolean = true) {
         val app = context.applicationContext
         var robotActive = false
         try {
@@ -219,7 +219,7 @@ internal object RobotWatchdog {
                 KeepAlive.start(app)
             }
             robotActive = true
-            runRobotChecks(app, licensed)
+            runRobotChecks(app, licensed, countsAsRound)
         } catch (error: Exception) {
             Log.w(TAG, "rodada do vigia falhou: ${error.javaClass.simpleName}")
         }
@@ -269,7 +269,7 @@ internal object RobotWatchdog {
         DEFAULT_STORE_ZONE
     }
 
-    private fun runRobotChecks(app: Context, licensed: Boolean) {
+    private fun runRobotChecks(app: Context, licensed: Boolean, countsAsRound: Boolean) {
         val settings = MessagingSettings(app)
         val state = RobotWatchState(app)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
@@ -301,7 +301,9 @@ internal object RobotWatchdog {
             true -> Unit
         }
         val strikes = state.disconnectedStrikes
-        state.disconnectedStrikes = strikes + 1
+        if (countsAsRound) {
+            state.disconnectedStrikes = strikes + 1
+        }
         // Tenta religar ANTES de levantar aviso: uma falha ao pedir o religar nunca impede o aviso abaixo.
         try {
             AppStartup.recover(app)
@@ -315,7 +317,7 @@ internal object RobotWatchdog {
         }
         // Pausada pela dona ou por segurança: ela já sabe, e não é queda. Só religa, em silêncio. A pausa da hora volta
         // sozinha: o ouvinte caído a deixaria voltar calada, então avisa.
-        if (strikes >= 1 && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
+        if (countsAsRound && strikes >= 1 && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
             RobotAlerts(app).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
         }
     }
@@ -408,7 +410,7 @@ internal object RobotWatchdog {
         try {
             if (!robotShouldRun(app)) return
             if (RobotAlerts.isActivationKind(RobotWatchState(app).activeAlertKind)) {
-                run(app)
+                run(app, countsAsRound = false)
             } else {
                 reconcileRobotExtras(app)
             }

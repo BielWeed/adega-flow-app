@@ -9,8 +9,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.conversation.OrderInput
+import com.barberflow.app.adega.conversation.OrderTurnRunner
+import com.barberflow.app.adega.conversation.RoomOrderCustomerWrites
+import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.CreateOrderResult
@@ -23,6 +28,7 @@ import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StatusChangeResult
+import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.data.BotSettingsEntity
@@ -48,6 +54,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.TimeZone
 
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp")
@@ -658,5 +665,176 @@ class PedidosScreenTest : ShellHarness() {
         }
         assertEquals(OrderStatus.CANCELLED, cancelled?.order?.status)
         activity.shows("Pedido #1 cancelado.")
+    }
+
+    private fun roomOrderTurnRunner(): OrderTurnRunner = OrderTurnRunner(
+        catalog = RoomCatalogRepository(db),
+        store = RoomStoreRepository(db),
+        orders = OrderStore(db),
+        customers = RoomCustomerRepository(db),
+        writes = RoomOrderCustomerWrites(db),
+        sessions = RoomOrderSessionStore(db),
+    )
+
+    @Test
+    fun `store in Manaus with device in Sao Paulo keeps badge, cashier, card time, sheet, courier text and robot in agreement`() {
+        val previousTimeZone = TimeZone.getDefault()
+        val manaus = ZoneId.of("America/Manaus")
+        // Quinta 17/12/2026 às 21:30 em Manaus (= 22:30 em São Paulo). Turno 18:00–22:00: aberto em Manaus, fechado em SP.
+        val nowAt2130Manaus = ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(21, 30), manaus).toInstant().toEpochMilli()
+        val anaCreatedAt2115Manaus = ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(21, 15), manaus).toInstant().toEpochMilli()
+        // 05:30 em Manaus (= 06:30 em SP): antes da virada das 06:00 em Manaus (ontem), mas depois das 06:00 em SP (hoje).
+        val marcosCreatedAt0530Manaus = ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(5, 30), manaus).toInstant().toEpochMilli()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Sao_Paulo"))
+            pedidosNowEpochMs = { nowAt2130Manaus }
+
+            val createdAna = runBlocking {
+                db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = manaus.id))
+                val store = OrderStore(db)
+                val anaDraft = OrderDraft(
+                    orderKey = "ord-ana-manaus",
+                    clientId = "cli-ana",
+                    conversationId = chatAna,
+                    items = listOf(
+                        OrderDraftItem(heineken.id, fardo.id, Temperature.COLD, 1, 6990L),
+                        OrderDraftItem(gelo.id, geloPack.id, Temperature.NONE, 1, 1400L),
+                    ),
+                    customerBringsDeposit = null,
+                    neighborhoodId = jardimAmerica.id,
+                    deliveryAddress = "Rua das Flores, 120",
+                    deliveryReference = "portão azul",
+                    hasLocationPin = false,
+                    paymentMethod = PaymentMethod.CASH,
+                    cashChangeForCents = 10_000L,
+                    expectedTotalCents = 8990L,
+                )
+                val ana = (store.createOrder(anaDraft, anaCreatedAt2115Manaus) as CreateOrderResult.Created).order
+                assertTrue(store.moveStatus(ana.order.id, OrderStatus.ACCEPTED, anaCreatedAt2115Manaus + 60_000L) is StatusChangeResult.Moved)
+
+                val marcosDraft = OrderDraft(
+                    orderKey = "ord-marcos-ontem-manaus",
+                    clientId = "cli-marcos",
+                    conversationId = chatMarcos,
+                    items = listOf(OrderDraftItem(heineken.id, fardo.id, Temperature.NATURAL, 1, 5900L)),
+                    customerBringsDeposit = null,
+                    neighborhoodId = jardimAmerica.id,
+                    deliveryAddress = "Av. Brasil, 400",
+                    deliveryReference = "",
+                    hasLocationPin = false,
+                    paymentMethod = PaymentMethod.PIX,
+                    cashChangeForCents = null,
+                    expectedTotalCents = 6500L,
+                )
+                val marcos = (store.createOrder(marcosDraft, marcosCreatedAt0530Manaus) as CreateOrderResult.Created).order
+                assertTrue(store.moveStatus(marcos.order.id, OrderStatus.ACCEPTED, marcosCreatedAt0530Manaus + 60_000L) is StatusChangeResult.Moved)
+                assertTrue(store.moveStatus(marcos.order.id, OrderStatus.OUT_FOR_DELIVERY, marcosCreatedAt0530Manaus + 120_000L) is StatusChangeResult.Moved)
+                assertTrue(store.moveStatus(marcos.order.id, OrderStatus.DELIVERED, marcosCreatedAt0530Manaus + 180_000L) is StatusChangeResult.Moved)
+
+                val storeRepo = RoomStoreRepository(db)
+                storeRepo.saveHours(StoreHours("h-qui", dayOfWeek = 4, openMinute = 18 * 60, closeMinute = 22 * 60))
+                storeRepo.saveSettings(storeRepo.settings().copy(isOpen = true, useSchedule = true))
+                requireNotNull(store.order(ana.order.id))
+            }
+
+            // Efeito no robô: 21:30 em Manaus está dentro do turno 18:00–22:00.
+            val runner = roomOrderTurnRunner()
+            val robotOpen = runBlocking { runner.storeOpen(nowAt2130Manaus) }
+            val robotTurn = runBlocking {
+                runner.run(chatAna, "cli-ana", OrderInput("Oi"), nowAt2130Manaus, withEmojis = true, timeoutMinutes = 30)
+            }
+            assertTrue("robô deve considerar a adega aberta às 21:30 de Manaus", robotOpen)
+            assertFalse("robô não pode dizer que está fechado", robotTurn.reply.orEmpty().contains("fechados", ignoreCase = true))
+
+            // Efeito na tela Pedidos: selo, caixa "hoje" (só Ana R$ 89,90; Marcos 05:30 Manaus é de ontem) e hora do cartão (21:15).
+            val activity = launch(null)
+            activity.shows(
+                "Loja aberta",
+                "R$ 89,90",
+                "Pix R$ 0 · Cartão R$ 0 · Dinheiro R$ 89,90",
+                "#1 · 21:15 · ACEITO",
+                "Ana Paula",
+            )
+            activity.doesNotShow("Fora do horário", "#1 · 22:15 · ACEITO", "R$ 154,90")
+
+            // Folha do pedido e texto ao entregador também usam o fuso de Manaus (21:15, não 22:15 de SP).
+            activity.click("Ana Paula")
+            activity.shows("#1 · 21:15", "Mandar ao entregador")
+            assertTrue(
+                "folha do pedido não pode mostrar hora de SP (22:15); tem: ${texts(activity)}",
+                texts(activity).none { it.contains("22:15") },
+            )
+            activity.click("Mandar ao entregador")
+            val chooser = activity.awaitStartedActivity()
+            @Suppress("DEPRECATION")
+            val inner = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            val courierBody = requireNotNull(inner.getStringExtra(Intent.EXTRA_TEXT))
+            assertEquals(OrderMessages.courierText(createdAna, withEmojis = true, zone = manaus), courierBody)
+            assertTrue("texto ao entregador deve trazer hora de Manaus (21:15); veio: $courierBody", courierBody.contains("(21:15)"))
+            assertFalse("texto ao entregador não pode trazer hora de SP (22:15)", courierBody.contains("(22:15)"))
+        } finally {
+            TimeZone.setDefault(previousTimeZone)
+        }
+    }
+
+    @Test
+    fun `store in Sao Paulo with device in Manaus keeps badge, card time and robot in agreement`() {
+        val previousTimeZone = TimeZone.getDefault()
+        val saoPaulo = ZoneId.of("America/Sao_Paulo")
+        // Quinta 17/12/2026 às 22:30 em São Paulo (= 21:30 em Manaus). Turno 18:00–22:00: fora do horário em SP, aberto em Manaus.
+        val nowAt2230Sp = ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(22, 30), saoPaulo).toInstant().toEpochMilli()
+        val anaCreatedAt2215Sp = ZonedDateTime.of(LocalDate.of(2026, 12, 17), LocalTime.of(22, 15), saoPaulo).toInstant().toEpochMilli()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Manaus"))
+            pedidosNowEpochMs = { nowAt2230Sp }
+
+            runBlocking {
+                db.dao().saveSettings(BotSettingsEntity(paused = true, timezone = saoPaulo.id))
+                val store = OrderStore(db)
+                val anaDraft = OrderDraft(
+                    orderKey = "ord-ana-sp",
+                    clientId = "cli-ana",
+                    conversationId = chatAna,
+                    items = listOf(OrderDraftItem(heineken.id, fardo.id, Temperature.COLD, 1, 6990L)),
+                    customerBringsDeposit = null,
+                    neighborhoodId = jardimAmerica.id,
+                    deliveryAddress = "Rua das Flores, 120",
+                    deliveryReference = "portão azul",
+                    hasLocationPin = false,
+                    paymentMethod = PaymentMethod.PIX,
+                    cashChangeForCents = null,
+                    expectedTotalCents = 7590L,
+                )
+                val ana = (store.createOrder(anaDraft, anaCreatedAt2215Sp) as CreateOrderResult.Created).order
+                assertTrue(store.moveStatus(ana.order.id, OrderStatus.ACCEPTED, anaCreatedAt2215Sp + 60_000L) is StatusChangeResult.Moved)
+
+                val storeRepo = RoomStoreRepository(db)
+                storeRepo.saveHours(StoreHours("h-qui", dayOfWeek = 4, openMinute = 18 * 60, closeMinute = 22 * 60))
+                storeRepo.saveSettings(storeRepo.settings().copy(isOpen = true, useSchedule = true))
+            }
+
+            // Efeito no robô: 22:30 em São Paulo está fora do turno 18:00–22:00.
+            val runner = roomOrderTurnRunner()
+            val robotOpen = runBlocking { runner.storeOpen(nowAt2230Sp) }
+            val robotTurn = runBlocking {
+                runner.run(chatAna, "cli-ana", OrderInput("Oi"), nowAt2230Sp, withEmojis = true, timeoutMinutes = 30)
+            }
+            assertFalse("robô deve considerar a adega fora do horário às 22:30 de SP", robotOpen)
+            assertTrue(
+                "robô deve responder que está fechado; veio: ${robotTurn.reply}",
+                robotTurn.reply.orEmpty().contains("fechados", ignoreCase = true),
+            )
+
+            // Efeito na tela Pedidos: concorda com o robô ("Fora do horário") e mostra 22:15 (SP), não 21:15 (Manaus).
+            val activity = launch(null)
+            activity.shows("Fora do horário", "#1 · 22:15 · ACEITO", "Ana Paula")
+            activity.doesNotShow("Loja aberta")
+            assertTrue(
+                "tela não pode mostrar hora de Manaus (21:15); tem: ${texts(activity)}",
+                texts(activity).none { it.contains("21:15") },
+            )
+        } finally {
+            TimeZone.setDefault(previousTimeZone)
+        }
     }
 }

@@ -79,6 +79,7 @@ import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.adega.domain.StoreAvailability
 import com.barberflow.app.adega.domain.StoreClosedReason
+import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.StoreStatus
 import com.barberflow.app.data.AppDatabase
@@ -104,6 +105,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalTime
@@ -163,45 +165,58 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
-    val zone = ZoneId.systemDefault()
+    val zoneLoaded = data.botSettingsLoaded
+    val zone = data.zone
     val businessDate = CashierDay.businessDate(nowEpochMs, zone)
     // Falha de leitura nunca vira "sem pedidos": mostra aviso com "Tentar de novo" (revisão Opus T3, I1).
     var readRetry by remember(orderStore) { mutableIntStateOf(0) }
     var readFailed by remember(orderStore, readRetry) { mutableStateOf(false) }
     val onReadFailure: () -> Unit = { readFailed = true }
-    val ordersFlow = remember(orderStore, businessDate, zone, readRetry) {
-        val fromEpochMs = ordersBoardFrom(nowEpochMs, zone)
-        safeDatabaseFlow(
-            {
-                combine(
-                    orderStore.observeOpenOrders(),
-                    orderStore.observeOrdersSince(fromEpochMs),
-                ) { openOrders, todayOrders ->
-                    (openOrders + todayOrders).distinctBy { it.id }
-                }
-            },
-            onReadFailure,
-        )
+    val ordersFlow = remember(orderStore, zoneLoaded, businessDate, zone, readRetry) {
+        if (!zoneLoaded) {
+            emptyFlow()
+        } else {
+            val fromEpochMs = ordersBoardFrom(nowEpochMs, zone)
+            safeDatabaseFlow(
+                {
+                    combine(
+                        orderStore.observeOpenOrders(),
+                        orderStore.observeOrdersSince(fromEpochMs),
+                    ) { openOrders, todayOrders ->
+                        (openOrders + todayOrders).distinctBy { it.id }
+                    }
+                },
+                onReadFailure,
+            )
+        }
     }
     val ordersOrNull: List<Order>? by ordersFlow.collectAsState(initial = null)
     val orders = ordersOrNull.orEmpty()
-    val ordersReady = !readFailed && ordersOrNull != null
+    val ordersReady = !readFailed && zoneLoaded && ordersOrNull != null
 
-    val storeSettings by remember(storeRepo, readRetry) {
+    val storeSettingsOrNull: StoreSettings? by remember(storeRepo, readRetry) {
         safeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
-    }.collectAsState(initial = StoreSettings())
+    }.collectAsState(initial = null)
 
-    val storeHours by remember(storeRepo, readRetry) {
+    val storeHoursOrNull: List<StoreHours>? by remember(storeRepo, readRetry) {
         safeDatabaseFlow({ storeRepo.observeHours() }, onReadFailure)
-    }.collectAsState(initial = emptyList())
+    }.collectAsState(initial = null)
 
-    val storeStatus = remember(storeSettings, storeHours, nowEpochMs, zone) {
-        StoreAvailability.evaluate(
-            settings = storeSettings,
-            hours = storeHours,
-            now = Instant.ofEpochMilli(nowEpochMs),
-            zone = zone,
-        )
+    // Só avalia "Loja aberta / Fora do horário / Loja fechada" depois de ler fuso, configuração e turnos:
+    // antes disso a tela não pode piscar estado errado.
+    val storeStatus = remember(zoneLoaded, storeSettingsOrNull, storeHoursOrNull, nowEpochMs, zone) {
+        val settings = storeSettingsOrNull
+        val hours = storeHoursOrNull
+        if (!zoneLoaded || settings == null || hours == null) {
+            null
+        } else {
+            StoreAvailability.evaluate(
+                settings = settings,
+                hours = hours,
+                now = Instant.ofEpochMilli(nowEpochMs),
+                zone = zone,
+            )
+        }
     }
 
     val board = remember(orders, nowEpochMs, zone) {
@@ -213,8 +228,12 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     }
 
     val zonedNow = remember(nowEpochMs, zone) { Instant.ofEpochMilli(nowEpochMs).atZone(zone) }
-    val dateHeader = remember(zonedNow.toLocalDate()) { formatTodayDateHeader(zonedNow.toLocalDate()) }
-    val greeting = remember(zonedNow.hour) { adegaGreetingFor(zonedNow.toLocalTime()) }
+    val dateHeader = remember(zoneLoaded, zonedNow.toLocalDate()) {
+        if (zoneLoaded) formatTodayDateHeader(zonedNow.toLocalDate()) else ""
+    }
+    val greeting = remember(zoneLoaded, zonedNow.hour) {
+        if (zoneLoaded) adegaGreetingFor(zonedNow.toLocalTime()) else ""
+    }
 
     var showClosedToday by rememberSaveable { mutableStateOf(false) }
     var selectedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -241,40 +260,45 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 busy = host.busy,
                 onRobotClick = { host.navigate(Destination.RoboGuia) },
                 onStoreClick = {
-                    val nextOpen = !storeSettings.isOpen
-                    host.execute {
-                        finishDespiteRotation { storeRepo.setOpen(nextOpen) }
-                        if (nextOpen) "Loja aberta." else "Loja fechada."
+                    val currentSettings = storeSettingsOrNull
+                    if (currentSettings != null) {
+                        val nextOpen = !currentSettings.isOpen
+                        host.execute {
+                            finishDespiteRotation { storeRepo.setOpen(nextOpen) }
+                            if (nextOpen) "Loja aberta." else "Loja fechada."
+                        }
                     }
                 },
             )
         }
 
-        // Aparelho ainda não ativado (ou teste/plano vencido): atalho direto para Ativação ou envio do código.
-        buildActivationBanner(robotStatus, data.zone)?.let { banner ->
-            item(key = "activation-banner") {
-                PedidosActionBanner(
-                    text = banner.text,
-                    actionLabel = banner.actionLabel,
-                    onClick = {
-                        val code = robotStatus?.deviceCode
-                        // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
-                        if (banner.sharesDeviceCode && code != null && shareDeviceCode(context, code)) Unit
-                        else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
-                    },
-                )
+        if (zoneLoaded) {
+            // Aparelho ainda não ativado (ou teste/plano vencido): atalho direto para Ativação ou envio do código.
+            buildActivationBanner(robotStatus, data.zone)?.let { banner ->
+                item(key = "activation-banner") {
+                    PedidosActionBanner(
+                        text = banner.text,
+                        actionLabel = banner.actionLabel,
+                        onClick = {
+                            val code = robotStatus?.deviceCode
+                            // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
+                            if (banner.sharesDeviceCode && code != null && shareDeviceCode(context, code)) Unit
+                            else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                        },
+                    )
+                }
             }
-        }
 
-        // Teste grátis em andamento: faixa fixa com o dia em que termina (destaque faltando 2 dias ou menos).
-        buildTrialBanner(robotStatus, data.zone)?.let { banner ->
-            item(key = "trial-banner") {
-                PedidosActionBanner(
-                    text = banner.text,
-                    actionLabel = banner.actionLabel,
-                    highlighted = banner.highlighted,
-                    onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
-                )
+            // Teste grátis em andamento: faixa fixa com o dia em que termina (destaque faltando 2 dias ou menos).
+            buildTrialBanner(robotStatus, data.zone)?.let { banner ->
+                item(key = "trial-banner") {
+                    PedidosActionBanner(
+                        text = banner.text,
+                        actionLabel = banner.actionLabel,
+                        highlighted = banner.highlighted,
+                        onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
+                    )
+                }
             }
         }
 
@@ -309,14 +333,14 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             item(key = "cashier") {
                 CashierDarkCard(model = board.cashier)
             }
-        }
 
-        item(key = "queue-header") {
-            OrdersSectionHeader(
-                newCount = board.newCount,
-                showClosedToday = showClosedToday,
-                onToggleClosedToday = { showClosedToday = !showClosedToday },
-            )
+            item(key = "queue-header") {
+                OrdersSectionHeader(
+                    newCount = board.newCount,
+                    showClosedToday = showClosedToday,
+                    onToggleClosedToday = { showClosedToday = !showClosedToday },
+                )
+            }
         }
 
         if (readFailed) {
@@ -328,7 +352,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     },
                 )
             }
-        } else if (ordersOrNull == null) {
+        } else if (!ordersReady) {
             // Carregando: nada a mostrar ainda (não confundir com "nenhum pedido").
         } else if (board.queue.isEmpty()) {
             item(key = "empty-queue") {
@@ -438,17 +462,19 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
-    selectedOrderId?.let { orderId ->
-        val liveOrder = remember(orders, orderId) { orders.find { it.id == orderId } }
-        OrderDetailSheet(
-            db = db,
-            host = host,
-            orderId = orderId,
-            liveOrder = liveOrder,
-            nowEpochMs = nowEpochMs,
-            zone = zone,
-            onDismiss = { selectedOrderId = null },
-        )
+    if (zoneLoaded) {
+        selectedOrderId?.let { orderId ->
+            val liveOrder = remember(orders, orderId) { orders.find { it.id == orderId } }
+            OrderDetailSheet(
+                db = db,
+                host = host,
+                orderId = orderId,
+                liveOrder = liveOrder,
+                nowEpochMs = nowEpochMs,
+                zone = zone,
+                onDismiss = { selectedOrderId = null },
+            )
+        }
     }
 
     rejectCandidateId?.let { candidateId ->
@@ -501,7 +527,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 @Composable
 private fun StatusChipsRow(
     robotStatus: RobotStatus?,
-    storeStatus: StoreStatus,
+    storeStatus: StoreStatus?,
     busy: Boolean,
     onRobotClick: () -> Unit,
     onStoreClick: () -> Unit,
@@ -509,27 +535,6 @@ private fun StatusChipsRow(
     val robotActive = robotStatus?.isActive == true
     val robotLabel = if (robotActive) "Robô atendendo" else "Robô parado"
     val robotDotColor = if (robotActive) BarberColors.Ok else MaterialTheme.colorScheme.primary
-
-    val (storeLabel, storeBg, storeDot, storeTextColor) = when {
-        storeStatus.open -> Quad(
-            "Loja aberta",
-            MaterialTheme.colorScheme.tertiaryContainer,
-            BarberColors.OkText,
-            BarberColors.OkText,
-        )
-        storeStatus.closedReason == StoreClosedReason.OUTSIDE_HOURS -> Quad(
-            "Fora do horário",
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        else -> Quad(
-            "Loja fechada",
-            ClosedChipBg,
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.primary,
-        )
-    }
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -564,31 +569,54 @@ private fun StatusChipsRow(
             }
         }
 
-        Surface(
-            onClick = onStoreClick,
-            enabled = !busy,
-            shape = CircleShape,
-            color = storeBg,
-            modifier = Modifier.heightIn(min = 44.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (storeStatus != null) {
+            val (storeLabel, storeBg, storeDot, storeTextColor) = when {
+                storeStatus.open -> Quad(
+                    "Loja aberta",
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    BarberColors.OkText,
+                    BarberColors.OkText,
+                )
+                storeStatus.closedReason == StoreClosedReason.OUTSIDE_HOURS -> Quad(
+                    "Fora do horário",
+                    MaterialTheme.colorScheme.surfaceVariant,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Quad(
+                    "Loja fechada",
+                    ClosedChipBg,
+                    MaterialTheme.colorScheme.primary,
+                    MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Surface(
+                onClick = onStoreClick,
+                enabled = !busy,
+                shape = CircleShape,
+                color = storeBg,
+                modifier = Modifier.heightIn(min = 44.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(storeDot),
-                )
-                Text(
-                    text = storeLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = storeTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(storeDot),
+                    )
+                    Text(
+                        text = storeLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = storeTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

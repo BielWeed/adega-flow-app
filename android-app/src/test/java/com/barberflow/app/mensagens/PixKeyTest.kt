@@ -197,4 +197,36 @@ class PixKeyTest {
         assertNull(normalizePixKey("12ABC34501DE36"))
         assertNull(normalizePixKey("ABCDEFGHIJKLMN"))
     }
+
+    @Test
+    fun `foreign phones are flagged and described as foreign phone instead of Celular`() {
+        val foreignPhones = listOf("+15551234567", "+351912345678", "+52999991234", "+34612345678", "+8613812345678")
+        for (phone in foreignPhones) {
+            assertTrue(phone, isForeignPhoneKey(phone))
+            assertEquals(phone, "telefone de outro país", describePixKey(phone))
+        }
+
+        // Controle: celular brasileiro (+55) e outras chaves continuam com o rótulo de sempre.
+        assertFalse(isForeignPhoneKey("+5534999991234"))
+        assertEquals("Celular", describePixKey("+5534999991234"))
+        assertFalse(isForeignPhoneKey("52998224725"))
+        assertFalse(isForeignPhoneKey("a@b.com"))
+    }
+
+    @Test
+    fun `saved phone checks trim outer spaces from restored keys`() {
+        listOf(" +553432101234 ", "  +553478121234  ", " +552399991234 ").forEach {
+            assertTrue(it, isUnpayableSavedPhone(it))
+        }
+        listOf(" +5534999991234 ", " 529.982.247-25 ", " a@b.com ", " +15551234567 ").forEach {
+            assertFalse(it, isUnpayableSavedPhone(it))
+        }
+
+        listOf(" +34999991234 ", "  +34 99999-1234  ", " +5 34 99999-1234 ").forEach {
+            assertTrue(it, mayBeMissing55(it))
+        }
+        listOf(" +5534999991234 ", " +553432101234 ", " +15551234567 ", " +34612345678 ", " a@b.com ").forEach {
+            assertFalse(it, mayBeMissing55(it))
+        }
+    }
 }

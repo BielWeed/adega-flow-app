@@ -72,7 +72,10 @@ import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.mensagens.describePixKey
+import com.barberflow.app.mensagens.isForeignPhoneKey
 import com.barberflow.app.mensagens.isLandlinePixKey
+import com.barberflow.app.mensagens.isUnpayableSavedPhone
+import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.mensagens.normalizePixKey
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
@@ -90,15 +93,13 @@ internal const val LANDLINE_PIX_KEY_MESSAGE =
  * Chave salva por versão antiga que o Pix não aceita: telefone fixo, ou +55 que não é celular (DDD que não existe, 8 números
  * que não são fixo). Só olha telefone: um CPF antigo guardado com pontos não pode virar aviso falso.
  */
-internal fun savedPixKeyNeedsChange(key: String): Boolean =
-    isLandlinePixKey(key) || (key.startsWith("+55") && normalizePixKey(key) == null)
+internal fun savedPixKeyNeedsChange(key: String): Boolean = isUnpayableSavedPhone(key)
 
 /**
  * Chave salva por versão antiga com "+" e outro código de país, que a regra de hoje recusa: "+34 99999-1234" era lido como
  * Espanha e o Pix ia para outra pessoa. Só avisa e deixa salvar: celular do Paraguai ou do Peru cai na mesma regra e pode ser certo.
  */
-internal fun savedPixKeyMayMiss55(key: String): Boolean =
-    key.startsWith("+") && !key.startsWith("+55") && normalizePixKey(key) == null
+internal fun savedPixKeyMayMiss55(key: String): Boolean = mayBeMissing55(key)
 
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
 
@@ -953,11 +954,12 @@ internal fun AdegaPixSheet(
         onFailed = { _, message -> sheetError = message },
     )
 
+    val savedKey = settings.pixKey.trim()
     val trimmedPreview = keyText.trim()
     // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar para ele.
-    val savedBadPhone = trimmedPreview == settings.pixKey && savedPixKeyNeedsChange(trimmedPreview)
+    val savedBadPhone = trimmedPreview == savedKey && savedPixKeyNeedsChange(trimmedPreview)
     val shownKeyError = keyError ?: when {
-        trimmedPreview == settings.pixKey && savedPixKeyMayMiss55(trimmedPreview) ->
+        trimmedPreview == savedKey && savedPixKeyMayMiss55(trimmedPreview) ->
             "Confira a chave Pix: pode estar faltando o 55. Hoje ela é $trimmedPreview, um telefone de outro país. " +
                 "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
         !savedBadPhone -> null
@@ -968,7 +970,7 @@ internal fun AdegaPixSheet(
         savedBadPhone -> null
         keyText.any { it == '\n' || it == '\r' } -> null
         trimmedPreview.isEmpty() -> null
-        trimmedPreview == settings.pixKey && settings.pixKey.isNotEmpty() -> trimmedPreview
+        trimmedPreview == savedKey && savedKey.isNotEmpty() -> trimmedPreview
         else -> normalizePixKey(trimmedPreview)
     }
 
@@ -1000,7 +1002,14 @@ internal fun AdegaPixSheet(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
                     )
                 } else if (resolvedPreview != null) {
-                    Text("${describePixKey(resolvedPreview)}: $resolvedPreview")
+                    Text(
+                        if (isForeignPhoneKey(resolvedPreview)) {
+                            "Vai como ${describePixKey(resolvedPreview)}: $resolvedPreview. " +
+                                "Se o seu celular é do Brasil, digite de novo assim: (34) 99999-1234."
+                        } else {
+                            "${describePixKey(resolvedPreview)}: $resolvedPreview"
+                        },
+                    )
                 } else {
                     Text("Digite o CPF com pontos, o CNPJ, o celular com DDD entre parênteses, o e-mail ou a chave aleatória.")
                 }
@@ -1053,7 +1062,7 @@ internal fun AdegaPixSheet(
                 val normalizedKey: String? = when {
                     keyText.any { it == '\n' || it == '\r' } -> null
                     trimmedKey.isEmpty() -> ""
-                    trimmedKey == settings.pixKey && !savedPixKeyNeedsChange(trimmedKey) -> trimmedKey
+                    trimmedKey == savedKey && !savedPixKeyNeedsChange(trimmedKey) -> trimmedKey
                     else -> normalizePixKey(trimmedKey)
                 }
                 val nextKeyError = when {

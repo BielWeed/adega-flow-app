@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +128,11 @@ internal class OperationalDataFlows(
         )
     }
 }
+
+private data class LoadedBotSettings(
+    val loaded: Boolean,
+    val entity: BotSettingsEntity?,
+)
 
 /**
  * Dono do banco e das ações que gravam (exportar, restaurar, apagar, `execute`, aviso de resultado).
@@ -217,7 +223,13 @@ internal fun OperationalApp(
             onFailure = { conversationsFailed = true; retryAnswered = seq },
         )
     }.collectAsState(initial = null)
-    val botSettings: BotSettingsEntity? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.settings, onDbFailure) }.collectAsState(initial = null)
+    val botSettingsState: LoadedBotSettings by remember(dataFlows, dbRetry) {
+        safeDatabaseFlow(
+            { dataFlows.settings().map { entity -> LoadedBotSettings(loaded = true, entity = entity) } },
+            onDbFailure,
+        )
+    }.collectAsState(initial = LoadedBotSettings(loaded = false, entity = null))
+    val botSettings: BotSettingsEntity? = botSettingsState.entity
     var nav by rememberSaveable(stateSaver = AppNavigationState.Saver) {
         mutableStateOf(initialState ?: AppNavigationState.Initial)
     }
@@ -416,6 +428,7 @@ internal fun OperationalApp(
         conversationsLoaded = conversationsOrNull != null,
         conversationsFailed = conversationsFailed,
         conversationsRetrying = isRetryingConversations(),
+        botSettingsLoaded = botSettingsState.loaded,
     )
     val host = ScreenHost(
         busy = busy, execute = execute, navigate = navigate,
@@ -463,6 +476,16 @@ internal fun OperationalApp(
                         com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras(appContext) { messaging.clearLocalData() }
                     },
                 )
+                // Após "Apagar dados", comporta-se como aparelho novo (adota o fuso do Brasil sem religar o robô).
+                if (BancoDanificado.observar(appContext).value == null) {
+                    try {
+                        initializeStoreTimezoneIfEmpty(db)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Melhor esforço após apagar: nunca transforma a exclusão concluída em falha.
+                    }
+                }
                 executionState.markCommitted()
                 when (completion) {
                     RestoreCompletion.COMPLETE -> ERASE_COMPLETE_MESSAGE
