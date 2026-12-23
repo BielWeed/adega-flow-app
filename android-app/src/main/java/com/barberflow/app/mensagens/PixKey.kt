@@ -18,16 +18,8 @@ private val EMAIL_REGEX = Regex(
         "([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]{2,}$",
 )
 private val PHONE_CHARS = Regex("^\\+?[\\d\\s()\\-]+$")
-// Só os jeitos em que se escreve telefone daqui: [55] DDD (com ou sem parênteses) e 9 + 4 + 4 ou 4 + 4 números. Contar os dígitos
-// não basta: com um a mais, "55 99234-56780" vira um telefone que existe, de outra pessoa.
-private val BRAZILIAN_PHONE = Regex(
-    "^(?:(\\+?55)([\\s-]*))?(?:\\(\\s*(\\d{2})\\s*\\)|(\\d{2}))([\\s-]*)" +
-        "(9[\\s-]*\\d{4}[\\s-]*\\d{4}|[2-5]\\d{3}[\\s-]*\\d{4})$",
-)
-private val AREA_CODES = (
-    (11..19) + listOf(21, 22, 24, 27, 28) + (31..35) + listOf(37, 38) + (41..49) + listOf(51, 53, 54, 55) + (61..69) +
-        listOf(71, 73, 74, 75, 77, 79) + (81..89) + (91..99)
-    ).map { it.toString() }.toSet()
+private val AREA_CODE_55_FIRST = Regex("^\\(\\s*55\\s*\\)")
+private val AREA_CODE_AFTER_55 = Regex("^55\\s*\\(\\s*\\d{2}\\s*\\)")
 
 /** Devolve a chave pronta para salvar, ou `null` quando inválida ou com mais de uma leitura possível. */
 internal fun normalizePixKey(raw: String): String? {
@@ -54,11 +46,22 @@ internal fun normalizePixKey(raw: String): String? {
 
     val digits = trimmed.filter { it.isDigit() }
     // "+" ou parênteses só existem em telefone: uma leitura só.
-    if (trimmed.startsWith('+') && !digits.startsWith("55")) {
+    if (trimmed.startsWith('+')) {
+        // +55 é Brasil: mesmas regras do celular sem "+" (DDD válido, 9 na frente com 11 dígitos).
+        // Com +55 o DDD é obrigatório: "+55 99999-1234" viraria DDD 55 e mandaria o Pix para outra pessoa.
+        if (digits.startsWith("55")) return if (digits.length in 12..13) brazilianPhone(digits) else null
         // Nenhum código de país começa com 0 (E.164: +[1-9]...).
         return if (digits.length in 10..15 && digits[0] != '0') "+$digits" else null
     }
-    if (trimmed.startsWith('+') || '(' in trimmed || ')' in trimmed) return brazilianPhone(trimmed)
+    // "55 99234-56780": celular do DDD 55 com um dígito sobrando, ou fixo do DDD 99 com o 55 do país? Duas leituras: recusa.
+    // Só passa com o DDD no próprio parêntese, "55 (99) 3521-1234".
+    if (digits.length == 12 && digits.startsWith("559") && !AREA_CODE_AFTER_55.containsMatchIn(trimmed)) return null
+    if ('(' in trimmed || ')' in trimmed) {
+        // "(55)" na frente é o DDD do Rio Grande do Sul, não o código do país: com dígito sobrando, tirar o 55 mandaria o
+        // Pix para o DDD formado pelos números seguintes.
+        if (AREA_CODE_55_FIRST.containsMatchIn(trimmed)) return if (digits.length in 10..11) brazilianPhone(digits) else null
+        return brazilianPhone(digits)
+    }
 
     return when (digits.length) {
         // 11 números sem máscara de CPF: se fecha CPF E tem cara de celular, é ambíguo — recusa. Só CPF, é CPF;
@@ -66,28 +69,26 @@ internal fun normalizePixKey(raw: String): String? {
         11 -> when {
             isValidCpf(digits) && looksLikeCellphone(digits) -> null
             isValidCpf(digits) -> digits
-            else -> brazilianPhone(trimmed)
+            else -> brazilianPhone(digits)
         }
         // 14 números sem máscara: só CNPJ, e só se não começa com 0 (0 + operadora + celular fecharia por acaso).
         14 -> if (digits[0] != '0' && trimmed.all { it.isDigit() } && isValidCnpj(digits)) digits else null
-        else -> brazilianPhone(trimmed)
+        10, 12, 13 -> brazilianPhone(digits)
+        else -> null
     }
 }
 
-/** Celular ou fixo brasileiro com DDD que existe, com ou sem o 55 na frente. */
-private fun brazilianPhone(raw: String): String? {
-    val match = BRAZILIAN_PHONE.matchEntire(raw) ?: return null
-    val (country, afterCountry, areaInParens, bareArea, afterArea, rest) = match.destructured
-    val area = areaInParens + bareArea
-    if (area !in AREA_CODES) return null
-    val number = rest.filter { it.isDigit() }
-    // "55" sem "+" antes de um fixo também pode ser o DDD 55 de um celular com um número a mais: "55 9 9…" ou "55 19…".
-    // Só passa se não houver um 9 nesse lugar, ou se o DDD vier separado.
-    if (country == "55" && number.length == 8 && bareArea.isNotEmpty()) {
-        val areaAlone = afterCountry.isNotEmpty() && afterArea.isNotEmpty()
-        if (bareArea[0] == '9' || (bareArea[1] == '9' && !areaAlone)) return null
+/** Celular/telefone brasileiro: DDD (11–99) + 8 ou 9 dígitos, com ou sem o 55 na frente. */
+private fun brazilianPhone(digits: String): String? {
+    val national = when {
+        digits.length in 12..13 && digits.startsWith("55") -> digits.substring(2)
+        else -> digits
     }
-    return "+55$area$number"
+    if (national.length !in 10..11 || national[0] == '0' || national[1] == '0') return null
+    if (national.length == 11 && national[2] != '9') return null
+    // Com 8 dígitos só existe telefone fixo (começa de 2 a 5); 9 na frente é celular com dígito faltando ou sobrando.
+    if (national.length == 10 && national[2] !in '2'..'5') return null
+    return "+55$national"
 }
 
 private fun looksLikeCellphone(digits: String): Boolean =
