@@ -103,6 +103,18 @@ class PixKeyTest {
     }
 
     @Test
+    fun `area code 55 with an extra digit is refused instead of becoming another area code`() {
+        listOf("(55) 99999-12340", "(55) 99999-123456", "( 55 ) 99999-12340", "55 99999-12340", "559999912340")
+            .forEach { assertNull(it, normalizePixKey(it)) }
+        assertEquals("+5555999991234", normalizePixKey("(55) 99999-1234"))
+        assertEquals("+555532101234", normalizePixKey("(55) 3210-1234"))
+        assertEquals("+5555999991234", normalizePixKey("+55 (55) 99999-1234"))
+        assertEquals("+5555999991234", normalizePixKey("55 (55) 99999-1234"))
+        // Celular sem o 9 da frente.
+        assertNull(normalizePixKey("(34) 9999-1234"))
+    }
+
+    @Test
     fun `plus 55 without area code is refused instead of reading 55 as the area code`() {
         assertNull(normalizePixKey("+55 99999-1234"))
         assertNull(normalizePixKey("+55 3210-1234"))
