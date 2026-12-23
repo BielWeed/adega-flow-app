@@ -206,13 +206,13 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
         val ok = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results) == true
         assertTrue("$where: esperava TextLayoutResult", ok && results.isNotEmpty())
         val layout = results.first()
-        val lines = 0 until layout.lineCount
-        val widest = lines.maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+        // didOverflowWidth não serve aqui: a semântica remonta o parágrafo com a largura disponível, e não com a do texto, e acusa
+        // corte em todo texto mais estreito que o espaço. Corte de verdade é a caixa ficar menor que o texto inteiro numa linha.
+        val needed = layout.multiParagraph.maxIntrinsicWidth
         assertTrue(
-            "$where: '${layout.layoutInput.text.text}' cortado (caixa=${layout.size}, maiorLinha=$widest, overflow=${layout.didOverflowWidth}/${layout.didOverflowHeight})",
-            !layout.didOverflowWidth && !layout.didOverflowHeight &&
-                lines.none { layout.isLineEllipsized(it) } &&
-                widest <= layout.size.width + 1f,
+            "$where: '${layout.layoutInput.text.text}' cortado (caixa=${layout.size}, textoInteiro=$needed, altura=${layout.didOverflowHeight})",
+            needed <= layout.size.width + 1f && !layout.didOverflowHeight &&
+                (0 until layout.lineCount).none { layout.isLineEllipsized(it) },
         )
     }
 
