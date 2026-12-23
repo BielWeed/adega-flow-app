@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -44,6 +45,8 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.annotation.Config
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Activity de teste: sobe o app inteiro no estado pedido, como a MainActivity faz com o banco real. */
 class ShellTestActivity : ComponentActivity() {
@@ -92,8 +95,12 @@ abstract class ShellHarness {
     protected lateinit var db: AppDatabase
     protected var controller: ActivityController<ShellTestActivity>? = null
 
+    /** Ligue nas classes que seguram o banco com [segura]. Nas outras, sem animação, o teste corre à frente da tela que ainda carrega. */
+    protected open val semAnimacao = false
+
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        preparaTrava(context, semAnimacao)
         db = buildTestDatabase(context)
         // Abre o banco já, na thread do teste: o Room abre sob demanda na primeira consulta, e um teste que termina
         // antes disso (só lê a primeira composição) fechava o banco enquanto outra thread ainda o abria. Resultado:
@@ -112,6 +119,7 @@ abstract class ShellHarness {
         ShellTestActivity.database = null
         ShellTestActivity.fontScale = null
         db.close()
+        confereTrava()
     }
 
     /** Loja com nome na aba Adega: sem ele o robô fica calado para todos, e as telas dizem isso. */
@@ -196,3 +204,21 @@ abstract class ShellHarness {
         return launch(state)
     }
 }
+
+@Volatile private var travaVenceu = false
+
+/**
+ * Com a gravação em curso, o indicador de progresso anima sem fim e o `idleFor` do Robolectric só volta quando a trava
+ * vence: a gravação falhava por prazo antes de a tela girar. Sem animação, o controle volta na hora.
+ */
+internal fun preparaTrava(context: Context, semAnimacao: Boolean = true) {
+    travaVenceu = false
+    if (semAnimacao) Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+}
+
+/** Segura o banco até o teste soltar. Se vencer sozinha, [confereTrava] reprova: nada foi testado durante a gravação. */
+internal fun CountDownLatch.segura() {
+    if (!await(20, TimeUnit.SECONDS)) travaVenceu = true
+}
+
+internal fun confereTrava() = check(!travaVenceu) { "A trava do banco venceu sozinha: o teste não agiu durante a gravação." }

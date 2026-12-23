@@ -310,8 +310,6 @@ internal fun FuncionamentoPanel(
     LaunchedEffect(zone.id) {
         if (!timezoneTouched) {
             selectedZoneId = zone.id
-        } else if (selectedZoneId == zone.id) {
-            timezoneTouched = false
         }
     }
     val timezoneOptions = remember(zone.id, selectedZoneId) {

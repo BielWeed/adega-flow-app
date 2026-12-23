@@ -66,6 +66,7 @@ import java.util.concurrent.locks.LockSupport
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp")
 class RotationSaveDefectsTest : ShellHarness() {
+    override val semAnimacao = true
 
     private val zone: ZoneId = ZoneId.systemDefault()
     private val fixedNow: Long = ZonedDateTime.of(
@@ -124,10 +125,6 @@ class RotationSaveDefectsTest : ShellHarness() {
         queryHook = null
         pedidosNowEpochMs = System::currentTimeMillis
         clientesNowEpochMs = System::currentTimeMillis
-    }
-
-    private fun CountDownLatch.segura() {
-        check(await(10, TimeUnit.SECONDS)) { "a gravação ficou presa além do prazo" }
     }
 
     private fun recreateActivity(): ShellTestActivity {
