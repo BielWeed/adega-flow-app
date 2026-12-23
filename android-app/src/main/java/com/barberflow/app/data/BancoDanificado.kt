@@ -288,7 +288,7 @@ internal object BancoDanificado {
         aoLado(principal).groupBy { it.name.removePrefix(prefixo).substringBefore('-') }
             .filterKeys { it != horaArquivo.toString() }
             .entries.sortedWith(
-                compareByDescending<Map.Entry<String, List<File>>> { it.key == chaveOrigem }
+                compareByDescending<Map.Entry<String, List<File>>> { it.key == chaveOrigem + "x" }
                     .thenByDescending { c -> c.value.sumOf { it.length() } }
                     .thenByDescending { it.key.toLongOrNull() },
             )

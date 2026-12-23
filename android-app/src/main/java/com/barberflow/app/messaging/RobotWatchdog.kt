@@ -177,7 +177,7 @@ internal object RobotWatchdog {
                     if (!robotLicenseProvider(app)) {
                         // Data do celular ainda em dúvida: o alarme fica. É ele que confirma o vencimento ou, corrigida a data,
                         // tira o aviso e volta a vigiar sem ninguém abrir o app.
-                        if (!expiredByUnconfirmedClock(app)) cancel(app)
+                        cancel(app)
                         KeepAlive.stop(app)
                         // Sem licença o robô não roda: o lembrete de bateria ("para o robô não parar") perdeu o sentido.
                         BatteryReminder.cancel(app)
@@ -379,7 +379,7 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
             RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
             Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
             Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
-            Intent.ACTION_TIME_CHANGED -> { { RobotWatchdog.onClockChanged(context) } }
+
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {

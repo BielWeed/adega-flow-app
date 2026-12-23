@@ -870,7 +870,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             settings = settings,
             replyPacing = pacedRunner,
             snapshotCurrent = { currentMatches() },
-            notificationDismissed = { stillGoneAfterRetry() },
+            notificationDismissed = { notificationGone() },
             resetBackoffOnEmpty = work.attempt == 0,
             conversationEngine = engine,
             onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
