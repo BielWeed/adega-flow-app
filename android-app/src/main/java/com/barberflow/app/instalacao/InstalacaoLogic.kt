@@ -563,8 +563,8 @@ fun formatConversationCounts(counts: ConversationCounts): String {
 }
 
 const val FUNCIONAMENTO_DEFAULT_SUBTITLE = "Diagnóstico e fuso horário"
-const val TIMEZONE_MISMATCH_TEXT = "O celular e a adega estão em horários diferentes."
-const val FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE = "$TIMEZONE_MISMATCH_TEXT Toque aqui para conferir."
+const val FUNCIONAMENTO_TIMEZONE_MISMATCH_SUBTITLE =
+    "O celular e a adega estão em horários diferentes. Toque aqui para conferir."
 
 data class FuncionamentoRowPresentation(
     val subtitle: String,
