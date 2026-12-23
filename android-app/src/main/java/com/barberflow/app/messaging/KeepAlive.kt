@@ -91,6 +91,8 @@ object KeepAlive {
             watchState.keepAliveStartRefused = false
             return true
         }
+        // Marcado aqui para valer em todo caminho (ouvinte que voltou, dona ligou, boot): o vigia tenta de novo.
+        RobotWatchState(app).keepAliveStartRefused = true
         val recorded = RobotWatchState(app).recordKeepAliveFailure(
             "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
         )
@@ -135,10 +137,7 @@ object KeepAlive {
             if (stoppedForLicense && !licenseConfirmed(app)) return
             // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca (RoboLigadoService), não a apaga.
             state.keepAliveStoppedForLicense = false
-            if (!start(app)) {
-                // Na Adega o modo continua ligado com o robô em pausa.
-                state.keepAliveStartRefused = enabled() && MessagingSettings(app).operationalEnabled
-            }
+            start(app)
         } else {
             state.keepAliveStartRefused = false
             state.keepAliveStoppedForLicense = MessagingSettings(app).operationalEnabled

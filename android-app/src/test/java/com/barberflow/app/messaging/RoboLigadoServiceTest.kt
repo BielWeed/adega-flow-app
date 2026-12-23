@@ -485,6 +485,27 @@ class RoboLigadoServiceTest {
         }
     }
 
+    @Test fun `start refused when the listener comes back in background is retried by the next watchdog round`() {
+        MessagingSettings(context).setListenerConnected(true)
+        var attempts = 0
+        var refuse = true
+        KeepAlive.starter = { _, _ ->
+            attempts++
+            if (refuse) throw ForegroundServiceStartNotAllowedException("segundo plano")
+        }
+
+        // Mesmo caminho do ouvinte que volta e da dona que liga o robô: chamam start() e ignoram o retorno.
+        assertFalse(KeepAlive.start(context))
+        refuse = false
+        RobotWatchdog.run(context)
+
+        assertEquals("a rodada seguinte tenta de novo", 2, attempts)
+        assertFalse(RobotWatchState(context).keepAliveStartRefused)
+        KeepAlive.startHandled()
+        RobotWatchdog.run(context)
+        assertEquals("depois de aceito não repete", 2, attempts)
+    }
+
     @Test fun `accepted start clears keepAliveStartRefused and keeps keepAliveStoppedForLicense set by the service on expired license`() {
         val state = RobotWatchState(context)
         try {

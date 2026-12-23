@@ -286,7 +286,11 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 SettingsCard {
                     PixRow(
                         checked = pixAccepted,
-                        landlineKey = pixAccepted && isLandlinePixKey(settings.pixKey),
+                        keyWarning = when {
+                            !pixAccepted || !savedPixKeyNeedsChange(settings.pixKey) -> null
+                            isLandlinePixKey(settings.pixKey) -> "Telefone fixo não recebe Pix. Toque aqui para trocar a chave."
+                            else -> "Este telefone não recebe Pix. Toque aqui para trocar a chave."
+                        },
                         enabled = enabled,
                         onOpenSheet = {
                             pixActivateOnSave = false
@@ -294,14 +298,14 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         },
                         onToggle = { turnOn ->
                             if (turnOn) {
-                                // Telefone fixo salvo por versão antiga não recebe Pix: abre a folha, que explica e pede outra chave.
-                                if (settings.pixKey.isBlank() || isLandlinePixKey(settings.pixKey)) {
+                                // Telefone salvo por versão antiga que não recebe Pix: abre a folha, que explica e pede outra chave.
+                                if (settings.pixKey.isBlank() || savedPixKeyNeedsChange(settings.pixKey)) {
                                     pixActivateOnSave = true
                                     activeSheetName = AdegaSheet.PIX.name
                                 } else {
                                     host.execute {
                                         val current = repo.settings()
-                                        if (current.pixKey.isBlank() || isLandlinePixKey(current.pixKey)) {
+                                        if (current.pixKey.isBlank() || savedPixKeyNeedsChange(current.pixKey)) {
                                             withContext(Dispatchers.Main) {
                                                 pixActivateOnSave = true
                                                 activeSheetName = AdegaSheet.PIX.name
@@ -618,7 +622,7 @@ private fun SettingsValueRow(
 @Composable
 private fun PixRow(
     checked: Boolean,
-    landlineKey: Boolean,
+    keyWarning: String?,
     enabled: Boolean,
     onOpenSheet: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -646,9 +650,9 @@ private fun PixRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
-                if (landlineKey) {
+                if (keyWarning != null) {
                     Text(
-                        text = "Telefone fixo não recebe Pix. Toque aqui para trocar a chave.",
+                        text = keyWarning,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

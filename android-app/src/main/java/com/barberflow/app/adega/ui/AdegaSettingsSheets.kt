@@ -83,6 +83,13 @@ private const val CITY_FEE_EXPLANATION =
 private const val INVALID_PIX_KEY_MESSAGE = "Chave Pix inválida."
 internal const val LANDLINE_PIX_KEY_MESSAGE =
     "Telefone fixo não é chave Pix: o banco só aceita celular. Digite o celular com DDD, assim: (34) 99999-1234, ou use outra chave."
+/**
+ * Chave salva por versão antiga que o Pix não aceita: telefone fixo, ou +55 que não é celular (DDD que não existe, 8 números
+ * que não são fixo). Só olha telefone: um CPF antigo guardado com pontos não pode virar aviso falso.
+ */
+internal fun savedPixKeyNeedsChange(key: String): Boolean =
+    isLandlinePixKey(key) || (key.startsWith("+55") && normalizePixKey(key) == null)
+
 private val UNCHECKED_SWITCH_TRACK = Color(0xFFD6D0C6)
 
 private data class WeekdayOption(
@@ -814,11 +821,15 @@ internal fun AdegaPixSheet(
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val trimmedPreview = keyText.trim()
-    // Versões antigas salvavam telefone fixo: avisa ao abrir, porque o cliente não consegue pagar para ele.
-    val savedLandline = trimmedPreview == settings.pixKey && isLandlinePixKey(trimmedPreview)
-    val shownKeyError = keyError ?: if (savedLandline) LANDLINE_PIX_KEY_MESSAGE else null
+    // Versões antigas salvavam telefone que não recebe Pix: avisa ao abrir, porque o cliente não consegue pagar para ele.
+    val savedBadPhone = trimmedPreview == settings.pixKey && savedPixKeyNeedsChange(trimmedPreview)
+    val shownKeyError = keyError ?: when {
+        !savedBadPhone -> null
+        isLandlinePixKey(trimmedPreview) -> LANDLINE_PIX_KEY_MESSAGE
+        else -> INVALID_PIX_KEY_MESSAGE
+    }
     val resolvedPreview: String? = when {
-        savedLandline -> null
+        savedBadPhone -> null
         keyText.any { it == '\n' || it == '\r' } -> null
         trimmedPreview.isEmpty() -> null
         trimmedPreview == settings.pixKey && settings.pixKey.isNotEmpty() -> trimmedPreview
@@ -904,7 +915,7 @@ internal fun AdegaPixSheet(
                 val normalizedKey: String? = when {
                     keyText.any { it == '\n' || it == '\r' } -> null
                     trimmedKey.isEmpty() -> ""
-                    trimmedKey == settings.pixKey && !isLandlinePixKey(trimmedKey) -> trimmedKey
+                    trimmedKey == settings.pixKey && !savedPixKeyNeedsChange(trimmedKey) -> trimmedKey
                     else -> normalizePixKey(trimmedKey)
                 }
                 val nextKeyError = when {

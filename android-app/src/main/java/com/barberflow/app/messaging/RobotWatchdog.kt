@@ -202,11 +202,9 @@ internal object RobotWatchdog {
                     watchState.keepAliveStoppedForLicense = false
                     // Na Adega o modo "robô ligado" continua ligado com o robô em pausa, de propósito.
                     if (KeepAlive.enabled()) {
+                        // Recusado pelo Android: start() liga a marca própria (também migra marca antiga).
                         triedKeepAlive = true
-                        if (!KeepAlive.start(app)) {
-                            // Recusado pelo Android: transfere para a marca própria (também migra marca antiga).
-                            watchState.keepAliveStartRefused = KeepAlive.enabled() && settings.operationalEnabled
-                        }
+                        KeepAlive.start(app)
                     } else {
                         watchState.keepAliveStartRefused = false
                     }
@@ -380,10 +378,9 @@ internal object RobotWatchdog {
                 if (!state.keepAliveStoppedForLicense || licenseConfirmed(app)) {
                     // Limpa ANTES de start(): se o serviço subir já sem licença e religar a marca, não a apaga.
                     state.keepAliveStoppedForLicense = false
-                    // Na Adega o modo continua ligado em pausa. Recusado pelo Android: a marca própria faz o vigia e
-                    // a mudança de hora tentarem de novo.
-                    val refused = !KeepAlive.start(app) && KeepAlive.enabled() && settings.operationalEnabled
-                    state.keepAliveStartRefused = refused
+                    // Na Adega o modo continua ligado em pausa. Recusado pelo Android: start() liga a marca própria, e o
+                    // vigia e a mudança de hora tentam de novo.
+                    KeepAlive.start(app)
                 }
             } else {
                 state.keepAliveStoppedForLicense = true

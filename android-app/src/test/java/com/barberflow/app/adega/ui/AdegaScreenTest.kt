@@ -297,6 +297,25 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `old saved phone that is not a cellphone warns and a plain cpf does not`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.saveSettings(StoreSettings(acceptPix = true, pixKey = "+553478121234")) }
+        val activity = launchAdega()
+        activity.shows("Este telefone não recebe Pix. Toque aqui para trocar a chave.")
+        activity.click("Pix com a chave da loja")
+        activity.shows("Chave Pix inválida.")
+        activity.setText("Nome do titular", "Maria da Silva")
+        activity.click("Salvar")
+        Thread.sleep(200)
+        settle()
+        assertEquals("", runBlocking { repo.settings().pixHolderName })
+
+        listOf("+552399991234", "+553432101234").forEach { assertTrue(it, savedPixKeyNeedsChange(it)) }
+        listOf("", "+5534999991234", "111.444.777-35", "11144477735", "adega@exemplo.com", "+15551234567")
+            .forEach { assertFalse(it, savedPixKeyNeedsChange(it)) }
+    }
+
+    @Test
     fun `emoji switch writes enxuto preset`() {
         val activity = launchAdega()
         activity.shows("Mensagens com emojis")
