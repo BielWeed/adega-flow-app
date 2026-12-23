@@ -23,17 +23,20 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.LocalTime
@@ -335,6 +338,28 @@ class OrderDetailBlockTest : ShellHarness() {
         reopened.click("Ana Paula")
         reopened.shows("Número bloqueado")
         reopened.doesNotShow("Bloquear número", "Desbloquear")
+    }
+
+    @Test
+    fun `blocking from the order takes only that conversation notice off the phone`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val tray = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        runBlocking {
+            createOrderFor("ord-ana-aviso", "cli-ana", conversationId = chatAna)
+            db.dao().saveMessagingBinding(MessagingBindingEntity(chatAna, "Ana Zap", "cli-ana", paused = false, lastSeenAt = fixedNow))
+        }
+        val activity = launch(null)
+        assertTrue(StoreRequestAlerts(app).raise(chatAna, "Ana Paula", notUnderstoodReturnsAt = "22:40"))
+        assertTrue(StoreRequestAlerts(app).raise(chatMarcos, "Marcos Silva"))
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.click("Bloquear número")
+        activity.click("Bloquear")
+        awaitDb({ db.dao().messagingBinding(chatAna) }) { it?.blocked == true }
+        activity.shows("Número bloqueado")
+        assertNull("bloqueada: o aviso dela sai", tray.getNotification(chatAna, StoreRequestAlerts.NOTIFICATION_ID))
+        assertNotNull("o da outra conversa fica", tray.getNotification(chatMarcos, StoreRequestAlerts.NOTIFICATION_ID))
     }
 
     @Test

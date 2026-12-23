@@ -737,7 +737,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
-    /** Processador que só mexe no banco: nunca responde. */
+    /**
+     * Processador que nunca responde ao cliente: só mexe no banco e tira da bandeja o aviso de quem a loja já respondeu. A
+     * notificação do WhatsApp pode sumir assim que a loja responde, e a fala dela então só chega por aqui.
+     */
     private fun offlineProcessor() = OperationalMessageProcessor(
         db = db,
         adapter = object : MessagingAdapter {
@@ -747,6 +750,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         enabled = { authorized() },
         now = { clock() },
         settings = settings,
+        onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
     )
 
     private fun replyOutboxIds(batch: OperationalBatch): Set<String> =

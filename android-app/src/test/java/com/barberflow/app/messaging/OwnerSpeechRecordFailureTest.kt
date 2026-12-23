@@ -7,13 +7,19 @@ import android.service.notification.StatusBarNotification
 import androidx.room.Room
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.MessagingBindingEntity
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
@@ -125,6 +131,60 @@ class OwnerSpeechRecordFailureTest {
                 "e nao e o aviso brando do ouvinte caido",
                 ShadowLog.getLogsForTag("BarberFlow").any { it.msg.orEmpty().contains("Fala da dona não gravada com o ouvinte caído") },
             )
+        } finally {
+            controller.destroy()
+            database.close()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+            ActivationRuntime.resetForTest()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `the store answers and the WhatsApp notification is already gone - the notice of the robot that gave up leaves the phone`() {
+        File(context.noBackupFilesDir, "activation.v1").delete()
+        ActivationRuntime.resetForTest()
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        val now = System.currentTimeMillis()
+        val spoke = ownerSpokeSbn(now - 1_000L)
+        val chat = requireNotNull(OperationalNotificationParser.parse(spoke.packageName, 7L, spoke.notification)).identityHash
+        val database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        runBlocking {
+            database.dao().saveClient(ClientEntity("c1", "Marina Teste", ""))
+            // O robo desistiu ha 5 minutos (anti-laco): sessao em HANDOFF, motivo LOOP e aviso na bandeja.
+            database.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    chat, "Marina Teste", "c1", paused = false, lastSeenAt = now - 300_000L,
+                    attentionReason = "LOOP", attentionAt = now - 300_000L,
+                ),
+            )
+            database.dao().saveConversation(ConversationSessionEntity(chat, "c1", "HANDOFF", now - 300_000L, "ord-loop"))
+        }
+        val tray = shadowOf(context.getSystemService(android.app.NotificationManager::class.java))
+        assertTrue(StoreRequestAlerts(context).raise(chat, "Marina Teste", notUnderstoodReturnsAt = "22:03"))
+        assertNotNull(tray.getNotification(chat, StoreRequestAlerts.NOTIFICATION_ID))
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.databaseProvider = { database }
+            service.profileSerialProvider = { 7L }
+            // A dona respondeu e o WhatsApp tirou a notificacao antes de o robo ler.
+            service.activeNotificationsProvider = { emptyArray() }
+            service.rebindRequester = { }
+            service.listenerAccessReader = { true }
+            service.onListenerConnected()
+
+            service.onNotificationPosted(spoke)
+            waitUntil("a fala da dona pausar a conversa") {
+                runBlocking { database.dao().messagingBinding(chat) }?.paused == true
+            }
+            waitUntil("o aviso sair da bandeja") { tray.getNotification(chat, StoreRequestAlerts.NOTIFICATION_ID) == null }
+            assertFalse(service.operationalDispatcherFatalHandled)
         } finally {
             controller.destroy()
             database.close()

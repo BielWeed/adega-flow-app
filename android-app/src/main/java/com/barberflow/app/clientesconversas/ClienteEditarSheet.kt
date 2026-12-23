@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.OffsetMapping
@@ -72,6 +73,7 @@ import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
@@ -127,6 +129,7 @@ internal fun ClienteEditarSheet(
     onUsarCliente: (String) -> Unit,
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val appContext = LocalContext.current.applicationContext
     val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
@@ -502,7 +505,13 @@ internal fun ClienteEditarSheet(
                             if (atual.anonymizedAt != null) {
                                 null
                             } else {
-                                RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
+                                val conversas = db.dao().bindingsForClient(cliente.id)
+                                val apagado = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
+                                // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
+                                if (apagado is EraseResult.Erased) {
+                                    conversas.forEach { StoreRequestAlerts(appContext).ownerReturned(it.conversationId) }
+                                }
+                                apagado
                             }
                         }
                         when (resultado) {

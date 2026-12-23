@@ -13,6 +13,7 @@ import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.messaging.StoreRequestAlerts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
@@ -334,6 +336,26 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         for (id in listOf("na-fila", "em-envio", "enviada")) assertEquals(id, "", linhas.getValue(id).body)
         assertEquals("PENDING", linhas.getValue("do-outro").state)
         assertEquals("Oi, Gustavo", linhas.getValue("do-outro").body)
+    }
+
+    @Test
+    fun `apagar dados takes the notice with the client name off the phone and leaves the others`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val bandeja = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        semear(listOf(bruno, gustavo))
+        val chatBruno = conversa("b", "Bruno Lima", bruno)
+        val chatGustavo = conversa("a", "Gustavo Reis", gustavo)
+        semear(conversas = listOf(chatBruno, chatGustavo))
+        abrir(bruno)
+        assertTrue(StoreRequestAlerts(app).raise(chatBruno.conversationId, "Bruno Lima", notUnderstoodReturnsAt = "10:10"))
+        assertTrue(StoreRequestAlerts(app).raise(chatGustavo.conversationId, "Gustavo Reis"))
+        clicar("Apagar dados")
+        clicar("Confirmar exclusão")
+        esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
+        esperar("a folha fechou") { !aberta }
+        assertNull(bandeja.getNotification(chatBruno.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
+        assertNotNull(bandeja.getNotification(chatGustavo.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
     }
 
     @Test

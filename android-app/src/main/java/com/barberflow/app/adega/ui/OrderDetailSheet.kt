@@ -69,6 +69,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
@@ -863,6 +864,7 @@ internal fun OrderDetailSheet(
                         val blocked = finishDespiteRotation {
                             ConversationBindings(
                                 db,
+                                onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
                                 onLabelBlockedConfirmations = { clientId, confirmations ->
                                     recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
                                 },

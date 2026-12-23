@@ -34,8 +34,8 @@ sealed interface OwnerNotice {
 
     /**
      * A conversa deixou de esperar a loja (o cliente mandou "0", a pausa de 1 hora acabou sozinha, ou a loja respondeu depois
-     * que o robô não entendeu): o aviso sai da bandeja só depois da gravação. Com [resetThrottle] (volta automática depois de 1 hora) age igual ao "Devolver ao
-     * robô" (`ownerReturned`), limpando também a janela de som de 30 min.
+     * que o robô não entendeu): o aviso sai da bandeja só depois da gravação. Com [resetThrottle] (volta automática depois de
+     * 1 hora, resposta da loja) age igual ao "Devolver ao robô" (`ownerReturned`), limpando também a janela de som de 30 min.
      */
     data class LeftWaiting(val conversationId: String, val resetThrottle: Boolean = false) : OwnerNotice
 
