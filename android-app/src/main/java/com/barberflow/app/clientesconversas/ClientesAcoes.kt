@@ -18,7 +18,6 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
-import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.nextGeneration
 import com.barberflow.app.ui.finishDespiteRotation
@@ -79,7 +78,7 @@ internal fun podeRemoverDe(clientId: String, clientIdsComPedido: Collection<Stri
 class ClientesAcoes(
     private val db: AppDatabase,
     private val onLeftWaiting: (String) -> Unit = {},
-    private val onCancelledConfirmations: suspend (clientId: String?, confirmations: List<OutboxEntity>) -> Unit = { _, _ -> },
+    onCancelledConfirmations: suspend (clientId: String?, confirmations: List<com.barberflow.app.data.OutboxEntity>) -> Unit = { _, _ -> },
 ) {
     private val dao get() = db.dao()
     private val clientes get() = db.clientesDao()
@@ -94,30 +93,19 @@ class ClientesAcoes(
      * ("pediu atendimento") sai só depois de gravar. Devolve as fotos de quem foi mesmo bloqueado (vazio: nada mudou).
      */
     internal suspend fun bloquearComFotos(ids: List<String>): List<FotoBloqueio> = finishDespiteRotation {
-        val confirmacoesCanceladas = mutableListOf<Pair<String?, List<OutboxEntity>>>()
         val fotos = db.withTransaction {
-            confirmacoesCanceladas.clear()
             val bloqueadas = mutableListOf<FotoBloqueio>()
-            // O ConversationBindings interno só coleta confirmações na memória; os avisos externos saem depois da transação.
-            val bindingsInterno = ConversationBindings(
-                db,
-                onLabelBlockedConfirmations = { clientId, confirmations ->
-                    confirmacoesCanceladas += clientId to confirmations
-                },
-            )
             for (id in ids.distinct()) {
                 val binding = dao.messagingBinding(id) ?: continue
                 if (binding.blocked) continue
                 val donoJaApagado = binding.clientId?.let { dao.client(it)?.anonymizedAt != null } == true
                 val foto = FotoBloqueio(binding, dao.conversation(id), db.menus().get(id), donoJaApagado, dao.inboundEventAt(soltaEventKey(id)))
-                if (bindingsInterno.block(id)) bloqueadas += foto
+                // O ConversationBindings interno não avisa ninguém (ver [religarELimpar]): o aviso é nosso, depois da transação.
+                if (ConversationBindings(db).block(id)) bloqueadas += foto
             }
             bloqueadas
         }
         fotos.forEach { onLeftWaiting(it.binding.conversationId) }
-        confirmacoesCanceladas.forEach { (clientId, confirmations) ->
-            onCancelledConfirmations(clientId, confirmations)
-        }
         fotos
     }
 
@@ -386,30 +374,17 @@ class ClientesAcoes(
      * pedido, sem conversa, bloqueada ou não, sem sessão). Cadastro do dono nunca é apagado.
      */
     internal suspend fun religarELimpar(id: String, clientId: String, now: Long = System.currentTimeMillis()): Boolean = finishDespiteRotation {
-        val confirmacoesCanceladas = mutableListOf<Pair<String?, List<OutboxEntity>>>()
         val (religou, anterior) = db.withTransaction {
-            confirmacoesCanceladas.clear()
             val anterior = dao.messagingBinding(id)?.clientId
-            // O aviso do celular e o de confirmação cancelada são nossos (depois da transação); o ConversationBindings interno só coleta.
-            val bindingsInterno = ConversationBindings(
-                db,
-                onLabelBlockedConfirmations = { oldClientId, confirmations ->
-                    confirmacoesCanceladas += oldClientId to confirmations
-                },
-            )
-            if (!bindingsInterno.relink(id, clientId, now)) return@withTransaction false to anterior
+            // O aviso do celular é nosso (depois da transação); o ConversationBindings interno não avisa ninguém.
+            if (!ConversationBindings(db).relink(id, clientId, now)) return@withTransaction false to anterior
             if (anterior != null && anterior != clientId) {
                 val antigo = dao.client(anterior)
                 if (antigo != null && orfaoProvisorio(antigo)) clientes.deleteClient(anterior)
             }
             true to anterior
         }
-        if (religou && anterior != clientId) {
-            onLeftWaiting(id)
-            confirmacoesCanceladas.forEach { (oldClientId, confirmations) ->
-                onCancelledConfirmations(oldClientId, confirmations)
-            }
-        }
+        if (religou && anterior != clientId) onLeftWaiting(id)
         religou
     }
 

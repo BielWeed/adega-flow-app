@@ -215,16 +215,8 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
     }
 
     private suspend fun handle(context: Context, conversationId: String) {
-        val db = databaseProvider(context)
         val alerts = StoreRequestAlerts(context)
-        val settings = MessagingSettings(context)
-        val bindings = ConversationBindings(
-            db,
-            onLeftWaiting = { alerts.ownerReturned(it) },
-            onLabelBlockedConfirmations = { clientId, confirmations ->
-                recordUnsentConfirmationWarning(db, settings, clientId, confirmations)
-            },
-        )
+        val bindings = ConversationBindings(databaseProvider(context), onLeftWaiting = { alerts.ownerReturned(it) })
         when (bindings.returnToRobot(conversationId, requireWaitingForStore = true)) {
             // Devolveu: o próprio gancho já tirou o aviso.
             ReturnToRobotResult.RETURNED -> Unit
