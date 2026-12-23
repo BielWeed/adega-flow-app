@@ -847,7 +847,7 @@ internal class ContatosImportacao(
             alcancadasParaBloquear(contato).todas
 
         /**
-         * Quais conversas ganham `junto:` com [marcadorId]: as casadas pelo telefone; só pelo nome, a única com esse nome na
+         * Quais conversas ganham `junto:` com [marcadorId]: as casadas pelo telefone e, só pelo nome, a única com esse nome na
          * adega, sem outro marcador igual e sem cliente ou conversa cujo telefone não seja deste contato. Homônimo sem cadastro e
          * fora da agenda ainda passaria: o WhatsApp mostra o número de quem não está salvo, e o contrário prenderia o 2º número da mesma pessoa.
          */
@@ -856,13 +856,12 @@ internal class ContatosImportacao(
             marcadorId: String,
             alcancadas: ConversasAlcancadas,
         ): List<MessagingBindingEntity> {
-            if (alcancadas.peloTelefone.isNotEmpty()) return alcancadas.peloTelefone
-            val unica = alcancadas.peloNome.singleOrNull() ?: return emptyList()
+            val unica = alcancadas.peloNome.singleOrNull() ?: return alcancadas.peloTelefone
             val chaves = chavesDoMarcador(contato.nome)
             if (clientes.contactPreBlocks().any { it.conversationId != marcadorId && contactNameKey(it.displayLabel) in chaves }) {
-                return emptyList()
+                return alcancadas.peloTelefone
             }
-            return if (telefoneDiferente(contato, unica)) emptyList() else listOf(unica)
+            return if (telefoneDiferente(contato, unica)) alcancadas.peloTelefone else alcancadas.peloTelefone + unica
         }
 
         /** A conversa tem telefone conhecido (do cadastro ou do WhatsApp) e nenhum é deste contato? O do cadastro pode estar velho. */

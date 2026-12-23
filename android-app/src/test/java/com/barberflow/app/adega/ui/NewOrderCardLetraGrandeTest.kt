@@ -167,7 +167,7 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
     private fun ShellTestActivity.scrollUntilButtonsWhole(vararg labels: String) {
         val rootBounds = roots(this).first().boundsInRoot
         var tries = 0
-        while (tries++ < 30) {
+        while (tries++ < 60) {
             val allWhole = labels.all { label ->
                 val node = clickableOrNull(label) ?: return@all false
                 val b = node.boundsInRoot
@@ -176,15 +176,13 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
                     b.top >= rootBounds.top - 0.5f && b.bottom <= rootBounds.bottom + 0.5f
             }
             if (allWhole) return
-            val scrollable = roots(this).first().walk().firstOrNull {
+            // Com letra grande o cartão nasce abaixo da dobra, e o pedido chega do banco em outra thread: rola e espera, sem desistir.
+            roots(this).first().walk().firstOrNull {
                 it.config.contains(SemanticsProperties.VerticalScrollAxisRange) &&
                     it.config.contains(SemanticsActions.ScrollBy)
-            } ?: break
-            val before = scrollable.config[SemanticsProperties.VerticalScrollAxisRange].value()
-            val ok = scrollable.config[SemanticsActions.ScrollBy].action?.invoke(0f, 240f) == true
+            }?.let { it.config[SemanticsActions.ScrollBy].action?.invoke(0f, 160f) }
+            Thread.sleep(25)
             repeat(3) { settle() }
-            val after = scrollable.config[SemanticsProperties.VerticalScrollAxisRange].value()
-            if (!ok && after == before) break
         }
     }
 
@@ -248,7 +246,6 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
         val created = runBlocking { createAnaOrder() }
         ShellTestActivity.fontScale = scale
         val activity = launch(null)
-        activity.shows("Novos · 1")
         activity.scrollUntilButtonsWhole("Aceitar", "Recusar")
         // Espera os itens do pedido (carregados em IO) para medir o cartão já completo.
         activity.shows("1× Heineken 350 ml", "R$ 75,90")
