@@ -136,6 +136,33 @@ class OrderEraseRelinkTest {
         assertFalse(reply.contains("Rua A"))
     }
 
+    @Test fun `a message sent together with the erase confirmation does not store the phone again`() = runBlocking<Unit> {
+        var now = clock
+        val proc = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
+        proc.process(batch("e1", "oi", clock).copy(detectedPhone = "5534999990000"))
+        assertEquals("5534999990000", db.dao().messagingBinding(chat)!!.detectedPhone)
+        now = clock + 1_000
+        proc.process(batch("e2", "APAGAR", clock + 1_000).copy(detectedPhone = "5534999990000"))
+
+        now = clock + 1_500
+        val sentBefore = fake.sent.size
+        proc.process(
+            batch("e3", "1", clock + 1_400).copy(
+                events = listOf(
+                    OperationalEvent("e3", "1", clock + 1_400, false),
+                    OperationalEvent("e4", "obrigado", clock + 1_500, false),
+                ),
+                detectedPhone = "5534999990000",
+            ),
+        )
+
+        assertNotNull(db.dao().client("client")!!.anonymizedAt)
+        assertNull("o telefone apagado não volta", db.dao().messagingBinding(chat)!!.detectedPhone)
+        assertNull("nenhuma conversa nova nasce no cliente apagado", db.dao().conversation(chat))
+        assertEquals("a segunda mensagem foi consumida", 1, db.dao().inboundEventCount("e4"))
+        assertEquals("sai só a resposta do APAGAR", sentBefore + 1, fake.sent.size)
+    }
+
     private companion object {
         const val DB_NAME = "af3-erase-relink.db"
     }

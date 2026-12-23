@@ -925,8 +925,14 @@ class OperationalMessageProcessor(
             var reminderPending = waitingPlan?.reminderDue == true && !returnInBatch
             // O cliente voltou ao robô com "0" neste lote: o menu sai e leva junto a confirmação de um pedido já gravado.
             var returnedToRobotInBatch = false
+            var retiredInBatch = false
             for (event in eligibleInbound) {
                 if (externallyBlocked(batch.identityHash, clientId, generation)) throw StaleBatchException()
+                if (retiredInBatch) {
+                    // Mandada junto com a confirmação do APAGAR: processá-la gravaria de novo o telefone de quem acabou de sair.
+                    dao.insertEvent(InboundEventEntity(event.eventKey, currentTime))
+                    continue
+                }
                 val session = dao.conversation(batch.identityHash)
                 val liveBinding = dao.messagingBinding(batch.identityHash)
                 val waiting = !loopPaused && liveBinding != null && isWaitingForStore(liveBinding, session)
@@ -973,6 +979,7 @@ class OperationalMessageProcessor(
                     ),
                     preservePendingPrompt = true,
                 )
+                retiredInBatch = conversationEngine.clientRetired(db, clientId)
                 if (!result.duplicate && result.reply != null) {
                     if (result.unrecognizedInput) {
                         streak += 1
