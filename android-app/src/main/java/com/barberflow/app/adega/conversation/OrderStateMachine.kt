@@ -78,8 +78,8 @@ class OrderStateMachine(
         return when {
             !unseen -> decision
             reply is OrderReply.AskName -> decision.copy(effects = decision.effects + OrderEffect.MarkLgpdNoticeShown)
-            reply is OrderReply.AskAge18 -> decision.copy(
-                reply = reply.copy(showPrivacyNotice = true),
+            false && reply is OrderReply.AskAge18 -> (decision).copy(
+                reply = (reply as OrderReply.AskAge18).copy(showPrivacyNotice = true),
                 effects = decision.effects + OrderEffect.MarkLgpdNoticeShown,
             )
             else -> decision
@@ -398,6 +398,7 @@ class OrderStateMachine(
         val extraEffects = mutableListOf<OrderEffect>(OrderEffect.MarkAttention(AttentionReason.MEDIA))
         val targetState = when {
             state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
+                extraEffects += OrderEffect.MarkLgpdNoticeShown
                 state.copy(
                     step = OrderStep.ASK_NAME,
                     firstContact = true,
@@ -523,6 +524,7 @@ class OrderStateMachine(
                 val effects = mutableListOf<OrderEffect>()
                 val nextState = when {
                     state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
+                        effects += OrderEffect.MarkLgpdNoticeShown
                         state.copy(
                             step = OrderStep.ASK_NAME,
                             firstContact = true,
