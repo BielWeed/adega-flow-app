@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -57,7 +57,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.ui.ladosLivres
-import com.barberflow.app.ui.safeBottomBarPadding
 import com.barberflow.app.ui.theme.BarberColors
 
 /**
@@ -250,8 +249,7 @@ private class Beneficio(val icone: ImageVector, val titulo: String, val texto: S
 
 /**
  * O molde das quatro telas: seta no topo, o conteúdo que rola (com letra grande o texto não cabe), e embaixo, fixos, o aviso,
- * o botão principal e "Agora não". Em tela baixa (< 480 dp, paisagem ou tela dividida) o rodapé rola junto do conteúdo para
- * não esmagar o texto nem cortar os botões.
+ * o botão principal e "Agora não". Fixos de propósito: com a letra do celular no máximo, o botão nunca sai da tela.
  */
 @Composable
 private fun MoldeDaTela(
@@ -264,9 +262,15 @@ private fun MoldeDaTela(
     conteudo: @Composable ColumnScope.() -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    val telaBaixa = LocalConfiguration.current.screenHeightDp < 480
-    val rodape: @Composable (Modifier) -> Unit = { m ->
-        Column(m.fillMaxWidth()) {
+    Column(modifier.fillMaxSize().background(cores.background).statusBarsPadding().ladosLivres()) {
+        IconButton(onClick = onVoltar, modifier = Modifier.padding(start = 12.dp, top = 12.dp).size(48.dp)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = ContatosTextos.VOLTAR, tint = cores.onSurface)
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 12.dp),
+            content = conteudo,
+        )
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp)) {
             if (aviso != null) {
                 Text(
                     text = aviso,
@@ -278,23 +282,6 @@ private fun MoldeDaTela(
             }
             BotaoPrincipal(botao, onBotao)
             BotaoDeTexto(ContatosTextos.AGORA_NAO, onAgoraNao, Modifier.padding(top = 10.dp))
-        }
-    }
-    // safeBottomBarPadding fica na coluna externa (ancorada ao fundo da janela) para permanecer estável quando o rodapé rola junto.
-    Column(modifier.fillMaxSize().background(cores.background).statusBarsPadding().ladosLivres().safeBottomBarPadding()) {
-        IconButton(onClick = onVoltar, modifier = Modifier.padding(start = 12.dp, top = 12.dp).size(48.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = ContatosTextos.VOLTAR, tint = cores.onSurface)
-        }
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 12.dp),
-        ) {
-            conteudo()
-            if (telaBaixa) {
-                rodape(Modifier.padding(top = 12.dp, bottom = 24.dp))
-            }
-        }
-        if (!telaBaixa) {
-            rodape(Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp))
         }
     }
 }
