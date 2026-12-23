@@ -114,4 +114,86 @@ class ProductEditFormTest {
         assertTrue(!untracked.trackStock)
         assertNull(untracked.stockCountSeen)
     }
+
+    @Test
+    fun `productSaveErrorSummary returns only name error when only name is missing`() {
+        assertEquals(
+            "Informe o nome do produto.",
+            productSaveErrorSummary(nameError = "Informe o nome do produto."),
+        )
+    }
+
+    @Test
+    fun `productSaveErrorSummary returns only category error when only category is missing`() {
+        assertEquals(
+            "Escolha uma categoria.",
+            productSaveErrorSummary(categoryError = "Escolha uma categoria."),
+        )
+    }
+
+    @Test
+    fun `productSaveErrorSummary joins name and category errors in screen order`() {
+        assertEquals(
+            "Informe o nome do produto.\nEscolha uma categoria.",
+            productSaveErrorSummary(
+                nameError = "Informe o nome do produto.",
+                categoryError = "Escolha uma categoria.",
+            ),
+        )
+    }
+
+    @Test
+    fun `productSaveErrorSummary joins name and packaging errors in screen order`() {
+        assertEquals(
+            "Informe o nome do produto.\n$VARIANT_ERRORS_NOTICE",
+            productSaveErrorSummary(
+                nameError = "Informe o nome do produto.",
+                hasVariantErrors = true,
+            ),
+        )
+        assertEquals(
+            "Informe o nome do produto.\nAdicione pelo menos uma embalagem com preço.",
+            productSaveErrorSummary(
+                nameError = "Informe o nome do produto.",
+                variantsError = "Adicione pelo menos uma embalagem com preço.",
+            ),
+        )
+    }
+
+    @Test
+    fun `productSaveErrorSummary returns null when there are no errors`() {
+        assertNull(productSaveErrorSummary())
+        assertNull(
+            productSaveErrorSummary(
+                nameError = "   ",
+                categoryError = "",
+                variantsError = "",
+                hasVariantErrors = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `productSaveErrorSummary returns variantsError alone and deduplicates identical lines`() {
+        assertEquals(
+            "Adicione pelo menos uma embalagem com preço.",
+            productSaveErrorSummary(variantsError = "Adicione pelo menos uma embalagem com preço."),
+        )
+        assertEquals(
+            "Informe o nome do produto.\nEscolha uma categoria.\nAdicione pelo menos uma embalagem com preço.\n$VARIANT_ERRORS_NOTICE",
+            productSaveErrorSummary(
+                nameError = "Informe o nome do produto.",
+                categoryError = "Escolha uma categoria.",
+                variantsError = "Adicione pelo menos uma embalagem com preço.",
+                hasVariantErrors = true,
+            ),
+        )
+        assertEquals(
+            VARIANT_ERRORS_NOTICE,
+            productSaveErrorSummary(
+                variantsError = VARIANT_ERRORS_NOTICE,
+                hasVariantErrors = true,
+            ),
+        )
+    }
 }
