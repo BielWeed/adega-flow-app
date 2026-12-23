@@ -123,8 +123,7 @@ internal suspend fun gravarEscolhaDoDono(dao: AppDao, eventKey: String, agora: L
  * A agenda provou que os pedidos [deOutraPessoa] não são desta conversa: guarda a resposta com a hora do mais novo DELES, e não a de
  * agora, para que um bloqueio mais novo pedido com outro nome da mesma pessoa continue valendo. Nunca volta uma escolha posterior.
  */
-internal suspend fun soltarDosPedidos(dao: AppDao, conversationId: String, deOutraPessoa: List<MessagingBindingEntity>) {
-    if (deOutraPessoa.isEmpty()) return
+private suspend fun soltarDosPedidos(dao: AppDao, conversationId: String, deOutraPessoa: List<MessagingBindingEntity>) {
     val pedidos = deOutraPessoa.maxOf { dao.inboundEventAt(marcadoEventKey(it.conversationId)) ?: 0L }
     val chave = soltaEventKey(conversationId)
     gravarMarcaComHora(dao, chave, maxOf(pedidos, dao.inboundEventAt(chave) ?: 0L))

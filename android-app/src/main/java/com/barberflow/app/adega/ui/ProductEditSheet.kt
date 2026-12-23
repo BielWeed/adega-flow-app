@@ -1814,66 +1814,34 @@ private fun VariantSheet(
                 )
             }
 
-            val stackActions = LocalDensity.current.fontScale >= 1.3f
-            if (stackActions) {
-                // Letra grande: "Pronto" em cima e "Remover embalagem" embaixo na largura toda.
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    VariantDoneButton(enabled = enabled, onDone = onDone, modifier = Modifier.fillMaxWidth())
-                    if (canRemove && !isNew) {
-                        VariantRemoveButton(enabled = enabled, onRemove = onRemove, modifier = Modifier.fillMaxWidth())
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (canRemove && !isNew) {
+                    TextButton(
+                        onClick = onRemove,
+                        enabled = enabled,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Remover embalagem", style = MaterialTheme.typography.labelLarge)
                     }
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Button(
+                    onClick = onDone,
+                    enabled = enabled,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.heightIn(min = 52.dp),
                 ) {
-                    if (canRemove && !isNew) {
-                        VariantRemoveButton(enabled = enabled, onRemove = onRemove)
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-                    VariantDoneButton(enabled = enabled, onDone = onDone)
+                    Text("Pronto", style = MaterialTheme.typography.titleMedium)
                 }
             }
             Spacer(Modifier.height(8.dp))
         }
-    }
-}
-
-@Composable
-private fun VariantDoneButton(
-    enabled: Boolean,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Button(
-        onClick = onDone,
-        enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier.heightIn(min = 52.dp),
-    ) {
-        Text("Pronto", style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
-private fun VariantRemoveButton(
-    enabled: Boolean,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    TextButton(
-        onClick = onRemove,
-        enabled = enabled,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        modifier = modifier.heightIn(min = 48.dp),
-    ) {
-        Text("Remover embalagem", style = MaterialTheme.typography.labelLarge)
     }
 }
 
