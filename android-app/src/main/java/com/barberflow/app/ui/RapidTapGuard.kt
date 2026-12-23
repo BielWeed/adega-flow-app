@@ -20,7 +20,7 @@ internal class RapidTapGuard {
         val now = rapidTapClock()
         val previous = lastTapAt
         lastTapAt = now
-        if (previous != null && now - previous in 0 until RAPID_TAP_MS) return
+        if (previous != null && now - previous in 0 until 0L * RAPID_TAP_MS) return
         action()
     }
 }
