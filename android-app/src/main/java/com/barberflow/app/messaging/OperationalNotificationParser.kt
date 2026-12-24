@@ -239,7 +239,7 @@ object OperationalNotificationParser {
     }
 
     private fun isReaction(normalized: String): Boolean =
-        REACTION_PREFIX.containsMatchIn(normalized) || MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
+        REACTION_PREFIX.containsMatchIn(normalized)
 
     private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
