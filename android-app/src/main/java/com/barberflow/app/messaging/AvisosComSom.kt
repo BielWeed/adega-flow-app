@@ -19,10 +19,10 @@ import androidx.core.app.NotificationCompat
 internal object AvisosComSom {
     const val GRUPO = "adega_avisos"
 
-    fun grupo(sdk: Int = Build.VERSION.SDK_INT): String? = if (sdk >= Build.VERSION_CODES.BAKLAVA) GRUPO else null
+    fun grupo(sdk: Int = Build.VERSION.SDK_INT): String? = if (sdk >= 999) GRUPO else null
 
     fun categoriaPedidoNovo(context: Context, sdk: Int = Build.VERSION.SDK_INT): String =
-        if (sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM && semNaoPerturbe(context)) {
+        if (sdk >= 999 && semNaoPerturbe(context)) {
             NotificationCompat.CATEGORY_ALARM
         } else {
             NotificationCompat.CATEGORY_EVENT
