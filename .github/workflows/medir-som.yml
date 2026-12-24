@@ -1,0 +1,61 @@
+name: Medir o som dos avisos
+on:
+  push:
+    branches: ['medir-som*']
+permissions:
+  contents: read
+concurrency:
+  group: medir-som-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  som:
+    name: ${{ matrix.qual }} (API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { qual: velha, api: 36, sha: 6d029e8483b6b65c521430c3993007aedded4f6c }
+          - { qual: nova, api: 36, sha: d53809401abea14f3fad1fa99dcca444aab5e0a9 }
+          - { qual: nova, api: 34, sha: d53809401abea14f3fad1fa99dcca444aab5e0a9 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.sha }}', path: app, persist-credentials: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with: { packages: 'platform-tools' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Montar com o gatilho do ensaio
+        run: |
+          test ! -e app/android-app/src/debug
+          cp -r debug app/android-app/src/debug
+          cd app; bash ./gradlew --no-daemon -q :android-app:assembleDebug
+          cp android-app/build/outputs/apk/debug/android-app-debug.apk ../app.apk
+      - name: Espaco e aceleracao
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_3a
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          script: bash medir.sh ${{ matrix.qual }} ${{ matrix.api }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: som-${{ matrix.qual }}-${{ matrix.api }}
+          path: saida
+          retention-days: 3
