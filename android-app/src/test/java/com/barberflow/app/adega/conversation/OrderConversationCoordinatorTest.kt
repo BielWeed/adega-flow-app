@@ -7,10 +7,15 @@ import com.barberflow.app.adega.conversation.sample.InMemoryAdega
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.toEntity
+import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.CustomerProfile
 import com.barberflow.app.adega.domain.CustomerRepository
+import com.barberflow.app.adega.domain.OrderDraft
+import com.barberflow.app.adega.domain.OrderDraftItem
+import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
@@ -229,6 +234,53 @@ class OrderConversationCoordinatorTest {
         assertEquals(OrderStep.ADDRESS_TEXT, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
 
+    private suspend fun seedDeliveredBottleOrder(
+        clientId: String = "c-1",
+        savedAddress: String = "Av. Brasil, 450, ap 32",
+    ) {
+        seedClient(
+            clientId = clientId,
+            savedAddress = savedAddress,
+            savedNeighborhoodId = SampleCatalog.NB_CENTRO_ID,
+        )
+        val created = adega.createOrder(
+            OrderDraft(
+                orderKey = "past-bottle-$clientId",
+                clientId = clientId,
+                conversationId = chat,
+                items = listOf(
+                    OrderDraftItem(
+                        productId = SampleCatalog.PROD_SKOL_LITRAO_ID,
+                        variantId = SampleCatalog.VAR_SKOL_1L_ID,
+                        temperature = Temperature.COLD,
+                        quantity = 3,
+                        expectedUnitPriceCents = 1090L,
+                    ),
+                ),
+                customerBringsDeposit = true,
+                neighborhoodId = SampleCatalog.NB_CENTRO_ID,
+                deliveryAddress = savedAddress,
+                paymentMethod = PaymentMethod.PIX,
+                expectedTotalCents = 3 * 1090L + 500L,
+            ),
+            now = baseNow - 86_400_000L,
+        ) as CreateOrderResult.Created
+        for (status in listOf(OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)) {
+            adega.moveStatus(created.order.order.id, status, baseNow - 80_000_000L)
+        }
+    }
+
+    private suspend fun advanceRepeatBottleToAddressText(coord: OrderConversationCoordinator, clientId: String = "c-1") {
+        // Oi -> MAIN_MENU; 2 -> REPEAT_ADDRESS; 2 -> NEIGHBORHOOD (outro endereço); 1 -> ADDRESS_TEXT (Centro).
+        for (input in listOf("Oi", "2", "2", "1")) {
+            val res = coord.process(turn(input, clientId = clientId), preservePendingPrompt = false)
+            assertNotNull(res.reply)
+        }
+        val state = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+        assertEquals(OrderStep.ADDRESS_TEXT, state.step)
+        state.screenOutboxId?.let { markSent(it) }
+    }
+
     @Test
     fun `reaction turn stays silent, keeps the pending prompt alive and leaves the session untouched`() = runBlocking<Unit> {
         seedClient()
@@ -424,6 +476,158 @@ class OrderConversationCoordinatorTest {
                 val paid = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
                 assertEquals(OrderStep.REVIEW, paid.step)
                 assertEquals("Rua das Flores, 2, ap 3", paid.address)
+            }
+        }
+    }
+
+    @Test
+    fun `house number and complement sent before bottle question join the address`() = runBlocking<Unit> {
+        seedDeliveredBottleOrder()
+        for (sameBatch in listOf(true, false)) {
+            db.dao().deleteConversation(chat)
+            val shared = coordinator()
+            advanceRepeatBottleToAddressText(shared)
+
+            val parts = listOf("Rua das Flores", "2", "portão azul", "1")
+            var bottleOutboxId: String? = null
+            for ((index, part) in parts.withIndex()) {
+                val coord = if (sameBatch) shared else coordinator()
+                val res = coord.process(
+                    turn(part, eventId = "bottle-house-$sameBatch-$index", now = baseNow + index * 1_000L),
+                    preservePendingPrompt = true,
+                )
+                if (index == 0) {
+                    assertTrue(res.reply!!.contains("Troca de casco"))
+                    bottleOutboxId = requireNotNull(res.outboxId)
+                }
+                if (index == 2) {
+                    val joined = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                    assertEquals("mesmo lote=$sameBatch", "Rua das Flores, 2, portão azul", joined.address)
+                    assertEquals(OrderStep.RETURNABLE_BOTTLE, joined.step)
+                    assertNull(joined.customerBringsDeposit)
+                    assertEquals(bottleOutboxId, res.outboxId)
+                    assertNull(res.reply)
+                }
+            }
+            if (sameBatch) {
+                val afterBottle = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                assertEquals(OrderStep.PAYMENT, afterBottle.step)
+                assertEquals(true, afterBottle.customerBringsDeposit)
+                assertEquals("Rua das Flores, 2, portão azul", afterBottle.address)
+                assertNull(afterBottle.addressPromptOutboxId)
+            } else {
+                // Em lotes separados o "1" ainda encontra a pergunta na fila e não escolhe nem entra no endereço.
+                val held = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                assertEquals(OrderStep.RETURNABLE_BOTTLE, held.step)
+                assertNull(held.customerBringsDeposit)
+                assertEquals("Rua das Flores, 2, portão azul", held.address)
+                markSent(requireNotNull(bottleOutboxId))
+                val answered = coordinator().process(
+                    turn("1", eventId = "bottle-after-sent", now = baseNow + 10_000L),
+                    preservePendingPrompt = true,
+                )
+                assertTrue(answered.reply!!.contains("*Como você vai pagar?*"))
+                val afterBottle = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                assertEquals(OrderStep.PAYMENT, afterBottle.step)
+                assertEquals(true, afterBottle.customerBringsDeposit)
+                assertEquals("Rua das Flores, 2, portão azul", afterBottle.address)
+                assertNull(afterBottle.addressPromptOutboxId)
+            }
+        }
+    }
+
+    @Test
+    fun `address with digit plus 2 answers bottle question while complement joins and back passes`() = runBlocking<Unit> {
+        seedDeliveredBottleOrder()
+        val coord = coordinator()
+        advanceRepeatBottleToAddressText(coord)
+
+        val first = coord.process(turn("Rua das Flores, 120", eventId = "bottle-dig-0"), preservePendingPrompt = true)
+        assertTrue(first.reply!!.contains("Troca de casco"))
+
+        val comp = coord.process(
+            turn("portão azul", eventId = "bottle-dig-1", now = baseNow + 1_000L),
+            preservePendingPrompt = true,
+        )
+        assertNull(comp.reply)
+        assertEquals(first.outboxId, comp.outboxId)
+        assertEquals("Rua das Flores, 120, portão azul", RoomOrderSessionStore(db).load(chat)?.state?.address)
+
+        // Endereço já tem dígito: "2" responde "não tenho casco" (cobra o casco) e segue ao pagamento.
+        val noBottle = coord.process(
+            turn("2", eventId = "bottle-dig-2", now = baseNow + 2_000L),
+            preservePendingPrompt = true,
+        )
+        assertTrue(noBottle.reply!!.contains("*Como você vai pagar?*"))
+        val paidStep = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+        assertEquals(OrderStep.PAYMENT, paidStep.step)
+        assertEquals(false, paidStep.customerBringsDeposit)
+        assertEquals("Rua das Flores, 120, portão azul", paidStep.address)
+        assertNull(paidStep.addressPromptOutboxId)
+
+        // Mesmo sem dígito no endereço, "voltar" não se junta ao texto e volta ao carrinho.
+        db.dao().deleteConversation(chat)
+        val backCoord = coordinator()
+        advanceRepeatBottleToAddressText(backCoord)
+        val asked = backCoord.process(turn("Rua das Flores", eventId = "bottle-back-0"), preservePendingPrompt = true)
+        assertTrue(asked.reply!!.contains("Troca de casco"))
+        val back = backCoord.process(
+            turn("voltar", eventId = "bottle-back-1", now = baseNow + 1_000L),
+            preservePendingPrompt = true,
+        )
+        assertNotNull(back.reply)
+        val afterBack = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+        assertEquals(OrderStep.CART, afterBack.step)
+        assertEquals("Rua das Flores", afterBack.address)
+        assertNull(afterBack.addressPromptOutboxId)
+    }
+
+    @Test
+    fun `reused saved address never appends burst before bottle question`() = runBlocking<Unit> {
+        seedDeliveredBottleOrder(savedAddress = "Rua das Flores")
+        for (sameBatch in listOf(true, false)) {
+            db.dao().deleteConversation(chat)
+            val shared = coordinator()
+            for (input in listOf("Oi", "2")) {
+                assertNotNull(shared.process(turn(input), preservePendingPrompt = false).reply)
+            }
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+
+            // 1 = "Entregar no mesmo endereço" (salvo, sem dígito): pergunta o casco sem abrir rajada de endereço.
+            val askBottle = shared.process(
+                turn("1", eventId = "bottle-saved-$sameBatch-0"),
+                preservePendingPrompt = true,
+            )
+            assertTrue(askBottle.reply!!.contains("Troca de casco"))
+            val afterReuse = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(OrderStep.RETURNABLE_BOTTLE, afterReuse.step)
+            assertEquals("Rua das Flores", afterReuse.address)
+            assertNull(afterReuse.addressPromptOutboxId)
+
+            val compCoord = if (sameBatch) shared else coordinator()
+            val comp = compCoord.process(
+                turn("portão azul", eventId = "bottle-saved-$sameBatch-1", now = baseNow + 1_000L),
+                preservePendingPrompt = true,
+            )
+            assertNull(comp.reply)
+            assertEquals(askBottle.outboxId, comp.outboxId)
+            assertEquals("mesmo lote=$sameBatch", "Rua das Flores", RoomOrderSessionStore(db).load(chat)?.state?.address)
+
+            val answerCoord = if (sameBatch) shared else coordinator()
+            val two = answerCoord.process(
+                turn("2", eventId = "bottle-saved-$sameBatch-2", now = baseNow + 2_000L),
+                preservePendingPrompt = true,
+            )
+            val afterTwo = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals("mesmo lote=$sameBatch", "Rua das Flores", afterTwo.address)
+            if (sameBatch) {
+                assertTrue(two.reply!!.contains("*Como você vai pagar?*"))
+                assertEquals(OrderStep.PAYMENT, afterTwo.step)
+                assertEquals(false, afterTwo.customerBringsDeposit)
+            } else {
+                assertNull(two.reply)
+                assertEquals(OrderStep.RETURNABLE_BOTTLE, afterTwo.step)
+                assertNull(afterTwo.customerBringsDeposit)
             }
         }
     }
