@@ -112,13 +112,13 @@ object OperationalNotificationParser {
         "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
     )
 
-    /**
-     * Reação a foto, vídeo ou áudio vem sem aspas nem dois-pontos ("Reagiu com 👍 a uma foto").
-     * Só vale com emoji no meio: com palavra ou número ("Reagiu com raiva a gente"), é frase do cliente.
-     */
+    /** O emoji da reação: nem letra, nem número, nem pontuação de quem digita ("Reagiu com ... a cerveja" é o cliente falando). */
+    private const val REACTION_EMOJI = "[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026]+"
+
+    /** Reação a foto, vídeo ou áudio vem sem aspas: "Reagiu com 👍 a uma foto". */
     private val MEDIA_REACTION_PREFIX = Regex(
-        "^(?:reagiu\\s+com\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|à|ao|às|aos)|reacted\\s+[^\\p{L}\\p{N}\\s]+\\s+to|" +
-            "reaccion[oó]\\s+con\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|al))\\s+\\S",
+        "^(?:reagiu\\s+com\\s+$REACTION_EMOJI\\s+(?:a|à|ao|às|aos)|reacted\\s+$REACTION_EMOJI\\s+to|" +
+            "reaccion[oó]\\s+con\\s+$REACTION_EMOJI\\s+(?:a|al))\\s+\\S",
     )
 
     private val IMAGE_DEFAULT_CAPTIONS = setOf("foto", "photo", "imagem", "image")
