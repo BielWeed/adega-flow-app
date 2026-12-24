@@ -215,6 +215,7 @@ internal class BlindWindowNotice(
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .noGrupoDosAvisos()
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
     }

@@ -157,7 +157,7 @@ Projetadas como **"catálogo + carrinho + entrega"** ([decisao-socio-2026-12-17.
 
 | Regra | Onde vive | Por quê |
 |---|---|---|
-| Anti-ban: 300/h global, 120/h chat, 20/min chat (eram 30/12 até 17/12 à noite e 90/h antes do ajuste para pedido grande), 3 falhas → pausa, consentimento, cadência 2,5–6s | `MessagingSettings` (`SharedPreferences` `"messaging_safety"` com `.commit()`) + `ReplyPacing` ([MessagingSettings.kt:403-407](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L403-L407), [ReplyPacing.kt:16-17](android-app/src/main/java/com/barberflow/app/messaging/ReplyPacing.kt#L16-L17)) | Independe de lock/transação Room e sobrevive a crash; já provado no aparelho. |
+| Anti-ban: 600/h global (300 até 24/12), 120/h chat, 20/min chat (eram 30/12 até 17/12 à noite e 90/h antes do ajuste para pedido grande), 3 falhas → pausa, consentimento, cadência 2,5–6s | `MessagingSettings` (`SharedPreferences` `"messaging_safety"` com `.commit()`) + `ReplyPacing` ([MessagingSettings.kt:403-407](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L403-L407), [ReplyPacing.kt:16-17](android-app/src/main/java/com/barberflow/app/messaging/ReplyPacing.kt#L16-L17)) | Independe de lock/transação Room e sobrevive a crash; já provado no aparelho. |
 | Pausa por conversa, bloqueio anti-trote, `invalidStreak`, geração (`automationSince`), eco | `messaging_bindings` + `ConversationBindings` + `OperationalMessageProcessor` | Serializado atomicamente com o dispatch (`deliverIfCurrent`, [ConversationBindings.kt:140-148](android-app/src/main/java/com/barberflow/app/messaging/ConversationBindings.kt#L140-L148)). |
 | Loja aberta/fechada, expediente 15h–3h, corte de álcool, pedido mínimo, prazo, formas de pagamento, Pix, `newNumberPixFirst` | `store_settings` + `store_hours` + função pura `StoreAvailability.evaluate(...)` | Uma única fonte lida tanto pelo robô quanto pela UI; revalidada dentro da transação de `OrderStore.createOrder`. |
 | Estoque ("Em falta"), variações, preço, gelado/natural, casco, combos | `categories` + `products` + `product_variants` | Cardápio dinâmico; preço e taxas são **revalidados e congelados** em `orders` + `order_items` na confirmação. |
@@ -205,7 +205,7 @@ interface InboundConversationCoordinator {
 }
 ```
 
-### 3.2 Máquina de estados (`OrderStep`) otimizada para o freio de 300/h e 120/h/chat
+### 3.2 Máquina de estados (`OrderStep`) otimizada para o freio de 600/h e 120/h/chat
 
 Como cada resposta consome cota ([MessagingSettings.kt:403-405](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L403-L405)), o motor **pula automaticamente qualquer etapa com escolha única** (1 categoria, 1 variação/combo, 1 temperatura, sem casco, endereço repetido, nome e 18+ já confirmados). Um pedido completo fecha em **6–10 envios** (ou **4–5 envios** via "Repetir último pedido").
 
@@ -421,7 +421,7 @@ Cada fase deixa o app compilando e `./scripts/check.sh` 100% verde.
 3. **Formato real das notificações de `📍` Localização, Áudio, Foto com legenda (comprovante Pix) e Figurinha:**
    - *Risco:* [OperationalNotificationParser.kt:42-54](android-app/src/main/java/com/barberflow/app/messaging/OperationalNotificationParser.kt#L42-L54) reconhece por prefixo emoji/MIME; localização em tempo real ou foto com legenda pode vir com formato diferente dependendo da versão/idioma do WA Business.
    - *Medir no aparelho:* enviar cada tipo de mídia real e verificar `body`, `dataMimeType` e `dataUri` capturados.
-4. **Tempo total de fechamento de pedido × `ReplyPacing` (2,5–6s) × freio 120/h/chat e 300/h global:**
+4. **Tempo total de fechamento de pedido × `ReplyPacing` (2,5–6s) × freio 120/h/chat e 600/h global:**
    - *Risco:* 10 turnos × ~4,25s de pacing já dão ~43s só de espera; carrinho com 3+ itens pode se aproximar de 2 min (gatilho de v2 em [decisao-socio:58](docs/adega/decisao-socio-2026-12-17.md#L58)) ou estourar 120/h/chat em clientes muito indecisos.
    - *Medir no aparelho:* cronometrar pedido de 1 item, pedido de 3 itens (com casco + troco) e "Repetir último pedido", registrando nº exato de respostas e tempo real.
 5. **Rajada de endereço em múltiplos balões:**

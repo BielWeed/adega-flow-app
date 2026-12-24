@@ -145,6 +145,7 @@ internal class StoreRequestAlerts(
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .noGrupoDosAvisos()
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setSilent(silent)
         // Só para quem PEDIU a loja: no "não entendeu" o robô volta sozinho, e o caminho seguro do botão recusaria (NOT_WAITING).

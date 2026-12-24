@@ -258,7 +258,14 @@ internal class OrderAlerts(
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setCategory(
+                if (notice.kind == OrderNoticeKind.CREATED) {
+                    AvisosComSom.categoriaPedidoNovo(context)
+                } else {
+                    NotificationCompat.CATEGORY_EVENT
+                },
+            )
+            .noGrupoDosAvisos()
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
     }

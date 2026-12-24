@@ -96,6 +96,7 @@ internal class TrialReminder(
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .noGrupoDosAvisos()
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
     }

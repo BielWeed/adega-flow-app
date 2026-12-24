@@ -660,7 +660,7 @@ class MessagingSettings(
     }
 
     // A pause the owner (or a safety stop) already set must never be turned into one that resumes by itself:
-    // `paused` is read outside this lock before the claim, so the 301st claim can land right after "Pausar".
+    // `paused` is read outside this lock before the claim, so the claim that hits the hourly limit can land right after "Pausar".
     private fun isPausedByOtherReason(): Boolean =
         preferences.getBoolean("paused", false) && !preferences.getBoolean(KEY_HOURLY_LIMIT_PAUSED, false)
 

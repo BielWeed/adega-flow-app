@@ -58,7 +58,7 @@
   - na pergunta da embalagem: "1️⃣ Lata — a partir de R$ 4,90";
   - na pergunta da temperatura: "*Heineken · Fardo com 12* — 1️⃣ Gelada R$ 64,90 · 2️⃣ Natural R$ 59,90";
   - na pergunta da quantidade: "R$ 64,90 cada".
-- **Custo aceito pelo dono:** o pedido de cerveja passa de 8-10 para 12-14 mensagens. No pico (teto `MAX_HOURLY_REPLIES = 300`), a capacidade cai de ~30 para ~22 pedidos por hora.
+- **Custo aceito pelo dono:** o pedido de cerveja passa de 8-10 para 12-14 mensagens. No pico (teto `MAX_HOURLY_REPLIES = 300` na época; 600 desde 24/12), a capacidade cai de ~30 para ~22 pedidos por hora.
 - **Compatibilidade:**
   - o estado da conversa é salvo com `version`, e `OrderStateCodec.decodeStrict` (linha 57) REJEITA versão diferente → os campos novos entram OPCIONAIS, SEM subir a `CURRENT_VERSION`;
   - menu salvo no formato velho: o número digitado é respeitado do jeito velho (aquela linha exata, quantidade 1);

@@ -238,6 +238,7 @@ internal class RobotAlerts(
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(if (channel == CHANNEL_PARADO) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+        if (channel == CHANNEL_PARADO) builder.noGrupoDosAvisos()
         if (kind == RobotAlertKind.PAUSA_HORA) builder.setTimeoutAfter((resumeAt!! - current).coerceAtLeast(1L))
         return builder.build()
     }
@@ -266,6 +267,7 @@ internal class RobotAlerts(
                 .setAutoCancel(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .noGrupoDosAvisos()
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
             context.getSystemService(NotificationManager::class.java)?.notify(DATA_DAMAGED_ID, notification)
