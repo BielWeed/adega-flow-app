@@ -475,6 +475,8 @@ class OrderConversationCoordinator(
     ): Boolean {
         if (isGlobalCommand(normalized, text) || isBackCommand(normalized)) return true
         val choice = parsePlainMenuNumber(text)
+        // "Rua das Flores" e em seguida "2": sem número no endereço, o que chega antes da pergunta do pagamento é a casa.
+        if (choice != null && state.address?.any(Char::isDigit) == false) return false
         return choice != null && state.menu.getOrNull(choice - 1) != null
     }
 

@@ -394,6 +394,40 @@ class OrderConversationCoordinatorTest {
         assertNull(db.dao().outboxMessage("reply:addr-2"))
     }
 
+    /** "Rua das Flores" e, em seguida, "2": é o número da casa, não a forma de pagamento que ele ainda nem viu. */
+    @Test
+    fun `house number sent right after a street without number joins the address`() = runBlocking<Unit> {
+        seedClient()
+        // Mesmo lote (um coordenador só) e lotes separados (um por mensagem): o número não pode sumir em nenhum dos dois.
+        for (sameBatch in listOf(true, false)) {
+            db.dao().deleteConversation(chat)
+            val shared = coordinator()
+            advanceToAddressText(shared)
+            // A pergunta do endereço já chegou ao cliente.
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+            val parts = listOf("Rua das Flores", "2", "ap 3", "1")
+            for ((index, part) in parts.withIndex()) {
+                val coord = if (sameBatch) shared else coordinator()
+                coord.process(
+                    turn(part, eventId = "house-$sameBatch-$index", now = baseNow + index * 1_000L),
+                    preservePendingPrompt = true,
+                )
+                if (index == 2) {
+                    val joined = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                    assertEquals("mesmo lote=$sameBatch", "Rua das Flores, 2, ap 3", joined.address)
+                    assertEquals(OrderStep.PAYMENT, joined.step)
+                    assertNull(joined.paymentMethod)
+                }
+            }
+            // Com o número já no endereço, o "1" digitado adiantado no mesmo lote continua escolhendo o pagamento.
+            if (sameBatch) {
+                val paid = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+                assertEquals(OrderStep.REVIEW, paid.step)
+                assertEquals("Rua das Flores, 2, ap 3", paid.address)
+            }
+        }
+    }
+
     @Test
     fun `burst after prompt was sent is an answer`() = runBlocking<Unit> {
         seedClient()

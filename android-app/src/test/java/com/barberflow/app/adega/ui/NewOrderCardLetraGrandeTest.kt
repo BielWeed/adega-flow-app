@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.util.TypedValue
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
@@ -280,6 +281,24 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
             it?.order?.status == OrderStatus.ACCEPTED
         }
         assertEquals(OrderStatus.ACCEPTED, updated?.order?.status)
+    }
+
+    /**
+     * Com letra 1,3x o número embaixo de "PEDIDOS HOJE" saía cortado ao meio. Só acontecia na largura em que o rótulo quase cabe
+     * numa linha (393 dp a 440 dpi, tela comum de 1080 px): ele quebrava em duas, e a altura da fileira contava uma só.
+     */
+    @Test
+    @Config(sdk = [34], qualifiers = "w393dp-h873dp-440dpi")
+    fun `at fontScale 1_3f on a common 1080px phone the number of orders of the day is whole`() {
+        ShellTestActivity.fontScale = 1.3f
+        val activity = launch(null)
+        activity.shows("PEDIDOS HOJE", "VENDIDO")
+
+        val label = activity.unmergedText("PEDIDOS HOJE")
+        val count = activity.unmergedText("0")
+        val wholeLine = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 42f, activity.resources.displayMetrics)
+        assertTrue("número cortado: ${count.size.height} px de $wholeLine", count.size.height >= wholeLine - 1f)
+        assertTrue("o número fica abaixo do rótulo", count.positionInRoot.y >= label.positionInRoot.y + label.size.height)
     }
 
     @Test
