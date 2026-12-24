@@ -112,6 +112,15 @@ object OperationalNotificationParser {
         "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
     )
 
+    /**
+     * Reação a foto, vídeo ou áudio vem sem aspas nem dois-pontos ("Reagiu com 👍 a uma foto").
+     * Só vale com emoji no meio: com palavra ou número ("Reagiu com raiva a gente"), é frase do cliente.
+     */
+    private val MEDIA_REACTION_PREFIX = Regex(
+        "^(?:reagiu\\s+com\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|à|ao|às|aos)|reacted\\s+[^\\p{L}\\p{N}\\s]+\\s+to|" +
+            "reaccion[oó]\\s+con\\s+[^\\p{L}\\p{N}\\s]+\\s+(?:a|al))\\s+\\S",
+    )
+
     private val IMAGE_DEFAULT_CAPTIONS = setOf("foto", "photo", "imagem", "image")
 
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
@@ -226,8 +235,11 @@ object OperationalNotificationParser {
         if (trimmed.isEmpty()) return false
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
         val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
-        return normalized in NON_TEXT_EXACT_BODIES || REACTION_PREFIX.containsMatchIn(normalized)
+        return normalized in NON_TEXT_EXACT_BODIES || isReaction(normalized)
     }
+
+    private fun isReaction(normalized: String): Boolean =
+        REACTION_PREFIX.containsMatchIn(normalized) || MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
 
     private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
@@ -236,7 +248,7 @@ object OperationalNotificationParser {
         if (trimmed.startsWith(PREFIX_DELETED) || normalizedExact in DELETED_EXACT_BODIES) {
             return MediaKind.DELETED
         }
-        if (!hasMediaData && REACTION_PREFIX.containsMatchIn(normalizedExact)) {
+        if (!hasMediaData && isReaction(normalizedExact)) {
             return MediaKind.REACTION
         }
         if (trimmed.startsWith(PREFIX_LOCATION)) {

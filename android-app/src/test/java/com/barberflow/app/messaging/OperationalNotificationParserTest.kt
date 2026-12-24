@@ -742,6 +742,13 @@ class OperationalNotificationParserTest {
             "Reacted ❤️ to: \"Order confirmed\"",
             "Reaccionó con 👍 a \"Hola\"",
             "Reacciono con 😂 a «Gracias»",
+            "Reagiu com 👍 a uma foto",
+            "Reagiu com ❤️ à sua foto",
+            "Reagiu com 😂 ao vídeo",
+            "Reagiu com 🙏🏽 a uma mensagem de voz",
+            "Reacted 👍 to a photo",
+            "Reaccionó con 👍 a una foto",
+            "Reaccionó con 😂 al video",
         )
         reactions.forEachIndexed { idx, text ->
             val event = requireBatch(notification(listOf(message(text, 4000L + idx)))).events.single()
@@ -755,6 +762,10 @@ class OperationalNotificationParserTest {
             "Reagiu bem à entrega",
             "Reacted fast",
             "Reagiu com atraso",
+            "Reagiu com alergia ao produto",
+            "Reagiu com 2 a 3 dias",
+            "Reagiu com 👍",
+            "👍 a uma foto",
         )
         normalTexts.forEachIndexed { idx, text ->
             val event = requireBatch(notification(listOf(message(text, 5000L + idx)))).events.single()

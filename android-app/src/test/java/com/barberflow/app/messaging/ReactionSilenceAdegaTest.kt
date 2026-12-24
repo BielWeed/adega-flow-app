@@ -80,6 +80,8 @@ class ReactionSilenceAdegaTest {
             "Reagiu com ❤️ à \"Olá! Aqui é a Adega Teste\"",
             "Reacted 👍 to \"Olá! Aqui é a Adega Teste\"",
             "Reaccionó con 😂 a «Olá! Aqui é a Adega Teste»",
+            "Reagiu com 👍 a uma foto",
+            "Reagiu com ❤️ a uma mensagem de voz",
         )
         reactions.forEachIndexed { i, text ->
             val at = t0 + 1_000L * (i + 1)
@@ -116,7 +118,7 @@ class ReactionSilenceAdegaTest {
         assertEquals(SendResult.Sent, processor(t0).process(hello))
         val sentBefore = fake.sent.size
 
-        // Sem os dois-pontos nem aspas depois do "a": a âncora do REACTION_PREFIX não pega.
+        // Palavra no lugar do emoji: nenhum dos dois filtros de reação pega.
         val sentence = lines(shortcutA, "Reagiu com raiva a gente, quero outra cerveja", t0 + 1_000L)
         val event = sentence.events.single()
         assertFalse("frase de gente não é mídia", event.media)
