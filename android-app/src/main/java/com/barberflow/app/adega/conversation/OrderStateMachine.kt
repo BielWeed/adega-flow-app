@@ -526,12 +526,14 @@ class OrderStateMachine(
                 if (state.step in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
                     OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.let { effects += OrderEffect.MarkOrderLocation(it.id) }
                 }
+                // Localização já aplicada ao pedido em andamento não fica guardada para a próxima compra.
+                val keepPin = effects.isEmpty()
                 val nextState = when {
                     state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
                         state.copy(
                             step = OrderStep.ASK_NAME,
                             firstContact = true,
-                            hasLocationPin = true,
+                            hasLocationPin = keepPin,
                             reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
@@ -544,7 +546,7 @@ class OrderStateMachine(
                     state.step == OrderStep.START && ctx.customer.age18ConfirmedAt == null && !state.minorThisSession ->
                         state.copy(
                             step = OrderStep.ASK_AGE_18,
-                            hasLocationPin = true,
+                            hasLocationPin = keepPin,
                             reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
@@ -556,7 +558,7 @@ class OrderStateMachine(
                     state.step == OrderStep.START ->
                         state.copy(
                             step = OrderStep.MAIN_MENU,
-                            hasLocationPin = true,
+                            hasLocationPin = keepPin,
                             reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
@@ -570,11 +572,11 @@ class OrderStateMachine(
                         OrderConversationState(
                             step = OrderStep.MAIN_MENU,
                             orderKey = newOrderKey(),
-                            hasLocationPin = true,
+                            hasLocationPin = keepPin,
                             minorThisSession = state.minorThisSession,
                         )
 
-                    else -> state.copy(hasLocationPin = true, invalidCount = 0, mediaCount = 0, softErrorCount = 0)
+                    else -> state.copy(hasLocationPin = keepPin, invalidCount = 0, mediaCount = 0, softErrorCount = 0)
                 }
                 val stale = staleMenuRebuild(nextState, ctx)
                 if (stale != null) {

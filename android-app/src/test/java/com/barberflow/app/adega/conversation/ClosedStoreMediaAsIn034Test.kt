@@ -19,8 +19,9 @@ import org.junit.Test
  * Diferença aceita da 0.4.22: a mídia no primeiro contato não anota mais que o aviso de privacidade foi mostrado,
  * porque a pergunta do nome sai sem ele. [withOldPrivacyMark] devolve só essa marca, para o resto continuar comparado.
  *
- * Diferença aceita da 0.4.29: fora de uma compra, a localização marca o pedido em andamento. [withoutOrderLocationMark] exige
- * a marca nesses seis casos e a tira antes de comparar; em qualquer outro ela não pode aparecer.
+ * Diferença aceita da 0.4.29: fora de uma compra, a localização marca o pedido em andamento (e, desde a 0.4.30, não fica guardada na
+ * conversa para a próxima compra). [withoutOrderLocationMark] exige ambos nesses seis casos e desfaz antes de comparar;
+ * em qualquer outro a marca não pode aparecer.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -97,8 +98,13 @@ class ClosedStoreMediaAsIn034Test {
 
         private fun withoutOrderLocationMark(label: String, decision: String): String {
             val mark = "effects=[MarkOrderLocation(orderId=ord-closed-pix)]"
-            assertEquals("$label: marca de localização no pedido", ORDER_LOCATION_CASE.matches(label), "MarkOrderLocation" in decision)
-            return decision.replace(mark, "effects=[]")
+            val isOrderLocation = ORDER_LOCATION_CASE.matches(label)
+            assertEquals("$label: marca de localização no pedido", isOrderLocation, "MarkOrderLocation" in decision)
+            if (!isOrderLocation) return decision
+            assertTrue("$label: localização do pedido em andamento não fica guardada", "hasLocationPin=false" in decision)
+            return decision
+                .replace(mark, "effects=[]")
+                .replace("hasLocationPin=false", "hasLocationPin=true")
         }
 
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */

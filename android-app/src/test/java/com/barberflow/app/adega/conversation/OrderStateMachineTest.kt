@@ -618,6 +618,98 @@ class OrderStateMachineTest {
     }
 
     @Test
+    fun `location applied to an open order is not kept for the next purchase and preserves saved address`() {
+        val customer = AdegaTestFixture.confirmedCustomer(
+            name = "Mariana",
+            savedAddress = "Av. Brasil, 450, ap 32",
+            savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        val openOrder = AdegaTestFixture.sampleOrder(id = "ord-16", orderNumber = 16, status = OrderStatus.NEW)
+        val ctx = AdegaTestFixture.context(customer = customer, openOrders = listOf(openOrder))
+        val pin = OrderInput("📍 Localização", MediaKind.LOCATION)
+
+        lateinit var afterCompletePin: OrderConversationState
+        for (step in listOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
+            val marked = machine.handle(startState().copy(step = step), pin, ctx) as OrderDecision.Reply
+            assertEquals("passo $step", listOf(OrderEffect.MarkOrderLocation("ord-16")), marked.effects)
+            assertFalse("passo $step não deve guardar pin para a próxima compra", marked.next.hasLocationPin)
+            if (step == OrderStep.COMPLETE) afterCompletePin = marked.next
+        }
+
+        // Próxima compra logo em seguida: 1 (pedido) -> 1 (Cervejas) -> 1 (Heineken) -> 1 (Gelada) -> 1 (1x) -> 1 (Fechar)
+        var state = afterCompletePin
+        lateinit var closing: OrderDecision.Reply
+        for (input in listOf("1", "1", "1", "1", "1", "1")) {
+            closing = machine.handle(state, OrderInput(input), ctx) as OrderDecision.Reply
+            state = closing.next
+        }
+        assertEquals(OrderStep.ADDRESS_CHOICE, state.step)
+        assertEquals(OrderReply.AddressChoice("Av. Brasil, 450, ap 32", "Vila Nova", 700L), closing.reply)
+
+        val payment = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.Reply
+        val review = machine.handle(payment.next, OrderInput("2"), ctx) as OrderDecision.Reply
+        val place = machine.handle(review.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        assertEquals("Av. Brasil, 450, ap 32", place.draft.deliveryAddress)
+        assertFalse(place.draft.hasLocationPin)
+    }
+
+    @Test
+    fun `location sent at conversation start without open order still applies to the purchase that follows`() {
+        val pin = OrderInput("📍 Localização", MediaKind.LOCATION)
+
+        // (a) Cliente cadastrado com endereço salvo, sem pedido em andamento: abre com pin e compra em seguida.
+        val returning = AdegaTestFixture.confirmedCustomer(
+            name = "Mariana",
+            savedAddress = "Av. Brasil, 450, ap 32",
+            savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        val ctxReturning = AdegaTestFixture.context(customer = returning)
+        val opened = machine.handle(startState(), pin, ctxReturning) as OrderDecision.Reply
+        assertTrue(opened.effects.isEmpty())
+        assertEquals(OrderStep.MAIN_MENU, opened.next.step)
+        assertTrue(opened.next.hasLocationPin)
+
+        var state = opened.next
+        lateinit var closing: OrderDecision.Reply
+        for (input in listOf("1", "1", "1", "1", "1", "1")) {
+            closing = machine.handle(state, OrderInput(input), ctxReturning) as OrderDecision.Reply
+            state = closing.next
+        }
+        assertEquals(OrderStep.NEIGHBORHOOD, state.step)
+        assertTrue((closing.reply as OrderReply.ChooseNeighborhood).afterLocation)
+
+        val askComplement = machine.handle(state, OrderInput("1"), ctxReturning) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_LOCATION_COMPLEMENT, askComplement.next.step)
+        val payment = machine.handle(askComplement.next, OrderInput("Casa 48"), ctxReturning) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, payment.next.step)
+        assertEquals("Localização na conversa — Casa 48", payment.next.address)
+        assertTrue(payment.next.hasLocationPin)
+
+        // (b) Cliente novo (sem nome/idade) abre com pin, cadastra e compra na sequência.
+        var newcomer = AdegaTestFixture.newCustomer(clientId = "c-pin-new")
+        fun newCtx() = AdegaTestFixture.context(customer = newcomer, isNewCustomer = true)
+        val firstPin = machine.handle(startState(), pin, newCtx()) as OrderDecision.Reply
+        assertEquals(OrderStep.ASK_NAME, firstPin.next.step)
+        assertTrue(firstPin.next.hasLocationPin)
+
+        val named = machine.handle(firstPin.next, OrderInput("Lucas"), newCtx()) as OrderDecision.Reply
+        newcomer = newcomer.copy(name = "Lucas", nameConfirmed = true)
+        val aged = machine.handle(named.next, OrderInput("1"), newCtx()) as OrderDecision.Reply
+        newcomer = newcomer.copy(age18ConfirmedAt = AdegaTestFixture.NOW)
+        assertEquals(OrderStep.CATEGORY, aged.next.step)
+        assertTrue(aged.next.hasLocationPin)
+
+        var newState = aged.next
+        lateinit var newClosing: OrderDecision.Reply
+        for (input in listOf("1", "1", "1", "1", "1")) {
+            newClosing = machine.handle(newState, OrderInput(input), newCtx()) as OrderDecision.Reply
+            newState = newClosing.next
+        }
+        assertEquals(OrderStep.NEIGHBORHOOD, newState.step)
+        assertTrue((newClosing.reply as OrderReply.ChooseNeighborhood).afterLocation)
+    }
+
+    @Test
     fun `pix receipt only with open pix order`() {
         val pixNew = AdegaTestFixture.sampleOrder(orderNumber = 15, status = OrderStatus.NEW, paymentMethod = PaymentMethod.PIX)
         val pixOut = AdegaTestFixture.sampleOrder(orderNumber = 16, status = OrderStatus.OUT_FOR_DELIVERY, paymentMethod = PaymentMethod.PIX)
