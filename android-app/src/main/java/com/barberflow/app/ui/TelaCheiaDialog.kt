@@ -74,7 +74,7 @@ internal fun Window.prepararTelaCheia(iconesEscurosNaBarraDeStatus: Boolean) {
         // continua medindo a tela toda e o teclado cobre o campo. Medido em celular simulado: no 13 e no 14 a conversa de
         // "Testar o robô" sumia (24/12/2026). Do 10 para trás esse tipo não existe e o próprio Compose já pede ADJUST_RESIZE:
         // fica como estava (certo no Android 9).
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT > 99) {
             @Suppress("DEPRECATION")
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             attributes = attributes.apply { fitInsetsTypes = android.view.WindowInsets.Type.systemBars() }
