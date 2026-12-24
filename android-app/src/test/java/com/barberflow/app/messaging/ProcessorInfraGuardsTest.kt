@@ -1309,10 +1309,10 @@ class ProcessorInfraGuardsTest {
             val fillerChat = "wa:" + (0x100 + idx / 10).toString(16).padStart(64, '0')
             assertTrue("claim de enchimento $idx", settings.claimOperationalReply(fillerChat, t + idx))
         }
-        assertFalse("ainda não pausou antes da 301ª tentativa", settings.paused)
+        assertFalse("ainda não pausou antes de passar do teto", settings.paused)
 
         val blocked = sendGated(chat, "global-confirm", "1")
-        assertNull("a 301ª resposta é recusada antes de o motor gravar", blocked)
+        assertNull("a primeira resposta acima do teto é recusada antes de o motor gravar", blocked)
         assertTrue(settings.paused)
         assertEquals(MessagingSettings.HOURLY_LIMIT_DIAGNOSTIC, settings.lastDiagnostic)
         assertEquals("nenhum pedido pode nascer em silêncio", 0, orderCount())

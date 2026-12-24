@@ -739,7 +739,7 @@ class OrderProcessorSafetyTest {
     }
 
     @Test
-    fun `order global hourly limit stops at 300`() = runBlocking<Unit> {
+    fun `order global hourly limit lets 600 replies out and stops the next one`() = runBlocking<Unit> {
         val settings = MessagingSettings(context).apply {
             setListenerConnected(false)
             clearLocalData()
@@ -758,6 +758,11 @@ class OrderProcessorSafetyTest {
             registerLinkedClient(extraChat, "global-client-31", "Cliente 31")
 
             var t = clock
+            // A primeira metade da hora já foi gasta por outras conversas (10 cada); só a contagem interessa aqui.
+            val alreadyUsed = 300
+            repeat(alreadyUsed) { idx ->
+                assertTrue("claim de enchimento $idx", settings.claimOperationalReply("wa:filler-${idx / 10}", t))
+            }
             // 30 conversas x 10 envios cada = 300 envios reais (abaixo de 20/min e 120/h por conversa).
             for (chatIdx in chats.indices) {
                 val targetChat = chats[chatIdx]
@@ -775,7 +780,7 @@ class OrderProcessorSafetyTest {
                     assertEquals("Envio global ($chatIdx, $msgIdx) deve passar", SendResult.Sent, res)
                 }
             }
-            assertEquals(MessagingSettings.MAX_HOURLY_REPLIES, fake.sent.size)
+            assertEquals(MessagingSettings.MAX_HOURLY_REPLIES, alreadyUsed + fake.sent.size)
             assertEquals(300, fake.sent.size)
             assertFalse(settings.paused)
 
@@ -784,7 +789,7 @@ class OrderProcessorSafetyTest {
                 settings = settings,
                 targetChat = extraChat,
                 label = "Cliente 31",
-                eventKey = "glob-over-301",
+                eventKey = "glob-over-first",
                 messageBody = "Oi",
                 timestamp = t,
             )
@@ -800,7 +805,7 @@ class OrderProcessorSafetyTest {
                     settings = settings,
                     targetChat = extraChat,
                     label = "Cliente 31",
-                    eventKey = "glob-over-302",
+                    eventKey = "glob-over-second",
                     messageBody = "menu",
                     timestamp = t,
                 ),

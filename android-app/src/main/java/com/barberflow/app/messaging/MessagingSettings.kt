@@ -767,11 +767,14 @@ class MessagingSettings(
         private const val KEY_CHAT_HOUR_COUNT_PREFIX = "op_chat_hour_count_"
         private const val KEY_CHAT_GEN_PREFIX = "op_chat_gen_"
         private const val KEY_CHAT_PAUSE_REASON_PREFIX = "op_chat_pause_reason_"
-        internal const val MAX_HOURLY_REPLIES = 300
+        // Total da loja, somando todas as conversas. Um pedido de 3 itens gasta umas 22 respostas: 300 calava o robô
+        // com uns 13 pedidos na hora; 600 dá uns 27 (aprovado pelo dono em 24/12/2026). O ritmo de envio não muda.
+        // Manter em pelo menos 4 vezes o teto por conversa.
+        internal const val MAX_HOURLY_REPLIES = 600
         // Por conversa: um pedido de adega (cardápio, carrinho, bairro, endereço, pagamento, resumo) passa de
         // 12 respostas num minuto e de 30 na hora; o espaçamento de 2,5 a 6 s já limita a ~24/min, então estes
-        // tetos só barram rajada anormal. 120/h fica acima do pedido grande de festa com correções, e duas
-        // conversas descontroladas (240) ainda ficam abaixo do total da loja (300). Laço robô-robô não é daqui:
+        // tetos só barram rajada anormal. 120/h fica acima do pedido grande de festa com correções, e quatro
+        // conversas descontroladas (480) ainda ficam abaixo do total da loja (600). Laço robô-robô não é daqui:
         // o loop-breaker e o eco cuidam do que o robô não entende, e a "loja fechada" tem trava própria (avisa
         // uma vez por conversa, em OrderStateMachine), porque essa resposta não conta como "não entendi" e zerava
         // o loop-breaker.

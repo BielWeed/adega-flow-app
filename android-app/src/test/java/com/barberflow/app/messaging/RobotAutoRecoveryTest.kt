@@ -111,7 +111,7 @@ class RobotAutoRecoveryTest {
     }
 
     @Test
-    fun `global hourly limit pauses on 301st claim and automatically recovers after one hour`() {
+    fun `global hourly limit pauses on the first claim over the cap and automatically recovers after one hour`() {
         var clock = 1_700_000_000_000L
         val base = clock
         val settings = MessagingSettings(context, now = { clock }).apply {
@@ -253,7 +253,7 @@ class RobotAutoRecoveryTest {
         settings.paused = true
         assertEquals(
             OperationalQuotaResult.GLOBAL_HOURLY_LIMIT,
-            settings.claimOperationalReplyOutcome("chat-301", clock),
+            settings.claimOperationalReplyOutcome("chat-over", clock),
         )
         settings.pauseForGlobalHourlyLimit()
 

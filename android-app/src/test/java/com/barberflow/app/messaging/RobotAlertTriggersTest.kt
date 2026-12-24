@@ -220,7 +220,7 @@ class RobotAlertTriggersTest {
         assertTrue(alerts().raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) })
     }
 
-    // ---------- gatilho 5: limite de 300 por hora (pausa silenciosa) ----------
+    // ---------- gatilho 5: limite da loja por hora (pausa silenciosa) ----------
 
     @Test fun `pauseForGlobalHourlyLimit signals a silent alert that times out when the robot resumes`() {
         val settings = settings()
@@ -236,7 +236,7 @@ class RobotAlertTriggersTest {
         assertEquals(RobotAlerts.pauseText(resumeAt, zone), notification.bigText())
     }
 
-    @Test fun `the 301st claim becomes an hourly pause and signals the alert`() {
+    @Test fun `the first claim over the cap becomes an hourly pause and signals the alert`() {
         val settings = settings()
         val base = clock
         repeat(MessagingSettings.MAX_HOURLY_REPLIES) { index ->
@@ -258,7 +258,7 @@ class RobotAlertTriggersTest {
             clock = base + index
             settings.claimOperationalReplyOutcome("chat-${index / 10}", clock)
         }
-        settings.paused = true // a dona pausou antes da 301ª tentativa
+        settings.paused = true // a dona pausou antes de passar do teto
         clock = base + MessagingSettings.MAX_HOURLY_REPLIES
         assertEquals(OperationalQuotaResult.GLOBAL_HOURLY_LIMIT, settings.claimOperationalReplyOutcome("chat-extra", clock))
         settings.pauseForGlobalHourlyLimit()

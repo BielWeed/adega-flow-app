@@ -79,15 +79,15 @@ class MessagingSafetyTest {
         }
         assertNull(settings.conversationPauseReason("pedido-longo"))
     }
-    @Test fun `per conversation limits are 20 per minute and 120 per hour while the global cap stays 300`() {
+    @Test fun `per conversation limits are 20 per minute and 120 per hour while the store cap is 600`() {
         assertEquals(20, MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES)
         assertEquals(120, MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES)
-        assertEquals(300, MessagingSettings.MAX_HOURLY_REPLIES)
+        assertEquals(600, MessagingSettings.MAX_HOURLY_REPLIES)
     }
-    @Test fun `two runaway conversations still stay below the store hourly cap`() {
+    @Test fun `four runaway conversations still fit in the store hourly cap`() {
         assertTrue(
-            "duas conversas no teto (${MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 2}) devem ficar abaixo do limite da loja (${MessagingSettings.MAX_HOURLY_REPLIES})",
-            MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 2 < MessagingSettings.MAX_HOURLY_REPLIES,
+            "quatro conversas no teto (${MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 4}) devem caber no limite da loja (${MessagingSettings.MAX_HOURLY_REPLIES})",
+            MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 4 <= MessagingSettings.MAX_HOURLY_REPLIES,
         )
     }
     @Test(timeout = 30_000) fun `100 replies at 10 per minute in one conversation are allowed`() {
@@ -116,7 +116,7 @@ class MessagingSafetyTest {
             paused = false
         }
         val base = 10_000L
-        assertEquals(300, MessagingSettings.MAX_HOURLY_REPLIES)
+        assertEquals(600, MessagingSettings.MAX_HOURLY_REPLIES)
         repeat(MessagingSettings.MAX_HOURLY_REPLIES) { index ->
             val chat = "chat-${index / 10}"
             assertTrue("claim $index should succeed", settings.claimOperationalReply(chat, base + index))
@@ -202,7 +202,7 @@ class MessagingSafetyTest {
         assertNull(settings.conversationPauseReason("busy"))
 
         // Without generation bump, per-conversation hourly cap naturally resets after 1 hour.
-        // Total global na janela fica em 242 (120 + 1 + 1 + 120), ainda abaixo do teto de 300/h.
+        // Total global na janela fica em 242 (120 + 1 + 1 + 120), ainda abaixo do teto de 600/h.
         for (minute in 0 until 12) {
             for (i in 0 until 10) {
                 val at = base + minute * 60_000L + i

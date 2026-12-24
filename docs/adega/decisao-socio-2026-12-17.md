@@ -31,6 +31,10 @@ pedidos por hora (esse teto vem dos 300 globais). Por isso: pedido em poucas men
 > hora** por conversa; os 300 globais não mudaram, então o teto de ~30 pedidos por hora no total
 > continua o mesmo.
 
+> **Atualização 24/12/2026:** contando de verdade, um pedido de 3 itens gasta 20 a 22 respostas, não 10.
+> Então os 300 globais davam uns 13 pedidos por hora. Com o sim do dono, o total da loja passou para
+> **600 por hora** (uns 27 pedidos). Por conversa, o teto é de 20 por minuto e 120 por hora.
+
 **Versão 1**
 - Cardápio por categoria, com preço. Embalagem com preço próprio (unidade, fardo, caixa) e
   gelado/natural. Combos entram como produto de preço fixo.
