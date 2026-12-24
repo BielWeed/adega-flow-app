@@ -776,7 +776,7 @@ class MessagingSettings(
         // uma vez por conversa, em OrderStateMachine), porque essa resposta não conta como "não entendi" e zerava
         // o loop-breaker.
         internal const val MAX_CONVERSATION_MINUTE_REPLIES = 20
-        internal const val MAX_CONVERSATION_HOURLY_REPLIES = 120
+        internal const val MAX_CONVERSATION_HOURLY_REPLIES = 90
         internal const val MINUTE_WINDOW_MS = 60_000L
         internal const val HOUR_WINDOW_MS = 3_600_000L
         /** Folga para ajuste pequeno do relógio (rede) antes de tratar o recuo como "data errada acertada". */
