@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,8 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -116,8 +116,6 @@ import java.time.ZoneId
 
 private const val CLOCK_REFRESH_MS = 30_000L
 private val DarkCardDivider = Color(0xFF34373C)
-private const val CASHIER_COUNT_WEIGHT = 0.9f
-private const val CASHIER_TOTAL_WEIGHT = 1.2f
 private val SoftPinkBg = Color(0xFFF9E5E9)
 private val SoftWarningBg = Color(0xFFFFF4D6)
 private val SoftWarningText = Color(0xFF8A5A00)
@@ -812,22 +810,15 @@ private fun CashierDarkCard(model: CashierCardModel) {
                 .padding(horizontal = 22.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // A linha entre as colunas é desenhada, e não uma caixa com a altura mínima da fileira: com letra grande o rótulo
-            // quebra em duas linhas, a altura mínima não contava a segunda e o número de pedidos saía cortado.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .drawBehind {
-                        val gap = 29.dp.toPx()
-                        val x = (size.width - gap) * CASHIER_COUNT_WEIGHT / (CASHIER_COUNT_WEIGHT + CASHIER_TOTAL_WEIGHT) + gap / 2f
-                        val inset = 4.dp.toPx()
-                        drawLine(DarkCardDivider, Offset(x, inset), Offset(x, size.height - inset), strokeWidth = 1.dp.toPx())
-                    },
+                    .height(IntrinsicSize.Min),
                 verticalAlignment = Alignment.Top,
             ) {
                 Column(
                     modifier = Modifier
-                        .weight(CASHIER_COUNT_WEIGHT)
+                        .weight(0.9f)
                         .semantics(mergeDescendants = true) {},
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -848,11 +839,17 @@ private fun CashierDarkCard(model: CashierCardModel) {
                     )
                 }
 
-                Spacer(modifier = Modifier.width(29.dp))
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(DarkCardDivider),
+                )
 
                 Column(
                     modifier = Modifier
-                        .weight(CASHIER_TOTAL_WEIGHT)
+                        .weight(1.2f)
                         .semantics(mergeDescendants = true) {},
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
