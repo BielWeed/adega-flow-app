@@ -16,8 +16,11 @@ import org.junit.Test
  * rodando [cases] sobre `0e26f02`, sem nenhuma das correções da 0.3.5c. Se este teste falhar, o comportamento da mídia com
  * a loja fechada mudou em relação à 0.3.4; a mensagem diz quais casos e mostra o primeiro.
  *
- * Única diferença aceita, da 0.4.22: a mídia no primeiro contato não anota mais que o aviso de privacidade foi mostrado,
+ * Diferença aceita da 0.4.22: a mídia no primeiro contato não anota mais que o aviso de privacidade foi mostrado,
  * porque a pergunta do nome sai sem ele. [withOldPrivacyMark] devolve só essa marca, para o resto continuar comparado.
+ *
+ * Diferença aceita da 0.4.29: fora de uma compra, a localização marca o pedido em andamento. [withoutOrderLocationMark] exige
+ * a marca nesses seis casos e a tira antes de comparar; em qualquer outro ela não pode aparecer.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -90,6 +93,14 @@ class ClosedStoreMediaAsIn034Test {
             }
         }
 
+        private val ORDER_LOCATION_CASE = Regex("cadastrado, Pix aberto / (START|MAIN_MENU|COMPLETE) / .* / LOCATION")
+
+        private fun withoutOrderLocationMark(label: String, decision: String): String {
+            val mark = "effects=[MarkOrderLocation(orderId=ord-closed-pix)]"
+            assertEquals("$label: marca de localização no pedido", ORDER_LOCATION_CASE.matches(label), "MarkOrderLocation" in decision)
+            return decision.replace(mark, "effects=[]")
+        }
+
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */
         fun cases(): Map<String, String> {
             val registered = AdegaTestFixture.confirmedCustomer()
@@ -145,7 +156,7 @@ class ClosedStoreMediaAsIn034Test {
                             } else {
                                 // Desde a 0.4.5 o campo `rebuiltOutboxId` da referência se chama `screenOutboxId`; o resto
                                 // do texto tem de ser igual.
-                                case.append(withOldPrivacyMark(label, decision.toString()).replace("screenOutboxId=", "rebuiltOutboxId="))
+                                case.append(withOldPrivacyMark(label, withoutOrderLocationMark(label, decision.toString())).replace("screenOutboxId=", "rebuiltOutboxId="))
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {

@@ -298,6 +298,8 @@ class OrderStore(
     fun observeOpenOrders(): Flow<List<Order>> =
         db.orders().openOrdersFlow().map { list -> list.map { it.toDomain() } }
 
+    override suspend fun markLocation(orderId: String): Boolean = db.orders().markLocation(orderId) == 1
+
     override suspend fun ordersBetween(fromEpochMs: Long, untilEpochMs: Long): List<Order> =
         db.orders().ordersBetween(fromEpochMs, untilEpochMs).map { it.toDomain() }
 

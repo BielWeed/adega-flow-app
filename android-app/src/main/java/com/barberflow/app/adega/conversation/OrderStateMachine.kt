@@ -521,6 +521,11 @@ class OrderStateMachine(
 
             else -> {
                 val effects = mutableListOf<OrderEffect>()
+                // Fora de uma compra (os mesmos passos do comprovante Pix), a localização é do pedido em andamento: sem a
+                // marca nele, o texto do entregador não diria que ela está na conversa. Pedido esquecido em aberto não conta.
+                if (state.step in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
+                    OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.let { effects += OrderEffect.MarkOrderLocation(it.id) }
+                }
                 val nextState = when {
                     state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
                         state.copy(

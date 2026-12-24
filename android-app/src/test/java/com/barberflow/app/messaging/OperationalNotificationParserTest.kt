@@ -789,6 +789,10 @@ class OperationalNotificationParserTest {
             "📍 Flores, nº 120",
             "📍 Endereço: Travessa Um 15\nportão azul",
             "📍 Quadra 5 Lote 12",
+            "📍 Av.Brasil 450",
+            "📍 R.das Flores 120",
+            "📍 Rua:Flores 120",
+            "📍 Endereço: Flores 120",
         )
         typed.forEachIndexed { idx, text ->
             val event = requireBatch(notification(listOf(message(text, 7000L + idx)))).events.single()

@@ -412,6 +412,13 @@ class InMemoryAdega(
                 .sortedWith(compareByDescending<Order> { it.createdAt }.thenByDescending { it.orderNumber })
         }
 
+    override suspend fun markLocation(orderId: String): Boolean {
+        val current = ordersById[orderId]?.takeIf { it.order.status.isOpen } ?: return false
+        ordersById[orderId] = current.copy(order = current.order.copy(hasLocationPin = true))
+        refreshOrders()
+        return true
+    }
+
     override suspend fun ordersBetween(fromEpochMs: Long, untilEpochMs: Long): List<Order> =
         ordersById.values
             .map { it.order }

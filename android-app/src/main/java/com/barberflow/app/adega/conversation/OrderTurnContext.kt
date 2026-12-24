@@ -67,6 +67,8 @@ sealed interface OrderEffect {
     data object ConfirmAge18 : OrderEffect
     data object MarkLgpdNoticeShown : OrderEffect
     data class MarkAttention(val reason: AttentionReason) : OrderEffect
+    /** Localização mandada com o pedido já confirmado: ele ganha a marca que o entregador lê. */
+    data class MarkOrderLocation(val orderId: String) : OrderEffect
     data object EraseCustomer : OrderEffect
 }
 

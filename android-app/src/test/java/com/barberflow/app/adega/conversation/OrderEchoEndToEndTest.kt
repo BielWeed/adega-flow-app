@@ -10,6 +10,7 @@ import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.StoreHours
+import com.barberflow.app.adega.ui.OrderMessages
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
@@ -169,6 +170,27 @@ class OrderEchoEndToEndTest {
         val order = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
         assertEquals("📍 Rua das Flores, 120, portão azul", order.deliveryAddress)
         assertFalse(order.hasLocationPin)
+    }
+
+    /** Localização mandada depois do "1" que fecha o pedido: a marca vai para ele, e o texto do entregador a cita. */
+    @Test fun `location sent after confirming marks the order for the courier`() = runBlocking<Unit> {
+        setStyle(withEmojis = true)
+        val proc = processor()
+        val store = OrderStore(db)
+        customerInputs.forEachIndexed { index, body ->
+            now = clock + (index + 1) * 20_000L
+            proc.process(parse(context, customer(body, now)))
+        }
+        val placed = store.ordersBetween(0L, Long.MAX_VALUE).single()
+        assertFalse(placed.hasLocationPin)
+
+        now += 20_000L
+        proc.process(parse(context, customer("📍 Localização", now)))
+
+        val marked = store.order(placed.id)!!
+        assertTrue(marked.order.hasLocationPin)
+        assertEquals("o endereço digitado fica como estava", placed.deliveryAddress, marked.order.deliveryAddress)
+        assertTrue(OrderMessages.courierText(marked, withEmojis = true, zone = ZoneId.of("America/Manaus")).contains("Mandou localização"))
     }
 
     @Test fun `new customer reaches a confirmed order with the robot echoes coming back - without emojis`() {

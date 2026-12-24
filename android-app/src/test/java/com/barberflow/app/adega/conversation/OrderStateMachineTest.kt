@@ -583,6 +583,41 @@ class OrderStateMachineTest {
     }
 
     @Test
+    fun `location outside a purchase marks the newest open order, and only then`() {
+        val older = AdegaTestFixture.sampleOrder(orderNumber = 15, status = OrderStatus.OUT_FOR_DELIVERY)
+            .copy(id = "ord-15", createdAt = AdegaTestFixture.NOW - 7_200_000L)
+        val newer = older.copy(id = "ord-16", orderNumber = 16, status = OrderStatus.NEW, createdAt = AdegaTestFixture.NOW - 60_000L)
+        val closed = older.copy(id = "ord-17", orderNumber = 17, status = OrderStatus.DELIVERED, createdAt = AdegaTestFixture.NOW)
+        val pin = OrderInput("📍 Localização", MediaKind.LOCATION)
+
+        for (step in listOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
+            val marked = machine.handle(
+                startState().copy(step = step),
+                pin,
+                AdegaTestFixture.context(openOrders = listOf(older, newer, closed)),
+            ) as OrderDecision.Reply
+            assertEquals("passo $step", listOf(OrderEffect.MarkOrderLocation("ord-16")), marked.effects)
+        }
+
+        val noOrder = machine.handle(startState().copy(step = OrderStep.COMPLETE), pin, AdegaTestFixture.context()) as OrderDecision.Reply
+        assertTrue("sem pedido aberto não há o que marcar", noOrder.effects.isEmpty())
+
+        val forgotten = newer.copy(createdAt = AdegaTestFixture.NOW - 13 * 3_600_000L)
+        val nextDay = machine.handle(startState(), pin, AdegaTestFixture.context(openOrders = listOf(forgotten))) as OrderDecision.Reply
+        assertTrue("pedido esquecido em aberto desde ontem não ganha a marca", nextDay.effects.isEmpty())
+
+        // No meio de outra compra a localização é da compra nova, não do pedido que já saiu.
+        val line = toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!)
+        val inCart = machine.handle(
+            startState().copy(step = OrderStep.CART, cart = listOf(line)),
+            pin,
+            AdegaTestFixture.context(openOrders = listOf(newer)),
+        ) as OrderDecision.Reply
+        assertTrue(inCart.effects.isEmpty())
+        assertTrue(inCart.next.hasLocationPin)
+    }
+
+    @Test
     fun `pix receipt only with open pix order`() {
         val pixNew = AdegaTestFixture.sampleOrder(orderNumber = 15, status = OrderStatus.NEW, paymentMethod = PaymentMethod.PIX)
         val pixOut = AdegaTestFixture.sampleOrder(orderNumber = 16, status = OrderStatus.OUT_FOR_DELIVERY, paymentMethod = PaymentMethod.PIX)

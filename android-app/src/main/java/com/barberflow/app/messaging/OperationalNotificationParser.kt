@@ -127,7 +127,7 @@ object OperationalNotificationParser {
      */
     private val TYPED_ADDRESS = Regex(
         "(?:^|[\\s,(])(?:rua|r|av|avenida|travessa|tv|alameda|al|pra[cç]a|rodovia|rod|estrada|viela|beco|condom[ií]nio|cond|" +
-            "residencial|quadra|qd|lote|lt|bloco|bl)[.:]?\\s+[\\p{L}\\p{N}]|\\p{L},\\s*(?:n[.ºo°]*\\s*)?[0-9]",
+            "residencial|quadra|qd|lote|lt|bloco|bl|endere[cç]o)(?:[.:]\\s*|\\s+)[\\p{L}\\p{N}]|\\p{L},\\s*(?:n[.ºo°]*\\s*)?[0-9]",
         RegexOption.IGNORE_CASE,
     )
 
