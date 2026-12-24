@@ -251,10 +251,12 @@ class OrderConversationCoordinator(
             }
 
             // (2) Rajada de endereço: anexa complemento ao endereço digitado somente enquanto a pergunta
-            // seguinte (pagamento ou troca de casco) nascida daquele turno do endereço ainda estiver PENDING.
-            if (acceptsAddressBurst(state) &&
+            // de pagamento nascida daquele turno do endereço ainda estiver PENDING.
+            if (state.step == OrderStep.PAYMENT &&
+                state.address != null &&
+                !state.addressLocked &&
                 state.addressPromptOutboxId == pendingPrompt.id &&
-                !isValidOptionAfterAddress(state, turn.body, normalized)
+                !isValidOptionForPayment(state, turn.body, normalized)
             ) {
                 val addition = turn.body.trim().replace(WHITESPACE_COLLAPSE, " ")
                 if (addition.isNotEmpty()) {
@@ -300,8 +302,7 @@ class OrderConversationCoordinator(
         val previousStep = stored?.state?.step
         val fromTypedAddress = !timedOut &&
             turn.mediaKind == MediaKind.TEXT &&
-            (previousStep == OrderStep.ADDRESS_TEXT || previousStep == OrderStep.ADDRESS_LOCATION_COMPLEMENT) &&
-            !isBackCommand(normalizeCommand(turn.body))
+            (previousStep == OrderStep.ADDRESS_TEXT || previousStep == OrderStep.ADDRESS_LOCATION_COMPLEMENT)
 
         // g. Transição normal: cancela prompts antigos não-confirmação e executa o turno.
         // O resumo da chave atual precisa ter SAÍDO (SENT/UNCERTAIN) para o "1" gravar o pedido:
@@ -376,7 +377,9 @@ class OrderConversationCoordinator(
                 outcome.state.copy(handoffOutboxId = outboxId, addressPromptOutboxId = null)
 
             fromTypedAddress &&
-                acceptsAddressBurst(outcome.state) &&
+                outcome.step == OrderStep.PAYMENT &&
+                !outcome.state.addressLocked &&
+                outcome.state.address != null &&
                 outboxId != null ->
                 outcome.state.copy(addressPromptOutboxId = outboxId)
 
@@ -465,28 +468,16 @@ class OrderConversationCoordinator(
             isHumanCommand(normalized) ||
             isMenuCommand(normalized, text)
 
-    // Em RETURNABLE_BOTTLE nascido de endereço digitado, addressLocked já é true (para proceedAfterBottle pular o endereço);
-    // quem distingue do endereço salvo reaproveitado é addressPromptOutboxId, gravado só com fromTypedAddress.
-    private fun acceptsAddressBurst(state: OrderConversationState): Boolean =
-        state.address != null && (
-            (state.step == OrderStep.PAYMENT && !state.addressLocked) ||
-                state.step == OrderStep.RETURNABLE_BOTTLE
-        )
-
-    private fun isValidOptionAfterAddress(
+    private fun isValidOptionForPayment(
         state: OrderConversationState,
         text: String,
         normalized: String,
     ): Boolean {
         if (isGlobalCommand(normalized, text) || isBackCommand(normalized)) return true
         val choice = parsePlainMenuNumber(text)
-        // "Rua das Flores" e em seguida "2": sem número no endereço, o que chega antes da pergunta seguinte é a casa.
+        // "Rua das Flores" e em seguida "2": sem número no endereço, o que chega antes da pergunta do pagamento é a casa.
         if (choice != null && state.address?.any(Char::isDigit) == false) return false
-        return when (state.step) {
-            OrderStep.PAYMENT -> choice != null && state.menu.getOrNull(choice - 1) != null
-            OrderStep.RETURNABLE_BOTTLE -> choice != null && choice in 1..2
-            else -> false
-        }
+        return choice != null && state.menu.getOrNull(choice - 1) != null
     }
 
     private fun isEffectiveInputForStep(
