@@ -779,6 +779,41 @@ class OperationalNotificationParserTest {
         }
     }
 
+    @Test fun `an address typed after the pin emoji stays text while a real location stays LOCATION`() {
+        val typed = listOf(
+            "📍 Rua das Flores, 120",
+            "📍Rua das Flores 120, portão azul",
+            "📍 R. das Flores 120",
+            "📍 Av. Brasil, 450, ap 32",
+            "📍 Condomínio Sol Nascente, bloco 3",
+            "📍 Flores, nº 120",
+            "📍 Endereço: Travessa Um 15\nportão azul",
+            "📍 Quadra 5 Lote 12",
+        )
+        typed.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 7000L + idx)))).events.single()
+            assertFalse("Endereço '$text' não pode virar mídia", event.media)
+            assertEquals("Endereço '$text' é texto do cliente", MediaKind.TEXT, event.mediaKind)
+            assertEquals("O texto chega inteiro", text, event.body)
+        }
+
+        val locations = listOf(
+            "📍 Localização",
+            "📍 Localização em tempo real",
+            "📍",
+            "📍 Location",
+            "📍 Padaria Central",
+            "📍 Posto 7",
+            "📍 Loja 24h",
+            "📍 Real Bebidas",
+        )
+        locations.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 7100L + idx)))).events.single()
+            assertTrue("'$text' continua localização", event.media)
+            assertEquals("'$text' continua localização", MediaKind.LOCATION, event.mediaKind)
+        }
+    }
+
     @Test fun `alien gif headphone audio poll and ES or PT-PT deleted messages are flagged as non-text`() {
         val alienGif = requireBatch(notification(listOf(message("👾 GIF animado", 6000L)))).events.single()
         assertTrue(alienGif.media)

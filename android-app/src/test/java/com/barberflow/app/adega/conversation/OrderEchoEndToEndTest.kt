@@ -158,6 +158,19 @@ class OrderEchoEndToEndTest {
         runWholeConversation(withEmojis = true)
     }
 
+    /** O cliente enfeita o endereço com 📍: a rua tem de chegar inteira ao pedido, sem a marca de localização. */
+    @Test fun `address typed after the pin emoji reaches the order whole`() = runBlocking<Unit> {
+        setStyle(withEmojis = true)
+        val proc = processor()
+        customerInputs.map { if (it.startsWith("Rua ")) "📍 $it" else it }.forEachIndexed { index, body ->
+            now = clock + (index + 1) * 20_000L
+            proc.process(parse(context, customer(body, now)))
+        }
+        val order = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
+        assertEquals("📍 Rua das Flores, 120, portão azul", order.deliveryAddress)
+        assertFalse(order.hasLocationPin)
+    }
+
     @Test fun `new customer reaches a confirmed order with the robot echoes coming back - without emojis`() {
         runWholeConversation(withEmojis = false)
     }

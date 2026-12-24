@@ -121,6 +121,16 @@ object OperationalNotificationParser {
             "reaccion[oó]\\s+con\\s+$REACTION_EMOJI\\s+(?:a|al))\\s+\\S",
     )
 
+    /**
+     * Endereço digitado depois do 📍 ("📍 Rua das Flores, 120"): palavra de endereço, ou vírgula seguida de número. A localização
+     * de verdade chega como "📍 Localização" (ou com o nome de um lugar) e não casa: continua sendo localização.
+     */
+    private val TYPED_ADDRESS = Regex(
+        "(?:^|[\\s,(])(?:rua|r|av|avenida|travessa|tv|alameda|al|pra[cç]a|rodovia|rod|estrada|viela|beco|condom[ií]nio|cond|" +
+            "residencial|quadra|qd|lote|lt|bloco|bl)[.:]?\\s+[\\p{L}\\p{N}]|\\p{L},\\s*(?:n[.ºo°]*\\s*)?[0-9]",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val IMAGE_DEFAULT_CAPTIONS = setOf("foto", "photo", "imagem", "image")
 
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
@@ -202,7 +212,7 @@ object OperationalNotificationParser {
                 } else {
                     return null
                 }
-            val media = hasMediaData || isNonTextBody(body)
+            val media = hasMediaData || (isNonTextBody(body) && (own || !isTypedAddress(body)))
             val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData)
             // Anexo real = a notificação traz mime/uri (hasMediaData). Só o texto parecer mídia não conta como anexo.
             parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
@@ -236,6 +246,12 @@ object OperationalNotificationParser {
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
         val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
         return normalized in NON_TEXT_EXACT_BODIES || isReaction(normalized)
+    }
+
+    /** Cliente que enfeita o endereço com 📍: sem isto o robô pediria só o complemento e a rua sumiria do pedido. */
+    private fun isTypedAddress(body: String): Boolean {
+        val trimmed = trimNonText(body)
+        return trimmed.startsWith(PREFIX_LOCATION) && TYPED_ADDRESS.containsMatchIn(trimNonText(trimmed.removePrefix(PREFIX_LOCATION)))
     }
 
     private fun isReaction(normalized: String): Boolean =
