@@ -79,10 +79,36 @@ class MessagingSafetyTest {
         }
         assertNull(settings.conversationPauseReason("pedido-longo"))
     }
-    @Test fun `per conversation limits are 20 per minute and 90 per hour while the global cap stays 300`() {
+    @Test fun `per conversation limits are 20 per minute and 120 per hour while the global cap stays 300`() {
         assertEquals(20, MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES)
-        assertEquals(90, MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES)
+        assertEquals(120, MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES)
         assertEquals(300, MessagingSettings.MAX_HOURLY_REPLIES)
+    }
+    @Test fun `two runaway conversations still stay below the store hourly cap`() {
+        assertTrue(
+            "duas conversas no teto (${MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 2}) devem ficar abaixo do limite da loja (${MessagingSettings.MAX_HOURLY_REPLIES})",
+            MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES * 2 < MessagingSettings.MAX_HOURLY_REPLIES,
+        )
+    }
+    @Test(timeout = 30_000) fun `100 replies at 10 per minute in one conversation are allowed`() {
+        val settings = MessagingSettings(context).apply {
+            operationalEnabled = true
+            paused = false
+        }
+        val base = 10_000L
+        // 10 minutos x 10 respostas/min = 100 respostas na mesma conversa (falha com o teto antigo de 90).
+        for (minute in 0 until 10) {
+            for (i in 0 until 10) {
+                val at = base + minute * MessagingSettings.MINUTE_WINDOW_MS + i
+                assertEquals(
+                    "resposta ${minute * 10 + i + 1} na mesma conversa não pode ser barrada",
+                    OperationalQuotaResult.ALLOWED,
+                    settings.claimOperationalReplyOutcome("pedido-festa", at, generation = 1L),
+                )
+            }
+        }
+        assertFalse(settings.paused)
+        assertNull(settings.conversationPauseReason("pedido-festa"))
     }
     @Test(timeout = 30_000) fun `global hourly cap pauses automation with safety diagnostic and resets after one hour`() {
         val settings = MessagingSettings(context).apply {
@@ -138,8 +164,8 @@ class MessagingSafetyTest {
             paused = false
         }
         val base = 10_000L
-        // 90 replies in 9 minutes (10 per minute: below 20/min, hits 90/h per conversation).
-        for (minute in 0 until 9) {
+        // 120 replies in 12 minutes (10 per minute: below 20/min, hits 120/h per conversation).
+        for (minute in 0 until 12) {
             for (i in 0 until 10) {
                 val at = base + minute * 60_000L + i
                 assertEquals(
@@ -148,7 +174,7 @@ class MessagingSafetyTest {
                 )
             }
         }
-        val afterLimit = base + 540_000L
+        val afterLimit = base + 720_000L
         assertEquals(
             OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT,
             settings.checkOperationalQuota("busy", afterLimit, generation = 1L),
@@ -176,7 +202,8 @@ class MessagingSafetyTest {
         assertNull(settings.conversationPauseReason("busy"))
 
         // Without generation bump, per-conversation hourly cap naturally resets after 1 hour.
-        for (minute in 0 until 9) {
+        // Total global na janela fica em 242 (120 + 1 + 1 + 120), ainda abaixo do teto de 300/h.
+        for (minute in 0 until 12) {
             for (i in 0 until 10) {
                 val at = base + minute * 60_000L + i
                 assertEquals(OperationalQuotaResult.ALLOWED, settings.claimOperationalReplyOutcome("slow", at))

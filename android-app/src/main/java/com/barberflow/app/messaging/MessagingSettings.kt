@@ -770,11 +770,13 @@ class MessagingSettings(
         internal const val MAX_HOURLY_REPLIES = 300
         // Por conversa: um pedido de adega (cardápio, carrinho, bairro, endereço, pagamento, resumo) passa de
         // 12 respostas num minuto e de 30 na hora; o espaçamento de 2,5 a 6 s já limita a ~24/min, então estes
-        // tetos só barram rajada anormal. Laço robô-robô não é daqui: o loop-breaker e o eco cuidam do que o robô
-        // não entende, e a "loja fechada" tem trava própria (avisa uma vez por conversa, em OrderStateMachine),
-        // porque essa resposta não conta como "não entendi" e zerava o loop-breaker.
+        // tetos só barram rajada anormal. 120/h fica acima do pedido grande de festa com correções, e duas
+        // conversas descontroladas (240) ainda ficam abaixo do total da loja (300). Laço robô-robô não é daqui:
+        // o loop-breaker e o eco cuidam do que o robô não entende, e a "loja fechada" tem trava própria (avisa
+        // uma vez por conversa, em OrderStateMachine), porque essa resposta não conta como "não entendi" e zerava
+        // o loop-breaker.
         internal const val MAX_CONVERSATION_MINUTE_REPLIES = 20
-        internal const val MAX_CONVERSATION_HOURLY_REPLIES = 90
+        internal const val MAX_CONVERSATION_HOURLY_REPLIES = 120
         internal const val MINUTE_WINDOW_MS = 60_000L
         internal const val HOUR_WINDOW_MS = 3_600_000L
         /** Folga para ajuste pequeno do relógio (rede) antes de tratar o recuo como "data errada acertada". */
