@@ -212,7 +212,7 @@ object OperationalNotificationParser {
                 } else {
                     return null
                 }
-            val media = hasMediaData || (isNonTextBody(body) && (own || !isTypedAddress(body)))
+            val media = hasMediaData || isNonTextBody(body)
             val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData)
             // Anexo real = a notificação traz mime/uri (hasMediaData). Só o texto parecer mídia não conta como anexo.
             parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
