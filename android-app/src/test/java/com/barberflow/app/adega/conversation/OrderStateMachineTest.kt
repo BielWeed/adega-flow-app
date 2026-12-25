@@ -589,6 +589,9 @@ class OrderStateMachineTest {
         val newer = older.copy(id = "ord-16", orderNumber = 16, status = OrderStatus.NEW, createdAt = AdegaTestFixture.NOW - 60_000L)
         val closed = older.copy(id = "ord-17", orderNumber = 17, status = OrderStatus.DELIVERED, createdAt = AdegaTestFixture.NOW)
         val pin = OrderInput("📍 Localização", MediaKind.LOCATION)
+        fun text(reply: OrderReply?) = OrderReplyFormatter(withEmojis = true).format(requireNotNull(reply))
+        val onOrder = "Ela ficou marcada para o entregador ver aqui na conversa."
+        val forAddress = "Vou usar na hora do endereço."
 
         for (step in listOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
             val marked = machine.handle(
@@ -597,14 +600,18 @@ class OrderStateMachineTest {
                 AdegaTestFixture.context(openOrders = listOf(older, newer, closed)),
             ) as OrderDecision.Reply
             assertEquals("passo $step", listOf(OrderEffect.MarkOrderLocation("ord-16")), marked.effects)
+            assertTrue("passo $step: ${text(marked.reply)}", onOrder in text(marked.reply))
+            assertFalse("passo $step: o endereço desse pedido já foi dado", forAddress in text(marked.reply))
         }
 
         val noOrder = machine.handle(startState().copy(step = OrderStep.COMPLETE), pin, AdegaTestFixture.context()) as OrderDecision.Reply
         assertTrue("sem pedido aberto não há o que marcar", noOrder.effects.isEmpty())
+        assertTrue(text(noOrder.reply), forAddress in text(noOrder.reply))
 
         val forgotten = newer.copy(createdAt = AdegaTestFixture.NOW - 13 * 3_600_000L)
         val nextDay = machine.handle(startState(), pin, AdegaTestFixture.context(openOrders = listOf(forgotten))) as OrderDecision.Reply
         assertTrue("pedido esquecido em aberto desde ontem não ganha a marca", nextDay.effects.isEmpty())
+        assertTrue(text(nextDay.reply), forAddress in text(nextDay.reply))
 
         // No meio de outra compra a localização é da compra nova, não do pedido que já saiu.
         val line = toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!)
@@ -615,6 +622,7 @@ class OrderStateMachineTest {
         ) as OrderDecision.Reply
         assertTrue(inCart.effects.isEmpty())
         assertTrue(inCart.next.hasLocationPin)
+        assertTrue(text(inCart.reply), forAddress in text(inCart.reply))
     }
 
     @Test

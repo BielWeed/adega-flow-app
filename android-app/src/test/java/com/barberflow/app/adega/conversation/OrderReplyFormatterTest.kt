@@ -775,6 +775,19 @@ class OrderReplyFormatterTest {
     }
 
     @Test
+    fun `location_noted on an open order says the driver will see it`() {
+        val reply = OrderReply.LocationNoted("0️⃣ Menu principal", markedOrder = true)
+        assertEquals(
+            "*Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.\n\n0️⃣ Menu principal",
+            withEmojis.format(reply),
+        )
+        assertEquals(
+            "*Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.\n\n0️⃣ Menu principal",
+            plain.format(reply),
+        )
+    }
+
+    @Test
     fun `location_noted matches both styles`() {
         val opts = withEmojis.options(OrderReply.MainMenu("Lucas"))
         val reply = OrderReply.LocationNoted(opts)
@@ -1795,6 +1808,7 @@ class OrderReplyFormatterTest {
             OrderReply.AskAddressText("Centro"),
             OrderReply.LocationReceivedAskComplement,
             OrderReply.LocationNoted("0️⃣ Menu principal"),
+            OrderReply.LocationNoted("0️⃣ Menu principal", markedOrder = true),
             OrderReply.ChoosePayment(9190L, listOf(PaymentMethod.PIX, PaymentMethod.CARD, PaymentMethod.CASH)),
             OrderReply.ChoosePayment(9190L, listOf(PaymentMethod.PIX), pixOnlyNewClient = true),
             OrderReply.AskChange(9190L),

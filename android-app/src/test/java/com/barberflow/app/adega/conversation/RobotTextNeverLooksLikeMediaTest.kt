@@ -146,6 +146,7 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.AddressInvalid)
         add(OrderReply.LocationReceivedAskComplement)
         add(OrderReply.LocationNoted("1 para continuar"))
+        add(OrderReply.LocationNoted("1 para continuar", markedOrder = true))
         add(OrderReply.ChoosePayment(13_480L, PaymentMethod.entries))
         add(OrderReply.ChoosePayment(13_480L, listOf(PaymentMethod.PIX), pixOnlyNewClient = true))
         add(OrderReply.ChoosePayment(null, PaymentMethod.entries))

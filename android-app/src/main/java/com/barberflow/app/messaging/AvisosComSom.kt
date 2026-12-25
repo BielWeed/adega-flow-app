@@ -14,7 +14,7 @@ import androidx.core.app.NotificationCompat
  *   categoria de alarme escapa. Ela também toca no "não perturbe" que libera alarmes, então só entra com ele desligado, e só
  *   no pedido novo.
  *
- * Todo aviso com som do app passa por aqui: um que fique sem grupo volta a calar os outros no Android 16.
+ * Todo aviso com som do app passa por aqui: o que ficar sem grupo sai mudo no Android 16 se já houver outro na bandeja.
  */
 internal object AvisosComSom {
     const val GRUPO = "adega_avisos"

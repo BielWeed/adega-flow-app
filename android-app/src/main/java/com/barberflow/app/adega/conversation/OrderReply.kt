@@ -246,8 +246,11 @@ sealed interface OrderReply {
     /** Localização recebida em `ADDRESS_TEXT` pedindo complemento (`location_received_ask_complement`). */
     data object LocationReceivedAskComplement : OrderReply
 
-    /** Localização recebida fora dos passos de endereço (`location_noted`). */
-    data class LocationNoted(val currentOptions: String) : OrderReply
+    /**
+     * Localização recebida fora dos passos de endereço (`location_noted`). Com [markedOrder] ela foi para o pedido em
+     * andamento, e não fica guardada para o endereço da próxima compra.
+     */
+    data class LocationNoted(val currentOptions: String, val markedOrder: Boolean = false) : OrderReply
 
     /** Escolha da forma de pagamento (`choose_payment` e `choose_payment_new_client_pix_only`). */
     data class ChoosePayment(

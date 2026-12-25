@@ -21,7 +21,8 @@ import org.junit.Test
  *
  * Diferença aceita da 0.4.29: fora de uma compra, a localização marca o pedido em andamento (e, desde a 0.4.30, não fica guardada na
  * conversa para a próxima compra). [withoutOrderLocationMark] exige ambos nesses seis casos e desfaz antes de comparar;
- * em qualquer outro a marca não pode aparecer.
+ * em qualquer outro a marca não pode aparecer. Desde a 0.4.33 a resposta desses seis diz que a localização ficou para o
+ * entregador, em vez de "Vou usar na hora do endereço."; [withoutOrderLocationText] exige a frase nova e a desfaz.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -100,11 +101,20 @@ class ClosedStoreMediaAsIn034Test {
             val mark = "effects=[MarkOrderLocation(orderId=ord-closed-pix)]"
             val isOrderLocation = ORDER_LOCATION_CASE.matches(label)
             assertEquals("$label: marca de localização no pedido", isOrderLocation, "MarkOrderLocation" in decision)
-            if (!isOrderLocation) return decision
+            assertEquals("$label: frase do pedido em andamento", isOrderLocation, "markedOrder=true" in decision)
+            if (!isOrderLocation) return decision.replace(", markedOrder=false)", ")")
             assertTrue("$label: localização do pedido em andamento não fica guardada", "hasLocationPin=false" in decision)
             return decision
                 .replace(mark, "effects=[]")
                 .replace("hasLocationPin=false", "hasLocationPin=true")
+                .replace(", markedOrder=true)", ")")
+        }
+
+        private fun withoutOrderLocationText(label: String, text: String): String {
+            if (!ORDER_LOCATION_CASE.matches(label)) return text
+            val onOrder = "Ela ficou marcada para o entregador ver aqui na conversa."
+            assertTrue("$label: $text", onOrder in text)
+            return text.replace(onOrder, "Vou usar na hora do endereço.")
         }
 
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */
@@ -166,9 +176,9 @@ class ClosedStoreMediaAsIn034Test {
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
-                                    case.append("[emoji] ").append(withEmojis.format(reply)).append('\n')
+                                    case.append("[emoji] ").append(withoutOrderLocationText(label, withEmojis.format(reply))).append('\n')
                                     case.append("[emoji opcoes] ").append(withEmojis.options(reply)).append('\n')
-                                    case.append("[plain] ").append(plain.format(reply)).append('\n')
+                                    case.append("[plain] ").append(withoutOrderLocationText(label, plain.format(reply))).append('\n')
                                     case.append("[plain opcoes] ").append(plain.options(reply)).append('\n')
                                 }
                             }

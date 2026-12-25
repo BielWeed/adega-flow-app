@@ -633,6 +633,16 @@ Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua lo
 0️⃣ Menu principal
 ```
 
+#### `location_noted` (📍 fora dos passos de endereço; seguem as opções do passo atual)
+- Fora de uma compra, com pedido em andamento (a localização é marcada nele):
+```text
+*Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
+```
+- Nos outros casos (fica guardada para o endereço desta compra):
+```text
+*Localização recebida!* 📍 Vou usar na hora do endereço.
+```
+
 #### `location_received_ask_complement` (recebeu 📍 em `ADDRESS_TEXT` → `ADDRESS_LOCATION_COMPLEMENT`)
 - **Com emojis:**
 ```text

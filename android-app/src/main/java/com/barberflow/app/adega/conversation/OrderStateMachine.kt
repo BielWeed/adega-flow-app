@@ -527,7 +527,8 @@ class OrderStateMachine(
                     OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.let { effects += OrderEffect.MarkOrderLocation(it.id) }
                 }
                 // Localização já aplicada ao pedido em andamento não fica guardada para a próxima compra.
-                val keepPin = effects.isEmpty()
+                val markedOrder = effects.isNotEmpty()
+                val keepPin = !markedOrder
                 val nextState = when {
                     state.step == OrderStep.START && !ctx.customer.nameConfirmed -> {
                         state.copy(
@@ -585,14 +586,17 @@ class OrderStateMachine(
                     } else {
                         OrderDecision.Reply(
                             next = stale.next,
-                            reply = OrderReply.LocationNoted(OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply))),
+                            reply = OrderReply.LocationNoted(
+                                OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
+                                markedOrder,
+                            ),
                             effects = effects,
                         ).asRepeatedOptions(ctx)
                     }
                 } else {
                     OrderDecision.Reply(
                         next = nextState,
-                        reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx)),
+                        reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx), markedOrder),
                         effects = effects,
                         menuRebuilt = ctx.screenUndelivered && nextState.optionsRepeatScreen(),
                     )

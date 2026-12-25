@@ -216,7 +216,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.LocationNoted -> joinBlocks(
-            "*Localização recebida!*${suffix(" 📍")} Vou usar na hora do endereço.",
+            "*Localização recebida!*${suffix(" 📍")} " +
+                if (reply.markedOrder) "Ela ficou marcada para o entregador ver aqui na conversa." else "Vou usar na hora do endereço.",
             reply.currentOptions,
         )
 
