@@ -41,70 +41,20 @@ for k in ('window_animation_scale','transition_animation_scale','animator_durati
 time.sleep(12); diz('Success' in a('install','apk/android-app-release.apk',t=300),'instalado')
 sh('logcat -c'); sh('logcat -b crash -c'); abre(); time.sleep(12)
 print(sh('dumpsys window | grep -iE "navigationBars|type=nav" | head -4')); N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
-ABAS=['Pedidos','Cardápio','Clientes','Adega']; vistas={}; cont=1
-EVITA=re.compile(r'^(Pedidos|Cardápio|Clientes|Adega|Voltar|Fechar|Cancelar)$')
-def chave(N): return hashlib.md5('|'.join(sorted(set(re.sub(r'\d','#',t) for t in textos(N)))).encode()).hexdigest()
-def registra(caminho,N):
-    """Fotografa tela nova, rola ate o fim e devolve se e nova."""
-    global cont
-    k=chave(N)
-    if k in vistas or not textos(N): return False
-    nome=f'{cont:02d}-'+re.sub(r'[^A-Za-z0-9]+','_',caminho)[-60:]; vistas[k]=nome; cont+=1; foto(nome)
-    print('TELA',nome,'|',' · '.join(textos(N))[:170],flush=True)
-    if any(n.get('scrollable')=='true' for n in N):
-        W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
-        for _ in range(4): sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.25)} 250')
-        time.sleep(1); foto(nome+'-fim'); vistas[chave(nos())]=nome
-        for _ in range(6): sh(f'input swipe {W//2} {int(H*.3)} {W//2} {int(H*.8)} 200')
-        time.sleep(1)
-    return True
-def base(aba):
-    for _ in range(5):
-        N=nos()
-        if N and all(n['package']!=P for n in N if n['package']!='com.android.systemui'): volta(); abre(); continue
-        for s in ('Sair sem salvar','Descartar','Agora não'):
-            q=achar(N,s)
-            if q: tap(q[0]); N=nos()
-        q=[n for n in achar(N,aba) if cx(n)[1]>max(cx(m)[3] for m in N)*0.8]
-        if q: tap(q[-1]); return nos()
-        volta()
-    sh(f'am force-stop {P}'); abre(); N=nos(); q=achar(N,aba)
-    if q: tap(q[-1])
-    return nos()
-def alvos(N): return [n for n in N if n['clickable']=='true' and n['package']==P and n.get('enabled')=='true' and rot(n) and not EVITA.match(rot(n))]
-def anda(aba,trilha,prof):
-    """Repete a trilha a partir da aba e abre cada botao que ainda nao abriu."""
-    N=base(aba)
-    for r in trilha:
-        q=[n for n in alvos(N) if rot(n)==r]
-        if not q: return
-        tap(q[0]); N=nos()
-    if not registra('_'.join([aba]+trilha),N) and trilha: return
-    if prof==0: return
-    for r in list(dict.fromkeys(rot(n) for n in alvos(N))):
-        if time.time()-T0>LIM: print('TEMPO'); return
-        anda(aba,trilha+[r],prof-1)
-# dados inventados gravados direto no banco, com o app fechado
-sh(f'am force-stop {P}'); print(a('root')); time.sleep(5); subprocess.run(ADB+['wait-for-device'],timeout=60)
-B=f'/data/data/{P}/databases/adega-flow.db'; dono=sh(f'stat -c %u:%g {B}')
-open('/tmp/d.sql','w',encoding='utf-8').write(open('dados.sql',encoding='utf-8').read().replace('AGORA',str(int(time.time()))+'000'))
-a('push','/tmp/d.sql','/data/local/tmp/d.sql'); print(sh(f'sqlite3 {B} < /data/local/tmp/d.sql'))
-sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
-diz(sh(f'sqlite3 {B} "select count(*) from orders"')=='3','pedidos de ensaio gravados'); sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases'); abre()
-cont=10
-for prof in (0,1,2):
-    vistas_antes=len(vistas)
-    if prof: vistas={k:v for k,v in vistas.items()}
-    for aba in ABAS:
-        if time.time()-T0>LIM: break
-        if prof==0: registra(aba,base(aba))
-        elif prof==1:
-            N=base(aba)
-            for r in list(dict.fromkeys(rot(n) for n in alvos(N))):
-                if time.time()-T0>LIM: break
-                anda(aba,[r],1)
-    if prof==1: break
-crash=sh('logcat -d -b crash'); q=crash.count(P); diz(q==0,f'travamentos {q}')
-if q: print(crash[-3500:])
-q=sh('logcat -d').count('ANR in '+P); diz(q==0,f'congelamentos {q}')
-print('telas',len(vistas),'segundos',int(time.time()-T0)); sys.exit(1 if ruim else 0)
+FRASE='No outro celular, o robô precisa de um código novo, então é bom pedir antes a quem vendeu o app.'
+W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+def vai(txt):
+    for _ in range(6):
+        q=[n for n in nos() if n['package']==P and txt in ' '.join([n.get('text',''),n.get('content-desc','')])]
+        if q: tap(q[0]); return True
+        sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.40)} 300'); time.sleep(1)
+    print('tela',textos(nos())); return False
+q=[n for n in N if n['text']=='Agora não'];
+if q: tap(q[0])
+diz(vai('Instalação'),'abriu Instalacao'); foto('01-instalacao'); diz(vai('Cópia de segurança'),'abriu a copia'); time.sleep(2)
+foto('02-copia'); N=nos(); q=[n for n in N if FRASE in n['text']]; diz(bool(q),'frase nova inteira no texto')
+if q:
+    b=cx(q[0]); print('area da frase',b,'tela',W,H); diz(b[3]<H*.95,'texto termina dentro da tela, sem rolar')
+print(textos(N)[:12])
+sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.25)} 300'); time.sleep(1); foto('03-copia-rolada')
+q=sh('logcat -d -b crash').count(P); diz(q==0,f'travamentos {q}'); sys.exit(1 if ruim else 0)

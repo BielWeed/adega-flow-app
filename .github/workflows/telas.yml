@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: a30-android11, api: 30, tag: google_apis, w: 1080, h: 2220, dpi: 440, fonte: '1.0', botoes: sim}
+          - {nome: a30, api: 30, tag: google_apis, w: 1080, h: 2220, dpi: 440, fonte: '1.0', botoes: sim}
           - {nome: a34-letra-grande, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440, fonte: '1.3', botoes: sim}
+          - {nome: a30-pequeno-letra-grande, api: 30, tag: google_apis, w: 720, h: 1280, dpi: 320, fonte: '1.3', botoes: sim}
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd
