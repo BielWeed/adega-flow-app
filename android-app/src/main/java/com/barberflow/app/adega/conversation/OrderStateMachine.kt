@@ -588,7 +588,7 @@ class OrderStateMachine(
                             next = stale.next,
                             reply = OrderReply.LocationNoted(
                                 OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
-                                markedOrder,
+                                false,
                             ),
                             effects = effects,
                         ).asRepeatedOptions(ctx)
@@ -596,7 +596,7 @@ class OrderStateMachine(
                 } else {
                     OrderDecision.Reply(
                         next = nextState,
-                        reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx), markedOrder),
+                        reply = OrderReply.LocationNoted(currentPromptOptions(nextState, ctx), false),
                         effects = effects,
                         menuRebuilt = ctx.screenUndelivered && nextState.optionsRepeatScreen(),
                     )
