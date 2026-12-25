@@ -56,7 +56,7 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = "Guarde uma cópia dos pedidos, do cardápio, dos clientes e das configurações da adega fora do celular. Se trocar de aparelho, é só restaurar. No outro celular, o robô precisa de um código novo, então é bom pedir antes a quem vendeu o app.",
+                text = "Guarde uma cópia dos pedidos, do cardápio, dos clientes e das configurações da adega fora do celular. Se trocar de aparelho, é só restaurar.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
