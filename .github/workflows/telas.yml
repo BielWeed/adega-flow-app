@@ -16,10 +16,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: a30, api: 30, tag: google_apis, w: 1080, h: 2220, dpi: 440}
-          - {nome: a33, api: 33, tag: google_apis, w: 1080, h: 2400, dpi: 440}
-          - {nome: a34, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440}
-          - {nome: a35, api: 35, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a30-velha, versao: velha, api: 30, tag: google_apis, w: 1080, h: 2220, dpi: 440}
+          - {nome: a30-nova, versao: nova, api: 30, tag: google_apis, w: 1080, h: 2220, dpi: 440}
+          - {nome: a33-velha, versao: velha, api: 33, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a33-nova, versao: nova, api: 33, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a34-velha, versao: velha, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a34-nova, versao: nova, api: 34, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a35-velha, versao: velha, api: 35, tag: google_apis, w: 1080, h: 2400, dpi: 440}
+          - {nome: a35-nova, versao: nova, api: 35, tag: google_apis, w: 1080, h: 2400, dpi: 440}
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd
@@ -33,6 +37,9 @@ jobs:
           mkdir -p saida apk
           gh release download ensaio-0.4.33 -R BielWeed/adega-flow-app --dir v -p '*.apk'; mv v/*.apk apk/velha.apk
           echo "745b60041e25494bf4e93d6298e249d73147f611da03fbd163786bb8851ad97d  apk/velha.apk" | sha256sum -c
+          gh release download ensaio-0.4.34 -R BielWeed/adega-flow-app --dir n -p '*.apk'; mv n/*.apk apk/nova.apk
+          echo "252c3174339607963888d58d288394706db45cc373480fdc01aef9fd011c9e9e  apk/nova.apk" | sha256sum -c
+          mv apk/${{ matrix.versao }}.apk fica.apk; rm apk/*.apk; mv fica.apk apk/${{ matrix.versao }}.apk
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
