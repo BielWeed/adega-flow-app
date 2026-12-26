@@ -91,6 +91,7 @@ private class IndiceContatos(contatos: List<ContatoCelular>) {
 private class Catalogo(clientes: List<ClientEntity>, private val conversas: List<MessagingBindingEntity>) {
     private val donosDoNome: Map<String, Set<String>> = HashMap<String, MutableSet<String>>().also { mapa ->
         for (cliente in clientes) {
+            if (cliente.anonymizedAt != null) continue
             val origem = decodeOrigem(cliente.source) as? OrigemCliente.Contatos
             for (nome in listOfNotNull(cliente.name, origem?.nomeNoWhatsApp, origem?.apelido)) {
                 mapa.getOrPut(chaveDe(nome)) { HashSet() } += cliente.id

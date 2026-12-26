@@ -5902,4 +5902,86 @@ class ContatosImportacaoTest {
         assertFalse(runBlocking { dao.messagingBinding(chatAnaApelido) }!!.blocked)
         assertEquals(apagadoAntes, runBlocking { dao.client("c-marcos") })
     }
+
+    @Test
+    fun `undo does not revert marcado on TEM_MARCADOR or seguem nor delete junto when still blocked`() {
+        var relogio = 1_000_000L
+        val imp = ContatosImportacao(db, fonte, agora = { relogio }, novoId = { "bkp2-${++sequencia}" })
+
+        // Caso A: TEM_MARCADOR renova marcado:mMarcos, mas desfazer o outro contato do recibo não reverte marcado:mMarcos.
+        val marcos = contato("k-marcos-bkp", "Marcos", "(34) 99610-1001")
+        val outro = contato("k-outro-bkp", "Outro", "(34) 99610-2002")
+        val mMarcos = preBlockId(marcos.chave)
+        val mOutro = preBlockId(outro.chave)
+        fonte.leitura = lidos(listOf(marcos))
+        recibo(runBlocking { imp.gravar(daTela(listOf(marcos), cliqueBloquear(marcos))) })
+        assertEquals(1_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mMarcos)) })
+
+        relogio = 2_000_000L
+        fonte.leitura = lidos(listOf(marcos, outro))
+        val reciboA = recibo(runBlocking { imp.gravar(daTela(listOf(marcos, outro), cliqueBloquear(marcos), cliqueBloquear(outro))) })
+        assertEquals(2_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mMarcos)) })
+        assertNotNull(runBlocking { dao.messagingBinding(mOutro) })
+        val previsaoA = runBlocking { imp.preverDesfazer(reciboA) }
+        val efeitoA = (runBlocking { imp.desfazer(reciboA) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previsaoA, efeitoA)
+        assertEquals(listOf("Outro"), efeitoA.desbloqueados)
+        assertNull(runBlocking { dao.messagingBinding(mOutro) })
+        assertEquals("TEM_MARCADOR não pode reverter marcado: no desfazer", 2_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mMarcos)) })
+
+        // Caso B: reais com marcado: renovado e solta:c2 mais nova que o marcado: antigo; conversa alterada cai em seguem.
+        val chatJ1 = "wa:" + "b1".repeat(32)
+        val joao = contato("k-joao-bkp", "João", "(34) 99620-1001", "(34) 99620-2002")
+        val mJoao = preBlockId(joao.chave)
+        runBlocking {
+            dao.saveClient(cliente("c-joao-outro", "Outro Cliente", "(34) 99620-9999"))
+            dao.saveMessagingBinding(marcador(mJoao, "João"))
+            gravarMarcaComHora(dao, marcadoEventKey(mJoao), 1_000_000L)
+            dao.saveMessagingBinding(conversa(chatJ1, "+55 34 99620-1001"))
+            gravarMarcaComHora(dao, soltaEventKey("wa:" + "b2".repeat(32)), 1_500_000L)
+        }
+        relogio = 3_000_000L
+        fonte.leitura = lidos(listOf(joao))
+        val reciboB = recibo(runBlocking { imp.gravar(daTela(listOf(joao), cliqueBloquear(joao))) })
+        assertEquals(3_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mJoao)) })
+        runBlocking {
+            val alterada = requireNotNull(dao.messagingBinding(chatJ1)).copy(clientId = "c-joao-outro")
+            dao.saveMessagingBinding(alterada)
+        }
+        val previsaoB = runBlocking { imp.preverDesfazer(reciboB) }
+        val efeitoB = (runBlocking { imp.desfazer(reciboB) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previsaoB, efeitoB)
+        assertEquals(listOf("João"), efeitoB.seguemBloqueados)
+        assertEquals("bloqueio em seguem não pode reverter marcado:", 3_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mJoao)) })
+
+        // Caso C: junto:m:c1 criado quando c1 e mPaula (varios:) seguem bloqueados não pode ser apagado pelo desfazer.
+        val chatP1 = "wa:" + "b3".repeat(32)
+        val chatP2 = "wa:" + "b4".repeat(32)
+        val chatP3 = "wa:" + "b5".repeat(32)
+        val paula = contato("k-paula-bkp", "Paula", "(34) 99630-1001", "(34) 99630-2002", "(34) 99630-3003")
+        val mPaula = preBlockId(paula.chave)
+        runBlocking {
+            dao.saveClient(cliente("c-paula-outro", "Outra Cliente", "(34) 99630-9999"))
+            dao.saveMessagingBinding(conversa(chatP1, "Paula"))
+        }
+        relogio = 4_000_000L
+        fonte.leitura = lidos(listOf(paula))
+        val reciboC = recibo(runBlocking { imp.gravar(daTela(listOf(paula), cliqueBloquear(paula))) })
+        assertNotNull(runBlocking { dao.messagingBinding(mPaula) })
+        assertEquals(1, runBlocking { dao.inboundEventCount(variosEventKey(mPaula)) })
+        assertEquals(4_000_000L, runBlocking { dao.inboundEventAt(juntoEventKey(mPaula, chatP1)) })
+        runBlocking {
+            val alterada = requireNotNull(dao.messagingBinding(chatP1)).copy(clientId = "c-paula-outro")
+            dao.saveMessagingBinding(alterada)
+            dao.saveMessagingBinding(conversa(chatP2, "Paula", bloqueada = true))
+            dao.saveMessagingBinding(conversa(chatP3, "Paula", bloqueada = true))
+        }
+        val previsaoC = runBlocking { imp.preverDesfazer(reciboC) }
+        val efeitoC = (runBlocking { imp.desfazer(reciboC) } as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previsaoC, efeitoC)
+        assertEquals(listOf("Paula"), efeitoC.seguemBloqueados)
+        assertNotNull(runBlocking { dao.messagingBinding(mPaula) })
+        assertTrue(runBlocking { dao.messagingBinding(chatP1) }!!.blocked)
+        assertEquals("junto: deve ser preservado quando conversa e marcador seguem bloqueados", 4_000_000L, runBlocking { dao.inboundEventAt(juntoEventKey(mPaula, chatP1)) })
+    }
 }

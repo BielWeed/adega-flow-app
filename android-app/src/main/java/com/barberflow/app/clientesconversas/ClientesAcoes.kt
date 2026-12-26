@@ -11,6 +11,7 @@ import com.barberflow.app.contatos.isMatchableLabel
 import com.barberflow.app.contatos.marcadoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.soltaEventKey
+import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.outrasPontasJunto
 import com.barberflow.app.conversation.ConversationMenuEntity
@@ -348,7 +349,7 @@ class ClientesAcoes(
      * Repetir é seguro: o mesmo id grava a mesma linha.
      */
     internal suspend fun preBloquearCliente(clientId: String, nomeWhatsApp: String, now: Long = System.currentTimeMillis()): Boolean {
-        val rotulo = contactDisplayName(nomeWhatsApp).take(120)
+        val rotulo = takeCodePointsSafe(contactDisplayName(nomeWhatsApp), 120)
         if (!isMatchableLabel(rotulo)) return false
         return finishDespiteRotation {
             db.withTransaction {

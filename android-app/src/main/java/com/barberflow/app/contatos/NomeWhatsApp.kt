@@ -13,9 +13,12 @@ private const val ORIGEM_ROBO = "whatsapp"
 private const val ORIGEM_CONTATOS = "contatos"
 private const val NOME_MAX = 120
 
-/** Marcas que o WhatsApp e o Android põem em volta de um nome e que ninguém enxerga (direção do texto, BOM). */
+/** Marcas que o WhatsApp e o Android põem em volta de um nome e que ninguém enxerga (invisíveis, direção do texto, BOM). */
 private fun marcaInvisivel(c: Char): Boolean =
-    c == '\u200E' || c == '\u200F' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' || c == '\uFEFF'
+    c == '\u200B' || c == '\u200C' || c == '\u200E' || c == '\u200F' ||
+        c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' ||
+        c == '\u2060' || c == '\u2063' || c == '\u00AD' || c == '\u061C' || c == '\u034F' ||
+        c == '\uFEFF'
 
 /**
  * O nome como o WhatsApp o mostra, sem as marcas invisíveis, com qualquer espaço (inclusive o sem quebra) virando um só
@@ -45,8 +48,8 @@ internal fun contactDisplayName(raw: String): String {
 internal fun contactNameKey(raw: String): String =
     Normalizer.normalize(contactDisplayName(raw).lowercase(CONTATOS_LOCALE), Normalizer.Form.NFC)
 
-/** Sinais de máscara de telefone, com os hífens especiais que alguns aparelhos usam para não quebrar o número na linha. */
-private const val SINAIS_DE_TELEFONE = "+-(). \u2010\u2011"
+/** Sinais de máscara de telefone, com os hífens e traços Unicode que alguns aparelhos usam no número. */
+private const val SINAIS_DE_TELEFONE = "+-(). \u2010\u2011\u2012\u2013\u2014\u2212"
 
 private fun textoPareceTelefone(shown: String): Boolean =
     shown.any { it.isDigit() } && shown.all { it.isDigit() || it in SINAIS_DE_TELEFONE }
@@ -95,6 +98,17 @@ private val FORMATO_HASH = Regex("wa:[0-9a-f]{64}")
 internal fun origemTrazidaDoContato(contato: ContatoCelular, nomeNoWhatsApp: String?, apelido: String? = null): OrigemCliente.Contatos =
     OrigemCliente.Contatos(nomeNoWhatsApp, apelido, preBlockId(contato.chave))
 
+/** Corta [text] em no máximo [maxChars] unidades UTF-16 sem partir par substituto (emoji) ao meio. */
+internal fun takeCodePointsSafe(text: String, maxChars: Int): String {
+    if (maxChars <= 0) return ""
+    if (text.length <= maxChars) return text
+    var end = maxChars
+    if (end > 0 && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) {
+        end -= 1
+    }
+    return text.substring(0, end)
+}
+
 /**
  * Um nome como ele fica gravado em `clients.source`: sem o separador, sem espaço nas pontas e cortado em 120. Quem compara um nome
  * da agenda com um nome já gravado passa os dois por aqui (nome com mais de 120 caracteres nunca bateria com a versão cortada).
@@ -102,7 +116,7 @@ internal fun origemTrazidaDoContato(contato: ContatoCelular, nomeNoWhatsApp: Str
 internal fun nomeParaOrigem(raw: String): String? = campoOrigem(raw)
 
 private fun campoOrigem(valor: String?): String? =
-    valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim()?.take(NOME_MAX)?.trimEnd()?.takeIf { it.isNotEmpty() }
+    valor?.filterNot { it == SEPARADOR_ORIGEM }?.trim()?.let { takeCodePointsSafe(it, NOME_MAX) }?.trimEnd()?.takeIf { it.isNotEmpty() }
 
 /**
  * O texto que vai em `clients.source`: `null`, "whatsapp", "contatos", "contatos⁣nome", "contatos⁣nome⁣apelido" ou, com a
