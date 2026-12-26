@@ -37,8 +37,8 @@ jobs:
           mkdir -p saida apk
           gh release download ensaio-0.4.33 -R BielWeed/adega-flow-app --dir v -p '*.apk'; mv v/*.apk apk/velha.apk
           echo "745b60041e25494bf4e93d6298e249d73147f611da03fbd163786bb8851ad97d  apk/velha.apk" | sha256sum -c
-          gh release download ensaio-0.4.35 -R BielWeed/adega-flow-app --dir n -p '*.apk'; mv n/*.apk apk/nova.apk
-          echo "63b4f979563d6f5de5bfd8f74f679a55cffcedfff596f188e8b1d31d6d63f445  apk/nova.apk" | sha256sum -c
+          gh release download ensaio-0.4.36 -R BielWeed/adega-flow-app --dir n -p '*.apk'; mv n/*.apk apk/nova.apk
+          echo "5b07e2fadc7d4713f97878e99f9890b8e5a42710af13c8ca9be66a14f76464c1  apk/nova.apk" | sha256sum -c
           mv apk/${{ matrix.versao }}.apk fica.apk; rm apk/*.apk; mv fica.apk apk/${{ matrix.versao }}.apk
       - name: Celular simulado
         run: |
