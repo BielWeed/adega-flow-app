@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -79,7 +81,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 private const val POLL_INTERVAL_MS = 1_500L
 // Graça curta após ON_RESUME: se o callback de permissão ainda estiver chegando logo depois da retomada,
@@ -91,6 +95,26 @@ internal fun shouldScheduleAwaitingAlertsRecovery(
     perguntandoAvisos: Boolean,
     resumed: Boolean,
 ): Boolean = aguardandoAvisos && !perguntandoAvisos && resumed
+
+/**
+ * Espera [delayMs] no próprio [Looper.getMainLooper] em vez de `kotlinx.coroutines.delay`, porque
+ * `AndroidUiDispatcher` não implementa `Delay` e cairia no `DefaultExecutor` (relógio real),
+ * quebrando o avanço determinístico de `ShadowLooper` nos testes.
+ */
+private suspend fun awaitMainLooperDelay(delayMs: Long) {
+    val handler = Handler(Looper.getMainLooper())
+    suspendCancellableCoroutine { continuation ->
+        val runnable = Runnable {
+            if (continuation.isActive) {
+                continuation.resume(Unit)
+            }
+        }
+        handler.postDelayed(runnable, delayMs)
+        continuation.invokeOnCancellation {
+            handler.removeCallbacks(runnable)
+        }
+    }
+}
 
 /** Texto aprovado (spec A): vem logo acima de "Ligar o robô agora" quando o celular vai perguntar sobre notificações. */
 internal const val AVISO_PERGUNTA_NOTIFICACAO =
@@ -219,7 +243,7 @@ fun RoboGuiaScreen(
 
     LaunchedEffect(aguardandoAvisos, perguntandoAvisos, resumedForAvisos) {
         if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
-            delay(AGUARDANDO_AVISOS_RESUME_GRACE_MS)
+            awaitMainLooperDelay(AGUARDANDO_AVISOS_RESUME_GRACE_MS)
             if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
                 aguardandoAvisos = false
             }

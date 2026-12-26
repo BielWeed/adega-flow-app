@@ -439,6 +439,14 @@ class HealthPanelRotationAndSafTest {
         )
         assertEquals(2, unavailableCalls)
 
+        val unexpected = runCatching {
+            launchDocumentPickerSafely(onUnavailable = { unavailableCalls++ }) {
+                throw IllegalStateException("bug de programação")
+            }
+        }
+        assertTrue(unexpected.exceptionOrNull() is IllegalStateException)
+        assertEquals(2, unavailableCalls)
+
         // HealthPanel: tocar "Salvar diagnóstico sem dados pessoais" sem seletor mostra aviso claro sem crashar.
         val healthOwner = failingPickerOwner(ActivityNotFoundException("sem SAF"))
         mount {

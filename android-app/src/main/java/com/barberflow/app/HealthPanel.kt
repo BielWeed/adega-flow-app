@@ -54,8 +54,7 @@ internal const val EXPORT_PICKER_UNAVAILABLE_MESSAGE =
     "Não foi possível abrir o seletor de arquivos neste celular para salvar a cópia."
 internal const val PICK_BACKUP_UNAVAILABLE_MESSAGE =
     "Não foi possível abrir o seletor de arquivos neste celular para escolher a cópia."
-internal const val RESTORE_PICKER_UNAVAILABLE_MESSAGE =
-    "Não foi possível abrir o seletor de arquivos neste celular para escolher a cópia."
+internal const val RESTORE_PICKER_UNAVAILABLE_MESSAGE = PICK_BACKUP_UNAVAILABLE_MESSAGE
 
 internal fun launchDocumentPickerSafely(
     onUnavailable: () -> Unit,
@@ -324,6 +323,7 @@ fun HealthPanel(
             snapshot = null
             feedback = "Não foi possível consultar o diagnóstico. Tente atualizar."
             feedbackIsError = true
+            preserveFeedbackOnLoad = false
         }
         finally { loading = false }
     }
