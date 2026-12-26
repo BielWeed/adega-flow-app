@@ -998,4 +998,83 @@ class OrderStoreTest {
             db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'CANCELLED' WHERE id = 'sabado'")
             assertEquals("a única venda de sábado foi cancelada", LocalDate.of(2026, 12, 18), lastSale()?.businessDate)
         }
+
+    @Test
+    fun `closing an open order of an erased client clears order confirmation bodies even after relink`() = runBlocking {
+        val openDelivered = (orderStore.createOrder(baseDraft(orderKey = "ord-erased-del"), baseNow) as CreateOrderResult.Created).order.order
+        val openCancelled = (orderStore.createOrder(baseDraft(orderKey = "ord-erased-can"), baseNow + 13L * 60L * 60_000L) as CreateOrderResult.Created).order.order
+        val otherOrder = (orderStore.createOrder(baseDraft(orderKey = "ord-erased-del1"), baseNow + 26L * 60L * 60_000L) as CreateOrderResult.Created).order.order
+
+        // Confirmações deixadas em estado terminal e pendente/em envio após o APAGAR (com relink para cliente novo).
+        db.dao().enqueue(
+            OutboxEntity(
+                id = "c-del-sent",
+                conversationId = "wa:conv-1",
+                body = "Maria Teste, Rua das Flores, 123",
+                deduplicationKey = "confirm:e1|o:${openDelivered.id}",
+                state = "SENT",
+            ),
+        )
+        db.dao().enqueue(
+            OutboxEntity(
+                id = "c-can-pend",
+                conversationId = "wa:conv-1",
+                body = "Maria Teste, Rua das Flores, 123",
+                deduplicationKey = "confirm:e2|o:${openCancelled.id}",
+                state = "PENDING",
+            ),
+        )
+        db.dao().enqueue(
+            OutboxEntity(
+                id = "c-can-unc",
+                conversationId = "wa:conv-1",
+                body = "Maria Teste, Rua das Flores, 123",
+                deduplicationKey = "confirm:e3|o:${openCancelled.id}",
+                state = "UNCERTAIN",
+            ),
+        )
+        db.dao().enqueue(
+            OutboxEntity(
+                id = "c-prefix-collision",
+                conversationId = "wa:conv-1",
+                body = "Outro pedido intacto",
+                deduplicationKey = "confirm:e4|o:${otherOrder.id}",
+                state = "SENT",
+            ),
+        )
+
+        val eraseAt = baseNow + 30L * 60L * 60_000L
+        assertTrue(customerRepo.eraseClient("cli-1", eraseAt) is EraseResult.Erased)
+        // Simula conversa já religada a outro cliente antes de a dona fechar o pedido antigo.
+        db.dao().saveClient(ClientEntity(id = "cli-new", name = "Novo Cliente", phone = "", age18ConfirmedAt = eraseAt + 1_000L))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = "wa:conv-1",
+                displayLabel = "Novo Cliente",
+                clientId = "cli-new",
+                paused = false,
+                lastSeenAt = eraseAt + 1_000L,
+            ),
+        )
+        // Regrava o texto simulando confirmação que terminou depois do eraseClient.
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE outbox SET body = 'Maria Teste, Rua das Flores, 123' WHERE id = 'c-del-sent'",
+        )
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE outbox SET body = 'Outro pedido intacto' WHERE id = 'c-prefix-collision'",
+        )
+
+        assertTrue(orderStore.moveStatus(openDelivered.id, OrderStatus.ACCEPTED, eraseAt + 2_000L) is StatusChangeResult.Moved)
+        assertTrue(orderStore.moveStatus(openDelivered.id, OrderStatus.OUT_FOR_DELIVERY, eraseAt + 3_000L) is StatusChangeResult.Moved)
+        assertTrue(orderStore.moveStatus(openDelivered.id, OrderStatus.DELIVERED, eraseAt + 4_000L) is StatusChangeResult.Moved)
+        assertEquals("", db.dao().outboxMessage("c-del-sent")!!.body)
+        assertEquals("Outro pedido intacto", db.dao().outboxMessage("c-prefix-collision")!!.body)
+
+        assertTrue(orderStore.moveStatus(openCancelled.id, OrderStatus.CANCELLED, eraseAt + 5_000L) is StatusChangeResult.Moved)
+        assertEquals("CANCELLED", db.dao().outboxMessage("c-can-pend")!!.state)
+        assertEquals("", db.dao().outboxMessage("c-can-pend")!!.body)
+        assertEquals("CANCELLED", db.dao().outboxMessage("c-can-unc")!!.state)
+        assertEquals("", db.dao().outboxMessage("c-can-unc")!!.body)
+        assertEquals("Outro pedido intacto", db.dao().outboxMessage("c-prefix-collision")!!.body)
+    }
 }

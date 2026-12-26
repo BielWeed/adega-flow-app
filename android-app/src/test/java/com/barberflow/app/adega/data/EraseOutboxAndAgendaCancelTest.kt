@@ -86,4 +86,62 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("o aviso de outro cliente nao some", "HUMAN", joao.attentionReason)
         assertEquals(4_500L, joao.attentionAt)
     }
+
+    @Test
+    fun `outbox bodies for anonymized client are cleared on terminal transitions while keeping erase confirmation and other clients`() = runBlocking {
+        seed()
+        put("erase-reply", chatMaria, "PENDING", body = "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui.")
+        put("unc-sent", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste, Rua das Flores 123")
+        put("unc-fail", chatMaria, "UNCERTAIN", body = "Resumo de Maria Teste, Rua das Flores 123")
+        put("pend-cancel", chatMaria, "PENDING", body = "Confirmação de Maria Teste, Rua das Flores 123")
+        put("joao-unc", chatJoao, "UNCERTAIN", body = "Pedido de Joao Teste")
+        put("joao-pend", chatJoao, "PENDING", body = "Confirmação de Joao Teste")
+
+        assertTrue(RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L) is EraseResult.Erased)
+
+        // Enquanto em voo ou pendentes, seguem com texto até transitar.
+        assertEquals("Pedido de Maria Teste, Rua das Flores 123", outbox("unc-sent").body)
+        assertEquals("Confirmação de Maria Teste, Rua das Flores 123", outbox("pend-cancel").body)
+
+        // Ao transitar para SENT, FAILED ou CANCELLED, o corpo do cliente anonimizado é zerado.
+        db.dao().finishOutbox("unc-sent", "SENT")
+        db.dao().finishOutbox("unc-fail", "FAILED")
+        assertEquals(1, db.dao().cancelOutboxById("pend-cancel"))
+        assertEquals("", outbox("unc-sent").body)
+        assertEquals("SENT", outbox("unc-sent").state)
+        assertEquals("", outbox("unc-fail").body)
+        assertEquals("FAILED", outbox("unc-fail").state)
+        assertEquals("", outbox("pend-cancel").body)
+        assertEquals("CANCELLED", outbox("pend-cancel").state)
+
+        // A confirmação fixa do próprio APAGAR permanece para reconhecimento de eco.
+        assertEquals(1, db.dao().claimOutbox("erase-reply", 6_000L))
+        db.dao().finishOutbox("erase-reply", "SENT")
+        assertTrue(outbox("erase-reply").body.startsWith("Seus dados foram apagados deste atendimento."))
+
+        // Cliente não anonimizado permanece intacto.
+        db.dao().finishOutbox("joao-unc", "SENT")
+        assertEquals(1, db.dao().cancelOutboxById("joao-pend"))
+        assertEquals("Pedido de Joao Teste", outbox("joao-unc").body)
+        assertEquals("Confirmação de Joao Teste", outbox("joao-pend").body)
+    }
+
+    @Test
+    fun `acknowledgeUncertainOutbox and cancelAllPendingOutbox clear body only for anonymized clients`() = runBlocking {
+        seed()
+        put("maria-unc", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste, Rua A")
+        put("maria-pend", chatMaria, "PENDING", body = "Resumo de Maria Teste, Rua A")
+        put("joao-unc", chatJoao, "UNCERTAIN", body = "Pedido de Joao Teste")
+        put("joao-pend", chatJoao, "PENDING", body = "Resumo de Joao Teste")
+
+        assertTrue(RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L) is EraseResult.Erased)
+
+        assertEquals(2, db.dao().acknowledgeUncertainOutbox())
+        db.dao().cancelAllPendingOutbox()
+
+        assertEquals("", outbox("maria-unc").body)
+        assertEquals("", outbox("maria-pend").body)
+        assertEquals("Pedido de Joao Teste", outbox("joao-unc").body)
+        assertEquals("Resumo de Joao Teste", outbox("joao-pend").body)
+    }
 }

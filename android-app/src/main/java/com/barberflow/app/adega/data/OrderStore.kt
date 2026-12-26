@@ -249,9 +249,14 @@ class OrderStore(
         }
 
         val originalClientId = current.clientId
+        val clientAnonymized = originalClientId != null &&
+            db.adegaCustomers().client(originalClientId)?.anonymizedAt != null
         if (to == OrderStatus.CANCELLED) {
             if (originalClientId != null) {
                 ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
+            }
+            if (clientAnonymized) {
+                ordersDao.cancelConfirmationsByOrderId(orderId)
             }
             val qtyByVariant = LinkedHashMap<String, Int>()
             for (item in ordersDao.items(orderId)) {
@@ -271,9 +276,10 @@ class OrderStore(
             }
         }
 
-        val shouldAnonymize = !to.isOpen &&
-            originalClientId != null &&
-            db.adegaCustomers().client(originalClientId)?.anonymizedAt != null
+        val shouldAnonymize = !to.isOpen && clientAnonymized
+        if (shouldAnonymize) {
+            ordersDao.clearFinishedOrderConfirmationBodies(orderId)
+        }
         val updated = if (shouldAnonymize) {
             stamped.copy(
                 clientId = null,

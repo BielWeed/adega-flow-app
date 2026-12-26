@@ -190,7 +190,9 @@ interface OrderDao {
     suspend fun deliveredCountForClient(clientId: String): Int
 
     @Query(
-        "UPDATE outbox SET state='CANCELLED' " +
+        "UPDATE outbox SET state='CANCELLED', " +
+            "body = CASE WHEN body != '' AND EXISTS (SELECT 1 FROM clients WHERE id = :clientId AND anonymizedAt IS NOT NULL) " +
+            "THEN '' ELSE body END " +
             "WHERE state IN ('PENDING', 'UNCERTAIN') " +
             "AND deduplicationKey LIKE 'confirm:%' " +
             "AND ((instr(deduplicationKey, '|o:') = 0 AND instr(deduplicationKey, '|a:') = 0) " +
@@ -199,6 +201,32 @@ interface OrderDao {
             "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
     )
     suspend fun cancelConfirmationsForOrder(clientId: String, orderId: String): Int
+
+    /**
+     * Ao cancelar pedido de cliente já anonimizado (inclusive após relink da conversa a outro cliente),
+     * cancela e limpa confirmações `confirm:...|o:<orderId>` ainda pendentes ou em envio.
+     */
+    @Query(
+        "UPDATE outbox SET state = 'CANCELLED', body = '' " +
+            "WHERE state IN ('PENDING', 'UNCERTAIN') " +
+            "AND :orderId != '' " +
+            "AND deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(deduplicationKey, -length('|o:' || :orderId)) = ('|o:' || :orderId)",
+    )
+    suspend fun cancelConfirmationsByOrderId(orderId: String): Int
+
+    /**
+     * Ao fechar (entregar ou cancelar) pedido de cliente já anonimizado, limpa o corpo das confirmações
+     * `confirm:...|o:<orderId>` já em estado terminal, mesmo após relink da conversa.
+     */
+    @Query(
+        "UPDATE outbox SET body = '' " +
+            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
+            "AND :orderId != '' " +
+            "AND deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(deduplicationKey, -length('|o:' || :orderId)) = ('|o:' || :orderId)",
+    )
+    suspend fun clearFinishedOrderConfirmationBodies(orderId: String): Int
 
     @Query("SELECT * FROM order_events WHERE orderId = :orderId ORDER BY occurredAt, id")
     suspend fun eventsForOrder(orderId: String): List<OrderEventEntity>
