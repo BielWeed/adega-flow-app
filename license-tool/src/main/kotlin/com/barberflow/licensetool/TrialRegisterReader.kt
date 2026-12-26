@@ -1,5 +1,6 @@
 package com.barberflow.licensetool
 
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -33,39 +34,141 @@ internal object TrialRegisterReader {
     private const val MAX_FILE_BYTES = 16L * 1024 * 1024
     private const val MAX_LINE_CHARS = 200_000
     private const val MAX_TOKEN_CHARS = 16_384
-    private val TOKEN_REGEX = Regex("$TOKEN_PREFIX[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")
-    private val LINE_BREAKS = Regex("[\r\n]+")
+    private const val STREAM_CHUNK_BYTES = 16 * 1024
 
     fun read(file: Path, deviceId: UUID): TrialHistory {
-        val bytes = try {
-            if (Files.size(file) > MAX_FILE_BYTES) return TrialHistory.Unknown
-            Files.readAllBytes(file)
+        val text = try {
+            readLatin1WithoutZeros(file, MAX_FILE_BYTES)
         } catch (_: NoSuchFileException) {
             return TrialHistory.None
         } catch (_: Exception) {
             return TrialHistory.Unknown
         }
 
-        // Latin-1 transforma qualquer byte em um caractere (nunca falha). Os NULs saem para o arquivo
-        // "Unicode" do Excel (UTF-16) virar ASCII; o código é ASCII puro, o resto vira ruído inofensivo.
-        val text = String(bytes.filter { it != 0.toByte() }.toByteArray(), Charsets.ISO_8859_1)
-
         var skippedLongLine = false
         val seen = LinkedHashMap<String, Instant>()
-        for (line in text.split(LINE_BREAKS)) {
+        forEachLine(text) { line ->
             if (line.length > MAX_LINE_CHARS) {
                 skippedLongLine = true
-                continue
+                return@forEachLine
             }
-            for (match in TOKEN_REGEX.findAll(line)) {
-                val token = match.value
-                if (token.length > MAX_TOKEN_CHARS || token in seen) continue
+            forEachTokenInLine(line, MAX_TOKEN_CHARS) { token ->
+                if (token in seen) return@forEachTokenInLine
                 trialIssuedAt(token, deviceId)?.let { seen[token] = it }
             }
         }
         if (seen.isNotEmpty()) return TrialHistory.Found(seen.values.max(), seen.size)
         return if (skippedLongLine) TrialHistory.Unknown else TrialHistory.None
     }
+
+    /**
+     * Lê em streaming filtrando `0x00` sem boxing (`List<Byte>`) e respeitando [maxBytes] mesmo se o arquivo
+     * crescer durante a leitura. Latin-1 transforma qualquer byte em um caractere sem falhar; tirar os NULs
+     * converte o arquivo "Unicode" (UTF-16) do Excel em ASCII para o código de ativação.
+     */
+    internal fun readLatin1WithoutZeros(file: Path, maxBytes: Long): String {
+        Files.newInputStream(file).use { input ->
+            val buffer = ByteArray(STREAM_CHUNK_BYTES)
+            val out = ByteArrayOutputStream()
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) throw IllegalStateException("Arquivo excede o limite máximo.")
+                var writeStart = 0
+                for (i in 0 until read) {
+                    if (buffer[i] == 0.toByte()) {
+                        if (i > writeStart) out.write(buffer, writeStart, i - writeStart)
+                        writeStart = i + 1
+                    }
+                }
+                if (writeStart < read) out.write(buffer, writeStart, read - writeStart)
+            }
+            return out.toString(Charsets.ISO_8859_1.name())
+        }
+    }
+
+    internal inline fun forEachLine(text: String, action: (String) -> Unit) {
+        var start = 0
+        val length = text.length
+        while (start < length) {
+            var end = start
+            while (end < length && text[end] != '\n' && text[end] != '\r') end++
+            if (end > start) action(text.substring(start, end))
+            while (end < length && (text[end] == '\n' || text[end] == '\r')) end++
+            start = end
+        }
+    }
+
+    /**
+     * Varredura estritamente linear O(n) de candidatos `<TOKEN_PREFIX>*.<payload>.<assinatura>` dentro de [line],
+     * sem regex com retrocesso.
+     */
+    internal fun forEachTokenInLine(line: String, maxTokenChars: Int, onToken: (String) -> Unit) {
+        val length = line.length
+        var start = 0
+        while (start < length) {
+            while (start < length && !isTokenOrDot(line[start])) start++
+            var end = start
+            while (end < length && isTokenOrDot(line[end])) end++
+            if (end > start) {
+                scanTokenBlock(line, start, end, maxTokenChars, onToken)
+            }
+            start = end + 1
+        }
+    }
+
+    private fun scanTokenBlock(
+        line: String,
+        blockStart: Int,
+        blockEnd: Int,
+        maxTokenChars: Int,
+        onToken: (String) -> Unit,
+    ) {
+        var nextPrefix = line.indexOf(TOKEN_PREFIX, blockStart)
+        if (nextPrefix < 0 || nextPrefix >= blockEnd) return
+
+        var partStarts = IntArray(8)
+        var partEnds = IntArray(8)
+        var partCount = 0
+        var partStart = blockStart
+        var idx = blockStart
+        while (idx <= blockEnd) {
+            if (idx == blockEnd || line[idx] == '.') {
+                if (partCount == partStarts.size) {
+                    partStarts = partStarts.copyOf(partStarts.size * 2)
+                    partEnds = partEnds.copyOf(partEnds.size * 2)
+                }
+                partStarts[partCount] = partStart
+                partEnds[partCount] = idx
+                partCount++
+                partStart = idx + 1
+            }
+            idx++
+        }
+        if (partCount < 3) return
+
+        for (i in 0..partCount - 3) {
+            val headerStart = partStarts[i]
+            val headerEnd = partEnds[i]
+            if (nextPrefix < headerStart) {
+                nextPrefix = line.indexOf(TOKEN_PREFIX, headerStart)
+            }
+            if (nextPrefix < 0 || nextPrefix >= blockEnd) break
+            if (nextPrefix >= headerEnd || nextPrefix + TOKEN_PREFIX.length > headerEnd) continue
+            val payloadStart = partStarts[i + 1]
+            val payloadEnd = partEnds[i + 1]
+            val sigStart = partStarts[i + 2]
+            val sigEnd = partEnds[i + 2]
+            if (payloadEnd <= payloadStart || sigEnd <= sigStart) continue
+            if (sigEnd - nextPrefix > maxTokenChars) continue
+            onToken(line.substring(nextPrefix, sigEnd))
+        }
+    }
+
+    private fun isTokenOrDot(ch: Char): Boolean =
+        ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '_' || ch == '-' || ch == '.'
 
     /** `issuedAt` do código se ele é um teste DESTE aparelho; senão null (qualquer erro = não é). */
     private fun trialIssuedAt(token: String, deviceId: UUID): Instant? = try {

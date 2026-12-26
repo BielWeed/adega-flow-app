@@ -1,8 +1,13 @@
 package com.barberflow.licensetool
 
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -13,6 +18,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Cofre local da chave de venda e do registro de códigos de ativação emitidos.
@@ -20,7 +26,22 @@ import java.util.UUID
  * A chave privada fica somente no arquivo `chave-venda.pk8` dentro da pasta informada e nunca é
  * exibida nem registrada em mensagens de erro.
  */
-class KeyVault(private val dir: File) {
+class KeyVault internal constructor(
+    private val dir: File,
+    private val privateKeyWriter: (Path, ByteArray) -> Unit,
+) {
+    constructor(dir: File) : this(
+        dir = dir,
+        privateKeyWriter = { path, bytes ->
+            Files.write(
+                path,
+                bytes,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
+        },
+    )
+
     private val privateKeyFile = File(dir, PRIVATE_KEY_FILE)
     private val kidFile = File(dir, KID_FILE)
     private val registerFile = File(dir, REGISTER_FILE)
@@ -29,7 +50,8 @@ class KeyVault(private val dir: File) {
      * Gera um novo par EC P-256, grava a chave privada em PKCS#8 (`chave-venda.pk8`) e o
      * identificador em `chave-venda.kid`, e devolve a chave pública em SPKI Base64.
      *
-     * Lança [IllegalStateException] se `chave-venda.pk8` já existir (nunca sobrescreve).
+     * Lança [IllegalStateException] se `chave-venda.pk8` ou `chave-venda.kid` já existir (nunca sobrescreve).
+     * Se a gravação de `chave-venda.pk8` falhar, apaga o `chave-venda.kid` recém-criado.
      */
     fun create(kid: String): String {
         require(
@@ -38,7 +60,7 @@ class KeyVault(private val dir: File) {
                 kid.none { it.isWhitespace() || it.code < 0x20 || it == '"' || it == '\\' },
         ) { "Identificador da chave (kid) inválido." }
 
-        if (privateKeyFile.exists()) {
+        if (privateKeyFile.exists() || kidFile.exists()) {
             throw IllegalStateException(
                 "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
@@ -50,14 +72,13 @@ class KeyVault(private val dir: File) {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
 
-        // O kid vai primeiro: se algo falhar no meio, nunca sobra uma chave privada sem nome
-        // (que `create` se recusaria a substituir e `load` não conseguiria usar).
-        Files.writeString(kidFile.toPath(), kid, Charsets.UTF_8)
-        val privateBytes = pair.private.encoded
+        // O kid vai primeiro com CREATE_NEW: se a escrita da .pk8 falhar, apagamos o .kid recém-criado
+        // para não deixar o cofre pela metade nem impedir nova criação.
         try {
-            Files.write(
-                privateKeyFile.toPath(),
-                privateBytes,
+            Files.writeString(
+                kidFile.toPath(),
+                kid,
+                Charsets.UTF_8,
                 StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE,
             )
@@ -65,6 +86,23 @@ class KeyVault(private val dir: File) {
             throw IllegalStateException(
                 "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
+        }
+
+        val privateBytes = pair.private.encoded
+        try {
+            privateKeyWriter(privateKeyFile.toPath(), privateBytes)
+        } catch (_: FileAlreadyExistsException) {
+            runCatching { Files.deleteIfExists(kidFile.toPath()) }
+            throw IllegalStateException(
+                "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
+            )
+        } catch (e: Throwable) {
+            try {
+                Files.deleteIfExists(kidFile.toPath())
+            } catch (cleanupError: Throwable) {
+                e.addSuppressed(cleanupError)
+            }
+            throw e
         } finally {
             privateBytes.fill(0.toByte())
         }
@@ -123,15 +161,9 @@ class KeyVault(private val dir: File) {
     ) {
         require(tipo in VALID_TYPES) { "Tipo de registro inválido." }
         Files.createDirectories(dir.toPath())
-        val needsHeader = !registerFile.exists() || registerFile.length() == 0L
         val timestamp = emitidoEm.truncatedTo(ChronoUnit.SECONDS).toString()
 
-        val payload = buildString {
-            if (needsHeader) {
-                append(UTF8_BOM)
-                append(CSV_HEADER)
-                append('\n')
-            }
+        val row = buildString {
             append(csvCell(timestamp))
             append(',')
             append(csvCell(cliente.trim()))
@@ -148,13 +180,33 @@ class KeyVault(private val dir: File) {
             append('\n')
         }
 
-        Files.writeString(
-            registerFile.toPath(),
-            payload,
-            Charsets.UTF_8,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.APPEND,
-        )
+        val path = registerFile.toPath().toAbsolutePath().normalize()
+        val processLock = registerLocks.computeIfAbsent(path) { Any() }
+        synchronized(processLock) {
+            FileChannel.open(
+                path,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+            ).use { channel ->
+                val fileLock = try {
+                    channel.lock()
+                } catch (e: OverlappingFileLockException) {
+                    throw IOException(
+                        "Não foi possível travar $REGISTER_FILE porque outra operação já o está gravando.",
+                        e,
+                    )
+                }
+                fileLock.use {
+                    val size = channel.size()
+                    val payload = if (size == 0L) "$UTF8_BOM$CSV_HEADER\n$row" else row
+                    val buffer = ByteBuffer.wrap(payload.toByteArray(Charsets.UTF_8))
+                    channel.position(size)
+                    while (buffer.hasRemaining()) {
+                        channel.write(buffer)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -171,14 +223,32 @@ class KeyVault(private val dir: File) {
      */
     fun paidHistory(deviceId: UUID): PaidHistory = PaidRegisterReader.read(registerFile.toPath(), deviceId)
 
-    /** Uma célula por linha: quebras viram espaço; vírgula e aspas pedem aspas e dobram as aspas. */
+    /**
+     * Uma célula por linha: quebras viram espaço; prefixos interpretados como fórmula por planilhas
+     * (`=`, `+`, `-`, `@`, `\t`, `\r`, mesmo após espaços ou caracteres invisíveis) recebem apóstrofo
+     * antes da regra de aspas; vírgula e aspas pedem aspas e dobram as aspas.
+     */
     private fun csvCell(value: String): String {
         val clean = value.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ')
-        return if (clean.contains(',') || clean.contains('"')) {
-            "\"${clean.replace("\"", "\"\"")}\""
+        val neutralized = if (needsFormulaNeutralization(value) || needsFormulaNeutralization(clean)) {
+            "'$clean"
         } else {
             clean
         }
+        return if (neutralized.contains(',') || neutralized.contains('"')) {
+            "\"${neutralized.replace("\"", "\"\"")}\""
+        } else {
+            neutralized
+        }
+    }
+
+    private fun needsFormulaNeutralization(value: String): Boolean {
+        for (ch in value) {
+            if (ch in FORMULA_PREFIXES) return true
+            if (ch == ' ' || ch == '\n' || Character.isSpaceChar(ch) || ch.category == CharCategory.FORMAT) continue
+            return false
+        }
+        return false
     }
 
     companion object {
@@ -192,6 +262,8 @@ class KeyVault(private val dir: File) {
         const val TYPE_QUARTERLY = "trimestral"
         const val TYPE_SEMIANNUAL = "semestral"
         private val VALID_TYPES = setOf(TYPE_PERMANENT, TYPE_TRIAL, TYPE_MONTHLY, TYPE_QUARTERLY, TYPE_SEMIANNUAL)
+        private val FORMULA_PREFIXES = setOf('=', '+', '-', '@', '\t', '\r')
+        private val registerLocks = ConcurrentHashMap<Path, Any>()
         private const val UTF8_BOM = "\uFEFF"
     }
 }

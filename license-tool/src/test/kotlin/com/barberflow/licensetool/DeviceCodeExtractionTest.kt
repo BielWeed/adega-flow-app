@@ -30,6 +30,10 @@ class DeviceCodeExtractionTest {
         assertEquals(idA, parseDeviceCodeInput(codeA.replace("-", "")))
         assertEquals(idA, parseDeviceCodeInput(codeA.replace("-", " ")))
         assertEquals(idA, parseDeviceCodeInput("  \u200B$codeA\n"))
+        // Outros caracteres de formato Unicode (\p{Cf}): ZWNJ, ZWJ, LRM, Word Joiner e soft hyphen.
+        assertEquals(idA, parseDeviceCodeInput(codeA.replace("-", "\u200C-\u200D")))
+        assertEquals(idA, parseDeviceCodeInput("Código: ${codeA.replace('-', '\u2060')} ok"))
+        assertEquals(idA, parseDeviceCodeInput("Código: ${codeA.replace("-", "\u00AD\u200E ")} ok"))
     }
 
     @Test

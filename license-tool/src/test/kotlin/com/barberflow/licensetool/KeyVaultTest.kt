@@ -15,6 +15,10 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.nio.channels.FileChannel
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -365,6 +369,115 @@ class KeyVaultTest {
         val dir = defaultVaultDir()
         assertEquals("AdegaFlow-Licencas", dir.name)
         assertEquals("Documents", dir.parentFile?.name)
+    }
+
+    @Test
+    fun vault_createRefusesWhenOnlyKidExists_andDeletesKidWhenPrivateKeyWriteFails() {
+        val onlyKidDir = File(tempFolder.root, "cofre-so-kid").apply { mkdirs() }
+        val existingKid = File(onlyKidDir, KeyVault.KID_FILE).apply { writeText("kid-existente", Charsets.UTF_8) }
+        val err = assertThrows(IllegalStateException::class.java) {
+            KeyVault(onlyKidDir).create("kid-novo")
+        }
+        assertTrue(err.message!!.contains("Já existe", ignoreCase = true))
+        assertEquals("kid-existente", existingKid.readText(Charsets.UTF_8))
+        assertFalse(File(onlyKidDir, KeyVault.PRIVATE_KEY_FILE).exists())
+
+        val rollbackDir = File(tempFolder.root, "cofre-rollback-kid")
+        val failingVault = KeyVault(rollbackDir) { _, _ ->
+            throw java.io.IOException("Falha simulada ao gravar chave-venda.pk8")
+        }
+        assertThrows(java.io.IOException::class.java) {
+            failingVault.create("kid-rollback")
+        }
+        assertFalse(
+            "chave-venda.kid deve ser apagado se a gravação da .pk8 falhar",
+            File(rollbackDir, KeyVault.KID_FILE).exists(),
+        )
+        assertFalse(File(rollbackDir, KeyVault.PRIVATE_KEY_FILE).exists())
+    }
+
+    @Test
+    fun vault_recordNeutralizesCsvFormulaInjectionEvenAfterSpacesOrInvisibleChars() {
+        val dir = File(tempFolder.root, "cofre-formula")
+        val vault = KeyVault(dir)
+        val cases = listOf(
+            "=1+1" to "'=1+1",
+            "+SUM(A1:A2)" to "'+SUM(A1:A2)",
+            "-2+3" to "'-2+3",
+            "@CMD|' /C calc'!A0" to "'@CMD|' /C calc'!A0",
+            "\u200B=1+1" to "'\u200B=1+1",
+            "\u00A0+5511999999999" to "'\u00A0+5511999999999",
+            " \uFEFF@SUM(A1)" to "'\uFEFF@SUM(A1)",
+            "\u200B\t=1+1" to "'\u200B\t=1+1",
+            "\u200B\r=1+1" to "'\u200B =1+1",
+            "=a,\"b\"" to "'=a,\"b\"",
+        )
+        cases.forEachIndexed { idx, (rawClient, _) ->
+            vault.record("COD-$idx", "lic-$idx", "tok.$idx.sig", cliente = rawClient)
+        }
+        val rows = readCsv(File(dir, KeyVault.REGISTER_FILE))
+        assertEquals(cases.size + 1, rows.size)
+        cases.forEachIndexed { idx, (rawClient, expected) ->
+            assertEquals("cliente=$rawClient", expected, rows[idx + 1][1])
+        }
+    }
+
+    @Test
+    fun vault_recordConcurrentThreadsWriteSingleHeaderAndAllRows() {
+        val dir = File(tempFolder.root, "cofre-concorrente")
+        val vault = KeyVault(dir)
+        val threads = 8
+        val perThread = 10
+        val pool = Executors.newFixedThreadPool(threads)
+        val ready = CountDownLatch(threads)
+        val go = CountDownLatch(1)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        try {
+            repeat(threads) { t ->
+                pool.submit {
+                    ready.countDown()
+                    try {
+                        go.await(5, TimeUnit.SECONDS)
+                        repeat(perThread) { i ->
+                            vault.record("COD-$t-$i", "lic-$t-$i", "tok.$t.$i.sig", cliente = "Cliente $t-$i")
+                        }
+                    } catch (e: Throwable) {
+                        errors.add(e)
+                    }
+                }
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            go.countDown()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("erros concorrentes: $errors", errors.isEmpty())
+        val register = File(dir, KeyVault.REGISTER_FILE)
+        val text = register.readText(Charsets.UTF_8)
+        assertEquals("cabeçalho único", 1, text.lines().count { it.removePrefix("\uFEFF") == KeyVault.CSV_HEADER })
+        assertEquals("BOM único", 1, text.count { it == '\uFEFF' })
+        assertEquals(1 + threads * perThread, readCsv(register).size)
+    }
+
+    @Test
+    fun vault_recordHandlesOverlappingFileLockAsIoException() {
+        val dir = File(tempFolder.root, "cofre-overlap-lock")
+        val vault = KeyVault(dir)
+        Files.createDirectories(dir.toPath())
+        val register = File(dir, KeyVault.REGISTER_FILE)
+        FileChannel.open(
+            register.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+        ).use { channel ->
+            channel.lock().use {
+                assertThrows(java.io.IOException::class.java) {
+                    vault.record("COD", "lic", "tok.a.sig", cliente = "Teste")
+                }
+            }
+        }
     }
 
     /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */
