@@ -4,7 +4,9 @@ import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
@@ -32,6 +34,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -821,4 +824,75 @@ class UpdateRuntimeTest {
             assertTrue("não deve agendar alarme de atualização quando SELF_UPDATE_ENABLED é false", shadowOf(alarmManager).scheduledAlarms.isEmpty())
             assertNull("UpdateInstallReceiver não deve abrir atividade quando SELF_UPDATE_ENABLED é false", shadowOf(app).nextStartedActivity)
         }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel waits for scopeLock and does not launch withdrawn confirmation over newer offer`() {
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        val v6 = sampleUpdate(versionCode = 6, versionName = "0.6.0")
+        val v7 = sampleUpdate(versionCode = 7, versionName = "0.7.0")
+        UpdateRuntime.setAwaitingInstallForTest(v6, sessionId = 60)
+        UpdateInstaller.dispatchInstallEvent(
+            InstallCallbackEvent.PendingUserAction(
+                sessionId = 60,
+                confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL"),
+                launchedFromReceiver = false,
+            ),
+        )
+
+        var resumeThread: Thread? = null
+        UpdateRuntime.withScopeLockForTest {
+            val thread = Thread { UpdateRuntime.onResumeInUpdatePanel(app) }
+            resumeThread = thread
+            thread.start()
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (thread.state != Thread.State.BLOCKED && thread.isAlive && System.currentTimeMillis() < deadline) {
+                Thread.sleep(5)
+            }
+            assertTrue("onResumeInUpdatePanel deve aguardar scopeLock", thread.isAlive && thread.state == Thread.State.BLOCKED)
+            UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 2_000L)
+            UpdateRuntime.publishBackgroundUpdate(app, v7, manifestIssuedAt = 3_000L)
+            UpdateRuntime.setAwaitingInstallForTest(v7, sessionId = 70)
+        }
+        resumeThread!!.join(5_000L)
+
+        assertNull("intent da versão retirada não pode ser aberto", shadowOf(app).nextStartedActivity)
+        assertEquals(UpdateCheckState.AwaitingConfirmation(v7), UpdateRuntime.state.value)
+        assertEquals(v7, SharedPrefsUpdateCheckStore(app).readCachedUpdate())
+    }
+
+    @Test(timeout = 30_000)
+    fun `ensureStartupCleanup cleans leftover part files before hydrating cached update`() {
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        val v6 = sampleUpdate(versionCode = 6, versionName = "0.6.0")
+        SharedPrefsUpdateCheckStore(app).writeCachedUpdate(v6, 2_000L)
+        val partFile = File(UpdateCleanup.updatesDir(app).apply { mkdirs() }, "6.apk.part").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        val readCachedKey = AtomicBoolean(false)
+        val partExistsDuringHydration = AtomicBoolean(true)
+        val inner = app.getSharedPreferences(SharedPrefsUpdateCheckStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val hookedPrefs = object : SharedPreferences by inner {
+            override fun getInt(key: String?, defValue: Int): Int {
+                if (key == SharedPrefsUpdateCheckStore.KEY_CACHED_VERSION_CODE) {
+                    readCachedKey.set(true)
+                    partExistsDuringHydration.set(partFile.exists())
+                }
+                return inner.getInt(key, defValue)
+            }
+        }
+        val hookedContext = object : ContextWrapper(app) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+                if (name == SharedPrefsUpdateCheckStore.PREFS_NAME) hookedPrefs else super.getSharedPreferences(name, mode)
+        }
+
+        UpdateRuntime.ensureStartupCleanup(hookedContext)
+
+        assertTrue("hydrateCachedUpdate deve ter lido o cache", readCachedKey.get())
+        assertFalse("arquivo .part deve ser apagado antes da hidratação", partExistsDuringHydration.get())
+        assertFalse(partFile.exists())
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+    }
 }

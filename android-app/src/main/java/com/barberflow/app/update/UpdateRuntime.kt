@@ -704,7 +704,6 @@ object UpdateRuntime {
         // K5: grava a semente (cache ou aviso de uma versão anterior do app) antes de a limpeza abaixo poder apagá-los.
         runCatching { storeFor(appContext)?.let { admitReading(appContext, it.readMaxManifestIssuedAt()) } }
         UpdateNotification.clearIfInstalled(appContext, installedVersionCodeProvider())
-        hydrateCachedUpdate(appContext)
         if (!downloadActive.get() && startupCleanupDone.compareAndSet(false, true)) {
             runCatching {
                 UpdateCleanup.cleanOldUpdates(
@@ -713,6 +712,7 @@ object UpdateRuntime {
                 )
             }
         }
+        hydrateCachedUpdate(appContext)
     }
 
     fun checkForUpdates(context: Context? = null) {
@@ -893,35 +893,54 @@ object UpdateRuntime {
         }
     }
 
+    private data class PendingConfirmationLaunch(
+        val intent: Intent,
+        val sessionId: Int,
+        val update: VerifiedUpdate?,
+    )
+
     /**
      * Chamado no `ON_RESUME` do `UpdatePanel`:
      * - abre uma única vez o `confirmIntent` guardado se o diálogo de instalação se perdeu em segundo plano;
      * - ou confere de novo a permissão ao voltar dos Ajustes.
+     *
+     * Adquire [scopeLock] antes de [confirmLock] (mesma ordem de [handleInstallEvent] e [onSecondaryAction])
+     * para não disparar intent antigo nem abandonar/apagar cache de outra versão após uma retirada no meio.
      */
     fun onResumeInUpdatePanel(context: Context) {
         if (!selfUpdateEnabled()) return
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
-        val confirmToLaunch = synchronized(confirmLock) {
-            isPanelResumed = true
-            if (_state.value is UpdateCheckState.AwaitingConfirmation &&
-                pendingConfirmForResume &&
-                pendingConfirmIntent != null
-            ) {
-                val intent = pendingConfirmIntent
-                pendingConfirmIntent = null
-                pendingConfirmForResume = false
-                intent
-            } else {
-                null
-            }
-        }
-        if (confirmToLaunch != null) {
-            launchStoredConfirmation(context, confirmToLaunch)
-            return
-        }
-        if (_state.value !is UpdateCheckState.NeedsPermission) return
         synchronized(scopeLock) {
+            val confirmToLaunch = synchronized(confirmLock) {
+                isPanelResumed = true
+                val current = _state.value as? UpdateCheckState.AwaitingConfirmation
+                if (current != null &&
+                    pendingConfirmForResume &&
+                    pendingConfirmIntent != null
+                ) {
+                    val intent = pendingConfirmIntent!!
+                    pendingConfirmIntent = null
+                    pendingConfirmForResume = false
+                    PendingConfirmationLaunch(
+                        intent = intent,
+                        sessionId = activeSessionId,
+                        update = activeInstallUpdate ?: current.update,
+                    )
+                } else {
+                    null
+                }
+            }
+            if (confirmToLaunch != null) {
+                launchStoredConfirmationLocked(
+                    context = context,
+                    confirmIntent = confirmToLaunch.intent,
+                    expectedSessionId = confirmToLaunch.sessionId,
+                    expectedUpdate = confirmToLaunch.update,
+                )
+                return
+            }
+            if (_state.value !is UpdateCheckState.NeedsPermission) return
             if (isOperationRunningLocked()) return
             val latest = _state.value as? UpdateCheckState.NeedsPermission ?: return
             val returnedFromSettings = awaitingPermissionSettingsReturn
@@ -970,10 +989,21 @@ object UpdateRuntime {
                     val intent = pendingConfirmIntent
                     pendingConfirmIntent = null
                     pendingConfirmForResume = false
-                    intent
+                    intent?.let {
+                        PendingConfirmationLaunch(
+                            intent = it,
+                            sessionId = activeSessionId,
+                            update = activeInstallUpdate ?: current.update,
+                        )
+                    }
                 }
                 if (confirmToLaunch != null) {
-                    launchStoredConfirmation(context, confirmToLaunch)
+                    launchStoredConfirmationLocked(
+                        context = context,
+                        confirmIntent = confirmToLaunch.intent,
+                        expectedSessionId = confirmToLaunch.sessionId,
+                        expectedUpdate = confirmToLaunch.update,
+                    )
                 } else {
                     startUpdate(context, current.update)
                 }
@@ -994,14 +1024,22 @@ object UpdateRuntime {
         }
     }
 
-    private fun launchStoredConfirmation(context: Context, confirmIntent: Intent) {
+    private fun launchStoredConfirmationLocked(
+        context: Context,
+        confirmIntent: Intent,
+        expectedSessionId: Int,
+        expectedUpdate: VerifiedUpdate?,
+    ) {
         val failure = UpdateInstaller.launchConfirmationIntent(context, confirmIntent)
         if (failure != null) {
-            val update = activeInstallUpdate
+            val currentUpdate = activeInstallUpdate
                 ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+            if (activeSessionId != expectedSessionId || currentUpdate != expectedUpdate) {
+                return
+            }
             abandonActiveSession(context)
-            if (update != null) {
-                enterInstallFailed(context, failure, update)
+            if (currentUpdate != null) {
+                enterInstallFailed(context, failure, currentUpdate)
             }
         }
     }
