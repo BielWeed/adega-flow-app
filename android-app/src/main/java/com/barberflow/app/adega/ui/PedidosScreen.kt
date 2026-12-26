@@ -797,6 +797,8 @@ internal fun PedidosActionBanner(
                 modifier = Modifier.fillMaxWidth(),
                 vao = 12.dp,
                 vaoEmbaixo = 8.dp,
+                // Bolinha (8) mais o vão (10): a ação que desce alinha com o texto.
+                recuoEmbaixo = 18.dp,
             )
         }
     }

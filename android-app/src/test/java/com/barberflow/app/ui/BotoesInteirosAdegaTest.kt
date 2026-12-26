@@ -180,8 +180,13 @@ class BotoesInteirosAdegaTest : ClientesHarness() {
         abreAviso(1.3f, TRIAL_EXPIRED_MESSAGE, "Enviar meu código")
 
     @Test
-    fun `aviso de teste vencido inteiro em 360dp com a letra 2x`() =
+    fun `aviso de teste vencido inteiro em 360dp com a letra 2x`() {
         abreAviso(2f, TRIAL_EXPIRED_MESSAGE, "Enviar meu código")
+        val texto = textoSolto(TRIAL_EXPIRED_MESSAGE)
+        val acao = textoSolto("Enviar meu código")
+        assertTrue("a ação desce", acao.topo() >= texto.base())
+        assertEquals("a ação alinha com o texto", texto.esquerda(), acao.esquerda(), 1.5f)
+    }
 
     @Test
     fun `aviso de ativar em 360dp com a letra comum continua com a acao ao lado`() {
