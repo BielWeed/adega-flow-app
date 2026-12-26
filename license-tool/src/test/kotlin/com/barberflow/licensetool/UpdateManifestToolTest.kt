@@ -891,7 +891,8 @@ class UpdateManifestToolTest {
         assertTrue("deve mostrar o horário do anterior: $olderMsg", olderMsg.contains("2026-12-15T15:00:00Z"))
         assertArrayEquals(originalBytes, manifestFile.readBytes())
 
-        // Recusa acontece ANTES de carregar a chave privada e assinar: mesmo com cofre vazio, falha pelo carimbo.
+        // Chave é carregada antes de confiar em --anterior (para verificar a assinatura ECDSA):
+        // com cofre vazio, recusa pedindo chave-atualizacao.pk8 e preserva --saida.
         val emptyVault = File(tempFolder.root, "cofre-vazio-carimbo")
         val errBeforeSign = ByteArrayOutputStream()
         val codeBeforeSign = runCli(
@@ -910,8 +911,7 @@ class UpdateManifestToolTest {
         )
         assertEquals(1, codeBeforeSign)
         val beforeSignMsg = errBeforeSign.toString(Charsets.UTF_8)
-        assertTrue("recusa deve vir do carimbo antes de abrir a chave: $beforeSignMsg", beforeSignMsg.contains("issuedAt"))
-        assertFalse("não deve chegar a pedir a chave privada: $beforeSignMsg", beforeSignMsg.contains("chave-atualizacao.pk8"))
+        assertTrue("deve carregar e exigir a chave antes de ler --anterior: $beforeSignMsg", beforeSignMsg.contains("chave-atualizacao.pk8"))
         assertArrayEquals(originalBytes, manifestFile.readBytes())
 
         // Carimbo maior (1 ms depois): passa e atualiza o arquivo.
@@ -1018,7 +1018,8 @@ class UpdateManifestToolTest {
         assertTrue(olderMsg.contains("2026-12-15T15:00:00Z"))
         assertArrayEquals(originalBytes, channelFile.readBytes())
 
-        // Recusa ANTES de abrir a chave: com cofre vazio, falha pelo carimbo, nao pela chave ausente.
+        // Chave é carregada antes de ler --canal (para verificar a assinatura ECDSA):
+        // com cofre vazio, recusa pedindo chave-atualizacao.pk8 e preserva --saida.
         val errBeforeKey = ByteArrayOutputStream()
         assertEquals(
             1,
@@ -1038,8 +1039,7 @@ class UpdateManifestToolTest {
             ),
         )
         val beforeKeyMsg = errBeforeKey.toString(Charsets.UTF_8)
-        assertTrue("recusa deve vir do carimbo: $beforeKeyMsg", beforeKeyMsg.contains("issuedAt"))
-        assertFalse("nao deve chegar a pedir a chave: $beforeKeyMsg", beforeKeyMsg.contains("chave-atualizacao.pk8"))
+        assertTrue("deve exigir a chave antes de ler --canal: $beforeKeyMsg", beforeKeyMsg.contains("chave-atualizacao.pk8"))
         assertArrayEquals(originalBytes, channelFile.readBytes())
 
         // Retirada: versionCode menor (5 < 6) com carimbo maior usando --canal=<arquivo> passa.
@@ -1212,6 +1212,7 @@ class UpdateManifestToolTest {
     fun cli_atualizacaoManifesto_rejectsDifferentPackageAndInvalidIssuedAtWithoutTouchingOutput() {
         val dir = File(tempFolder.root, "cofre-invalidos")
         UpdateKeyVault(dir).create()
+        val privateKey = UpdateKeyVault(dir).loadPrivateKey()
         val apk = writeFakeApk(File(tempFolder.root, "android-app-release.apk"))
         val meta7 = writeAgpMetadata(File(tempFolder.root, "meta-7.json"), applicationId = "com.adegaflow.app", versionCode = 7, versionName = "0.6.0")
         val validOldIssuedAt = fixedNow.minusSeconds(3600).toEpochMilli() - UpdateManifestValidator.DAY_MS
@@ -1220,6 +1221,7 @@ class UpdateManifestToolTest {
         val otherPkgManifest = writeRawManifest(
             File(tempFolder.root, "outro-pacote.json"),
             """{"packageName":"com.outro.app","versionCode":6,"issuedAt":$validOldIssuedAt}""",
+            privateKey,
         )
         val otherPkgBytes = otherPkgManifest.readBytes()
         for (flag in listOf("--canal", "--anterior")) {
@@ -1254,7 +1256,7 @@ class UpdateManifestToolTest {
             "negativo" to """{"packageName":"com.adegaflow.app","versionCode":6,"issuedAt":-1}""",
         )
         for ((caseName, payloadJson) in badPayloads) {
-            val badFile = writeRawManifest(File(tempFolder.root, "bad-issuedAt-$caseName.json"), payloadJson)
+            val badFile = writeRawManifest(File(tempFolder.root, "bad-issuedAt-$caseName.json"), payloadJson, privateKey)
             val badBytes = badFile.readBytes()
             for (flag in listOf("--canal", "--anterior")) {
                 val err = ByteArrayOutputStream()
@@ -1405,9 +1407,140 @@ class UpdateManifestToolTest {
         assertFalse(semChave, semChave.contains("AdegaFlow-Licencas"))
     }
 
-    private fun writeRawManifest(file: File, payloadJson: String): File {
-        val payloadB64 = Base64.getEncoder().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
-        val sigB64 = Base64.getEncoder().encodeToString(ByteArray(64) { 1 })
+    @Test
+    fun cli_atualizacaoManifesto_rejectsForgedOrOtherKeySignatureInPreviousAndChannel_andAcceptsExpiredPrevious() {
+        val dir = File(tempFolder.root, "cofre-sig-ref")
+        val publicBase64 = UpdateKeyVault(dir).create()
+        val otherDir = File(tempFolder.root, "cofre-sig-outra")
+        UpdateKeyVault(otherDir).create()
+        val apk = writeFakeApk(File(tempFolder.root, "android-app-release.apk"))
+        val meta6 = writeAgpMetadata(File(tempFolder.root, "meta-6.json"), applicationId = "com.adegaflow.app", versionCode = 6, versionName = "0.5.0")
+        val meta7 = writeAgpMetadata(File(tempFolder.root, "meta-7.json"), applicationId = "com.adegaflow.app", versionCode = 7, versionName = "0.6.0")
+
+        val validV6 = File(tempFolder.root, "v6.json")
+        assertEquals(
+            0,
+            runCli(
+                args = arrayOf(
+                    "atualizacao-manifesto",
+                    "--apk", apk.absolutePath,
+                    "--metadata", meta6.absolutePath,
+                    "--url", releaseUrl,
+                    "--primeira",
+                    "--saida", validV6.absolutePath,
+                    "--pasta", dir.absolutePath,
+                ),
+                out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                clock = { fixedNow },
+            ),
+        )
+
+        val forged = writeRawManifest(
+            File(tempFolder.root, "forjado.json"),
+            """{"packageName":"com.adegaflow.app","versionCode":5,"issuedAt":${fixedNow.toEpochMilli() - UpdateManifestValidator.DAY_MS - 10_000L}}""",
+        )
+        val otherSigned = File(tempFolder.root, "outra-chave.json")
+        assertEquals(
+            0,
+            runCli(
+                args = arrayOf(
+                    "atualizacao-manifesto",
+                    "--apk", apk.absolutePath,
+                    "--metadata", meta6.absolutePath,
+                    "--url", releaseUrl,
+                    "--primeira",
+                    "--saida", otherSigned.absolutePath,
+                    "--pasta", otherDir.absolutePath,
+                ),
+                out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                clock = { fixedNow },
+            ),
+        )
+
+        for (badRef in listOf(forged, otherSigned)) {
+            val out = File(tempFolder.root, "out-${badRef.name}").apply { writeText("intacto", Charsets.UTF_8) }
+            for (flag in listOf("--anterior", "--canal")) {
+                val err = ByteArrayOutputStream()
+                val code = runCli(
+                    args = arrayOf(
+                        "atualizacao-manifesto",
+                        "--apk", apk.absolutePath,
+                        "--metadata", meta7.absolutePath,
+                        "--url", releaseUrl,
+                        flag, badRef.absolutePath,
+                        "--saida", out.absolutePath,
+                        "--pasta", dir.absolutePath,
+                    ),
+                    out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+                    err = PrintStream(err, true, Charsets.UTF_8),
+                    clock = { fixedNow.plusSeconds(60) },
+                )
+                assertEquals("esperava recusa para ${badRef.name} em $flag", 1, code)
+                assertTrue("erro deve mencionar assinatura ECDSA: ${err.toString(Charsets.UTF_8)}", err.toString(Charsets.UTF_8).contains("Assinatura ECDSA"))
+                assertEquals("intacto", out.readText(Charsets.UTF_8))
+            }
+        }
+
+        // Manifesto --anterior já vencido, mas assinado pela mesma chave do cofre, deve ser aceito para versão maior.
+        val afterExpiry = fixedNow.plusSeconds(200L * 86_400L)
+        val outAfterExpiry = File(tempFolder.root, "v7-apos-vencer.json")
+        val errExpired = ByteArrayOutputStream()
+        val codeExpired = runCli(
+            args = arrayOf(
+                "atualizacao-manifesto",
+                "--apk", apk.absolutePath,
+                "--metadata", meta7.absolutePath,
+                "--url", releaseUrl,
+                "--anterior", validV6.absolutePath,
+                "--saida", outAfterExpiry.absolutePath,
+                "--pasta", dir.absolutePath,
+            ),
+            out = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8),
+            err = PrintStream(errExpired, true, Charsets.UTF_8),
+            clock = { afterExpiry },
+        )
+        assertEquals("erro inesperado: ${errExpired.toString(Charsets.UTF_8)}", 0, codeExpired)
+        val verified = UpdateManifestValidator.verifyEnvelope(
+            envelope = Files.readString(outAfterExpiry.toPath(), Charsets.UTF_8),
+            expectedPackageName = "com.adegaflow.app",
+            publicKeyBase64 = publicBase64,
+            nowMs = afterExpiry.toEpochMilli(),
+        )
+        assertEquals(7, verified.versionCode)
+
+        // Relógio <= DAY_MS falha limpo (evita issuedAt <= 0L).
+        assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestPublisher(UpdateKeyVault(dir), clock = { Instant.ofEpochMilli(UpdateManifestValidator.DAY_MS) }).publish(
+                UpdateManifestRequest(
+                    apkFile = apk,
+                    metadataFile = meta7,
+                    downloadUrl = releaseUrl,
+                    outputFile = File(tempFolder.root, "nao-criado.json"),
+                    firstPublication = true,
+                ),
+            )
+        }
+    }
+
+    private fun writeRawManifest(
+        file: File,
+        payloadJson: String,
+        signingKey: java.security.interfaces.ECPrivateKey? = null,
+    ): File {
+        val payloadBytes = payloadJson.toByteArray(Charsets.UTF_8)
+        val payloadB64 = Base64.getEncoder().encodeToString(payloadBytes)
+        val sigBytes = if (signingKey != null) {
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(signingKey)
+                update(payloadBytes)
+                sign()
+            }
+        } else {
+            ByteArray(64) { 1 }
+        }
+        val sigB64 = Base64.getEncoder().encodeToString(sigBytes)
         file.writeText("""{"payload":"$payloadB64","signature":"$sigB64"}""", Charsets.UTF_8)
         return file
     }

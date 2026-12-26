@@ -9,7 +9,6 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
-import org.json.JSONObject
 
 /** Public configuration independent of commercial/license signing material. */
 class UpdateConfiguration(val manifestUrl: String, val publicKey: String) {
@@ -28,7 +27,16 @@ class UpdateConfiguration(val manifestUrl: String, val publicKey: String) {
         fun secureUri(value: String): URI = try {
             require(value.length in 1..2048 && value.none { it.isWhitespace() || it.code < 32 })
             URI(value).also {
-                require(it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null && it.fragment == null && it.port in listOf(-1, 443))
+                require(
+                    it.scheme == "https" &&
+                        !it.host.isNullOrBlank() &&
+                        it.userInfo == null &&
+                        it.rawUserInfo == null &&
+                        !it.rawAuthority.orEmpty().contains('@') &&
+                        it.fragment == null &&
+                        it.rawFragment == null &&
+                        it.port in listOf(-1, 443),
+                )
             }
         } catch (_: Exception) { throw IllegalArgumentException("Invalid update URL") }
     }
@@ -77,20 +85,20 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
     /** Como [verify], mas devolve também o `issuedAt` do manifesto lido (ver [ManifestReading]). */
     fun verifyReading(envelope: String, packageName: String, currentVersion: Int, now: Long): ManifestReading = try {
         require(envelope.toByteArray(Charsets.UTF_8).size <= MAX_BYTES && currentVersion > 0 && now >= 0)
-        val outer = JSONObject(envelope)
-        require(outer.keys().asSequence().toSet() == setOf("payload", "signature"))
+        val outer = parseStrictFlatJsonObject(envelope)
+        require(outer.keys == setOf("payload", "signature"))
         val bytes = Base64.getDecoder().decode(outer.strictString("payload"))
         val signature = Base64.getDecoder().decode(outer.strictString("signature"))
         require(bytes.size in 1..8192 && signature.size in 8..72)
         require(Signature.getInstance("SHA256withECDSA").run { initVerify(config.verificationKey); update(bytes); verify(signature) })
-        val data = JSONObject(bytes.toString(Charsets.UTF_8))
-        require(data.keys().asSequence().toSet() == setOf("packageName", "versionCode", "versionName", "issuedAt", "expiresAt", "downloadUrl", "sha256"))
+        val data = parseStrictFlatJsonObject(bytes.toString(Charsets.UTF_8))
+        require(data.keys == setOf("packageName", "versionCode", "versionName", "issuedAt", "expiresAt", "downloadUrl", "sha256"))
         require(data.strictString("packageName") == packageName)
         val version = data.strictLong("versionCode").also { require(it in 1..Int.MAX_VALUE.toLong()) }.toInt()
         val name = data.strictString("versionName").also { require(Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}").matches(it)) }
         val issued = data.strictLong("issuedAt")
         val expires = data.strictLong("expiresAt")
-        require(issued >= 0 && expires > issued && expires - issued <= MAX_VALIDITY_MS)
+        require(issued > 0L && expires > issued && expires - issued <= MAX_VALIDITY_MS)
         val url = data.strictString("downloadUrl")
         UpdateConfiguration.secureUri(url)
         val sha = data.strictString("sha256").also { require(Regex("[a-f0-9]{64}").matches(it)) }
@@ -111,9 +119,112 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
     }
 }
 
-private fun JSONObject.strictString(key: String): String = (get(key) as? String) ?: throw IllegalArgumentException("Invalid string")
-private fun JSONObject.strictLong(key: String): Long = when (val value = get(key)) {
-    is Int -> value.toLong()
-    is Long -> value
-    else -> throw IllegalArgumentException("Invalid integer")
+private fun Map<String, Any>.strictString(key: String): String =
+    (this[key] as? String) ?: throw IllegalArgumentException("Invalid string")
+
+private fun Map<String, Any>.strictLong(key: String): Long =
+    (this[key] as? Long) ?: throw IllegalArgumentException("Invalid integer")
+
+/**
+ * Parser estrito de objeto JSON plano (somente valores string ou inteiro RFC 8259): recusa chaves
+ * duplicadas, caracteres de controle não escapados, escapes inválidos, números com zero à esquerda,
+ * decimais/floats e qualquer conteúdo extra após `}`.
+ */
+private fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
+    var pos = 0
+    fun isAtEnd() = pos >= input.length
+    fun skipWhitespace() {
+        while (pos < input.length && (input[pos] == ' ' || input[pos] == '\t' || input[pos] == '\n' || input[pos] == '\r')) pos++
+    }
+    fun expect(expected: Char) {
+        require(!isAtEnd() && input[pos] == expected)
+        pos++
+    }
+    fun readString(): String {
+        expect('"')
+        val sb = StringBuilder()
+        while (pos < input.length) {
+            val ch = input[pos++]
+            when {
+                ch == '"' -> return sb.toString()
+                ch == '\\' -> {
+                    require(!isAtEnd())
+                    when (val esc = input[pos++]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            require(pos + 4 <= input.length)
+                            val codePoint = input.substring(pos, pos + 4).toIntOrNull(16)
+                                ?: throw IllegalArgumentException("Invalid unicode escape")
+                            pos += 4
+                            sb.append(codePoint.toChar())
+                        }
+                        else -> throw IllegalArgumentException("Invalid escape")
+                    }
+                }
+                ch.code < 0x20 -> throw IllegalArgumentException("Unescaped control char")
+                else -> sb.append(ch)
+            }
+        }
+        throw IllegalArgumentException("Unterminated string")
+    }
+    fun readInteger(): Long {
+        val start = pos
+        if (input[pos] == '-') pos++
+        require(!isAtEnd())
+        if (input[pos] == '0') {
+            pos++
+            require(isAtEnd() || input[pos] !in '0'..'9')
+        } else {
+            require(input[pos] in '1'..'9')
+            while (!isAtEnd() && input[pos] in '0'..'9') pos++
+        }
+        // Recusa fração ou expoente no contrato de inteiros.
+        require(isAtEnd() || (input[pos] != '.' && input[pos] != 'e' && input[pos] != 'E'))
+        return input.substring(start, pos).toLong()
+    }
+
+    skipWhitespace()
+    expect('{')
+    val map = LinkedHashMap<String, Any>()
+    skipWhitespace()
+    if (!isAtEnd() && input[pos] == '}') {
+        pos++
+    } else {
+        while (true) {
+            skipWhitespace()
+            require(!isAtEnd() && input[pos] == '"')
+            val key = readString()
+            require(!map.containsKey(key)) { "Duplicate key" }
+            skipWhitespace()
+            expect(':')
+            skipWhitespace()
+            require(!isAtEnd())
+            val value: Any = when (input[pos]) {
+                '"' -> readString()
+                '-', in '0'..'9' -> readInteger()
+                else -> throw IllegalArgumentException("Unsupported JSON value")
+            }
+            map[key] = value
+            skipWhitespace()
+            require(!isAtEnd())
+            when (input[pos]) {
+                ',' -> pos++
+                '}' -> {
+                    pos++
+                    break
+                }
+                else -> throw IllegalArgumentException("Unexpected token")
+            }
+        }
+    }
+    skipWhitespace()
+    require(isAtEnd()) { "Trailing content" }
+    return map
 }
