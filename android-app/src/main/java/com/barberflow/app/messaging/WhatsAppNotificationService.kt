@@ -1235,6 +1235,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         cancelTraySweep()
         cancelOrphanConfirmations()
+        // Registra o vínculo do SO mesmo se tryRecoverFatalPause() falhar com disco quebrado: assim, quando o disco
+        // voltar, scheduleFatalPauseRecovery() consegue restaurar listenerConnected/activeInstance sem esperar outro rebind.
+        synchronized(activeInstanceLock) {
+            if (!serviceDestroyed) listenerBound = true
+        }
         // Se uma falha fatal anterior não pôde persistir a pausa no disco, só reconecta após gravá-la;
         // o robô segue pausado até a dona conferir, mas o dispatcher deixa de ficar travado para sempre.
         if (fatalPauseFailed && !tryRecoverFatalPause()) return

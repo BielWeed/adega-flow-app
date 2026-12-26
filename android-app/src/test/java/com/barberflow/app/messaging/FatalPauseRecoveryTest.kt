@@ -326,6 +326,56 @@ class FatalPauseRecoveryTest {
     }
 
     @Test(timeout = 30_000)
+    fun `rebind while disk is broken marks listener bound so notification recovery restores connection`() {
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.profileSerialProvider = { 7L }
+            service.activeNotificationsProvider = { emptyArray() }
+            service.listenerAccessReader = { true }
+            service.rebindRequester = {}
+            service.operationalAttemptHandler = { throw IllegalStateException("erro fatal simulado") }
+            service.onListenerConnected()
+
+            disk.breakIt()
+            service.onNotificationPosted(sbn(401, "falha"))
+            assertTrue("dispatcher deve concluir tratamento fatal", awaitUntil { service.operationalDispatcherFatalHandled })
+            assertFalse(MessagingSettings(context).listenerConnected)
+            assertNull(WhatsAppNotificationService.activeInstance)
+
+            // Desconecta (listenerBound = false) e reconecta com o disco ainda quebrado (tryRecoverFatalPause falha e retorna cedo).
+            service.onListenerDisconnected()
+            assertFalse(MessagingSettings(context).listenerConnected)
+            assertNull(WhatsAppNotificationService.activeInstance)
+
+            service.onListenerConnected()
+            assertFalse("não deve marcar conectado enquanto pausa não persistiu no disco", MessagingSettings(context).listenerConnected)
+            assertNull("não deve expor activeInstance enquanto pausa não persistiu", WhatsAppNotificationService.activeInstance)
+            assertFalse(WhatsAppNotificationService.isLiveListenerConnected())
+            assertFalse("pausa ainda não chegou ao disco", diskBoolean(disk.diskText(), "paused") == true)
+
+            // Disco volta e uma notificação chega sem novo rebind do SO: deve persistir pausa e restaurar a conexão.
+            disk.heal()
+            service.onNotificationPosted(sbn(402, "recupera"))
+            assertTrue(
+                "recuperação deve persistir pausa e concluir",
+                awaitUntil { diskBoolean(sharedPrefsDiskText(prefs), "paused") == true && !service.isFatalPauseRecoveryInFlight },
+            )
+            val persistedDisk = sharedPrefsDiskText(prefs)
+            assertEquals(true, diskBoolean(persistedDisk, "paused"))
+            assertEquals(true, diskBoolean(persistedDisk, "op_safety_stopped"))
+            assertTrue("pausa de segurança deve seguir ativa até a dona retomar", MessagingSettings(context).paused)
+            assertTrue("rebind anterior deve permitir restaurar listenerConnected", MessagingSettings(context).listenerConnected)
+            assertTrue("activeInstance deve voltar para o serviço vinculado", WhatsAppNotificationService.activeInstance === service)
+            assertTrue(WhatsAppNotificationService.isLiveListenerConnected())
+            assertTrue(RobotWatchState(context).lastKnownConnected)
+        } finally {
+            disk.heal()
+            controller.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun `notification observation uses apply and remains immediately visible in memory`() {
         MessagingSettings(context).operationalEnabled = false
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()

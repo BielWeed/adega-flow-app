@@ -35,5 +35,5 @@ ver "$TAG"
 echo "--- triagem de crash (AndroidRuntime) ---"
 "$ADB" logcat -d -t 400 AndroidRuntime:E CRASH:E "*:S" || true
 echo "--- erros do app / ANR ---"
-"$ADB" logcat -d -t 400 "*:E" | grep -iE "barberflow|ANR" || true
+"$ADB" logcat -d -t 400 "*:E" | grep -iE "adegaflow|barberflow|ANR" || true
 echo "[ciclo] concluído. Examine $DIR_VER/$TAG.png e .txt e a triagem acima antes de qualquer nova ação."

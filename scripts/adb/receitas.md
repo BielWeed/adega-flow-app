@@ -58,7 +58,7 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 - Objetivo: dev autônomo — o agente compila, instala, testa e lê os logs sem abrir a IDE.
 - Comandos (1 ciclo = 1 VER + 1 leitura de log; build sempre explícito fora do ciclo.sh):
   1. `cd android-app && cmd //c "gradlew.bat assembleDebug --console=plain"` (ou `./gradlew assembleDebug`)
-  2. `bash scripts/adb/ciclo.sh` — limpa logcat, `install -r` (valida 1 dispositivo), `am start`, VER `posdeploy` e triagem de log (AndroidRuntime:E, *:E com grep barberflow/ANR).
+  2. `bash scripts/adb/ciclo.sh` — limpa logcat, `install -r` (valida 1 dispositivo), `am start`, VER `posdeploy` e triagem de log (AndroidRuntime:E, *:E com grep adegaflow/barberflow/ANR).
 - Verificação: `.foco` contém `com.adegaflow.app`; log sem FATAL/crash; VER pós-deploy mostra a tela esperada.
 - Fallback: crash no log → R11 ANTES de qualquer nova ação; erro de compilação → corrigir o Kotlin, nunca re-buildar em loop (máx. 3 ciclos).
 - PROIBIDO: pular a leitura de log pós-instalação; re-buildar sem ler o erro.
