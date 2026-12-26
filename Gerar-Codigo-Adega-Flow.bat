@@ -69,11 +69,13 @@ goto :tool_check_stale
 :tool_update
 echo Atualizando a ferramenta para a versao do projeto...
 if exist "%TOOL_HOME%\lib.tmp" rmdir /s /q "%TOOL_HOME%\lib.tmp" >nul 2>&1
+if exist "%TOOL_HOME%\lib.tmp" goto :tool_update_fail
 xcopy "%REPO_TOOL%\lib" "%TOOL_HOME%\lib.tmp" /E /I /Y /Q >nul
 if errorlevel 1 goto :tool_update_fail
 if not exist "%TOOL_HOME%\lib.tmp\license-tool.jar" goto :tool_update_fail
 if not exist "%TOOL_HOME%\lib.tmp\licensing-core.jar" goto :tool_update_fail
 if exist "%TOOL_HOME%\lib.bak" rmdir /s /q "%TOOL_HOME%\lib.bak" >nul 2>&1
+if exist "%TOOL_HOME%\lib.bak" goto :tool_update_fail
 if exist "%TOOL_LIB%" (
     move /y "%TOOL_LIB%" "%TOOL_HOME%\lib.bak" >nul 2>&1
     if errorlevel 1 goto :tool_update_fail
@@ -271,12 +273,38 @@ if not "%TOOL_EXIT%"=="0" goto :consult_error
 
 set "PAID_ATE="
 set "PAID_NOVO="
+set "PAID_PERM="
 for /f "usebackq tokens=1,* delims==" %%A in ("%CONSULT_FILE%") do (
     if "%%A"=="ATE" set "PAID_ATE=%%B"
     if "%%A"=="NOVO" set "PAID_NOVO=%%B"
+    if "%%A"=="PERMANENTE" set "PAID_PERM=%%B"
 )
 if exist "%CONSULT_FILE%" del /f /q "%CONSULT_FILE%" >nul 2>&1
 if not defined PAID_NOVO goto :consult_error_plain
+if /i "%PAID_PERM%"=="true" goto :ask_perm
+goto :check_paid_ate
+
+:ask_perm
+echo.
+echo ATENCAO: este aparelho ja tem codigo PERMANENTE. O app vai recusar este codigo com prazo.
+echo Deseja gerar mesmo assim? (S/N - Enter vazio ou N cancela)
+set "PERM_RESP="
+set /p "PERM_RESP=Digite S para gerar mesmo assim ou N para cancelar e aperte Enter: "
+if not defined PERM_RESP goto :perm_cancel
+set "PERM_RESP=%PERM_RESP:"=%"
+if not defined PERM_RESP goto :perm_cancel
+set "PERM_RESP=%PERM_RESP: =%"
+if not defined PERM_RESP goto :perm_cancel
+if /i "%PERM_RESP%"=="S" goto :check_paid_ate
+
+:perm_cancel
+echo.
+echo Cancelado. Nenhum codigo foi gerado.
+echo.
+pause
+exit /b 2
+
+:check_paid_ate
 if not defined PAID_ATE goto :run_paid_generate
 
 echo Este aparelho ja tem plano ate %PAID_ATE%. O novo codigo soma e vai ate %PAID_NOVO%. Confirma? (S/N)

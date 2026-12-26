@@ -150,12 +150,6 @@ class UpdateKeyVault internal constructor(
                     "os aparelhos instalados recusam chave nova.",
             )
         }
-        if (publicKeyFile.length() > MAX_PUBLIC_KEY_FILE_BYTES) {
-            throw IllegalStateException(
-                "O arquivo $PUBLIC_KEY_FILE não contém uma chave pública EC P-256 válida (esperado X.509 SPKI em base64).",
-            )
-        }
-
         val raw = try {
             String(readBytesLimited(publicKeyFile.toPath(), MAX_PUBLIC_KEY_FILE_BYTES, PUBLIC_KEY_FILE), Charsets.UTF_8)
                 .trimStart('\uFEFF')

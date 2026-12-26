@@ -151,7 +151,8 @@ ou nuvem).
    também que o app abre sem login (a conta antiga some sozinha).
 2. **Backup do código do app:** o pen drive salva as pastas `AdegaFlow-Licencas` (chave de venda,
    registro e ferramenta) e `AdegaFlow-Release` (keystore de release e chaves do canal de
-   atualização). Código do app: repositório remoto no GitHub (`BielWeed/adega-flow`).
+   atualização). Código do app: repositório remoto no GitHub (`BielWeed/adega-flow-app`). O canal
+   público de atualização e os APKs de Release ficam em `BielWeed/adega-flow`.
 3. Pendências de produto que continuam valendo desde setembro (nenhuma depende de servidor):
    matriz de mensagens C3/C1, reteste D1 (fechar das recentes, reabrir, mandar mensagem), onboarding guiado
    sem ADB (o barbeiro instala e configura tudo sozinho no celular) e revisão jurídica.
@@ -180,4 +181,5 @@ $env:ANDROID_HOME = 'C:/Users/Gabriel/Documents/android_RN14/android'
 - Quem desenvolve testa no **emulador** (`Pixel_3a_API_34_extension_level_7_x86_64`).
 - Documentos de referência: o desenho em `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`
   e o plano em `docs/superpowers/plans/2026-12-15-ativacao-offline.md`.
-- Repositório remoto: `BielWeed/adega-flow` (as duas pastas de chaves ficam sempre fora do Git).
+- Repositório remoto do app: `BielWeed/adega-flow-app` (Releases e canal de atualização:
+  `BielWeed/adega-flow`). As duas pastas de chaves ficam sempre fora do Git.

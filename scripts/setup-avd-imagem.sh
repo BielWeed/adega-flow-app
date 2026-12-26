@@ -9,10 +9,11 @@ SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager.bat"
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 CT_ZIP_FILE=""
 CT_EXTRACT_DIR=""
+DELETE_ZIP_ON_EXIT=0
 
 cleanup() {
   if [[ -n "$CT_EXTRACT_DIR" ]]; then rm -rf "$CT_EXTRACT_DIR"; fi
-  if [[ -n "$CT_ZIP_FILE" ]]; then rm -f "$CT_ZIP_FILE"; fi
+  if [[ "$DELETE_ZIP_ON_EXIT" -eq 1 && -n "$CT_ZIP_FILE" ]]; then rm -f "$CT_ZIP_FILE"; fi
 }
 trap cleanup EXIT
 
@@ -30,6 +31,7 @@ if [[ ! -f "$SDKMANAGER" ]]; then
     got_sha="$(sha256sum "$CT_ZIP_FILE" | awk '{print tolower($1)}')"
     if [[ "$got_sha" != "$expected_sha" ]]; then
       echo "[setup] ERRO: SHA-256 divergente (esperado=$expected_sha, recebido=$got_sha)." >&2
+      DELETE_ZIP_ON_EXIT=1
       exit 1
     fi
   else
@@ -46,6 +48,7 @@ if [[ ! -f "$SDKMANAGER" ]]; then
   mv "$CT_EXTRACT_DIR/cmdline-tools" "$SDK/cmdline-tools/.tmp-latest"
   rm -rf "$SDK/cmdline-tools/latest"
   mv "$SDK/cmdline-tools/.tmp-latest" "$SDK/cmdline-tools/latest"
+  DELETE_ZIP_ON_EXIT=1
   echo "[setup] cmdline-tools instalado em $SDK/cmdline-tools/latest"
 else
   echo "[setup] cmdline-tools ja existe — pulando download."

@@ -309,6 +309,13 @@ class KeyVault internal constructor(
     }
 }
 
+private class ZeroableByteArrayOutputStream(initialSize: Int) : ByteArrayOutputStream(initialSize) {
+    fun zero() {
+        buf.fill(0.toByte())
+        reset()
+    }
+}
+
 /**
  * Lê [path] respeitando o teto [maxBytes] antes de alocar o array inteiro e também durante a leitura
  * em streaming (protegendo contra arquivo grande demais ou que cresça no meio da leitura).
@@ -319,7 +326,7 @@ internal fun readBytesLimited(path: Path, maxBytes: Long, label: String): ByteAr
         throw IllegalArgumentException("$label excede o tamanho máximo permitido.")
     }
     val buffer = ByteArray(8 * 1024)
-    val out = ByteArrayOutputStream(size.coerceIn(0L, 8_192L).toInt())
+    val out = ZeroableByteArrayOutputStream(size.coerceIn(0L, 8_192L).toInt())
     var total = 0L
     try {
         Files.newInputStream(path).use { input ->
@@ -336,5 +343,6 @@ internal fun readBytesLimited(path: Path, maxBytes: Long, label: String): ByteAr
         return out.toByteArray()
     } finally {
         buffer.fill(0.toByte())
+        out.zero()
     }
 }
