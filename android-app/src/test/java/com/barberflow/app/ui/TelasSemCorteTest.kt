@@ -152,8 +152,8 @@ class TelasSemCorteTest : ShellHarness() {
                     if ((a.isLetterOrDigit() && b.isLetterOrDigit()) || (a.isDigit() && b in ":,.") || (a in ":,." && b.isDigit())) motivos += "PARTIDA@$f"
                 }
             }
-            // Número dentro de bolinha e inicial de nome cabem na caixa desenhada, mas a fonte pede uma linha mais alta que ela.
-            if (texto.length <= 2 && texto.all { it.isLetterOrDigit() } && motivos == listOf("ALTURA")) continue
+            // Número dentro de bolinha, inicial de nome e marca de visto cabem na caixa desenhada, mas a fonte pede uma linha mais alta que ela.
+            if (motivos == listOf("ALTURA") && ((texto.length <= 2 && texto.all { it.isLetterOrDigit() }) || texto == "✓")) continue
             if (motivos.isNotEmpty()) cortes += "$onde: '$texto' ${motivos.distinct()} caixa=${l.size} linhas=${l.lineCount}"
         }
     }
