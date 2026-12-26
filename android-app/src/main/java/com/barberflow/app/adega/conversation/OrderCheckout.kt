@@ -1156,6 +1156,7 @@ internal object OrderCheckout {
                     cart = refreshedCart,
                     reviewedTotalCents = null,
                     priceUpdatePending = priceUpdatePending,
+                    addressLocked = true,
                 ),
                 ctx,
             ).copy(menuRebuilt = true)
@@ -1295,6 +1296,7 @@ internal object OrderCheckout {
                     cart = refreshedCart,
                     reviewedTotalCents = null,
                     priceUpdatePending = priceUpdatePending,
+                    addressLocked = true,
                 ),
                 ctx,
             ).copy(menuRebuilt = true)
