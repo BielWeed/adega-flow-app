@@ -237,6 +237,9 @@ interface OrderDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertEventIgnore(value: OrderEventEntity): Long
 
+    @Query("SELECT id FROM orders WHERE clientId = :clientId AND status IN ('DELIVERED', 'CANCELLED')")
+    suspend fun closedOrderIdsForClient(clientId: String): List<String>
+
     @Query(
         "UPDATE orders SET " +
             "customerNameSnapshot = :removedName, " +
@@ -255,9 +258,12 @@ interface AdegaCustomerDao {
     @Query("SELECT * FROM clients WHERE id = :id")
     suspend fun client(id: String): ClientEntity?
 
+    @Query("UPDATE clients SET name = :name, nameConfirmed = 1 WHERE id = :id AND anonymizedAt IS NULL")
+    suspend fun confirmName(id: String, name: String): Int
+
     @Query(
         "UPDATE clients SET savedAddress = :address, savedReference = :reference, " +
-            "savedNeighborhoodId = :neighborhoodId, lastOrderAt = :at WHERE id = :clientId",
+            "savedNeighborhoodId = :neighborhoodId, lastOrderAt = :at WHERE id = :clientId AND anonymizedAt IS NULL",
     )
     suspend fun rememberDelivery(
         clientId: String,
@@ -271,10 +277,10 @@ interface AdegaCustomerDao {
     @Query("UPDATE clients SET savedNeighborhoodId = NULL WHERE savedNeighborhoodId = :neighborhoodId")
     suspend fun forgetSavedNeighborhood(neighborhoodId: String): Int
 
-    @Query("UPDATE clients SET age18ConfirmedAt = :at WHERE id = :id AND age18ConfirmedAt IS NULL")
+    @Query("UPDATE clients SET age18ConfirmedAt = :at WHERE id = :id AND age18ConfirmedAt IS NULL AND anonymizedAt IS NULL")
     suspend fun confirmAge18(id: String, at: Long): Int
 
-    @Query("UPDATE clients SET lgpdNoticeShownAt = :at WHERE id = :id")
+    @Query("UPDATE clients SET lgpdNoticeShownAt = :at WHERE id = :id AND anonymizedAt IS NULL")
     suspend fun markLgpdNotice(id: String, at: Long): Int
 
     @Query("UPDATE messaging_bindings SET detectedPhone = :phone WHERE conversationId = :conversationId")

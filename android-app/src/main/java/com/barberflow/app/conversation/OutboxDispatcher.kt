@@ -108,15 +108,21 @@ class OutboxDispatcher(
             }
             // Consent/license may have changed while the durable claim was being committed.
             if (DataMaintenanceLock.isMaintenanceActive) {
-                forGroup { db.dao().unclaimOutbox(it) }
+                withContext(NonCancellable) {
+                    db.withTransaction { forGroup { db.dao().unclaimOutbox(it) } }
+                }
                 return null
             }
             if (pauseGate(message.conversationId) || waitingBlocks(message.deduplicationKey, message.conversationId)) {
-                forGroup { db.dao().finishOutbox(it, "CANCELLED") }
+                withContext(NonCancellable) {
+                    db.withTransaction { forGroup { db.dao().finishOutbox(it, "CANCELLED") } }
+                }
                 return null
             }
             if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
-                forGroup { db.dao().unclaimOutbox(it) }
+                withContext(NonCancellable) {
+                    db.withTransaction { forGroup { db.dao().unclaimOutbox(it) } }
+                }
                 return null
             }
             if (db.dao().outboxMessage(id)?.state != "UNCERTAIN") {

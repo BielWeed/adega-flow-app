@@ -16,15 +16,23 @@ class RoomOrderSessionStore(
     private val newOrderKey: () -> String = { UUID.randomUUID().toString() },
 ) : OrderSessionStore {
 
-    override suspend fun load(conversationId: String): StoredOrderSession? {
-        val session = db.dao().conversation(conversationId) ?: return null
+    override suspend fun load(conversationId: String): StoredOrderSession? = db.withTransaction {
+        val session = db.dao().conversation(conversationId) ?: return@withTransaction null
         val menu = db.menus().get(conversationId)
-        val state = if (menu != null && menu.kind == MENU_KIND_ORDER_STATE) {
+        val decoded = if (menu != null && menu.kind == MENU_KIND_ORDER_STATE) {
             OrderStateCodec.decode(menu.itemsJson, newOrderKey)
         } else {
             OrderConversationState(orderKey = newOrderKey())
         }
-        return StoredOrderSession(
+        val state = if (session.step == OrderStep.HANDOFF.name && decoded.step != OrderStep.HANDOFF) {
+            OrderConversationState(
+                step = OrderStep.HANDOFF,
+                orderKey = session.orderKey.ifBlank { decoded.orderKey },
+            )
+        } else {
+            decoded
+        }
+        StoredOrderSession(
             clientId = session.clientId,
             state = state,
             updatedAt = session.updatedAt,

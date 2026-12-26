@@ -896,6 +896,9 @@ class OperationalMessageProcessor(
                     // Same cleanup as ConversationBindings.separate(): session, menu and pending replies belong to the
                     // retired client. A surviving session would fail externallyBlocked() on every batch and mute the chat.
                     dao.cancelPendingOutbox(batch.identityHash)
+                    if (initialBinding.clientId != null && dao.client(initialBinding.clientId)?.anonymizedAt != null) {
+                        dao.clearAnonymizedOutboxBodiesForConversation(batch.identityHash)
+                    }
                     dao.deleteConversation(batch.identityHash)
                     db.menus().delete(batch.identityHash)
                 }

@@ -164,6 +164,45 @@ class OrderEraseRelinkTest {
         assertEquals("sai só a resposta do APAGAR", sentBefore + 1, fake.sent.size)
     }
 
+    @Test fun `retiredClient clears uncertain outbox body while preserving erase confirmation`() = runBlocking<Unit> {
+        var now = clock
+        val proc = OperationalMessageProcessor(db, fake, { true }, now = { now }, conversationEngine = engine())
+        proc.process(batch("e1", "oi", clock))
+        now = clock + 1_000
+        proc.process(batch("e2", "APAGAR", clock + 1_000))
+        now = clock + 1_500
+        proc.process(batch("e2b", "1", clock + 1_500))
+        assertNotNull(db.dao().client("client")!!.anonymizedAt)
+
+        // Simula linha UNCERTAIN com dado pessoal e confirmação fixa ainda em UNCERTAIN antes da troca de cliente.
+        db.dao().enqueue(
+            com.barberflow.app.data.OutboxEntity(
+                id = "pii-unc",
+                conversationId = chat,
+                body = "Resumo de Lucas Silva, Rua A, 10",
+                deduplicationKey = "reply:pii-unc",
+                state = "UNCERTAIN",
+            ),
+        )
+        db.dao().enqueue(
+            com.barberflow.app.data.OutboxEntity(
+                id = "erase-unc",
+                conversationId = chat,
+                body = "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido, mande oi.",
+                deduplicationKey = "reply:erase-unc",
+                state = "UNCERTAIN",
+            ),
+        )
+
+        now = clock + 2_000
+        proc.process(batch("e3", "oi", clock + 2_000))
+        assertNotEquals("client", bindings.get(chat)!!.clientId)
+        assertEquals("", db.dao().outboxMessage("pii-unc")?.body)
+        assertTrue(
+            db.dao().outboxMessage("erase-unc")!!.body.startsWith("Seus dados foram apagados deste atendimento."),
+        )
+    }
+
     private companion object {
         const val DB_NAME = "af3-erase-relink.db"
     }

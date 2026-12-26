@@ -202,7 +202,17 @@ interface AppDao {
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
     /** O texto que de fato foi entregue ao WhatsApp numa linha reivindicada (o aviso que leva a confirmação do pedido junto). */
-    @Query("UPDATE outbox SET body=:body WHERE id=:id AND state='UNCERTAIN'") suspend fun setClaimedOutboxBody(id: String, body: String): Int
+    @Query("UPDATE outbox SET body=:body WHERE id=:id AND state='UNCERTAIN' AND body != ''") suspend fun setClaimedOutboxBody(id: String, body: String): Int
+    /**
+     * Zera o corpo das linhas já encerradas e das `UNCERTAIN` de uma conversa ao desligar um cliente já anonimizado
+     * (`APAGAR`), preservando apenas o texto fixo de confirmação do próprio APAGAR.
+     */
+    @Query(
+        "UPDATE outbox SET body='' WHERE conversationId=:id " +
+            "AND state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY', 'UNCERTAIN') " +
+            "AND body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL'",
+    )
+    suspend fun clearAnonymizedOutboxBodiesForConversation(id: String): Int
     @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE conversationId=:id AND state='PENDING'") suspend fun cancelPendingOutbox(id: String)
     /** Avisos e lembretes do pedido de uma pessoa da loja (`handoff:`/`wait:`), do mais novo para o mais antigo. A hora vive na chave. */

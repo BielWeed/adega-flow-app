@@ -354,4 +354,29 @@ class OutboxDispatcherTest {
         )
         assertTrue(db.dao().echoCandidatesForConversation("chat", 0).isEmpty())
     }
+
+    @Test fun `early abort on combined group unclaims or cancels both main and partner atomically`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("main-1", "chat", "Resposta 1", "reply:main-1"))
+        db.dao().enqueue(OutboxEntity("conf-1", "chat", "Pedido #1", "confirm:k1|o:o1"))
+        var pauseChecks = 0
+        val fake = FakeMessagingAdapter()
+        val pauseAfterClaim = OutboxDispatcher(db, fake, pauseGate = { ++pauseChecks > 1 })
+        assertNull(pauseAfterClaim.dispatch("main-1", withConfirmations = listOf("conf-1")))
+        assertEquals(2, pauseChecks)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("main-1")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("conf-1")?.state)
+
+        db.dao().enqueue(OutboxEntity("main-2", "chat", "Resposta 2", "reply:main-2"))
+        db.dao().enqueue(OutboxEntity("conf-2", "chat", "Pedido #2", "confirm:k2|o:o2"))
+        var deferChecks = 0
+        val deferAfterClaim = OutboxDispatcher(db, fake, pauseGate = { false }, deferGate = { ++deferChecks > 1 })
+        assertNull(deferAfterClaim.dispatch("main-2", withConfirmations = listOf("conf-2")))
+        assertEquals(2, deferChecks)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("main-2")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("conf-2")?.state)
+        assertEquals(0, db.dao().outboxMessage("main-2")?.attempts)
+        assertEquals(0, db.dao().outboxMessage("conf-2")?.attempts)
+    }
 }

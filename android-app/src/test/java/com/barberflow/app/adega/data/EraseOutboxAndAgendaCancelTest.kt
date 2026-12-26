@@ -144,4 +144,79 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("Pedido de Joao Teste", outbox("joao-unc").body)
         assertEquals("Resumo de Joao Teste", outbox("joao-pend").body)
     }
+
+    private fun orderRow(id: String, number: Int, clientId: String, conversationId: String?, status: String) = OrderEntity(
+        id = id,
+        orderNumber = number,
+        clientId = clientId,
+        conversationId = conversationId,
+        status = status,
+        subtotalCents = 1000L,
+        depositTotalCents = 0L,
+        deliveryFeeCents = 500L,
+        totalCents = 1500L,
+        paymentMethod = "PIX",
+        cashChangeForCents = null,
+        pixPrepayRequired = false,
+        neighborhoodId = null,
+        neighborhoodName = "Centro",
+        deliveryAddress = "Rua das Flores 123",
+        deliveryReference = "",
+        hasLocationPin = false,
+        customerNameSnapshot = "Maria Teste",
+        customerPhoneSnapshot = "11900000001",
+        isNewCustomer = false,
+        containsAlcohol = false,
+        age18ConfirmedAt = null,
+        needsBottleExchange = false,
+        estimatedDeliveryLabel = "30 min",
+        createdAt = 1_000L,
+    )
+
+    @Test
+    fun `setClaimedOutboxBody never restores text once body was cleared`() = runBlocking {
+        seed()
+        put("u1", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste")
+        assertEquals(1, db.dao().clearAnonymizedOutboxBodiesForConversation(chatMaria))
+        assertEquals("", outbox("u1").body)
+        assertEquals(0, db.dao().setClaimedOutboxBody("u1", "Pedido de Maria Teste"))
+        assertEquals("", outbox("u1").body)
+    }
+
+    @Test
+    fun `eraseClient clears finished confirmation bodies of closed orders on already detached conversations`() = runBlocking {
+        seed()
+        val detachedChat = "wa:" + "c".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(detachedChat, "Outro", "cli-joao", paused = false, lastSeenAt = 2L))
+        db.orders().insertOrder(orderRow("ord-closed", 1, "cli-maria", detachedChat, "DELIVERED"))
+        put("conf-closed-sent", detachedChat, "SENT", key = "confirm:k1|o:ord-closed", body = "Pedido #1 Maria Teste, Rua das Flores 123")
+        put("conf-closed-other", detachedChat, "SENT", key = "confirm:k2|o:ord-joao", body = "Pedido #2 Joao Teste")
+
+        val result = RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L)
+        assertTrue(result is EraseResult.Erased)
+        assertEquals("", outbox("conf-closed-sent").body)
+        assertEquals("Pedido #2 Joao Teste", outbox("conf-closed-other").body)
+    }
+
+    @Test
+    fun `eraseClientByOwner cancels and clears confirmation bodies of open orders on already detached conversations`() = runBlocking {
+        seed()
+        val detachedChat = "wa:" + "d".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(detachedChat, "Outro", "cli-joao", paused = false, lastSeenAt = 2L))
+        db.orders().insertOrder(orderRow("ord-open", 2, "cli-maria", detachedChat, "NEW"))
+        put("conf-open-pend", detachedChat, "PENDING", key = "confirm:k1|o:ord-open", body = "Pedido #2 Maria Teste")
+        put("conf-open-unc", detachedChat, "UNCERTAIN", key = "confirm:k2|o:ord-open", body = "Pedido #2 Maria Teste em envio")
+        put("conf-open-sent", detachedChat, "SENT", key = "confirm:k3|o:ord-open", body = "Pedido #2 Maria Teste enviado")
+        put("conf-open-other", detachedChat, "PENDING", key = "confirm:k4|o:ord-joao", body = "Pedido #9 Joao Teste")
+
+        val result = RoomCustomerRepository(db).eraseClientByOwner("cli-maria", 5_000L)
+        assertTrue(result is EraseResult.Erased)
+        assertEquals("CANCELLED", outbox("conf-open-pend").state)
+        assertEquals("", outbox("conf-open-pend").body)
+        assertEquals("CANCELLED", outbox("conf-open-unc").state)
+        assertEquals("", outbox("conf-open-unc").body)
+        assertEquals("", outbox("conf-open-sent").body)
+        assertEquals("PENDING", outbox("conf-open-other").state)
+        assertEquals("Pedido #9 Joao Teste", outbox("conf-open-other").body)
+    }
 }
