@@ -103,10 +103,6 @@ object OperationalNotificationParser {
         "apagou esta mensagem",
     )
 
-    /** O WhatsApp varia a frase ("apagada pelo admin Bia", "Bia apagou esta mensagem"): basta falar de apagar E de mensagem. */
-    private val SPEAKS_OF_DELETING = Regex("""\b(?:apagad\w*|apagou|deleted|eliminad\w*|eliminaste|eliminó)""")
-    private val SPEAKS_OF_MESSAGE = Regex("""\b(?:mensage\w*|message|mensaje)""")
-
     private val NON_TEXT_EXACT_BODIES = DELETED_EXACT_BODIES + setOf(
         "gif",
         "\uD83D\uDC7E gif", // 👾 GIF
@@ -216,8 +212,8 @@ object OperationalNotificationParser {
                 } else {
                     return null
                 }
-            val media = hasMediaData || (isNonTextBody(body) && (own || !(isTypedAddress(body) || isTypedForbiddenSign(body))))
-            val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData, own)
+            val media = hasMediaData || (isNonTextBody(body) && (own || !isTypedAddress(body)))
+            val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData)
             // Anexo real = a notificação traz mime/uri (hasMediaData). Só o texto parecer mídia não conta como anexo.
             parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
         }
@@ -258,22 +254,14 @@ object OperationalNotificationParser {
         return trimmed.startsWith(PREFIX_LOCATION) && TYPED_ADDRESS.containsMatchIn(trimNonText(trimmed.removePrefix(PREFIX_LOCATION)))
     }
 
-    /** "🚫 sem gelo, por favor" é do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
-    private fun isTypedForbiddenSign(body: String): Boolean {
-        val trimmed = trimNonText(body)
-        if (!trimmed.startsWith(PREFIX_DELETED)) return false
-        val rest = trimmed.removePrefix(PREFIX_DELETED).lowercase(Locale.ROOT)
-        return rest.any { it.isLetterOrDigit() } && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
-    }
-
     private fun isReaction(normalized: String): Boolean =
         REACTION_PREFIX.containsMatchIn(normalized) || MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
 
-    private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean, own: Boolean): MediaKind {
+    private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
         val trimmed = trimNonText(body)
         val normalizedExact = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
-        if ((trimmed.startsWith(PREFIX_DELETED) && (own || !isTypedForbiddenSign(body))) || normalizedExact in DELETED_EXACT_BODIES) {
+        if (trimmed.startsWith(PREFIX_DELETED) || normalizedExact in DELETED_EXACT_BODIES) {
             return MediaKind.DELETED
         }
         if (!hasMediaData && isReaction(normalizedExact)) {
