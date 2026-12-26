@@ -1006,10 +1006,11 @@ class OrderStoreTest {
 
         assertTrue(isPickupNeighborhood(pickup))
         assertTrue(isPickupNeighborhood(Neighborhood("b-r2", "Retirada na Adega", deliveryFeeCents = 0L)))
+        assertTrue(isPickupNeighborhood(Neighborhood("b-r4", "Retirar na loja - Centro", deliveryFeeCents = 0L)))
         assertFalse("bairro com nome Retiro não é retirada", isPickupNeighborhood(Neighborhood("b-retiro", "Retiro", deliveryFeeCents = 0L)))
         assertFalse("bairro com taxa cobrada não é retirada grátis", isPickupNeighborhood(Neighborhood("b-r3", "Retirar na loja", deliveryFeeCents = 500L)))
 
-        // Sem endereço salvo: pedido de retirada não grava "vou retirar" como endereço.
+        // Sem endereço salvo: pedido de retirada não grava "vou retirar" como endereço, mas atualiza lastOrderAt.
         val firstPickup = orderStore.createOrder(
             baseDraft(
                 orderKey = "ord-pickup-first",
@@ -1024,8 +1025,9 @@ class OrderStoreTest {
         val afterFirstPickup = requireNotNull(customerRepo.profile("cli-1"))
         assertNull(afterFirstPickup.savedAddress)
         assertNull(afterFirstPickup.savedNeighborhoodId)
+        assertEquals(baseNow, afterFirstPickup.lastOrderAt)
 
-        // Com endereço residencial salvo: novo pedido de retirada preserva o endereço residencial.
+        // Com endereço residencial salvo: novo pedido de retirada preserva o endereço residencial e atualiza lastOrderAt.
         val delivery = orderStore.createOrder(
             baseDraft(
                 orderKey = "ord-home-delivery",
@@ -1053,10 +1055,11 @@ class OrderStoreTest {
         assertEquals("Rua das Flores, 120", afterSecondPickup.savedAddress)
         assertEquals("Portão azul", afterSecondPickup.savedReference)
         assertEquals(centro.id, afterSecondPickup.savedNeighborhoodId)
+        assertEquals(baseNow + 26L * 60L * 60_000L, afterSecondPickup.lastOrderAt)
     }
 
     @Test
-    fun `same key with different address, neighborhood, pin, deposit, change or total is a conflict`() = runBlocking {
+    fun `same key with different address, neighborhood, deposit, change or total is a conflict`() = runBlocking {
         val original = baseDraft(
             orderKey = "ord-conflict-fields",
             paymentMethod = PaymentMethod.CASH,
@@ -1077,7 +1080,6 @@ class OrderStoreTest {
         val conflicts = listOf(
             original.copy(deliveryAddress = "Rua B, 999"),
             original.copy(deliveryReference = "Fundos"),
-            original.copy(hasLocationPin = true),
             original.copy(neighborhoodId = jardins.id, expectedTotalCents = 8890L),
             original.copy(cashChangeForCents = 20_000L),
             original.copy(expectedTotalCents = 9000L),
@@ -1089,6 +1091,13 @@ class OrderStoreTest {
                 orderStore.createOrder(conflict, baseNow + 1_000L),
             )
         }
+
+        // markLocation depois da criação altera hasLocationPin no banco, e retry com o draft original segue AlreadyCreated.
+        assertTrue(orderStore.markLocation(created.order.id))
+        assertEquals(
+            CreateOrderResult.AlreadyCreated(created.copy(order = created.order.copy(hasLocationPin = true))),
+            orderStore.createOrder(original, baseNow + 2_000L),
+        )
 
         // Mesmo pedido retornável trocando customerBringsDeposit (true -> false) também é conflito.
         val litraoItem = OrderDraftItem(

@@ -613,6 +613,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             CartVariant.REPEAT_PARTIAL -> joinBands(
                 "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
                 bullets(reply.removedItems),
+                if (reply.feedback.isNotBlank()) "*${safe(reply.feedback)}*" else "",
             )
 
             CartVariant.OUT_OF_STOCK_CONFIRM ->

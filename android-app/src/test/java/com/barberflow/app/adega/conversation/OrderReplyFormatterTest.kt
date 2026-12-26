@@ -2414,4 +2414,41 @@ class OrderReplyFormatterTest {
         assertTrue(fallback, fallback.contains("*Chave Pix:*\n$tripleBacktickKey\nEnvie o comprovante"))
         assertFalse(fallback, fallback.contains("```$tripleBacktickKey```"))
     }
+
+    @Test
+    fun `repeat partial summary shows both removed items and stock adjustment feedback when present`() {
+        val withFeedback = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "Ajustamos as quantidades ao estoque de agora",
+                cart = listOf(heinekenCold),
+                removedItems = listOf("Brahma 350 ml (fardo c/ 12) · gelada"),
+                variant = CartVariant.REPEAT_PARTIAL,
+            ),
+        )
+        assertTrue(
+            withFeedback,
+            withFeedback.contains(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                    "• Brahma 350 ml (fardo c/ 12) · gelada\n" +
+                    "*Ajustamos as quantidades ao estoque de agora*",
+            ),
+        )
+
+        val withoutFeedback = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "",
+                cart = listOf(heinekenCold),
+                removedItems = listOf("Brahma 350 ml (fardo c/ 12) · gelada"),
+                variant = CartVariant.REPEAT_PARTIAL,
+            ),
+        )
+        assertTrue(
+            withoutFeedback,
+            withoutFeedback.contains(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                    "• Brahma 350 ml (fardo c/ 12) · gelada\n\n" +
+                    "*No seu carrinho agora:*",
+            ),
+        )
+    }
 }

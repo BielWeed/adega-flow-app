@@ -289,8 +289,12 @@ internal object OrderCheckout {
             if (stockCount != null) {
                 val remaining = remainingStockByVariant.getOrPut(offer.variant.id) { stockCount }
                 if (remaining <= 0) {
-                    removed += formatItemLabel(item.productNameSnapshot, item.variantLabelSnapshot, item.temperature)
-                    reducedByStock = true
+                    if (existingIdx < 0) {
+                        removed += formatItemLabel(item.productNameSnapshot, item.variantLabelSnapshot, item.temperature)
+                        reducedByStock = true
+                    } else if (rebuilt[existingIdx].quantity < ctx.settings.maxUnitsPerItem) {
+                        reducedByStock = true
+                    }
                     continue
                 }
                 if (existingIdx >= 0) {
@@ -354,7 +358,7 @@ internal object OrderCheckout {
                 state = cleanBase,
                 cart = rebuilt,
                 ctx = ctx,
-                feedback = "",
+                feedback = if (reducedByStock) "Ajustamos as quantidades ao estoque de agora" else "",
                 removedItems = removed,
                 variant = CartVariant.REPEAT_PARTIAL,
             ).asRebuiltMenu()

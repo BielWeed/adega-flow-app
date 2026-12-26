@@ -239,6 +239,10 @@ interface AdegaCustomerDao {
         at: Long,
     ): Int
 
+    /** Atualiza somente a data do último pedido (usado em retirada na loja para preservar o endereço salvo). */
+    @Query("UPDATE clients SET lastOrderAt = :at WHERE id = :clientId AND anonymizedAt IS NULL")
+    suspend fun touchLastOrderAt(clientId: String, at: Long): Int
+
     /** Só o bairro salvo: o endereço, a referência e a data do último pedido ficam como estão. */
     @Query("UPDATE clients SET savedNeighborhoodId = NULL WHERE savedNeighborhoodId = :neighborhoodId")
     suspend fun forgetSavedNeighborhood(neighborhoodId: String): Int

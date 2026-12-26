@@ -195,7 +195,9 @@ class OrderStore(
                 occurredAt = now,
             ),
         )
-        if (!isPickupNeighborhood(priced.neighborhood)) {
+        if (isPickupNeighborhood(priced.neighborhood)) {
+            customersDao.touchLastOrderAt(profile.clientId, now)
+        } else {
             customersDao.rememberDelivery(
                 clientId = profile.clientId,
                 address = trimmedAddress,
@@ -371,7 +373,6 @@ class OrderStore(
             existing.neighborhoodId != draft.neighborhoodId ||
             existing.deliveryAddress != draft.deliveryAddress.trim() ||
             existing.deliveryReference != draft.deliveryReference.trim() ||
-            existing.hasLocationPin != draft.hasLocationPin ||
             existing.cashChangeForCents != draft.cashChangeForCents ||
             existing.totalCents != draft.expectedTotalCents
         ) {
@@ -412,9 +413,7 @@ internal fun isPickupNeighborhood(neighborhood: Neighborhood): Boolean {
         .replace(PICKUP_SPACES_REGEX, " ")
     return normalized in PICKUP_NEIGHBORHOOD_NAMES ||
         normalized.startsWith("retirar na loja ") ||
-        normalized.startsWith("retirar na loja -") ||
-        normalized.startsWith("retirada na loja ") ||
-        normalized.startsWith("retirada na loja -")
+        normalized.startsWith("retirada na loja ")
 }
 
 /**
