@@ -87,6 +87,9 @@ class NameAndHumanCommandTest {
             "Cartão", "Dinheiro", "Troco pra cem", "Taxa de entrega", "Entregam aí", "Vocês entregam", "Delivery", "Avenida Brasil",
             "Sou cliente", "Sou eu", "Já sou cliente", "Pode ser", "Dá pra entregar", "Hoje", "Agora", "Amanhã", "Pra hoje",
             "Alô", "Fala aí", "Salve", "Tudo certo", "Beleza", "Blz", "Oiii", "Kkkk", "Tá aberto", "Alguém aí", "Amigo tem gelo",
+            "Faz entrega", "Estão abertos", "Até que horas", "Ainda entrega", "Fica onde", "Manda cardápio", "Localização", "Valores",
+            "Tabela de preços", "Combo de whisky", "Copão", "Vende cigarro", "Posso retirar", "Passa débito", "Chave pix", "Red Label",
+            "Corote", "Cerva gelada", "Kit churrasco", "Me ajuda", "Só olhando", "Atendimento humano", "Eae", "Deixa quieto",
         ).forEach(::assertNotAName)
     }
 
@@ -97,7 +100,8 @@ class NameAndHumanCommandTest {
             "Ana Vinhos", "João Garrafa", "Maria Beleza", "Agostinho", "Pilar", "Umberto", "Umbelina", "Dorival", "Quênia", "Quésia", "Eunice",
             "Euclides", "Jairo", "Jandira", "Tales", "Tainá", "Taxiane", "Salvador", "Salvina", "Falabella", "Mano", "Moça", "Só Pedro",
             "De Paula", "Da Silva", "Do Carmo", "Onofre", "Comodoro", "Paraíso", "Valdir", "Valério", "Pretinho", "Caixeta", "Cocada", "Kaká",
-            "Ana Corona", "Hojer", "Podestá",
+            "Ana Corona", "Hojer", "Podestá", "Jack Daniel", "Kit", "Fabiana", "Fábio", "Vendelino", "Passos", "Ficagna", "Esperança",
+            "Atena", "Atílio", "Deixmar", "Comba", "Fazio",
         ).forEach {
             assertEquals(it, listOf(OrderEffect.ConfirmName(it)), answer(it).effects)
         }

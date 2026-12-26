@@ -110,9 +110,10 @@ private val WISH_REGEX = Regex(
 /** Bebidas e o que se vende junto, sem acento. Marca que também é nome de gente (Stella, Petra, Jack) fica de fora. */
 private const val PRODUCT_WORDS =
     "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
-        "absolut|jack daniels?|red ?bull|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
+        "absolut|jack daniels|red ?bull|red label|black label|white horse|old parr|ballantines|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
         "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
-        "cigarros?|salgadinhos?|destilados?|drinks?|breja|geladas?|promocao|promocoes|catalogo|lista"
+        "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|geladas?|corote|copao|" +
+        "combos?|kit \\S+|tequila|campari|conhaque|catuaba|suco|tonica|narguile|essencia|isqueiro|promocao|promocoes|catalogo|lista|tabela"
 
 /**
  * Começo de quem ignora a pergunta do nome e já diz o que quer ("Tem cerveja gelada", "Uma Skol", "Quanto custa"). Só o
@@ -120,10 +121,11 @@ private const val PRODUCT_WORDS =
  */
 private val NOT_A_NAME_START = Regex(
     "^(?:$PRODUCT_WORDS|eu|ja|cliente|tem|pode|da (?:pra|para)|(?:pra|pro|para) \\S+|hoje|amanha|agora|mais tarde|" +
-        "um|uma|dois|duas|tres|quatro|cinco|seis|dez|meia|so (?:um|uma|o|a|quero|queria)|me (?:ve|da|manda|traz)|" +
-        "manda (?:um|uma|dois|duas|o|a|ai|pra)|mandar|vou|traz|trazer|comprar|pegar|estou|entregam|entregar|voces?|vcs?|" +
-        "quanto|qual|quando|onde|que|como|aceitam?|precos?|valor|endereco|cartao|dinheiro|troco|frete|taxa|delivery|avenida|bairro|" +
-        "abre|abrem|funciona|fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|(?:amigo|amiga|chefe|patrao|moco) \\S+|alguem|alo|" +
+        "um|uma|dois|duas|tres|quatro|cinco|seis|dez|meia|so (?:um|uma|o|a|quero|queria|olhando)|me (?:ve|da|manda|traz|ajuda)|" +
+        "manda (?:um|uma|dois|duas|o|a|ai|pra|cardapio)|mandar|vou|traz|trazer|comprar|pegar|buscar|retirar|posso|" +
+        "estou|estao|entregam|entregar|faz|fazem|vende|vendem|passa|passam|fica|ficam|ainda|ate|deixa|espera|voces?|vcs?|" +
+        "quanto|qual|quando|onde|que|como|aceitam?|precos?|valor|valores|endereco|localizacao|atendimento|cartao|debito|credito|chave pix|dinheiro|troco|frete|taxa|delivery|avenida|bairro|" +
+        "abre|abrem|funciona|desculpa|esqueci|eae|fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|(?:amigo|amiga|chefe|patrao|moco) \\S+|alguem|alo|" +
         "salve|tudo|beleza|blz|vlw|oi{2,}|k{3,}|ta)\\b",
 )
 
