@@ -70,7 +70,7 @@ fun HealthPanel(
                 MessagingSettings(context).dismissedConfirmationWarnings
             }
             diagnosticNowMs = System.currentTimeMillis()
-            unrestrictedBattery = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+            unrestrictedBattery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
             diaryLines = withContext(Dispatchers.IO) { RobotDiary(context).report(RobotWatchState(context)) }
             feedback = "Estado atualizado localmente."
             feedbackIsError = false
@@ -169,23 +169,27 @@ fun HealthPanel(
                             enabled = !loading,
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
+                                val shownWarnings = dismissedWarnings
                                 scope.launch {
                                     loading = true
                                     try {
                                         // Sob a mesma trava do envio: não marca como falha uma mensagem no meio
                                         // do adapter.send nem limpa avisos durante restauração ou exclusão.
+                                        // Remove apenas os avisos efetivamente exibidos para preservar avisos novos.
                                         val acknowledged = withContext(Dispatchers.IO) {
                                             DataMaintenanceLock.withProcessingIfIdle {
-                                                db.dao().acknowledgeUncertainOutbox() to
-                                                    MessagingSettings(context).clearDismissedConfirmationWarnings()
+                                                val settings = MessagingSettings(context)
+                                                val updated = db.dao().acknowledgeUncertainOutbox()
+                                                val cleared = settings.clearDismissedConfirmationWarnings(shownWarnings)
+                                                Triple(updated, cleared, settings.dismissedConfirmationWarnings)
                                             }
                                         }
                                         if (acknowledged == null) {
                                             feedback = "Não foi possível marcar como conferido agora. Tente novamente."
                                             feedbackIsError = true
                                         } else {
-                                            val (updated, clearedDismissed) = acknowledged
-                                            dismissedWarnings = emptyList()
+                                            val (updated, clearedDismissed, remainingDismissed) = acknowledged
+                                            dismissedWarnings = remainingDismissed
                                             snapshot = capture()
                                             onAcknowledged()
                                             feedback = when {

@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -40,19 +42,28 @@ internal fun currentAlertsAction(context: Context, alertsEnabled: Boolean): Aler
     return alertsActionFor(sdk, alertsEnabled, granted, RobotWatchState(context).permissionRequests, rationale)
 }
 
-/** Abre a tela "Notificações" deste app nas configurações do celular. `false` se o aparelho não tem essa tela. */
+/** Abre a tela "Notificações" deste app nas configurações do celular (ou detalhes do app como fallback). `false` se nenhuma abrir. */
 internal fun openAppNotificationSettings(context: Context): Boolean {
-    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return try {
-        context.startActivity(intent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
+    val intents = listOf(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+    for (intent in intents) {
+        try {
+            context.startActivity(intent)
+            return true
+        } catch (_: ActivityNotFoundException) {
+            // tenta o próximo
+        } catch (_: SecurityException) {
+            // tenta o próximo
+        }
     }
+    return false
 }
 
 /**
@@ -80,7 +91,15 @@ internal fun rememberEnableAlerts(onAnswered: () -> Unit = {}): () -> Unit {
         {
             when (currentAlertsAction(context, alertsEnabled = false)) {
                 AlertsAction.ASK -> ask()
-                AlertsAction.OPEN_SETTINGS -> openAppNotificationSettings(context)
+                AlertsAction.OPEN_SETTINGS -> {
+                    if (!openAppNotificationSettings(context)) {
+                        Toast.makeText(
+                            context,
+                            "Não foi possível abrir as configurações de notificação. Abra Configurações › Apps › Adega Flow.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
                 AlertsAction.NONE -> Unit
             }
         }

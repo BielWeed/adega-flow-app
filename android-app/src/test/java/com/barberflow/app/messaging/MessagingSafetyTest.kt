@@ -694,5 +694,45 @@ class MessagingSafetyTest {
         assertTrue(settings.isConfirmationWarningRecorded("reply:c2"))
     }
 
+    @Test fun `clearDismissedConfirmationWarnings removes only displayed entries and preserves newer warnings`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context)
+        val warningJoao =
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val warningMaria =
+            "A resposta do pedido de Maria já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val joaoAtT1 = DismissedConfirmationWarning(warningJoao, 1_700_000_001_000L)
+        val mariaAtT2 = DismissedConfirmationWarning(warningMaria, 1_700_000_002_000L)
+        val mariaAtT3 = DismissedConfirmationWarning(warningMaria, 1_700_000_003_000L)
+
+        settings.recordDismissedConfirmationWarning(warningJoao, joaoAtT1.recordedAt)
+        settings.recordDismissedConfirmationWarning(warningMaria, mariaAtT2.recordedAt)
+        settings.diagnostic(warningJoao)
+
+        // Lista vazia exibida (ex.: HealthPanel só com outbox incerta) não pode apagar nada.
+        assertEquals(0, settings.clearDismissedConfirmationWarnings(emptyList()))
+        assertEquals(listOf(mariaAtT2, joaoAtT1), settings.dismissedConfirmationWarnings)
+        assertEquals(warningJoao, settings.lastDiagnostic)
+
+        // Remover apenas João mantém Maria e a chave no SharedPreferences; limpa o diagnostic de João.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(joaoAtT1)))
+        assertEquals(listOf(mariaAtT2), settings.dismissedConfirmationWarnings)
+        assertTrue(prefs.contains("op_dismissed_confirmations"))
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+
+        // Aviso novo com a mesma mensagem de Maria (timestamp mais novo) não é apagado pelo render antigo.
+        settings.recordDismissedConfirmationWarning(warningMaria, mariaAtT3.recordedAt)
+        settings.diagnostic(warningMaria)
+        assertEquals(0, settings.clearDismissedConfirmationWarnings(listOf(mariaAtT2)))
+        assertEquals(listOf(mariaAtT3), settings.dismissedConfirmationWarnings)
+        assertEquals(warningMaria, settings.lastDiagnostic)
+
+        // Limpar exatamente o aviso exibido remove a chave quando não resta mais nenhum.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(mariaAtT3)))
+        assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        assertFalse(prefs.contains("op_dismissed_confirmations"))
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+    }
+
     private fun enabled() = MessagingSettings(context).apply { paused = false; testRepliesEnabled = true }
 }

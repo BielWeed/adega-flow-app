@@ -176,15 +176,10 @@ class MessagingSettings(
         val existing = readDismissedConfirmationWarnings().filterNot { it.message == clean }
         val updated = (listOf(DismissedConfirmationWarning(clean, timestamp)) + existing)
             .take(MAX_DISMISSED_CONFIRMATION_WARNINGS)
-        val array = JSONArray()
-        for (item in updated) {
-            array.put(
-                JSONObject()
-                    .put("message", item.message)
-                    .put("recordedAt", item.recordedAt),
-            )
-        }
-        val editor = preferences.edit().putString(KEY_DISMISSED_CONFIRMATIONS, array.toString())
+        val editor = preferences.edit().putString(
+            KEY_DISMISSED_CONFIRMATIONS,
+            encodeDismissedConfirmationWarnings(updated),
+        )
         val newIds = warnedOutboxIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
         if (newIds.isNotEmpty()) {
             val previousIds = readWarnedConfirmationOutboxIds().filterNot { it in newIds }
@@ -218,18 +213,60 @@ class MessagingSettings(
         true
     }
 
-    fun clearDismissedConfirmationWarnings(): Int = synchronized(operationalLock) {
+    fun clearDismissedConfirmationWarnings(
+        displayed: Collection<DismissedConfirmationWarning>? = null,
+    ): Int = synchronized(operationalLock) {
         val existing = readDismissedConfirmationWarnings()
-        if (existing.isEmpty() && !preferences.contains(KEY_DISMISSED_CONFIRMATIONS)) {
+        if (displayed == null) {
+            if (existing.isEmpty() && !preferences.contains(KEY_DISMISSED_CONFIRMATIONS)) {
+                return@synchronized 0
+            }
+            val editor = preferences.edit().remove(KEY_DISMISSED_CONFIRMATIONS)
+            val currentDiagnostic = preferences.getString("diagnostic", null)?.trim()
+            if (currentDiagnostic != null && existing.any { it.message == currentDiagnostic }) {
+                editor.remove("diagnostic").remove("diagnostic_at")
+            }
+            check(editor.commit())
+            return@synchronized existing.size
+        }
+        if (displayed.isEmpty() || existing.isEmpty()) {
             return@synchronized 0
         }
-        val editor = preferences.edit().remove(KEY_DISMISSED_CONFIRMATIONS)
+        val displayedSet = displayed.toSet()
+        val (removed, remaining) = existing.partition { it in displayedSet }
+        if (removed.isEmpty()) {
+            return@synchronized 0
+        }
+        val editor = preferences.edit()
+        if (remaining.isEmpty()) {
+            editor.remove(KEY_DISMISSED_CONFIRMATIONS)
+        } else {
+            editor.putString(
+                KEY_DISMISSED_CONFIRMATIONS,
+                encodeDismissedConfirmationWarnings(remaining),
+            )
+        }
         val currentDiagnostic = preferences.getString("diagnostic", null)?.trim()
-        if (currentDiagnostic != null && existing.any { it.message == currentDiagnostic }) {
+        if (currentDiagnostic != null &&
+            removed.any { it.message == currentDiagnostic } &&
+            remaining.none { it.message == currentDiagnostic }
+        ) {
             editor.remove("diagnostic").remove("diagnostic_at")
         }
         check(editor.commit())
-        existing.size
+        removed.size
+    }
+
+    private fun encodeDismissedConfirmationWarnings(items: List<DismissedConfirmationWarning>): String {
+        val array = JSONArray()
+        for (item in items) {
+            array.put(
+                JSONObject()
+                    .put("message", item.message)
+                    .put("recordedAt", item.recordedAt),
+            )
+        }
+        return array.toString()
     }
 
     /** Claim before dispatch. An uncertain send is never retried: RemoteInput has no delivery receipt. */
