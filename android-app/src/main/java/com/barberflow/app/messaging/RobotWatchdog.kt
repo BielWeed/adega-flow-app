@@ -19,6 +19,9 @@ import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification
 import java.time.ZoneId
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -49,13 +52,25 @@ internal object RobotWatchdog {
     private const val MAX_AHEAD_MS = 2 * INTERVAL_MS
     /** Rodada que venceu com o app fechado: um minuto, para não rodar junto com a que o Android talvez esteja entregando agora. */
     private const val SOON_MS = 60_000L
+    /** Teto de segurança (< 10 s do goAsync) para concluir `pending.finish()` mesmo em boot frio ou fila cheia. */
+    internal const val GO_ASYNC_BUDGET_MS = 8_500L
+    internal const val MIN_UPDATE_CHECK_BUDGET_MS = 1_500L
+    private const val UPDATE_CHECK_SAFETY_MARGIN_MS = 500L
+    private const val MIN_LICENSE_ROUND_BUDGET_MS = 200L
     private const val REQUEST_CODE = 7103
     private const val TAG = "RobotWatchdog"
 
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "robo-vigia").apply { isDaemon = true } }
+    // Fila própria para boot/atualização/mudança de hora não ficarem presos atrás de uma consulta de rede de 6 s no TICK.
+    private val eventWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "robo-vigia-eventos").apply { isDaemon = true } }
+    private val goAsyncTimer = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "robo-vigia-teto").apply { isDaemon = true } }
+    private val defaultBackground: (Runnable) -> Unit = { task -> worker.execute(task) }
 
     /** Costura de teste: roda na hora. Por padrão, thread própria (lê a licença do disco e fala com o sistema). */
-    @Volatile internal var background: (Runnable) -> Unit = { task -> worker.execute(task) }
+    @Volatile internal var background: (Runnable) -> Unit = defaultBackground
+
+    /** Costura de teste: orçamento máximo (ms) antes de encerrar `goAsync()` automaticamente. */
+    @Volatile internal var goAsyncBudgetMs: Long = GO_ASYNC_BUDGET_MS
 
     /** Costura de teste: relógio usado pelo vigia (sinal de vida e expiração da janela de cegueira). */
     @Volatile internal var clock: () -> Long = System::currentTimeMillis
@@ -144,7 +159,12 @@ internal object RobotWatchdog {
      * [expectedTickAt] vem do receptor quando o alarme disparou (ele zera `nextTickAt` antes de sair de `onReceive`);
      * fora disso, lê de `watchState.nextTickAt` antes de zerar.
      */
-    fun run(context: Context, expectedTickAt: Long? = null, countsAsRound: Boolean = true) {
+    fun run(
+        context: Context,
+        expectedTickAt: Long? = null,
+        countsAsRound: Boolean = true,
+        deadlineElapsedMs: Long? = null,
+    ) {
         val app = context.applicationContext
         var robotActive = false
         try {
@@ -250,12 +270,28 @@ internal object RobotWatchdog {
             Log.w(TAG, "rodada do vigia falhou: ${error.javaClass.simpleName}")
         }
         if (robotActive) {
-            licenseRound(app)
+            val remainingBeforeLicense = deadlineElapsedMs?.let { it - SystemClock.elapsedRealtime() }
+            if (remainingBeforeLicense == null || remainingBeforeLicense >= MIN_LICENSE_ROUND_BUDGET_MS) {
+                licenseRound(app)
+            } else {
+                Log.w(TAG, "rodada da licença adiada: orçamento de goAsync quase esgotado")
+            }
             // Fora de qualquer trava e isolado em try/catch: uma falha de atualização nunca derruba o vigia.
-            try {
-                UpdateBackgroundCheck.runIfDue(app)
-            } catch (error: Exception) {
-                Log.w(TAG, "checagem de atualização no vigia falhou: ${error.javaClass.simpleName}")
+            val updateBudgetMs = deadlineElapsedMs?.let {
+                it - SystemClock.elapsedRealtime() - UPDATE_CHECK_SAFETY_MARGIN_MS
+            }
+            if (updateBudgetMs == null || updateBudgetMs >= MIN_UPDATE_CHECK_BUDGET_MS) {
+                try {
+                    if (updateBudgetMs != null) {
+                        UpdateBackgroundCheck.runIfDue(app, maxWaitMs = updateBudgetMs)
+                    } else {
+                        UpdateBackgroundCheck.runIfDue(app)
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "checagem de atualização no vigia falhou: ${error.javaClass.simpleName}")
+                }
+            } else {
+                Log.w(TAG, "checagem de atualização no vigia adiada: orçamento de goAsync insuficiente (${updateBudgetMs} ms)")
             }
         }
     }
@@ -445,6 +481,58 @@ internal object RobotWatchdog {
         }
     }
 
+    /**
+     * Executa [work] em fundo garantindo que [finish] (`PendingResult.finish`) seja chamado uma única vez:
+     * ao terminar normalmente, em exceção síncrona de [background] ou ao atingir [goAsyncBudgetMs].
+     */
+    internal fun dispatchReceiverWork(
+        work: () -> Unit,
+        finish: (() -> Unit)?,
+        fastLane: Boolean = false,
+    ) {
+        val finished = AtomicBoolean(false)
+        val finishOnce: () -> Unit = {
+            if (finish != null && finished.compareAndSet(false, true)) {
+                runCatching { finish() }
+            }
+        }
+        val timeoutFuture: ScheduledFuture<*>? = if (finish != null) {
+            try {
+                goAsyncTimer.schedule(finishOnce, goAsyncBudgetMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            } catch (_: RuntimeException) {
+                null
+            }
+        } else {
+            null
+        }
+        val cancelTimeout: () -> Unit = { timeoutFuture?.cancel(false) }
+        val task = Runnable {
+            try {
+                work()
+            } finally {
+                cancelTimeout()
+                finishOnce()
+            }
+        }
+        var dispatched = false
+        try {
+            val runner = background
+            if (fastLane && runner === defaultBackground) {
+                eventWorker.execute(task)
+            } else {
+                runner(task)
+            }
+            dispatched = true
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "não consegui agendar trabalho do vigia: ${error.javaClass.simpleName}")
+        } finally {
+            if (!dispatched) {
+                cancelTimeout()
+                finishOnce()
+            }
+        }
+    }
+
     /** `true`/`false` = o sistema respondeu; `null` = ele falhou e não sei (nunca tratar como "permissão tirada"). */
     private fun listenerAccess(context: Context): Boolean? = try {
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
@@ -456,6 +544,8 @@ internal object RobotWatchdog {
 /** Recebe o alarme do vigia e o aviso de "celular ligou" / "app atualizado" / "hora mudou". Explícito, não exportado. */
 class RobotWatchdogReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val receivedAtElapsed = SystemClock.elapsedRealtime()
+        val deadlineElapsedMs = receivedAtElapsed + RobotWatchdog.goAsyncBudgetMs
         val action = intent.action
         val expectedAt = if (action == RobotWatchdog.ACTION_TICK) {
             try {
@@ -466,11 +556,24 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         } else {
             0L
         }
+        val fastLane: Boolean
         val work: () -> Unit = when (action) {
-            RobotWatchdog.ACTION_TICK -> { { RobotWatchdog.run(context, expectedAt) } }
-            Intent.ACTION_BOOT_COMPLETED -> { { RobotWatchdog.onBootOrUpdate(context) } }
-            Intent.ACTION_MY_PACKAGE_REPLACED -> { { RobotWatchdog.onBootOrUpdate(context) } }
-            Intent.ACTION_TIME_CHANGED -> { { RobotWatchdog.onClockChanged(context) } }
+            RobotWatchdog.ACTION_TICK -> {
+                fastLane = false
+                { RobotWatchdog.run(context, expectedAt, deadlineElapsedMs = deadlineElapsedMs) }
+            }
+            Intent.ACTION_BOOT_COMPLETED -> {
+                fastLane = true
+                { RobotWatchdog.onBootOrUpdate(context) }
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                fastLane = true
+                { RobotWatchdog.onBootOrUpdate(context) }
+            }
+            Intent.ACTION_TIME_CHANGED -> {
+                fastLane = true
+                { RobotWatchdog.onClockChanged(context) }
+            }
             else -> return
         }
         if (action == RobotWatchdog.ACTION_TICK) {
@@ -483,14 +586,10 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
         // goAsync mantém o receptor vivo enquanto a thread de fundo termina; fora de uma entrega real do Android
         // (chamada direta nos testes) ele devolve null.
         val pending = goAsync()
-        RobotWatchdog.background(
-            Runnable {
-                try {
-                    work()
-                } finally {
-                    pending?.finish()
-                }
-            },
+        RobotWatchdog.dispatchReceiverWork(
+            work = work,
+            finish = pending?.let { result -> { result.finish() } },
+            fastLane = fastLane,
         )
     }
 }

@@ -169,7 +169,7 @@ internal object UpdateBackgroundCheck {
      *
      * Nunca lança e nunca adquire travas do robô. Devolve `true` apenas quando uma notificação foi postada.
      */
-    fun runIfDue(context: Context): Boolean {
+    fun runIfDue(context: Context, maxWaitMs: Long = fetchTimeoutMs): Boolean {
         return try {
             val appContext = context.applicationContext ?: context
             val installedVersion = UpdateRuntime.installedVersionCodeProvider()
@@ -195,7 +195,7 @@ internal object UpdateBackgroundCheck {
                     intervalMs = INTERVAL_MS,
                     fetcher = { config ->
                         val fetched = try {
-                            fetchWithTimeout(config, installedVersion, clock)
+                            fetchWithTimeout(config, installedVersion, clock, maxWaitMs)
                         } catch (error: Exception) {
                             val code = diagnosticCodeFor(error)
                             Log.w(TAG, "checagem em segundo plano falhou ($code): ${error.javaClass.simpleName}")
@@ -252,6 +252,7 @@ internal object UpdateBackgroundCheck {
         config: UpdateConfiguration,
         installedVersion: Int,
         clock: () -> Long,
+        maxWaitMs: Long = fetchTimeoutMs,
     ): ManifestReading {
         val reader = manifestReader
         val custom = manifestFetcher
@@ -275,8 +276,9 @@ internal object UpdateBackgroundCheck {
             }
         }
         val future = networkExecutor.submit(callable)
+        val effectiveTimeoutMs = minOf(fetchTimeoutMs, maxWaitMs).coerceAtLeast(1L)
         return try {
-            future.get(fetchTimeoutMs, TimeUnit.MILLISECONDS)
+            future.get(effectiveTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (timeout: TimeoutException) {
             future.cancel(true)
             throw timeout
