@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsNode
@@ -25,6 +26,7 @@ import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import com.barberflow.licensing.DeviceCode
 import java.io.File
+import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +130,7 @@ class LojaSemCadastroTest : ShellHarness() {
         assertTrue("sem cadastro não há chave para ligar", activity.chaves().isEmpty())
 
         activity.click("Desligar o robô")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Desligar")
         var tentativas = 0
         while (!MessagingSettings(context).paused && tentativas++ < 80) { Thread.sleep(25); settle() }
