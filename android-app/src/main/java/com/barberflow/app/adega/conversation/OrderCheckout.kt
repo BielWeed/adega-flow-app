@@ -184,9 +184,7 @@ internal object OrderCheckout {
         oldCart: List<CartLine>,
         refreshedCart: List<CartLine>,
         customerBringsDeposit: Boolean?,
-    ): Boolean = customerBringsDeposit == false && oldCart.zip(refreshedCart).any { (old, updated) ->
-        old.hasReturnableDeposit != updated.hasReturnableDeposit || old.depositUnitCents != updated.depositUnitCents
-    }
+    ): Boolean = hasDepositChanged(oldCart, refreshedCart, customerBringsDeposit)
 
     private fun minOrderNotMetDecision(
         state: OrderConversationState,

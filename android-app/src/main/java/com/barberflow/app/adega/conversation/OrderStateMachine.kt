@@ -1297,10 +1297,10 @@ class OrderStateMachine(
                 asStored()
             }
             OrderStep.REVIEW -> OrderCheckout.openReview(state, ctx, newOrderKey)
+            OrderStep.START -> if (!isRegistrationComplete(state, ctx)) handleStart(state, ctx) else asStored()
             OrderStep.ADDRESS_LOCATION_COMPLEMENT,
             OrderStep.MAIN_MENU,
             OrderStep.LGPD_CONFIRM,
-            OrderStep.START,
             OrderStep.COMPLETE,
             OrderStep.HANDOFF,
             -> asStored()
@@ -1383,10 +1383,17 @@ class OrderStateMachine(
                     return openCategories(state, ctx, page = 0)
                 }
                 val refreshedCart = refreshCartLines(state.cart, ctx)
+                val depositChanged = hasDepositChanged(state.cart, refreshedCart, state.customerBringsDeposit)
+                val priceUpdatePending = state.priceUpdatePending || depositChanged
                 if (!ctx.storeStatus.alcoholAllowed && refreshedCart.any { it.isAlcoholic }) {
                     val removed = refreshedCart.filter { it.isAlcoholic }.map { it.label }
                     val remaining = refreshedCart.filterNot { it.isAlcoholic }
-                    return OrderCheckout.handleAlcoholCutoff(state.copy(cart = refreshedCart), remaining, removed, ctx)
+                    return OrderCheckout.handleAlcoholCutoff(
+                        state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                        remaining,
+                        removed,
+                        ctx,
+                    )
                 }
                 val subtotal = try {
                     Cents.sum(refreshedCart.map { it.lineTotalCents })
@@ -1403,6 +1410,7 @@ class OrderStateMachine(
                         next = state.copy(
                             step = OrderStep.CART,
                             cart = refreshedCart,
+                            priceUpdatePending = priceUpdatePending,
                             reviewedTotalCents = null,
                             menu = catPage.tokens,
                             page = catPage.page,
@@ -1418,9 +1426,12 @@ class OrderStateMachine(
                             hasMore = catPage.hasMore,
                             hasPrevious = catPage.hasPrevious,
                         ),
-                    )
+                    ).asRebuiltMenu()
                 }
-                OrderCheckout.proceedFromCartToCheckout(state.copy(cart = refreshedCart), ctx)
+                OrderCheckout.proceedFromCartToCheckout(
+                    state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                    ctx,
+                )
             }
 
             choice == 2 -> {
@@ -1624,22 +1635,8 @@ class OrderStateMachine(
         if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
-        val refreshedLastOffer = ctx.catalog.offer(last.productId, last.variantId, last.temperature)
-        val updatedLast = if (refreshedLastOffer != null) {
-            last.copy(
-                quantity = qty,
-                unitPriceCents = refreshedLastOffer.unitPriceCents,
-                productName = refreshedLastOffer.product.name,
-                variantLabel = refreshedLastOffer.variant.label,
-                isAlcoholic = refreshedLastOffer.product.isAlcoholic,
-                hasReturnableDeposit = refreshedLastOffer.variant.hasReturnableDeposit,
-                depositUnitCents = refreshedLastOffer.depositUnitCents,
-                priceUpdated = last.priceUpdated || last.unitPriceCents != refreshedLastOffer.unitPriceCents,
-            )
-        } else {
-            last.copy(quantity = qty)
-        }
-        val updatedCart = refreshCartLines(state.cart.dropLast(1), ctx) + updatedLast
+        val updatedCart = refreshCartLines(state.cart.dropLast(1) + last.copy(quantity = qty), ctx)
+        val updatedLast = updatedCart.last()
         val totalOk = try {
             Cents.isValid(Cents.sum(updatedCart.map { it.lineTotalCents }))
         } catch (_: ArithmeticException) {
@@ -2340,6 +2337,15 @@ internal fun refreshCartLines(cart: List<CartLine>, ctx: OrderTurnContext): List
         )
     }
 
+/** Detecta mudanca de existencia ou valor de casco quando o cliente ja respondeu que nao traz casco. */
+internal fun hasDepositChanged(
+    oldCart: List<CartLine>,
+    refreshedCart: List<CartLine>,
+    customerBringsDeposit: Boolean?,
+): Boolean = customerBringsDeposit == false && oldCart.zip(refreshedCart).any { (old, updated) ->
+    old.hasReturnableDeposit != updated.hasReturnableDeposit || old.depositUnitCents != updated.depositUnitCents
+}
+
 /**
  * Cascos retornáveis vigentes apenas para exibição em `RETURNABLE_BOTTLE` (sem gravar em `state.cart`,
  * para não mascarar mudança de casco na detecção posterior de `openReview`/`emitPlaceOrder`).
@@ -2367,6 +2373,8 @@ internal fun openCart(
     extraEffects: List<OrderEffect> = emptyList(),
 ): OrderDecision.Reply {
     val refreshedCart = refreshCartLines(cart, ctx)
+    val depositChanged = hasDepositChanged(cart, refreshedCart, state.customerBringsDeposit)
+    val priceUpdatePending = state.priceUpdatePending || depositChanged
     val subtotal = try {
         Cents.sum(refreshedCart.map { it.lineTotalCents })
     } catch (_: ArithmeticException) {
@@ -2382,6 +2390,7 @@ internal fun openCart(
         next = state.copy(
             step = OrderStep.CART,
             cart = refreshedCart,
+            priceUpdatePending = priceUpdatePending,
             reviewedTotalCents = null,
             menu = catPage.tokens,
             page = catPage.page,
@@ -2926,6 +2935,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
         val currentDeposits = currentDepositLines(state.cart, ctx)
         val totalDeposit = try {
             Cents.sum(currentDeposits.map { (line, depositUnitCents) -> Cents.times(depositUnitCents, line.quantity) })
+                .takeIf(Cents::isValid) ?: 0L
         } catch (_: ArithmeticException) {
             0L
         }

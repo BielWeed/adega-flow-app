@@ -82,6 +82,7 @@ class OrderPricingAndLimitsTest {
             loweredCtx,
         ) as OrderDecision.Reply
         assertEquals(OrderStep.CART, closeLowered.next.step)
+        assertTrue("MinOrderNotMet em handleCart deve marcar menuRebuilt", closeLowered.menuRebuilt)
         val minReply = closeLowered.reply as OrderReply.MinOrderNotMet
         assertEquals(3000L, minReply.minOrderCents)
         assertEquals(1000L, minReply.missingCents)
@@ -261,5 +262,74 @@ class OrderPricingAndLimitsTest {
         val inChange = inPayment.copy(step = OrderStep.CHANGE, paymentMethod = PaymentMethod.CASH, menu = emptyList())
         val amountReply = machine.handle(inChange, OrderInput("1000000"), maxTotalCtx) as OrderDecision.Reply
         assertEquals(OrderStep.HANDOFF, amountReply.next.step)
+    }
+
+    @Test
+    fun `returning to cart after deposit change preserves PriceChangedConfirm at review`() {
+        // Caso 1: valor do casco muda de R$ 5,00 para R$ 8,00 com customerBringsDeposit = false.
+        val raisedDepositCtx = AdegaTestFixture.context(catalog = catalogWithLitraoDeposit(800L))
+        val reviewWithDeposit = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "dep-upd-1",
+            cart = listOf(litraoLine(qty = 3, depositCents = 500L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            addressLocked = true,
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 5_270L,
+        )
+        val backToCart1 = machine.handle(reviewWithDeposit, OrderInput("2"), raisedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, backToCart1.next.step)
+        assertTrue("openCart deve preservar priceUpdatePending quando casco muda", backToCart1.next.priceUpdatePending)
+        val toBottle1 = machine.handle(backToCart1.next, OrderInput("1"), raisedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, toBottle1.next.step)
+        assertTrue(toBottle1.next.priceUpdatePending)
+        val toPay1 = machine.handle(toBottle1.next, OrderInput("2"), raisedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, toPay1.next.step)
+        val review1 = machine.handle(toPay1.next, OrderInput("1"), raisedDepositCtx) as OrderDecision.Reply
+        assertTrue("REVIEW deve exigir PriceChangedConfirm: ${review1.reply}", review1.reply is OrderReply.PriceChangedConfirm)
+
+        // Caso 2: item sem casco passa a ter casco (hasReturnableDeposit false -> true) com customerBringsDeposit = false.
+        val addedDepositCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(hasReturnableDeposit = true, depositPriceCents = 500L) else it
+            },
+        )
+        val addedDepositCtx = AdegaTestFixture.context(catalog = addedDepositCatalog)
+        val reviewWithoutDeposit = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "dep-upd-2",
+            cart = listOf(heinekenLine(qty = 1, priceCents = 6490L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            addressLocked = true,
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 6_990L,
+        )
+        val backToCart2 = machine.handle(reviewWithoutDeposit, OrderInput("2"), addedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, backToCart2.next.step)
+        assertTrue("openCart deve preservar priceUpdatePending quando casco e adicionado", backToCart2.next.priceUpdatePending)
+        val toBottle2 = machine.handle(backToCart2.next, OrderInput("1"), addedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, toBottle2.next.step)
+        val toPay2 = machine.handle(toBottle2.next, OrderInput("2"), addedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, toPay2.next.step)
+        val review2 = machine.handle(toPay2.next, OrderInput("1"), addedDepositCtx) as OrderDecision.Reply
+        assertTrue("REVIEW deve exigir PriceChangedConfirm: ${review2.reply}", review2.reply is OrderReply.PriceChangedConfirm)
+    }
+
+    @Test
+    fun `promptForStep on RETURNABLE_BOTTLE falls back to zero when deposit exceeds Cents MAX`() {
+        val state = OrderConversationState(
+            step = OrderStep.RETURNABLE_BOTTLE,
+            orderKey = "dep-max",
+            cart = listOf(litraoLine(qty = 2, depositCents = 500L)),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val overflowDepositCtx = AdegaTestFixture.context(catalog = catalogWithLitraoDeposit(Cents.MAX))
+        val prompt = currentPromptOptions(state, overflowDepositCtx)
+        assertTrue("deposito acima de Cents.MAX deve cair em R$ 0,00: $prompt", prompt.contains("R$ 0,00"))
     }
 }

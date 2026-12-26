@@ -18,9 +18,23 @@ import com.barberflow.app.messaging.InboundTurnResult
 import com.barberflow.app.messaging.MediaKind
 
 private val WHITESPACE_COLLAPSE = Regex("\\s+")
-private val ADDRESS_HAS_HOUSE_NUMBER = Regex(
-    "(?i)(?:,\\s*\\d|\\b(?:n[º°.]|n|n[uú]m(?:ero)?\\.?|casa|cs|ap(?:to?)?\\.?|bl(?:oco)?\\.?|lote|lt|quadra|qd)\\s*\\d)",
+private val ADDRESS_EXPLICIT_HOUSE_NUMBER = Regex(
+    "(?i)(?:,\\s*\\d|\\b(?:n[º°.]|n[uú]m(?:ero)?\\.?|casa|cs|ap(?:to?)?\\.?|bl(?:oco)?\\.?|lote|lt)\\s*\\d)",
 )
+private val ADDRESS_TRAILING_HOUSE_NUMBER = Regex("\\s+\\d+[a-zA-Z]?$")
+private val ADDRESS_BARE_NUMBERED_PREFIX = Regex(
+    "(?i)^(?:rua|r\\.?|av\\.?|avenida|alameda|al\\.?|travessa|tv\\.?|estrada|est\\.?|rodovia|rod\\.?|praca|praça|p[cç]a\\.?|largo|quadra|qd\\.?|conjunto|conj\\.?|setor|st\\.?|bloco|bl\\.?)\\s+\\d+[a-zA-Z]?$",
+)
+private val ADDRESS_TRAILING_QUADRA = Regex("(?i)\\b(?:quadra|qd\\.?)\\s+\\d+[a-zA-Z]?$")
+
+private fun addressHasHouseNumber(address: String): Boolean {
+    val trimmed = address.trim()
+    if (trimmed.isEmpty()) return false
+    if (ADDRESS_EXPLICIT_HOUSE_NUMBER.containsMatchIn(trimmed)) return true
+    if (ADDRESS_BARE_NUMBERED_PREFIX.matches(trimmed)) return false
+    if (ADDRESS_TRAILING_QUADRA.containsMatchIn(trimmed)) return false
+    return ADDRESS_TRAILING_HOUSE_NUMBER.containsMatchIn(trimmed)
+}
 
 private fun takeCodePointsSafe(text: String, maxChars: Int): String {
     if (text.length <= maxChars) return text
@@ -495,7 +509,7 @@ class OrderConversationCoordinator(
         if (isGlobalCommand(normalized, text) || isBackCommand(normalized)) return true
         val choice = parsePlainMenuNumber(text)
         // "Rua das Flores" ou "Rua 15 de Novembro" e em seguida "2": sem número da casa, o dígito que chega antes da pergunta seguinte é a casa.
-        val hasHouseNumber = state.address?.let { ADDRESS_HAS_HOUSE_NUMBER.containsMatchIn(it) } == true
+        val hasHouseNumber = state.address?.let(::addressHasHouseNumber) == true
         if (choice != null && !hasHouseNumber) return false
         return when (state.step) {
             OrderStep.PAYMENT -> choice != null && state.menu.getOrNull(choice - 1) != null

@@ -110,7 +110,7 @@ private val WISH_REGEX = Regex(
 /** Bebidas e o que se vende junto, sem acento. Marca que também é nome de gente (Stella, Petra, Jack) fica de fora. */
 private const val PRODUCT_WORDS =
     "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
-        "absolut|jack daniel'?s|stella artois|red ?bull|red label|black label|white horse|old parr|ballantine'?s|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
+        "absolut|jack daniel['\u2019]?s|stella artois|red ?bull|red label|black label|white horse|old parr|ballantine['\u2019]?s|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
         "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
         "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|cervejinhas?|geladas?|corote|copao|" +
         "combos?|kit \\S+|tequila|campari|conhaque|catuaba|suco|tonica|narguile|essencia|isqueiro|promocao|promocoes|catalogo|lista|tabela"

@@ -190,6 +190,12 @@ class AbandonedOrderTest {
         assertEquals(OrderReply.OrderStatusNone, mainStatus.reply)
         val completeStatus = reply(OrderConversationState(step = OrderStep.COMPLETE, orderKey = "aband-done"), OrderInput("status"), ctx)
         assertEquals(OrderReply.OrderStatusNone, completeStatus.reply)
+
+        val unregCtx = AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer())
+        val startStatus = reply(OrderConversationState(step = OrderStep.START, orderKey = "aband-start"), OrderInput("status"), unregCtx)
+        assertEquals(OrderStep.ASK_NAME, startStatus.next.step)
+        assertTrue("${startStatus.reply}", startStatus.reply is OrderReply.AskName)
+        assertTrue(startStatus.menuRebuilt)
     }
 
     // ---------- áudio, figurinha, foto, localização ou "status" depois do tempo esgotado ----------

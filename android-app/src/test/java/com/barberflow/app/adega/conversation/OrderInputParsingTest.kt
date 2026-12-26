@@ -196,7 +196,9 @@ class OrderInputParsingTest {
     @Test
     fun `apostrophe liquor brands are rejected as names and trailing newline is trimmed`() {
         assertNull(parseOrderClientName("Jack Daniel's"))
+        assertNull(parseOrderClientName("Jack Daniel\u2019s"))
         assertNull(parseOrderClientName("Ballantine's"))
+        assertNull(parseOrderClientName("Ballantine\u2019s"))
         assertEquals("Jack", parseOrderClientName("Jack"))
         assertEquals("Lucas", parseOrderClientName("Lucas\n"))
         assertEquals("Lucas", parseOrderClientName("\r\nLucas\n"))

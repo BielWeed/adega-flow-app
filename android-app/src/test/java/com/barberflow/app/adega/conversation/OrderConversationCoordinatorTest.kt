@@ -1448,6 +1448,36 @@ class OrderConversationCoordinatorTest {
         assertNotNull(payReply.reply)
         assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
         assertEquals(PaymentMethod.CARD, RoomOrderSessionStore(db).load(chat)?.state?.paymentMethod)
+
+        // Endereços sem número da casa ainda anexam "2" antes de aceitar como opção.
+        for (streetOnly in listOf("Av 7 de Setembro", "Quadra 3", "Rua N10")) {
+            db.dao().deleteConversation(chat)
+            val c = coordinator()
+            advanceToAddressText(c)
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+            val a = c.process(turn(streetOnly, eventId = "no-num-$streetOnly-0"), preservePendingPrompt = true)
+            val b = c.process(turn("2", eventId = "no-num-$streetOnly-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+            assertNull("'$streetOnly' + '2' deve anexar ao endereço", b.reply)
+            assertEquals(a.outboxId, b.outboxId)
+            val st = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(OrderStep.PAYMENT, st.step)
+            assertNull(st.paymentMethod)
+            assertEquals("$streetOnly, 2", st.address)
+        }
+
+        // Endereços com número da casa (inclusive no fim sem vírgula) aceitam "2" como escolha de pagamento.
+        for (withNumber in listOf("Rua das Flores 120", "Rua das Flores, 120", "Rua das Flores 120, casa 2")) {
+            db.dao().deleteConversation(chat)
+            val c = coordinator()
+            advanceToAddressText(c)
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+            c.process(turn(withNumber, eventId = "with-num-$withNumber-0"), preservePendingPrompt = true)
+            val b = c.process(turn("2", eventId = "with-num-$withNumber-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+            assertNotNull("'$withNumber' + '2' deve aceitar '2' como pagamento", b.reply)
+            val st = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(OrderStep.REVIEW, st.step)
+            assertEquals(PaymentMethod.CARD, st.paymentMethod)
+        }
     }
 
     @Test
