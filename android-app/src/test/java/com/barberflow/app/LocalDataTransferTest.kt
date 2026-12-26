@@ -3598,7 +3598,7 @@ class LocalDataTransferTest {
         val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
         val baseBackupJson = transfer.exportJson()
 
-        fun assertCorruptedRejected(tampered: JSONObject, label: String) {
+        suspend fun assertCorruptedRejected(tampered: JSONObject, label: String) {
             val error = runCatching { transfer.restoreJson(tampered.toString()) }
                 .exceptionOrNull() as? BackupValidationException
             assertNotNull("$label deveria lancar BackupValidationException", error)

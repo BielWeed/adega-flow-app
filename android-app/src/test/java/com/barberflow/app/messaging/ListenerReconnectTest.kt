@@ -567,8 +567,9 @@ class ListenerReconnectTest {
             service.listenerAccessReader = { true }
             service.rebindRequester = { }
             val reads = AtomicInteger(0)
+            val unexpectedRetry = CountDownLatch(1)
             service.activeNotificationsProvider = {
-                reads.incrementAndGet()
+                if (reads.incrementAndGet() > 1) unexpectedRetry.countDown()
                 null
             }
 
@@ -578,7 +579,12 @@ class ListenerReconnectTest {
             // Troca activeInstance sem chamar onListenerDisconnected, mantendo listenerConnected = true.
             WhatsAppNotificationService.activeInstance = otherController.get()
             settings.setListenerConnected(true)
-            Thread.sleep(350)
+            // Sem gancho de conclusao de reconnectSweepJob em src/main, aguarda latch negativo com folga (>6x 120 ms)
+            // que falha imediatamente se a instancia substituida disparar releitura indevida.
+            assertFalse(
+                "instancia substituida nao pode rodar releitura tardia",
+                unexpectedRetry.await(750, TimeUnit.MILLISECONDS),
+            )
 
             assertEquals("instancia substituida nao pode rodar releitura tardia", 1, reads.get())
             assertFalse(
