@@ -379,9 +379,10 @@ internal fun ClientesTela(
     // T14: ao entrar na tela, o app relê os contatos e aprende o nome novo de quem foi renomeado (só com a permissão já dada).
     SincronizarNomesAoEntrar(db = db, fonte = fonteDeContatos, fluxo = fluxoContatos)
 
-    val carregando = !(data.clientsLoaded && data.messagingBindingsLoaded)
+    val carregando = !(data.clientsLoaded && data.messagingBindingsLoaded && (data.conversationsLoaded || data.conversationsFailed))
+    val conversasLidas = data.conversationsLoaded && !data.conversationsFailed
     // 02d: se a leitura das conversas falhou, o cartão de erro fica no alto e a lista continua, sem afirmar nada que venha delas.
-    val modelo = remember(data.clients, data.messagingBindings, data.conversations, data.zone, nowEpochMs, filtro, query, data.conversationsFailed) {
+    val modelo = remember(data.clients, data.messagingBindings, data.conversations, data.zone, nowEpochMs, filtro, query, data.conversationsFailed, conversasLidas) {
         montarClientes(
             clients = data.clients,
             bindings = data.messagingBindings,
@@ -391,6 +392,7 @@ internal fun ClientesTela(
             filtro = filtro,
             busca = query,
             erro = data.conversationsFailed,
+            conversasLidas = conversasLidas,
         )
     }
     // Sem nenhum cadastrado nem bloqueado os filtros somem (só há "Nenhum cliente ainda"): quem estava num filtro quando isso
@@ -404,9 +406,9 @@ internal fun ClientesTela(
         }
     }
     // Quem pediu atendimento da loja e está parado esperando: cartão no topo. Um cliente pode ter mais de uma conversa.
-    val waiting = remember(data.messagingBindings, data.conversations, data.clients, nowEpochMs, data.conversationsFailed) {
-        // Com a leitura falhada, o que sobrou na memória é velho: o cartão não se sustenta.
-        if (data.conversationsFailed) emptyList() else waitingForStore(data.messagingBindings, data.conversations, data.clients, nowEpochMs)
+    val waiting = remember(data.messagingBindings, data.conversations, data.clients, nowEpochMs, conversasLidas) {
+        // Enquanto as conversas não carregarem ou com falha na leitura, não sustenta o cartão com estado parcial/velho.
+        if (!conversasLidas) emptyList() else waitingForStore(data.messagingBindings, data.conversations, data.clients, nowEpochMs)
     }
 
     val roboEstado = remember(robot, modelo.atendendoAgora) { roboGeralEstado(robot, modelo.atendendoAgora) }
@@ -423,13 +425,14 @@ internal fun ClientesTela(
     }
 
     // A linha da pessoa do detalhe. Se ela saiu do filtro atual (bloqueou em Com você), acha nos outros dois.
-    val linhaDoDetalhe = remember(detalheChave, modelo, data.clients, data.messagingBindings, data.conversations, data.conversationsFailed) {
+    val linhaDoDetalhe = remember(detalheChave, modelo, data.clients, data.messagingBindings, data.conversations, data.conversationsFailed, conversasLidas) {
         detalheChave?.let { chave ->
             (modelo.linhas + modelo.queEscreveram).firstOrNull { it.chave == chave }
                 ?: FiltroClientes.entries.firstNotNullOfOrNull { outro ->
                     val m = montarClientes(
                         data.clients, data.messagingBindings, data.conversations, nowEpochMs, data.zone, outro,
                         erro = data.conversationsFailed,
+                        conversasLidas = conversasLidas,
                     )
                     (m.linhas + m.queEscreveram).firstOrNull { it.chave == chave }
                 }
@@ -461,8 +464,10 @@ internal fun ClientesTela(
     val trazerDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext)) }
     val bloquearDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext)) }
     val novoCliente: () -> Unit = {
-        editarClienteId = null
-        editarAberto = true
+        if (data.clientsLoaded) {
+            editarClienteId = null
+            editarAberto = true
+        }
     }
 
     // O aviso geral do host (FeedbackBanner) sobe acima da faixa Desfazer em vez de cobri-la: a tela diz quanto ocupa no pé.
@@ -716,7 +721,7 @@ internal fun ClientesTela(
 
     if (detalheChave != null && linhaDoDetalhe != null) {
         val linha = linhaDoDetalhe
-        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboAgora, data.conversationsFailed) {
+        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboAgora, conversasLidas) {
             montarDetalhe(
                 linha = linha,
                 clients = data.clients,
@@ -725,7 +730,7 @@ internal fun ClientesTela(
                     now = nowEpochMs,
                 zone = data.zone,
                 robo = roboAgora,
-                conversasLidas = !data.conversationsFailed,
+                conversasLidas = conversasLidas,
             )
         }
         val candidatos = remember(data.clients, data.messagingBindings) { candidatosDeCliente(data.clients, data.messagingBindings) }
@@ -758,7 +763,7 @@ internal fun ClientesTela(
         }
     }
 
-    if (editarAberto && (editarClienteId == null || (clienteEmEdicao != null && remocaoEmEdicao != null))) {
+    if (editarAberto && ((editarClienteId == null && data.clientsLoaded) || (clienteEmEdicao != null && remocaoEmEdicao != null))) {
         // Uma folha por cliente (ou a de "novo"): o rascunho digitado numa não pode aparecer na outra.
         key(editarClienteId ?: "novo") {
             ClienteEditarSheet(

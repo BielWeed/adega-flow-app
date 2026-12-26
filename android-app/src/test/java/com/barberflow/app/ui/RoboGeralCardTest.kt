@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.SystemClock
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -16,6 +17,7 @@ import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,6 +40,11 @@ class RoboGeralCardTest : ClientesHarness() {
     private var ligou = 0
     private var desligou = 0
     private val resolveu = mutableListOf<Destination>()
+
+    @After
+    fun resetRapidTapClock() {
+        rapidTapClock = SystemClock::uptimeMillis
+    }
 
     private fun carta(estado: RoboGeralEstado, busy: Boolean = false) = mostrar {
         RoboGeralCard(
@@ -138,6 +145,8 @@ class RoboGeralCardTest : ClientesHarness() {
 
     @Test
     fun `turning off asks desligar o robo para todos first`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
         carta(RoboGeralEstado.Ligado(atendendoAgora = 5))
         tocar(chave(), "chave")
         mostra(
@@ -148,6 +157,11 @@ class RoboGeralCardTest : ClientesHarness() {
         )
         assertEquals("só pergunta, ainda não desligou", 0, desligou)
         capturar("t5a-05b-confirmar")
+        tapAt += 200L
+        clicar("Desligar")
+        assertEquals("toque duplo na chave não pode confirmar Desligar", 0, desligou)
+        mostra("Desligar o robô para todos?")
+        tapAt += RAPID_TAP_MS
         clicar("Desligar")
         assertEquals(1, desligou)
         naoMostra("Desligar o robô para todos?")
@@ -165,10 +179,17 @@ class RoboGeralCardTest : ClientesHarness() {
 
     @Test
     fun `the desligar link asks the same question and only then turns off`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
         carta(RoboGeralEstado.FaltaPasso("Falta ativar este aparelho na Instalação.", null, podeDesligar = true))
         clicar("Desligar o robô")
         mostra("Desligar o robô para todos?")
         assertEquals(0, desligou)
+        tapAt += 200L
+        clicar("Desligar")
+        assertEquals("toque duplo no link não pode confirmar Desligar", 0, desligou)
+        mostra("Desligar o robô para todos?")
+        tapAt += RAPID_TAP_MS
         clicar("Desligar")
         assertEquals(1, desligou)
     }

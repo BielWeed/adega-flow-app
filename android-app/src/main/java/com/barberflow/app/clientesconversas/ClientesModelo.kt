@@ -140,6 +140,7 @@ internal fun montarClientes(
     filtro: FiltroClientes = FiltroClientes.TODOS,
     busca: String = "",
     erro: Boolean = false,
+    conversasLidas: Boolean = !erro,
 ): ClientesModelo {
     // O cliente apagado pela LGPD sai da lista e das contas (como `visibleClients` na tela de sempre).
     val clientePorId = visibleClients(clients).associateBy { it.id }
@@ -153,7 +154,7 @@ internal fun montarClientes(
     val estadoDaConversaPorId = HashMap<String, ConversaEstado>(bindings.size * 2)
     for (b in bindings) {
         estadoDaConversaPorId[b.conversationId] =
-            estadoDaConversa(b, sessaoPorConversa[b.conversationId], compartilhados, now, roboGeralLigado = true, conversasLidas = !erro)
+            estadoDaConversa(b, sessaoPorConversa[b.conversationId], compartilhados, now, roboGeralLigado = true, conversasLidas = conversasLidas)
     }
 
     val atendendoAgora = bindings.count { b ->
