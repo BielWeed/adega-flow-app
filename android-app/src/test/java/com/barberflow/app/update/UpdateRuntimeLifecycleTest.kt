@@ -361,4 +361,43 @@ class UpdateRuntimeLifecycleTest {
             UpdateRuntime.state.value,
         )
     }
+
+    @Test(timeout = 30_000)
+    fun `clearInheritedUpdaterIfDisabled removes active install session keys only when disabled`() {
+        val v6 = writeApk(6)
+        val prefs = app.getSharedPreferences(SharedPrefsUpdateCheckStore.PREFS_NAME, Context.MODE_PRIVATE)
+        val allSessionKeys = listOf(
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SESSION_ID,
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_VERSION_CODE,
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_VERSION_NAME,
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_DOWNLOAD_URL,
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SHA256,
+            SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_EXPIRES_AT,
+        )
+
+        assertTrue(store.writeActiveInstallSession(31, v6))
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.clearInheritedUpdaterIfDisabled(app)
+        assertEquals(31, store.readActiveInstallSession()?.sessionId)
+
+        UpdateRuntime.selfUpdateEnabled = { false }
+        UpdateRuntime.clearInheritedUpdaterIfDisabled(app)
+        assertNull(store.readActiveInstallSession())
+        for (key in allSessionKeys) {
+            assertFalse("chave $key deve ser removida quando o atualizador próprio está desligado", prefs.contains(key))
+        }
+
+        // Chaves órfãs (sem session_id nem version_code) também são removidas.
+        assertTrue(
+            prefs.edit()
+                .putString(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_VERSION_NAME, "0.6.0")
+                .putString(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_DOWNLOAD_URL, "https://updates.example.test/v6.apk")
+                .putString(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SHA256, "a".repeat(64))
+                .commit(),
+        )
+        UpdateRuntime.clearInheritedUpdaterIfDisabled(app)
+        for (key in allSessionKeys) {
+            assertFalse("chave órfã $key deve ser removida", prefs.contains(key))
+        }
+    }
 }

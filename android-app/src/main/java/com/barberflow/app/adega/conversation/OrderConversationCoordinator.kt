@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
@@ -34,15 +35,6 @@ private fun addressHasHouseNumber(address: String): Boolean {
     if (ADDRESS_BARE_NUMBERED_PREFIX.matches(trimmed)) return false
     if (ADDRESS_TRAILING_QUADRA.containsMatchIn(trimmed)) return false
     return ADDRESS_TRAILING_HOUSE_NUMBER.containsMatchIn(trimmed)
-}
-
-private fun takeCodePointsSafe(text: String, maxChars: Int): String {
-    if (text.length <= maxChars) return text
-    var end = maxChars
-    if (end > 0 && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) {
-        end -= 1
-    }
-    return text.substring(0, end)
 }
 
 /**

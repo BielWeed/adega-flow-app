@@ -716,8 +716,8 @@ object UpdateRuntime {
 
     /**
      * Versão Play instalada por cima do APK (mesma chave): apaga o alarme de ~4 h, o aviso de versão nova,
-     * a oferta guardada em cache e a pasta `filesDir/updates/` inteira que o atualizador antigo deixou.
-     * Sem efeito onde o atualizador próprio vale.
+     * a oferta guardada em cache, eventual sessão de instalação persistida e a pasta `filesDir/updates/`
+     * inteira que o atualizador antigo deixou. Sem efeito onde o atualizador próprio vale.
      */
     fun clearInheritedUpdaterIfDisabled(context: Context) {
         if (selfUpdateEnabled()) return
@@ -725,6 +725,7 @@ object UpdateRuntime {
         UpdateBackgroundCheck.cancelAlarm(appContext)
         runCatching { UpdateNotification(appContext).clear() }
         runCatching { SharedPrefsUpdateCheckStore(appContext).writeCachedUpdate(null) }
+        runCatching { SharedPrefsUpdateCheckStore(appContext).clearActiveInstallSession() }
         runCatching { UpdateCleanup.updatesDir(appContext).deleteRecursively() }
     }
 

@@ -118,6 +118,16 @@ internal fun resolveOrderConversationBinding(
 /** Aviso quando a conversa do pedido não está mais entre as conversas do aparelho. */
 internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste pedido. Bloqueie pelo WhatsApp."
 
+/** Aviso quando a leitura das conversas do aparelho falha na folha do pedido. */
+internal const val ORDER_BINDINGS_READ_FAILED_MESSAGE =
+    "Não foi possível conferir se este número está bloqueado."
+
+internal fun orderBlockButtonBorder(
+    enabled: Boolean,
+    errorColor: Color,
+    disabledBorder: BorderStroke,
+): BorderStroke = if (enabled) BorderStroke(1.dp, errorColor) else disabledBorder
+
 /**
  * Folha do pedido (`06-pedido-aberto.png`): etapas, itens + entrega + casco + total, endereço,
  * pagamento, aviso de documento, ação principal, "Mandar ao entregador", "Avisar cliente" (só
@@ -162,8 +172,13 @@ internal fun OrderDetailSheet(
     var acaoAlvoStatus by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var falhaSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
-    val allBindings: List<MessagingBindingEntity>? by remember(db) {
-        safeDatabaseFlow({ db.dao().messagingBindings() })
+    var bindingsRetry by remember(db) { mutableIntStateOf(0) }
+    var bindingsReadFailed by remember(db, bindingsRetry) { mutableStateOf(false) }
+    val allBindings: List<MessagingBindingEntity>? by remember(db, bindingsRetry) {
+        safeDatabaseFlow(
+            create = { db.dao().messagingBindings() },
+            onFailure = { bindingsReadFailed = true },
+        )
     }.collectAsState(initial = null)
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
@@ -769,6 +784,48 @@ internal fun OrderDetailSheet(
             }
 
             if (order.conversationId != null) {
+                if (bindingsReadFailed) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = ORDER_BINDINGS_READ_FAILED_MESSAGE,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    bindingsReadFailed = false
+                                    bindingsRetry += 1
+                                },
+                                enabled = !host.busy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = ButtonDefaults.outlinedButtonBorder(enabled = !host.busy),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
+                                Text(
+                                    text = "Tentar de novo",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (orderBinding?.blocked == true) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -786,9 +843,10 @@ internal fun OrderDetailSheet(
                         )
                     }
                 } else {
+                    val canBlock = !host.busy && !bindingsReadFailed && allBindings != null
                     OutlinedButton(
                         onClick = {
-                            if (allBindings == null) return@OutlinedButton
+                            if (allBindings == null || bindingsReadFailed) return@OutlinedButton
                             if (orderBinding == null) {
                                 showNotice(ORDER_CONVERSATION_NOT_FOUND, isWarning = true)
                             } else {
@@ -797,12 +855,16 @@ internal fun OrderDetailSheet(
                                 confirmBlock = true
                             }
                         },
-                        enabled = !host.busy && allBindings != null,
+                        enabled = canBlock,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        border = orderBlockButtonBorder(
+                            enabled = canBlock,
+                            errorColor = MaterialTheme.colorScheme.error,
+                            disabledBorder = ButtonDefaults.outlinedButtonBorder(enabled = false),
+                        ),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
