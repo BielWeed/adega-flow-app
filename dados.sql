@@ -2,8 +2,9 @@
 BEGIN;
 INSERT INTO categories(id,name,sortOrder,active) VALUES('ens-c1','Cervejas Ensaio',900,1),('ens-c2','Vinhos Ensaio',901,1);
 INSERT INTO products(id,categoryId,name,description,isCombo,isAlcoholic,temperatureApplies,inStock,active,sortOrder) VALUES
- ('ens-p1','ens-c1','Cerveja Ensaio','',0,1,1,1,1,0),('ens-p2','ens-c2','Vinho Ensaio','Tinto',0,1,0,1,1,0);
+ ('ens-p1','ens-c1','Cerveja Ensaio','',0,1,1,1,1,0),('ens-p3','ens-c1','Cerveja so natural','',0,1,1,1,1,1),('ens-p4','ens-c1','Cerveja sem gelada','',0,1,1,1,1,2),('ens-p5','ens-c1','Cerveja toda em falta','',0,1,1,1,1,3),('ens-p6','ens-c1','Cerveja de tres embalagens','',0,1,1,1,1,4),('ens-p2','ens-c2','Vinho Ensaio','Tinto',0,1,0,1,1,0);
 INSERT INTO product_variants(id,productId,label,naturalPriceCents,coldPriceCents,naturalInStock,coldInStock,hasReturnableDeposit,depositPriceCents,active,sortOrder,stockCount,stockSetAt) VALUES
+ ('ens-v4','ens-p3','Lata 350 ml',450,500,1,0,0,0,1,0,NULL,NULL),('ens-v5','ens-p4','Lata 350 ml',450,500,0,1,0,0,1,0,NULL,NULL),('ens-v6','ens-p5','Lata 350 ml',450,500,0,0,0,0,1,0,NULL,NULL),('ens-v7','ens-p6','Lata 350 ml',450,500,1,0,0,0,1,0,3,NULL),('ens-v8','ens-p6','Garrafa 600 ml',900,1000,0,1,0,0,1,1,1,NULL),('ens-v9','ens-p6','Fardo com 12 latas de 350 ml',4500,5000,0,0,0,0,1,2,NULL,NULL),
  ('ens-v1','ens-p1','Lata 350 ml',450,500,1,1,0,0,1,0,24,NULL),('ens-v2','ens-p1','Garrafa 600 ml',900,1000,1,1,1,300,1,1,NULL,NULL),('ens-v3','ens-p2','Garrafa 750 ml',4990,NULL,1,1,0,0,1,0,6,NULL);
 INSERT INTO neighborhoods(id,name,deliveryFeeCents,sortOrder,active) VALUES('ens-n1','Bairro Ensaio',700,900,1);
 INSERT INTO clients(id,name,phone,nameConfirmed,savedAddress,createdAt,lastOrderAt) VALUES

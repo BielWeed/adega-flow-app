@@ -41,20 +41,19 @@ for k in ('window_animation_scale','transition_animation_scale','animator_durati
 time.sleep(12); diz('Success' in a('install','apk/android-app-release.apk',t=300),'instalado')
 sh('logcat -c'); sh('logcat -b crash -c'); abre(); time.sleep(12)
 print(sh('dumpsys window | grep -iE "navigationBars|type=nav" | head -4')); N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
-FRASE='No outro celular, o robô precisa de um código novo, então é bom pedir antes a quem vendeu o app.'
-W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
-def vai(txt):
-    for _ in range(6):
-        q=[n for n in nos() if n['package']==P and txt in ' '.join([n.get('text',''),n.get('content-desc','')])]
-        if q: tap(q[0]); return True
-        sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.40)} 300'); time.sleep(1)
-    print('tela',textos(nos())); return False
-q=[n for n in N if n['text']=='Agora não'];
-if q: tap(q[0])
-diz(vai('Instalação'),'abriu Instalacao'); foto('01-instalacao'); diz(vai('Cópia de segurança'),'abriu a copia'); time.sleep(2)
-foto('02-copia'); N=nos(); q=[n for n in N if FRASE in n['text']]; diz(bool(q),'frase nova inteira no texto')
-if q:
-    b=cx(q[0]); print('area da frase',b,'tela',W,H); diz(b[3]<H*.95,'texto termina dentro da tela, sem rolar')
-print(textos(N)[:12])
-sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.25)} 300'); time.sleep(1); foto('03-copia-rolada')
+sh(f'am force-stop {P}'); a('root'); time.sleep(5); subprocess.run(ADB+['wait-for-device'],timeout=60)
+B=f'/data/data/{P}/databases/adega-flow.db'; dono=sh(f'stat -c %u:%g {B}')
+open('/tmp/d.sql','w',encoding='utf-8').write(open('dados.sql',encoding='utf-8').read().replace('AGORA',str(int(time.time()))+'000'))
+a('push','/tmp/d.sql','/data/local/tmp/d.sql'); print(sh(f'sqlite3 {B} < /data/local/tmp/d.sql'))
+sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
+diz(sh(f'sqlite3 {B} "select count(*) from products"')=='6','produtos de ensaio gravados'); sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
+sh(f'am start -W -n {P}/$(cmd package resolve-activity --brief {P} | tail -1 | cut -d/ -f2)'); time.sleep(6)
+W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); N=nos()
+q=[n for n in N if n['text']=='Cardápio'];
+if not q: abre(); N=nos(); q=[n for n in N if n['text']=='Cardápio']
+diz(bool(q),'achou a aba Cardapio'); tap(q[-1]); time.sleep(2); foto('01-cardapio'); vistos=set(textos(nos()))
+for k in range(2,5):
+    sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.40)} 400'); time.sleep(1.2); foto(f'0{k}-cardapio'); vistos|=set(textos(nos()))
+for t in ('Gelada em falta','Natural em falta','Em falta','Lata 350 ml · Restam 24','Lata 350 ml · Gelada em falta','Fardo com 12 latas de 350 ml · Em falta','Garrafa 600 ml · Natural em falta','Garrafa 600 ml · Resta 1'): diz(t in vistos,'aparece: '+t)
+print(sorted(vistos))
 q=sh('logcat -d -b crash').count(P); diz(q==0,f'travamentos {q}'); sys.exit(1 if ruim else 0)

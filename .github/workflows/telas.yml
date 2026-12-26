@@ -30,8 +30,8 @@ jobs:
       - name: Aplicativo no ar
         run: |
           mkdir -p saida apk
-          gh release download ensaio-0.4.34 -R BielWeed/adega-flow-app --dir apk -p '*.apk'
-          echo "252c3174339607963888d58d288394706db45cc373480fdc01aef9fd011c9e9e  apk/android-app-release.apk" | sha256sum -c
+          gh release download ensaio-0.4.35 -R BielWeed/adega-flow-app --dir apk -p '*.apk'
+          echo "63b4f979563d6f5de5bfd8f74f679a55cffcedfff596f188e8b1d31d6d63f445  apk/android-app-release.apk" | sha256sum -c
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
