@@ -3,6 +3,7 @@ package com.barberflow.app.update
 import android.app.Application
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
@@ -320,5 +321,38 @@ class UpdateInstallerTest {
         assertEquals(0L, store.readLastCheckMs())
         store.writeLastCheckMs(1_234_567_890L)
         assertEquals(1_234_567_890L, SharedPrefsUpdateCheckStore(app).readLastCheckMs())
+    }
+
+    @Test(timeout = 30_000)
+    fun `receiver SecurityException keeps confirmIntent stored and opens it once on resume`() {
+        val wrapper = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) {
+                throw SecurityException("BAL blocked")
+            }
+        }
+        val sampleUpdate = VerifiedUpdate(
+            versionCode = 6,
+            versionName = "0.5.0",
+            downloadUrl = "https://github.com/BielWeed/adega-flow/releases/download/v0.5.0/app.apk",
+            sha256 = "a".repeat(64),
+            expiresAt = System.currentTimeMillis() + 86_400_000L,
+        )
+        UpdateRuntime.setAwaitingInstallForTest(sampleUpdate, sessionId = 91)
+        val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, 91)
+            putExtra(Intent.EXTRA_INTENT, Intent("android.content.pm.action.CONFIRM_INSTALL"))
+        }
+
+        UpdateInstallReceiver().onReceive(wrapper, broadcast)
+        assertEquals(UpdateCheckState.AwaitingConfirmation(sampleUpdate), UpdateRuntime.state.value)
+
+        // Bloqueio em segundo plano: ON_RESUME abre a confirmação uma única vez.
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        val resumed = shadowOf(app).nextStartedActivity
+        assertNotNull(resumed)
+        assertEquals("android.content.pm.action.CONFIRM_INSTALL", resumed.action)
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 }

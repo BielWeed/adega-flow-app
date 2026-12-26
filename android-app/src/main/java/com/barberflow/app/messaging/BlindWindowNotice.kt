@@ -66,6 +66,7 @@ internal class BlindWindowNotice(
                 cancelNotification()
             }
             saveEntries(windowFrom, entries)
+            deliveryGeneration += 1L
             schedulePostLocked()
         } catch (error: Exception) {
             Log.w(TAG, "aviso de clientes sem resposta não saiu: ${error.javaClass.simpleName}")
@@ -80,12 +81,17 @@ internal class BlindWindowNotice(
      */
     fun retryPending(now: Long = System.currentTimeMillis()): Boolean = synchronized(LOCK) {
         try {
-            if (preferences.getBoolean(KEY_POST_PENDING, false) &&
-                now - preferences.getLong(KEY_WINDOW_FROM, 0L) > PENDING_MAX_AGE_MS
-            ) {
-                cancelScheduledPostLocked()
-                preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
-                return@synchronized false
+            if (preferences.getBoolean(KEY_POST_PENDING, false)) {
+                val windowFrom = preferences.getLong(KEY_WINDOW_FROM, 0L)
+                val tooOld = windowFrom <= 0L || (now > windowFrom && now - windowFrom > PENDING_MAX_AGE_MS)
+                val tooFarInFuture = windowFrom > 0L && now > 0L && windowFrom > now &&
+                    windowFrom - now > FUTURE_GENERATION_TOLERANCE_MS
+                if (tooOld || tooFarInFuture) {
+                    cancelScheduledPostLocked()
+                    deliveryGeneration += 1L
+                    preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                    return@synchronized false
+                }
             }
             retryPendingIfUnscheduledLocked()
         } catch (error: Exception) {
@@ -97,6 +103,9 @@ internal class BlindWindowNotice(
     /** Tira o aviso da bandeja, cancela postagem pendente e limpa os nomes acumulados (apagar dados ou restaurar cópia). Nunca lança. */
     fun clear() = synchronized(LOCK) {
         cancelScheduledPostLocked()
+        deliveryGeneration += 1L
+        clearGeneration += 1L
+        lastClearDeliveryGeneration = deliveryGeneration
         cancelNotification()
         try {
             preferences.edit().clear().apply()
@@ -136,23 +145,47 @@ internal class BlindWindowNotice(
         return true
     }
 
-    private fun postPending(self: Runnable) = synchronized(LOCK) {
-        if (scheduledPost !== self) return@synchronized
-        scheduledPost = null
-        scheduledHandler = null
+    private fun postPending(self: Runnable) {
+        // Fase 1 (sob LOCK): apenas valida o agendamento e tira um retrato leve das preferências.
+        // Mantido no MainLooper por causa do contrato de consolidação do Handler; parse JSON e IPCs saem do LOCK.
+        val snapshot: Triple<String?, Long, Long> = synchronized(LOCK) {
+            if (scheduledPost !== self) return
+            scheduledPost = null
+            scheduledHandler = null
+            if (!preferences.getBoolean(KEY_POST_PENDING, false)) return
+            Triple(preferences.getString(KEY_ENTRIES, null), deliveryGeneration, clearGeneration)
+        }
+        val (rawEntries, expectedGeneration, expectedClearGeneration) = snapshot
         try {
-            if (!preferences.getBoolean(KEY_POST_PENDING, false)) return@synchronized
-            val entries = readEntries()
+            // Fase 2 (fora de LOCK): parse JSON, checagens de canal/permissão, montagem e entrega.
+            val entries = parseEntries(rawEntries)
             if (entries.isEmpty()) {
-                preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
-                return@synchronized
+                synchronized(LOCK) {
+                    if (deliveryGeneration == expectedGeneration) {
+                        preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                    }
+                }
+                return
             }
-            if (!RobotAlerts.canPost(context)) return@synchronized
+            if (!RobotAlerts.canPost(context)) return
             ensureChannel()
-            if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) return@synchronized
-            deliver(build(entries.map { it.second }))
-            // Só limpa depois de entregar: falha na postagem mantém a pendência para a próxima tentativa.
-            preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+            if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) return
+            val notification = build(entries.map { it.second })
+            if (synchronized(LOCK) { deliveryGeneration != expectedGeneration }) return
+            deliver(notification)
+            // Fase 3 (sob LOCK): se um clear() (LGPD/restauração) ocorreu entre a checagem e deliver(), cancela
+            // imediatamente para não deixar nomes apagados reaparecerem na bandeja; só limpa post_pending se intacto.
+            synchronized(LOCK) {
+                if (clearGeneration != expectedClearGeneration &&
+                    deliveryGeneration == lastClearDeliveryGeneration
+                ) {
+                    cancelNotification()
+                } else if (clearGeneration == expectedClearGeneration &&
+                    deliveryGeneration == expectedGeneration
+                ) {
+                    preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                }
+            }
         } catch (error: Exception) {
             Log.w(TAG, "aviso de clientes sem resposta não saiu: ${error.javaClass.simpleName}")
         }
@@ -232,9 +265,11 @@ internal class BlindWindowNotice(
         )
     }
 
-    private fun readEntries(): List<Pair<String, String>> {
-        val raw = preferences.getString(KEY_ENTRIES, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
+    private fun readEntries(): List<Pair<String, String>> =
+        parseEntries(preferences.getString(KEY_ENTRIES, null))
+
+    private fun parseEntries(raw: String?): List<Pair<String, String>> {
+        if (raw.isNullOrBlank()) return emptyList()
         return try {
             val array = JSONArray(raw)
             buildList(array.length()) {
@@ -265,6 +300,9 @@ internal class BlindWindowNotice(
     companion object {
         private const val TAG = "BlindWindowNotice"
         private val LOCK = Any()
+        private var deliveryGeneration: Long = 0L
+        private var clearGeneration: Long = 0L
+        private var lastClearDeliveryGeneration: Long = -1L
         private var scheduledHandler: Handler? = null
         private var scheduledPost: Runnable? = null
         const val CHANNEL_ID = "clientes_sem_resposta"

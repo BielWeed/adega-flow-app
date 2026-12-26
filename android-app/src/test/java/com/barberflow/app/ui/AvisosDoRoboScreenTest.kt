@@ -3,7 +3,10 @@ package com.barberflow.app.ui
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -23,6 +26,7 @@ import com.barberflow.app.messaging.OrderAlerts
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.StoppedWithoutWarning
 import com.barberflow.app.messaging.StoreRequestAlerts
+import com.barberflow.app.messaging.openAppNotificationSettings
 import com.barberflow.licensing.DeviceCode
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -164,6 +168,34 @@ class AvisosDoRoboScreenTest : ShellHarness() {
         assertNotNull(started)
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, started.action)
         assertEquals(context.packageName, started.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test fun `openAppNotificationSettings falls back to app details and returns false when neither opens`() {
+        val tried = mutableListOf<Intent>()
+        val fallbackWrapper = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                tried += intent
+                if (intent.action == Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+                    throw ActivityNotFoundException("sem tela de notificações")
+                }
+            }
+        }
+        assertTrue(openAppNotificationSettings(fallbackWrapper))
+        assertEquals(
+            listOf(
+                Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            ),
+            tried.map { it.action },
+        )
+        assertEquals("package:${context.packageName}", tried.last().dataString)
+
+        val brokenWrapper = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                throw SecurityException("bloqueado")
+            }
+        }
+        assertFalse(openAppNotificationSettings(brokenWrapper))
     }
 
     @Test fun `opening the app never asks for the permission by itself`() {

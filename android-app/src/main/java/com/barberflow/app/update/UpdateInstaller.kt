@@ -38,6 +38,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (!UpdateRuntime.selfUpdateEnabled()) return
         if (intent == null || intent.action != UpdateInstaller.ACTION_INSTALL_RESULT) return
+        // Após Process Death o receiver acorda o processo com lastAppContext ainda nulo; grava antes de despachar
+        // para que UpdateRuntime consiga ler a sessão ativa persistida no SharedPreferences.
+        UpdateRuntime.noteAppContext(context)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
 
@@ -53,6 +56,9 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 val storedIntent = Intent(confirmIntent)
                 val launchIntent = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
+                    // setPendingIntentBackgroundActivityStartMode governa PendingIntent.send/IntentSender,
+                    // nao startActivity direto; bloqueio BAL em segundo plano e coberto por
+                    // pendingConfirmForResume no ON_RESUME do painel.
                     context.startActivity(launchIntent)
                     UpdateInstaller.dispatchInstallEvent(
                         InstallCallbackEvent.PendingUserAction(

@@ -138,17 +138,16 @@ fun RoboGuiaScreen(
     val settings = remember(context) { MessagingSettings(context) }
 
     var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
-    var notificacoesLiberadas by remember(context) { mutableStateOf(lerNotificacoesLiberadas(context)) }
+    var notificacoesLiberadas by remember(context) { mutableStateOf(false) }
     var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
     // Último valor gravado, sem o getter: `settings.paused` pode soltar uma pausa vencida (dois commit() síncronos), e aqui é a thread
     // principal. A leitura de verdade vem logo depois, fora dela, em `atualizarEstados` (caça K3e).
     var pausado by remember(context) { mutableStateOf(settings.pausedAsStored) }
     var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf(isWhatsAppBusinessInstalled(context)) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf<Boolean?>(null) }
     var lojaCadastrada by remember(db) { mutableStateOf<Boolean?>(null) }
-    var avisosLigados by remember(context) { mutableStateOf(RobotAlerts.areAlertsEnabled(context)) }
-    // O que um toque em "Ligar o robô agora" faz com os avisos. Lido uma vez no primeiro quadro (como está gravado) e depois só em
-    // `atualizarEstados`, fora da thread principal: antes era recalculado a cada recomposição e lia o SharedPreferences toda vez (K4i).
+    // `avisosLigados` nasce false sem IPC; `acaoAvisos` mantem a leitura pontual no primeiro quadro (contrato CacaK4i).
+    var avisosLigados by remember(context) { mutableStateOf(false) }
     var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }
     var salvandoTermo by remember { mutableStateOf(false) }
     var ligandoRobo by remember { mutableStateOf(false) }
@@ -163,15 +162,21 @@ fun RoboGuiaScreen(
 
     val atualizarEstados: suspend () -> Unit = {
         val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
-        val avisosAgora = RobotAlerts.areAlertsEnabled(context)
+        val (notificacoesAgora, whatsappBusinessAgora, avisosAgora) = lerForaDaThreadPrincipal {
+            Triple(
+                lerNotificacoesLiberadas(context),
+                isWhatsAppBusinessInstalled(context),
+                RobotAlerts.areAlertsEnabled(context),
+            )
+        }
         val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
         val lojaAgora = lerLojaCadastrada(db)
         lojaCadastrada = lojaAgora
         termoAceito = termoAgora
-        notificacoesLiberadas = lerNotificacoesLiberadas(context)
+        notificacoesLiberadas = notificacoesAgora
         servicoConectado = settings.listenerConnected
         pausado = pausadoAgora
-        whatsappBusinessInstalado = isWhatsAppBusinessInstalled(context)
+        whatsappBusinessInstalado = whatsappBusinessAgora
         avisosLigados = avisosAgora
         acaoAvisos = acaoAgora
     }
@@ -208,21 +213,21 @@ fun RoboGuiaScreen(
             servico = servicoConectado,
             pausado = pausado,
             licencaAtiva = licencaAtiva,
-            whatsappBusinessInstalado = whatsappBusinessInstalado,
+            whatsappBusinessInstalado = whatsappBusinessInstalado ?: true,
             androidSuportado = androidSuportado,
             lojaCadastrada = lojaCadastrada,
         ),
     )
 
     LaunchedEffect(whatsappBusinessInstalado) {
-        if (whatsappBusinessInstalado) erroLoja = null
+        if (whatsappBusinessInstalado == true) erroLoja = null
     }
 
     LaunchedEffect(progresso.passoAtual, androidSuportado) {
         if (passoDoErro != progresso.passoAtual) erroPasso = null
         if (androidSuportado && progresso.passoAtual == 3) {
             demorandoConectar = false
-            AppStartup.rebindListener(context)
+            withContext(Dispatchers.IO) { AppStartup.rebindListener(context) }
             delay(REBIND_WAIT_MS)
             demorandoConectar = true
         } else {
@@ -441,7 +446,7 @@ fun RoboGuiaScreen(
                     }
 
                     NumeroAdegaCard(
-                        mostrarBotaoInstalar = !whatsappBusinessInstalado &&
+                        mostrarBotaoInstalar = whatsappBusinessInstalado == false &&
                             progresso.estadoFinal != EstadoFinalRoboGuia.PRECISA_WHATSAPP_BUSINESS,
                         erroLoja = erroLoja,
                         onInstalarWhatsAppBusiness = abrirLojaBusiness,
@@ -573,7 +578,11 @@ fun RoboGuiaScreen(
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = "Conferindo a ativação do aparelho…",
+                                        text = if (licencaAtiva == true && lojaCadastrada == null) {
+                                            "Conferindo o cadastro da loja…"
+                                        } else {
+                                            "Conferindo a ativação do aparelho…"
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -629,14 +638,15 @@ fun RoboGuiaScreen(
                                 botaoHabilitado = !ligandoRobo && !perguntandoAvisos,
                                 avisoAntesDoBotao = if (acaoAvisos == AlertsAction.ASK) AVISO_PERGUNTA_NOTIFICACAO else null,
                                 onClick = {
-                                    if (perguntandoAvisos) {
-                                        // Segundo toque antes de a janela aparecer: a pergunta já foi feita.
+                                    if (perguntandoAvisos || (aguardandoAvisos && acaoAvisos == AlertsAction.ASK)) {
+                                        // Segundo toque ou ON_RESUME antes de onAnswered: não dispara de novo nem gasta permissionRequests.
                                     } else if (acaoAvisos == AlertsAction.ASK) {
                                         // O celular vai perguntar. Liga o robô qualquer que seja a resposta (veja `perguntarAvisos`).
                                         aguardandoAvisos = true
                                         perguntandoAvisos = true
                                         perguntarAvisos()
                                     } else {
+                                        aguardandoAvisos = false
                                         ligarRobo()
                                     }
                                 },

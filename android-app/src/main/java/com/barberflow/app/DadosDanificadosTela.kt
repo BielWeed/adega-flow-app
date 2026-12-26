@@ -23,8 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,6 +47,7 @@ import com.barberflow.app.data.SaidaDoDano
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
+import com.barberflow.app.ui.ladosLivres
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -88,11 +91,22 @@ internal fun DadosDanificadosTela(
     restaurar: suspend (Context, Uri) -> RestoreCompletion = { context, uri -> restaurarCopia(context, db, uri) },
     zerar: suspend (Context) -> RestoreCompletion = { context -> comecarDoZero(context, db, dano) },
 ) {
-    val context = LocalContext.current.let { it.applicationContext ?: it }
+    val activityContext = LocalContext.current
+    val context = activityContext.let { it.applicationContext ?: it }
     val scope = rememberCoroutineScope()
+    val reinicioPendente by remember { BancoDanificado.observarReinicioPendente() }.collectAsState()
     val ocupado = EstadoSaidaDoDano.emCurso
     val aviso = EstadoSaidaDoDano.falha?.takeIf { BancoDanificado.mesmaMarca(dano, it.first) }?.second.orEmpty()
     val limpeza = EstadoSaidaDoDano.limpezaPendente?.takeIf { BancoDanificado.mesmaMarca(dano, it.dano) }
+        ?: if (dano.limpezaTexto.isNotEmpty()) {
+            LimpezaPendenteDoDano(
+                dano = dano,
+                titulo = dano.limpezaTitulo.ifEmpty { "Dados atualizados" },
+                texto = dano.limpezaTexto,
+            )
+        } else {
+            null
+        }
     var confirmar by rememberSaveable { mutableStateOf(false) }
     var horaDoAviso by rememberSaveable { mutableStateOf(dano.hora) }
 
@@ -108,26 +122,37 @@ internal fun DadosDanificadosTela(
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                try {
+            var limparPendencia = false
+            var atualizarFalha = false
+            var falhaFinal: Pair<DanoNoBanco, String>? = null
+            try {
+                withContext(NonCancellable + Dispatchers.IO) {
                     when (BancoDanificado.tirar(context, vista)) {
                         SaidaDoDano.LIBERADO -> {
-                            EstadoSaidaDoDano.limpezaPendente = null
-                            EstadoSaidaDoDano.falha = null
+                            limparPendencia = true
+                            atualizarFalha = true
+                            falhaFinal = null
                         }
                         SaidaDoDano.MARCA_MANTIDA -> {
                             if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                                atualizarFalha = true
+                                falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
                             } else {
-                                EstadoSaidaDoDano.limpezaPendente = null
+                                limparPendencia = true
                             }
                         }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
-                } finally {
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                atualizarFalha = true
+                falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
+            } finally {
+                // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (limparPendencia) EstadoSaidaDoDano.limpezaPendente = null
+                    if (atualizarFalha) EstadoSaidaDoDano.falha = falhaFinal
                     EstadoSaidaDoDano.emCurso = false
                 }
             }
@@ -146,33 +171,57 @@ internal fun DadosDanificadosTela(
         EstadoSaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                try {
+            var limparPendencia = false
+            var novaLimpeza: LimpezaPendenteDoDano? = null
+            var atualizarFalha = false
+            var falhaFinal: Pair<DanoNoBanco, String>? = null
+            try {
+                withContext(NonCancellable + Dispatchers.IO) {
                     when (trabalho()) {
                         RestoreCompletion.COMPLETE -> {
                             when (BancoDanificado.tirar(context, vista)) {
                                 SaidaDoDano.LIBERADO -> {
-                                    EstadoSaidaDoDano.falha = null
-                                    EstadoSaidaDoDano.limpezaPendente = null
+                                    atualizarFalha = true
+                                    falhaFinal = null
+                                    limparPendencia = true
                                 }
                                 SaidaDoDano.MARCA_MANTIDA -> {
                                     if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                        EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                                        atualizarFalha = true
+                                        falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
                                     }
                                 }
                             }
                         }
                         RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> {
-                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                EstadoSaidaDoDano.limpezaPendente = LimpezaPendenteDoDano(vista, tituloLimpeza, textoLimpeza)
+                            val marcada = BancoDanificado.marcarLimpezaPendente(
+                                context = context,
+                                vista = vista,
+                                titulo = tituloLimpeza,
+                                texto = textoLimpeza,
+                            )
+                            if (marcada != null) {
+                                novaLimpeza = LimpezaPendenteDoDano(marcada, tituloLimpeza, textoLimpeza)
                             }
                         }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (erro: Throwable) {
-                    EstadoSaidaDoDano.falha = vista to falha(erro)
-                } finally {
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (erro: Throwable) {
+                atualizarFalha = true
+                falhaFinal = vista to falha(erro)
+            } finally {
+                // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (novaLimpeza != null) {
+                        EstadoSaidaDoDano.limpezaPendente = novaLimpeza
+                    } else if (limparPendencia) {
+                        EstadoSaidaDoDano.limpezaPendente = null
+                    }
+                    if (atualizarFalha) {
+                        EstadoSaidaDoDano.falha = falhaFinal
+                    }
                     EstadoSaidaDoDano.emCurso = false
                 }
             }
@@ -194,6 +243,7 @@ internal fun DadosDanificadosTela(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .ladosLivres()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
@@ -201,7 +251,25 @@ internal fun DadosDanificadosTela(
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (limpeza != null) {
+            if (reinicioPendente) {
+                Text(
+                    "Pronto! Reabra o app",
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    "Os dados já foram atualizados. Toque abaixo para reabrir o app com tudo sincronizado.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                )
+                GuiaPrimaryStepButton(
+                    label = "Reabrir o app",
+                    onClick = { BancoDanificado.reabrirAgora(activityContext) },
+                    enabled = true,
+                )
+            } else if (limpeza != null) {
                 Text(
                     limpeza.titulo,
                     style = MaterialTheme.typography.headlineSmall,
@@ -276,7 +344,7 @@ internal fun DadosDanificadosTela(
         }
     }
 
-    if (confirmar && !ocupado && limpeza == null) {
+    if (confirmar && !ocupado && limpeza == null && !reinicioPendente) {
         val textoConfirmacao = if (dano.guardado) {
             "Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começam vazios. O arquivo danificado continua guardado por até 30 dias."
         } else {

@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.HealthPanel
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.messaging.DismissedConfirmationWarning
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.StoppedWithoutWarning
@@ -60,6 +61,7 @@ import com.barberflow.app.messaging.UNSAFE_METADATA_DIAGNOSTIC
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.saveBusinessTimezone
 import com.barberflow.app.screens.Execute
+import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
@@ -96,7 +98,7 @@ internal fun FuncionamentoPanel(
     var lastDiagnostic by remember(settings) { mutableStateOf(settings.lastDiagnostic) }
     var lastDiagnosticAt by remember(settings) { mutableStateOf(settings.lastDiagnosticAt) }
     var dismissedWarnings by remember(settings) {
-        mutableStateOf<List<DismissedConfirmationWarning>>(settings.dismissedConfirmationWarnings)
+        mutableStateOf<List<DismissedConfirmationWarning>>(emptyList())
     }
     var diagnosticNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var stoppedWithoutWarning by remember { mutableStateOf<StoppedWithoutWarningCounts?>(null) }
@@ -260,19 +262,29 @@ internal fun FuncionamentoPanel(
                             enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
+                                val shownWarnings = dismissedWarnings
                                 execute {
-                                    val (cleared, nextDiagnostic, nextDiagnosticAt) = finishDespiteRotation {
-                                        val count = settings.clearDismissedConfirmationWarnings()
-                                        Triple(count, settings.lastDiagnostic, settings.lastDiagnosticAt)
-                                    }
+                                    val result = finishDespiteRotation {
+                                        DataMaintenanceLock.withProcessingIfIdle {
+                                            val count = settings.clearDismissedConfirmationWarnings(shownWarnings)
+                                            AcknowledgeDismissedResult(
+                                                cleared = count,
+                                                remaining = settings.dismissedConfirmationWarnings,
+                                                lastDiagnostic = settings.lastDiagnostic,
+                                                lastDiagnosticAt = settings.lastDiagnosticAt,
+                                            )
+                                        }
+                                    } ?: throw FeedbackNotice(
+                                        "Não foi possível marcar como conferido agora. Tente novamente.",
+                                    )
                                     updateScreenAfterSave {
-                                        dismissedWarnings = emptyList()
-                                        lastDiagnostic = nextDiagnostic
-                                        lastDiagnosticAt = nextDiagnosticAt
+                                        dismissedWarnings = result.remaining
+                                        lastDiagnostic = result.lastDiagnostic
+                                        lastDiagnosticAt = result.lastDiagnosticAt
                                         healthPanelRefresh++
                                         refreshTick++
                                     }
-                                    if (cleared > 0) {
+                                    if (result.cleared > 0) {
                                         "Avisos de confirmação marcados como conferidos. Nada foi reenviado."
                                     } else {
                                         "Nenhum aviso de confirmação pendente."
@@ -436,7 +448,6 @@ internal fun FuncionamentoPanel(
                         zone = zone,
                         externalRefreshKey = healthPanelRefresh,
                         onAcknowledged = {
-                            dismissedWarnings = emptyList()
                             refreshTick++
                         },
                     )
@@ -447,6 +458,13 @@ internal fun FuncionamentoPanel(
 
     Spacer(Modifier.height(16.dp))
 }
+
+private data class AcknowledgeDismissedResult(
+    val cleared: Int,
+    val remaining: List<DismissedConfirmationWarning>,
+    val lastDiagnostic: String,
+    val lastDiagnosticAt: Long,
+)
 
 private val DIAGNOSTIC_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
 private val DIAGNOSTIC_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", DIAGNOSTIC_LOCALE)

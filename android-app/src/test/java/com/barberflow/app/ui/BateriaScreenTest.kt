@@ -20,6 +20,7 @@ import com.barberflow.app.instalacao.bateriaManufacturerProvider
 import com.barberflow.app.instalacao.directBatteryExemptionEnabled
 import com.barberflow.app.instalacao.intentsLiberacaoBateria
 import com.barberflow.app.instalacao.settingsActivityLauncher
+import com.barberflow.app.messaging.DismissedConfirmationWarning
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -318,6 +319,69 @@ class BateriaScreenTest : ShellHarness() {
                 settle()
             }
             activity.doesNotShow("Já conferi", warning)
+        } finally {
+            settings.clearLocalData()
+        }
+    }
+
+    @Test
+    fun `Funcionamento Ja conferi respects maintenance lock and preserves newly arrived warning`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = MessagingSettings(context)
+        val warningJoao =
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val warningMaria =
+            "A resposta do pedido de Maria já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val joaoAt = 1_700_000_001_000L
+        val mariaAt = 1_700_000_002_000L
+        fun ShellTestActivity.jaConferiButton(): SemanticsNode =
+            roots(this).asReversed().flatMap { it.walk().toList() }.first { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Já conferi" }
+                    }
+            }
+        try {
+            settings.clearLocalData()
+            settings.recordDismissedConfirmationWarning(warningJoao, joaoAt)
+
+            val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
+            activity.shows("Último aviso do robô", warningJoao, "Já conferi")
+
+            val enteredMaintenance = CompletableDeferred<Unit>()
+            val releaseMaintenance = CompletableDeferred<Unit>()
+            val maintenanceJob = CoroutineScope(Dispatchers.IO).launch {
+                DataMaintenanceLock.withMaintenance {
+                    enteredMaintenance.complete(Unit)
+                    releaseMaintenance.await()
+                }
+            }
+            try {
+                runBlocking { enteredMaintenance.await() }
+                check(activity.jaConferiButton().config[SemanticsActions.OnClick].action!!.invoke())
+                settle()
+                activity.shows("Não foi possível marcar como conferido agora. Tente novamente.")
+                assertEquals(
+                    listOf(DismissedConfirmationWarning(warningJoao, joaoAt)),
+                    settings.dismissedConfirmationWarnings,
+                )
+            } finally {
+                releaseMaintenance.complete(Unit)
+                runBlocking { maintenanceJob.join() }
+            }
+
+            // Aviso de Maria chega depois do render (só João está exibido na tela): tocar "Já conferi" preserva Maria.
+            val displayedButton = activity.jaConferiButton()
+            settings.recordDismissedConfirmationWarning(warningMaria, mariaAt)
+            check(displayedButton.config[SemanticsActions.OnClick].action!!.invoke())
+            settle()
+
+            activity.shows("Avisos de confirmação marcados como conferidos. Nada foi reenviado.", warningMaria)
+            activity.doesNotShow(warningJoao)
+            assertEquals(
+                listOf(DismissedConfirmationWarning(warningMaria, mariaAt)),
+                settings.dismissedConfirmationWarnings,
+            )
         } finally {
             settings.clearLocalData()
         }
