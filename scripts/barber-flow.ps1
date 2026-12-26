@@ -9,21 +9,40 @@ $Android = Join-Path $Root 'android-app'
 
 function Invoke-Gradle([string[]]$Arguments) {
   $wrapper = Join-Path $Root 'gradlew.bat'
+  $global:LASTEXITCODE = 1
   if (Test-Path $wrapper) { Push-Location $Root; try { & $wrapper --console=plain @Arguments } finally { Pop-Location } }
   elseif (Get-Command gradle -ErrorAction SilentlyContinue) { Push-Location $Root; try { & gradle --console=plain @Arguments } finally { Pop-Location } }
   else { throw 'Gradle was not found. Install it or add the Gradle wrapper.' }
   if ($LASTEXITCODE -ne 0) { throw "Gradle failed with exit code $LASTEXITCODE" }
 }
 
+function Invoke-Contracts {
+  $contractsDir = Join-Path $Root 'contracts\tests'
+  $global:LASTEXITCODE = 1
+  if (Get-Command python3 -ErrorAction SilentlyContinue) {
+    & python3 -B -m unittest discover -s $contractsDir -v
+  } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+    & python -B -m unittest discover -s $contractsDir -v
+  } else {
+    throw 'Python 3 was not found. Install Python 3 to run contract tests.'
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Contract tests failed with exit code $LASTEXITCODE" }
+}
+
 switch ($Task) {
   'prerequisites' { java --version; git --version; Invoke-Gradle @('--version') }
   'setup' { if (!(Test-Path (Join-Path $Root '.env'))) { Copy-Item (Join-Path $Root '.env.example') (Join-Path $Root '.env') } }
   'build' { Invoke-Gradle @(':android-app:assembleDebug') }
-  'test' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest') }
+  'test' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest'); Invoke-Contracts }
   'lint' { Invoke-Gradle @('lintDebug') }
-  'apk' { Invoke-Gradle @(':android-app:assembleDebug'); Get-ChildItem $Android -Recurse -Filter '*.apk' | Select-Object -Expand FullName }
+  'apk' {
+    Invoke-Gradle @(':android-app:assembleDebug')
+    Get-ChildItem $Android -Recurse -File -Filter '*.apk' |
+      Where-Object { $_.FullName -match '[\\/]build[\\/]outputs[\\/]apk[\\/]debug[\\/]' } |
+      Select-Object -Expand FullName
+  }
   'install' { Invoke-Gradle @(':android-app:installDebug') }
-  'check' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest','lintDebug',':android-app:assembleDebug') }
+  'check' { Invoke-Gradle @(':licensing-core:test',':license-tool:test','testDebugUnitTest','lintDebug',':android-app:assembleDebug'); Invoke-Contracts }
   'clean' {
     Invoke-Gradle @('clean')
     foreach ($folder in @('reports','coverage')) {

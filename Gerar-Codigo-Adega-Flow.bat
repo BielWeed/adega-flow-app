@@ -55,17 +55,52 @@ rem ---- 2. Instalar a ferramenta em AdegaFlow-Licencas\bin; se o projeto tiver 
 set "REPO_TOOL=%ROOT%license-tool\build\install\license-tool"
 if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
 rem Sem build no projeto: usa a que ja esta instalada.
-if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_ok
-fc /b "%REPO_TOOL%\lib\license-tool.jar" "%TOOL_LIB%\license-tool.jar" >nul 2>&1
-if errorlevel 1 goto :tool_update
-fc /b "%REPO_TOOL%\lib\licensing-core.jar" "%TOOL_LIB%\licensing-core.jar" >nul 2>&1
-if errorlevel 1 goto :tool_update
-goto :tool_ok
+if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_check_stale
+for %%F in ("%REPO_TOOL%\lib\*.jar") do (
+    if not exist "%TOOL_LIB%\%%~nxF" goto :tool_update
+    fc /b "%%~fF" "%TOOL_LIB%\%%~nxF" >nul 2>&1
+    if errorlevel 1 goto :tool_update
+)
+for %%F in ("%TOOL_LIB%\*.jar") do (
+    if not exist "%REPO_TOOL%\lib\%%~nxF" goto :tool_update
+)
+goto :tool_check_stale
 
 :tool_update
 echo Atualizando a ferramenta para a versao do projeto...
-xcopy "%REPO_TOOL%" "%TOOL_HOME%" /E /I /Y /Q >nul
-if errorlevel 1 goto :tool_fail
+if exist "%TOOL_HOME%\lib.tmp" rmdir /s /q "%TOOL_HOME%\lib.tmp" >nul 2>&1
+xcopy "%REPO_TOOL%\lib" "%TOOL_HOME%\lib.tmp" /E /I /Y /Q >nul
+if errorlevel 1 goto :tool_update_fail
+if not exist "%TOOL_HOME%\lib.tmp\license-tool.jar" goto :tool_update_fail
+if not exist "%TOOL_HOME%\lib.tmp\licensing-core.jar" goto :tool_update_fail
+if exist "%TOOL_HOME%\lib.bak" rmdir /s /q "%TOOL_HOME%\lib.bak" >nul 2>&1
+if exist "%TOOL_LIB%" (
+    move /y "%TOOL_LIB%" "%TOOL_HOME%\lib.bak" >nul 2>&1
+    if errorlevel 1 goto :tool_update_fail
+)
+move /y "%TOOL_HOME%\lib.tmp" "%TOOL_LIB%" >nul 2>&1
+if errorlevel 1 goto :tool_update_restore
+if exist "%TOOL_HOME%\lib.bak" rmdir /s /q "%TOOL_HOME%\lib.bak" >nul 2>&1
+goto :tool_check_stale
+
+:tool_update_restore
+if exist "%TOOL_HOME%\lib.bak" if not exist "%TOOL_LIB%" move /y "%TOOL_HOME%\lib.bak" "%TOOL_LIB%" >nul 2>&1
+:tool_update_fail
+if exist "%TOOL_HOME%\lib.tmp" rmdir /s /q "%TOOL_HOME%\lib.tmp" >nul 2>&1
+goto :tool_fail
+
+:tool_check_stale
+if not exist "%ROOT%license-tool\src\main" goto :tool_ok
+where powershell >nul 2>&1
+if errorlevel 1 goto :tool_ok
+set "BF_ROOT=%ROOT%"
+set "BF_REF=%TOOL_LIB%\license-tool.jar"
+powershell -NoProfile -Command "$jar=(Get-Item -LiteralPath $env:BF_REF).LastWriteTimeUtc; $dirs=@((Join-Path $env:BF_ROOT 'license-tool\src\main'),(Join-Path $env:BF_ROOT 'licensing-core\src\main')); $newer=$dirs | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Filter '*.kt' } | Where-Object { $_.LastWriteTimeUtc -gt $jar } | Select-Object -First 1; if ($newer) { exit 42 }" >nul 2>&1
+if errorlevel 42 if not errorlevel 43 (
+    echo AVISO: os arquivos da ferramenta no projeto sao mais novos que o build instalado.
+    echo Se houve mudanca, rode: gradlew.bat --no-daemon :license-tool:installDist
+    echo.
+)
 goto :tool_ok
 
 :tool_first
@@ -206,7 +241,7 @@ set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 
 :run_with_client
-"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar "%DEVICE_CODE%" --cliente "%CLIENTE%" > "%OUT_FILE%"
+"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar "%DEVICE_CODE%" --cliente="%CLIENTE%" > "%OUT_FILE%"
 set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 
@@ -219,7 +254,7 @@ set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 
 :run_trial_with_client
-"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar --teste "%DEVICE_CODE%" --cliente "%CLIENTE%" > "%OUT_FILE%"
+"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar --teste "%DEVICE_CODE%" --cliente="%CLIENTE%" > "%OUT_FILE%"
 set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 
@@ -282,7 +317,7 @@ set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 
 :run_paid_with_client
-"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar --meses "%MESES%" %DO_ZERO_FLAG% "%DEVICE_CODE%" --cliente "%CLIENTE%" > "%OUT_FILE%"
+"%JAVA_EXE%" -Dfile.encoding=UTF-8 -Dstderr.encoding=UTF-8 -cp "%TOOL_LIB%\*" com.barberflow.licensetool.MainKt gerar --meses "%MESES%" %DO_ZERO_FLAG% "%DEVICE_CODE%" --cliente="%CLIENTE%" > "%OUT_FILE%"
 set "TOOL_EXIT=%ERRORLEVEL%"
 goto :run_done
 

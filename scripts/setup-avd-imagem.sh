@@ -4,24 +4,51 @@
 set -Eeuo pipefail
 
 SDK="${ANDROID_HOME:-C:/Users/Gabriel/Documents/android_RN14/android}"
-export JAVA_HOME="C:/Program Files/Java/jdk-23"
+export JAVA_HOME="${JAVA_HOME:-C:/Program Files/Java/jdk-23}"
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager.bat"
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+CT_ZIP_FILE=""
+CT_EXTRACT_DIR=""
+
+cleanup() {
+  if [[ -n "$CT_EXTRACT_DIR" ]]; then rm -rf "$CT_EXTRACT_DIR"; fi
+  if [[ -n "$CT_ZIP_FILE" ]]; then rm -f "$CT_ZIP_FILE"; fi
+}
+trap cleanup EXIT
 
 if [[ ! -f "$SDKMANAGER" ]]; then
   # curl com retomada (-C -): Invoke-WebRequest fica ~55x mais lento (barra de progresso).
   TMPD_U="${TEMP:-${TMP:-/tmp}}"; [[ -d "$TMPD_U" ]] || TMPD_U="/tmp"
   TMPD_W="$(cygpath -w "$TMPD_U" 2>/dev/null || echo "$TMPD_U")"
+  CT_ZIP_FILE="$TMPD_U/ct.zip"
+  CT_EXTRACT_DIR="$TMPD_U/ct"
+  rm -rf "$CT_EXTRACT_DIR"
   echo "[setup] baixando cmdline-tools (~156 MB) via curl (retomando se houver parcial)..."
-  curl -L -C - --retry 3 -sS -o "$TMPD_U/ct.zip" "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip"
-  "$PS" -NoProfile -Command "Expand-Archive '$TMPD_W\\ct.zip' -DestinationPath '$TMPD_W\\ct' -Force"
+  curl -fL -C - --retry 3 -sS -o "$CT_ZIP_FILE" "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip"
+  if [[ -n "${CMDLINE_TOOLS_SHA256:-}" ]]; then
+    expected_sha="$(printf '%s' "$CMDLINE_TOOLS_SHA256" | tr 'A-F' 'a-f')"
+    got_sha="$(sha256sum "$CT_ZIP_FILE" | awk '{print tolower($1)}')"
+    if [[ "$got_sha" != "$expected_sha" ]]; then
+      echo "[setup] ERRO: SHA-256 divergente (esperado=$expected_sha, recebido=$got_sha)." >&2
+      exit 1
+    fi
+  else
+    echo "[setup] aviso: CMDLINE_TOOLS_SHA256 nao definido; pulando verificacao de hash." >&2
+  fi
+  CT_ZIP="${TMPD_W}\\ct.zip" CT_DIR="${TMPD_W}\\ct" \
+    "$PS" -NoProfile -Command 'Expand-Archive -LiteralPath $env:CT_ZIP -DestinationPath $env:CT_DIR -Force'
+  if [[ ! -d "$CT_EXTRACT_DIR/cmdline-tools" ]]; then
+    echo "[setup] ERRO: pasta cmdline-tools ausente apos extrair ct.zip." >&2
+    exit 1
+  fi
   mkdir -p "$SDK/cmdline-tools"
   rm -rf "$SDK/cmdline-tools/.tmp-latest"
-  mv "$TMPD_U/ct/cmdline-tools" "$SDK/cmdline-tools/.tmp-latest"
+  mv "$CT_EXTRACT_DIR/cmdline-tools" "$SDK/cmdline-tools/.tmp-latest"
+  rm -rf "$SDK/cmdline-tools/latest"
   mv "$SDK/cmdline-tools/.tmp-latest" "$SDK/cmdline-tools/latest"
   echo "[setup] cmdline-tools instalado em $SDK/cmdline-tools/latest"
 else
-  echo "[setup] cmdline-tools já existe — pulando download."
+  echo "[setup] cmdline-tools ja existe — pulando download."
 fi
 
 echo "[setup] aceitando licenças..."
