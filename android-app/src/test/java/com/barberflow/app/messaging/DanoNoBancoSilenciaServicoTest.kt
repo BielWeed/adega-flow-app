@@ -55,6 +55,21 @@ class DanoNoBancoSilenciaServicoTest {
     private val safetyPrefs get() = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
     private var keysDir: File? = null
 
+    @get:org.junit.Rule val repetir = org.junit.rules.TestRule { base, _ ->
+        object : org.junit.runners.model.Statement() {
+            override fun evaluate() {
+                val fim = System.currentTimeMillis() + 60_000L
+                var vezes = 0
+                var falhas = 0
+                while (System.currentTimeMillis() < fim) {
+                    vezes++
+                    try { base.evaluate() } catch (e: Throwable) { falhas++; println("MEDIDA falha na vez $vezes: ${e.javaClass.simpleName} ${e.message}") }
+                }
+                println("MEDIDA total vezes=$vezes falhas=$falhas")
+            }
+        }
+    }
+
     @Before fun preparar() {
         limparEstado()
     }
@@ -128,7 +143,7 @@ class DanoNoBancoSilenciaServicoTest {
                 val visto = safetyPrefs.getString("diagnostic", null)
                 if (visto == "Evento observado; respostas de teste desativadas.") break
                 // A notificação anterior ainda estava em tratamento e gravou o diagnóstico dela por cima: posta esta de novo.
-                if (visto != null) postar()
+                if (visto != null) { println("MEDIDA postou de novo: $visto"); postar() }
                 shadowOf(Looper.getMainLooper()).idle()
                 delay(10)
             }
