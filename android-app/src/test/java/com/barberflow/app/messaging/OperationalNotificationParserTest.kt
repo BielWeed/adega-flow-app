@@ -846,6 +846,37 @@ class OperationalNotificationParserTest {
         }
     }
 
+    /** Quem começa o recado com 🚫 escreveu texto: antes ele sumia como mensagem apagada e o cliente ficava sem resposta. */
+    @Test fun `client text starting with the forbidden sign is TEXT while deleted markers and own messages stay DELETED`() {
+        val typed = listOf("🚫 sem gelo, por favor", "🚫\uFE0F sem gelo", "🚫cancela", "🚫 Não quero sacola.", "🚫 1",
+            "🚫 a moça apagou meu pedido", "🚫 meu pedido foi apagado")
+        typed.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 6200L + idx)))).events.single()
+            assertFalse("Recado '$text' não pode virar mídia", event.media)
+            assertEquals("Recado '$text' deve ser TEXT", MediaKind.TEXT, event.mediaKind)
+            assertEquals(text, event.body)
+        }
+
+        val deleted = listOf(
+            "🚫", "🚫 ", "🚫🚫🚫", "🚫 Mensagem apagada", "🚫 Esta mensagem foi apagada.", "🚫 Esta mensagem foi apagada pelo admin Bia",
+            "🚫 Você apagou esta mensagem para todos", "🚫 Bia apagou esta mensagem", "🚫 This message was deleted by admin Bia",
+            "🚫 Mensaje eliminado por el admin Bia", "🚫 Bia eliminó este mensaje", "🚫 Eliminaste este mensaje",
+            "🚫 Esta mensagem foi eliminada pelo admin Bia",
+        )
+        deleted.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 6300L + idx)))).events.single()
+            assertTrue("'$text' continua sendo mídia", event.media)
+            assertEquals("'$text' continua DELETED", MediaKind.DELETED, event.mediaKind)
+        }
+
+        val own = requireBatch(notification(listOf(message("🚫 hoje sem gelo", 6400L, self)))).events.single()
+        assertTrue(own.own)
+        assertEquals("mensagem da loja fica como estava", MediaKind.DELETED, own.mediaKind)
+
+        val photo = message("🚫 sem gelo", 6500L).setData("image/jpeg", Uri.parse("content://com.whatsapp.w4b/media/300"))
+        assertEquals("legenda de foto é legenda", MediaKind.IMAGE_WITH_CAPTION, requireBatch(notification(listOf(photo))).events.single().mediaKind)
+    }
+
     @Test fun `blank or invisible-space client message is skipped without dropping siblings while blank own fails closed`() {
         // Mensagem só com espaço invisível do cliente sozinha devolve null (lote vazio).
         assertNull(parse(notification(listOf(message("\u3000", 1000, peer)))))
