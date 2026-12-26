@@ -261,7 +261,7 @@ internal object OrderCheckout {
             customerBringsDeposit = null,
             neighborhoodId = null,
             address = null,
-            hasLocationPin = false,
+            hasLocationPin = state.hasLocationPin,
             addressLocked = false,
             paymentMethod = null,
             cashChangeForCents = null,
@@ -301,7 +301,7 @@ internal object OrderCheckout {
         }
         val minOrder = ctx.settings.minOrderCents
         val saved = savedAddressAndNeighborhood(ctx)
-        if (saved == null || (minOrder > 0L && subtotal < minOrder)) {
+        if (state.hasLocationPin || saved == null || (minOrder > 0L && subtotal < minOrder)) {
             return openCart(
                 state = cleanBase,
                 cart = rebuilt,
@@ -422,14 +422,14 @@ internal object OrderCheckout {
                 val unlocked = state.copy(
                     neighborhoodId = null,
                     address = null,
-                    hasLocationPin = false,
+                    hasLocationPin = state.hasLocationPin,
                     addressLocked = false,
                     reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
                     softErrorCount = 0,
                 )
-                openNeighborhoods(unlocked, ctx, page = 0, afterLocation = false)
+                openNeighborhoods(unlocked, ctx, page = 0, afterLocation = state.hasLocationPin)
             }
 
             3 -> openCart(
@@ -1061,7 +1061,7 @@ internal object OrderCheckout {
                     priceUpdatePending = priceUpdatePending,
                 ),
                 ctx,
-            )
+            ).copy(menuRebuilt = true)
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
@@ -1189,7 +1189,7 @@ internal object OrderCheckout {
                     priceUpdatePending = priceUpdatePending,
                 ),
                 ctx,
-            )
+            ).copy(menuRebuilt = true)
         }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {

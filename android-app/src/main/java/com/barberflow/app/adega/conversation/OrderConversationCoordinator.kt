@@ -18,6 +18,18 @@ import com.barberflow.app.messaging.InboundTurnResult
 import com.barberflow.app.messaging.MediaKind
 
 private val WHITESPACE_COLLAPSE = Regex("\\s+")
+private val ADDRESS_HAS_HOUSE_NUMBER = Regex(
+    "(?i)(?:,\\s*\\d|\\b(?:n[º°.]|n|n[uú]m(?:ero)?\\.?|casa|cs|ap(?:to?)?\\.?|bl(?:oco)?\\.?|lote|lt|quadra|qd)\\s*\\d)",
+)
+
+private fun takeCodePointsSafe(text: String, maxChars: Int): String {
+    if (text.length <= maxChars) return text
+    var end = maxChars
+    if (end > 0 && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) {
+        end -= 1
+    }
+    return text.substring(0, end)
+}
 
 /**
  * Motor de entrada da adega plugado na porta [InboundConversationEngine] da Fase 1.
@@ -258,7 +270,7 @@ class OrderConversationCoordinator(
             ) {
                 val addition = turn.body.trim().replace(WHITESPACE_COLLAPSE, " ")
                 if (addition.isNotEmpty()) {
-                    val mergedAddress = "${state.address}, $addition".take(OrderRules.MAX_TEXT_CHARS)
+                    val mergedAddress = takeCodePointsSafe("${state.address}, $addition", OrderRules.MAX_TEXT_CHARS)
                     runner.saveSession(
                         conversationId = turn.conversationId,
                         clientId = turn.clientId,
@@ -426,12 +438,14 @@ class OrderConversationCoordinator(
                 closedTrackedState.copy(screenOutboxId = outboxId)
             }
         }
-        runner.saveSession(
-            conversationId = turn.conversationId,
-            clientId = turn.clientId,
-            state = finalState,
-            now = turn.now,
-        )
+        if (!outcome.erased) {
+            runner.saveSession(
+                conversationId = turn.conversationId,
+                clientId = turn.clientId,
+                state = finalState,
+                now = turn.now,
+            )
+        }
 
         InboundTurnResult(
             duplicate = false,
@@ -480,8 +494,9 @@ class OrderConversationCoordinator(
     ): Boolean {
         if (isGlobalCommand(normalized, text) || isBackCommand(normalized)) return true
         val choice = parsePlainMenuNumber(text)
-        // "Rua das Flores" e em seguida "2": sem número no endereço, o que chega antes da pergunta seguinte é a casa.
-        if (choice != null && state.address?.any(Char::isDigit) == false) return false
+        // "Rua das Flores" ou "Rua 15 de Novembro" e em seguida "2": sem número da casa, o dígito que chega antes da pergunta seguinte é a casa.
+        val hasHouseNumber = state.address?.let { ADDRESS_HAS_HOUSE_NUMBER.containsMatchIn(it) } == true
+        if (choice != null && !hasHouseNumber) return false
         return when (state.step) {
             OrderStep.PAYMENT -> choice != null && state.menu.getOrNull(choice - 1) != null
             OrderStep.RETURNABLE_BOTTLE -> choice != null && choice in 1..2

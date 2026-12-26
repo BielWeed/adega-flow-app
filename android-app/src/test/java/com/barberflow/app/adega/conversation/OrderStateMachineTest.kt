@@ -23,6 +23,7 @@ import com.barberflow.app.messaging.MediaKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1870,5 +1871,117 @@ class OrderStateMachineTest {
         val zeroTwelve = machine.handle(inAddress, OrderInput("0 12"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.ADDRESS_TEXT, zeroTwelve.next.step)
         assertEquals(OrderReply.AddressInvalid, zeroTwelve.reply)
+    }
+
+    @Test
+    fun `location in REPEAT_ADDRESS opens neighborhoods preserving pin and rebuilds screen`() {
+        val ctx = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(
+                savedAddress = "Av. Brasil, 450",
+                savedNeighborhoodId = AdegaTestFixture.nbCentro.id,
+            ),
+        )
+        val line = toCartLine(AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!)
+        val repeatState = startState().copy(
+            step = OrderStep.REPEAT_ADDRESS,
+            cart = listOf(line),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Av. Brasil, 450",
+        )
+        val d = machine.handle(repeatState, OrderInput("", MediaKind.LOCATION), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, d.next.step)
+        assertTrue(d.next.hasLocationPin)
+        assertTrue(d.menuRebuilt)
+        assertTrue((d.reply as OrderReply.ChooseNeighborhood).afterLocation)
+    }
+
+    @Test
+    fun `full cart warns user and marks menuRebuilt instead of silently dropping 31st line`() {
+        val thirtyLines = (1..OrderConversationState.MAX_CART_LINES).map { i ->
+            CartLine(
+                productId = "p-$i",
+                variantId = "v-$i",
+                temperature = Temperature.NONE,
+                quantity = 1,
+                unitPriceCents = 1_000L,
+                productName = "Item $i",
+                variantLabel = "1 L",
+            )
+        }
+        val ctx = AdegaTestFixture.context()
+        val extraOffer = AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!
+
+        val fromOpen = openQuantityForOffer(startState().copy(step = OrderStep.TEMPERATURE, cart = thirtyLines), ctx, extraOffer)
+        assertEquals(OrderStep.CART, fromOpen.next.step)
+        assertEquals(OrderConversationState.MAX_CART_LINES, fromOpen.next.cart.size)
+        assertTrue(fromOpen.menuRebuilt)
+        val openReply = fromOpen.reply as OrderReply.CartSummary
+        assertTrue(openReply.feedback.contains("30"))
+
+        val inQuantity = startState().copy(
+            step = OrderStep.QUANTITY,
+            cart = thirtyLines,
+            selectedProductId = extraOffer.product.id,
+            selectedVariantId = extraOffer.variant.id,
+            selectedTemperature = extraOffer.temperature,
+        )
+        val fromQty = machine.handle(inQuantity, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, fromQty.next.step)
+        assertEquals(OrderConversationState.MAX_CART_LINES, fromQty.next.cart.size)
+        assertTrue(fromQty.menuRebuilt)
+        assertTrue((fromQty.reply as OrderReply.CartSummary).feedback.contains("30"))
+    }
+
+    @Test
+    fun `asRebuiltMenu protects ADDRESS_TEXT and ADDRESS_LOCATION_COMPLEMENT`() {
+        val addrText = OrderDecision.Reply(
+            next = startState().copy(step = OrderStep.ADDRESS_TEXT),
+            reply = OrderReply.AskAddressText("Outro bairro", askNeighborhood = true),
+        ).asRebuiltMenu()
+        assertTrue(addrText.menuRebuilt)
+
+        val comp = OrderDecision.Reply(
+            next = startState().copy(step = OrderStep.ADDRESS_LOCATION_COMPLEMENT, hasLocationPin = true),
+            reply = OrderReply.LocationReceivedAskComplement,
+        ).asRebuiltMenu()
+        assertTrue(comp.menuRebuilt)
+    }
+
+    @Test
+    fun `minorThisSession expires on timeout in MAIN_MENU, COMPLETE, status and zero command`() {
+        val minorCustomer = AdegaTestFixture.newCustomer().copy(name = "Pedro", nameConfirmed = true)
+        val timedOutCtx = AdegaTestFixture.context(customer = minorCustomer, timedOut = true)
+
+        for (step in listOf(OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
+            val minorState = startState().copy(step = step, minorThisSession = true)
+
+            val byZero = machine.handle(minorState, OrderInput("0"), timedOutCtx) as OrderDecision.Reply
+            assertEquals("$step / 0", OrderStep.ASK_AGE_18, byZero.next.step)
+            assertFalse("$step / 0", byZero.next.minorThisSession)
+
+            val byStatus = machine.handle(minorState, OrderInput("status"), timedOutCtx) as OrderDecision.Reply
+            assertFalse("$step / status", byStatus.next.minorThisSession)
+            assertTrue("$step / status: ${byStatus.reply}", byStatus.reply is OrderReply.AskAge18)
+        }
+    }
+
+    @Test
+    fun `staleMenuRebuild detects deactivated neighborhood while on PAYMENT`() {
+        val inactiveNbCtx = AdegaTestFixture.context(
+            neighborhoods = AdegaTestFixture.neighborhoods.map {
+                if (it.id == AdegaTestFixture.nbCentro.id) it.copy(active = false) else it
+            },
+        )
+        val line = toCartLine(AdegaTestFixture.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!)
+        val inPayment = startState().copy(
+            step = OrderStep.PAYMENT,
+            cart = listOf(line),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+        )
+        val rebuilt = staleMenuRebuild(inPayment, inactiveNbCtx)
+        assertNotNull(rebuilt)
+        assertEquals(OrderStep.NEIGHBORHOOD, rebuilt!!.next.step)
     }
 }

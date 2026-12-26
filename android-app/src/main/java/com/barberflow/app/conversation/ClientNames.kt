@@ -95,8 +95,9 @@ private fun stripIntroPhrase(text: String): String {
 
 /** Validates and formats a customer name replied on first WhatsApp contact (2..40 chars, <= 4 words, no digits, >= 1 letter). */
 internal fun parseClientName(raw: String): String? {
-    if (raw.any { it == '\n' || it == '\r' || it.code < 32 }) return null
-    val nfc = Normalizer.normalize(raw, Normalizer.Form.NFC)
+    val outerTrimmed = raw.trim()
+    if (outerTrimmed.any { it == '\n' || it == '\r' || it.code < 32 }) return null
+    val nfc = Normalizer.normalize(outerTrimmed, Normalizer.Form.NFC)
     val trimmed = trimEdgeNoise(nfc)
     if ('?' in trimmed) return null
     val collapsed = trimmed.replace(Regex("\\s+"), " ")

@@ -138,11 +138,58 @@ class AbandonedOrderTest {
     }
 
     @Test
-    fun `status while choosing products still answers that there is no order and keeps the cart`() {
+    fun `status while choosing products repeats the cart instead of the main menu and keeps the cart`() {
         val status = reply(draftAt(OrderStep.CART), OrderInput("status"), AdegaTestFixture.context())
-        assertEquals(OrderReply.OrderStatusNone, status.reply)
+        assertTrue("${status.reply}", status.reply is OrderReply.CartSummary)
+        assertTrue("um 1 digitado antes de o carrinho sair não vale", status.menuRebuilt)
         assertEquals(OrderStep.CART, status.next.step)
         assertEquals(cart(), status.next.cart)
+    }
+
+    @Test
+    fun `status without open orders never shows main menu options outside MAIN_MENU`() {
+        val ctx = AdegaTestFixture.context()
+        val nonMainSteps = listOf(
+            OrderStep.CATEGORY,
+            OrderStep.PRODUCT,
+            OrderStep.VARIANT,
+            OrderStep.TEMPERATURE,
+            OrderStep.CART,
+            OrderStep.QUANTITY,
+            OrderStep.RETURNABLE_BOTTLE,
+            OrderStep.REPEAT_ADDRESS,
+            OrderStep.ADDRESS_CHOICE,
+            OrderStep.NEIGHBORHOOD,
+            OrderStep.ADDRESS_TEXT,
+            OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+            OrderStep.PAYMENT,
+            OrderStep.CHANGE,
+            OrderStep.REVIEW,
+            OrderStep.LGPD_CONFIRM,
+        )
+        for (step in nonMainSteps) {
+            val state = when (step) {
+                OrderStep.CATEGORY -> draftAt(step).copy(menu = listOf("cat:cat-cervejas"))
+                OrderStep.PRODUCT -> draftAt(step).copy(categoryId = "cat-cervejas", menu = listOf("prod:p-heineken", "back"))
+                OrderStep.VARIANT -> draftAt(step).copy(categoryId = "cat-cervejas", selectedProductId = "p-heineken", menu = listOf("var:v-heineken-fardo", "back"))
+                OrderStep.TEMPERATURE -> draftAt(step).copy(
+                    categoryId = "cat-cervejas",
+                    selectedProductId = "p-heineken",
+                    selectedVariantId = "v-heineken-fardo",
+                    menu = listOf("temp:COLD", "temp:NATURAL", "back"),
+                )
+                OrderStep.NEIGHBORHOOD -> draftAt(step).copy(menu = listOf("nb:nb-centro"))
+                OrderStep.PAYMENT -> draftAt(step).copy(menu = listOf("pay:PIX", "pay:CARD"))
+                else -> draftAt(step)
+            }
+            val status = reply(state, OrderInput("status"), ctx)
+            assertNotEquals("passo $step não deve exibir OrderStatusNone", OrderReply.OrderStatusNone, status.reply)
+            assertTrue("passo $step deve marcar menuRebuilt", status.menuRebuilt)
+        }
+        val mainStatus = reply(OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "aband-main"), OrderInput("status"), ctx)
+        assertEquals(OrderReply.OrderStatusNone, mainStatus.reply)
+        val completeStatus = reply(OrderConversationState(step = OrderStep.COMPLETE, orderKey = "aband-done"), OrderInput("status"), ctx)
+        assertEquals(OrderReply.OrderStatusNone, completeStatus.reply)
     }
 
     // ---------- áudio, figurinha, foto, localização ou "status" depois do tempo esgotado ----------

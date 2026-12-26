@@ -173,8 +173,8 @@ class OrderStateMachine(
         val screenLost = ctx.screenUndelivered && state.step.answersAScreen()
         val menuNumbers = !screenLost && menuNumberShortcutsActive(state, ctx)
         // STATUS e mídia respondem antes da regra 7 e renovam a hora da conversa: sem isto, o pedido abandonado ontem
-        // voltava a valer e um "1" o confirmava.
-        val live = if (ctx.timedOut && state.step.holdsDraft()) {
+        // voltava a valer (e um "1" o confirmava) ou o "menor nesta sessão" sobrevivia ao tempo esgotado.
+        val live = if (ctx.timedOut && (state.step.holdsDraft() || state.minorThisSession)) {
             OrderConversationState(step = OrderStep.START, orderKey = newOrderKey())
         } else {
             state
@@ -195,7 +195,7 @@ class OrderStateMachine(
 
         // 6. 0 / menu / reiniciar.
         if (isMenuCommand(normalized, input.text)) {
-            return handleMenuReset(state, ctx)
+            return handleMenuReset(live, ctx)
         }
 
         // 7. Tempo esgotado (limpa rascunho e zera minorThisSession).
@@ -305,9 +305,9 @@ class OrderStateMachine(
         if (latest == null) {
             // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
             if (ctx.storeStatus.open) {
-                // O "não encontrei" traz as opções do menu principal. Onde o "1" do passo atual confirma algo (o pedido, os
-                // 18 anos, apagar os dados), o "1 Fazer pedido" cairia nessa confirmação: mostra de novo a própria pergunta.
-                return if (nextState.step in CONFIRMING_STEPS) {
+                // O "não encontrei" traz as opções do menu principal. Fora do menu principal, essas opções não combinam com a
+                // tela do passo (e onde o "1" confirma algo, induziriam o cliente ao erro): mostra de novo a própria tela.
+                return if (nextState.step != OrderStep.MAIN_MENU) {
                     representScreen(nextState, ctx)
                 } else {
                     OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
@@ -499,7 +499,7 @@ class OrderStateMachine(
                 reply = OrderReply.LocationReceivedAskComplement,
             )
 
-            OrderStep.ADDRESS_CHOICE, OrderStep.NEIGHBORHOOD -> OrderCheckout.openNeighborhoods(
+            OrderStep.ADDRESS_CHOICE, OrderStep.NEIGHBORHOOD, OrderStep.REPEAT_ADDRESS -> OrderCheckout.openNeighborhoods(
                 state.copy(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
@@ -510,9 +510,11 @@ class OrderStateMachine(
                 page = 0,
                 afterLocation = true,
             ).let { opened ->
-                // Já havia uma lista de bairros na tela do cliente e a nova pode ser outra, ou a dele nem chegou: a tela
-                // passa a ser esta, e os números esperam ela sair.
-                if (state.step == OrderStep.NEIGHBORHOOD && (ctx.screenUndelivered || opened.next.menu != state.menu)) {
+                // Já havia uma lista na tela do cliente e a nova pode ser outra, ou a dele nem chegou: a tela
+                // passa a ser esta, e os números/textos esperam ela sair.
+                if (state.step == OrderStep.REPEAT_ADDRESS ||
+                    (state.step == OrderStep.NEIGHBORHOOD && (ctx.screenUndelivered || opened.next.menu != state.menu))
+                ) {
                     opened.asRebuiltMenu()
                 } else {
                     opened
@@ -1552,7 +1554,12 @@ class OrderStateMachine(
                 state.cart.filterIndexed { i, _ -> i != existingIdx } + updatedLine
             } else {
                 if (state.cart.size >= OrderConversationState.MAX_CART_LINES) {
-                    return openCart(state, state.cart, ctx, feedback = "")
+                    return openCart(
+                        state = state,
+                        cart = state.cart,
+                        ctx = ctx,
+                        feedback = "Seu carrinho já tem ${OrderConversationState.MAX_CART_LINES} itens diferentes (limite por pedido).",
+                    ).asRebuiltMenu()
                 }
                 state.cart + addedLine
             }
@@ -2189,6 +2196,19 @@ internal fun openQuantityForOffer(
     ctx: OrderTurnContext,
     offer: MenuOffer,
 ): OrderDecision.Reply {
+    val alreadyInCart = state.cart.any {
+        it.productId == offer.product.id &&
+            it.variantId == offer.variant.id &&
+            it.temperature == offer.temperature
+    }
+    if (!alreadyInCart && state.cart.size >= OrderConversationState.MAX_CART_LINES) {
+        return openCart(
+            state = state,
+            cart = state.cart,
+            ctx = ctx,
+            feedback = "Seu carrinho já tem ${OrderConversationState.MAX_CART_LINES} itens diferentes (limite por pedido).",
+        ).asRebuiltMenu()
+    }
     val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
     val header = formatQuantityItemHeader(offer.product.name, offer.variant.label, offer.temperature)
     if (remaining != null && remaining == 0) return noStockLeft(state, ctx, offer)
@@ -2516,9 +2536,6 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
 internal fun OrderStep.runsWithStoreClosed(): Boolean =
     this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18
 
-/** Passos em que o "1" confirma algo que não se desfaz com outro número. */
-private val CONFIRMING_STEPS = setOf(OrderStep.REVIEW, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM)
-
 /** Passos com pedido em montagem ou confirmação pendente, que o tempo esgotado descarta. Cadastro e menu não têm o que vencer. */
 internal fun OrderStep.holdsDraft(): Boolean = when (this) {
     OrderStep.START, OrderStep.ASK_NAME, OrderStep.ASK_AGE_18, OrderStep.MAIN_MENU, OrderStep.COMPLETE, OrderStep.HANDOFF -> false
@@ -2534,7 +2551,15 @@ internal fun OrderStep.answersAScreen(): Boolean =
  * sobrou com uma opção só cai direto na quantidade: o número digitado para a lista velha não pode virar quantidade.
  */
 internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
-    if (next.hasSelectableMenu() || next.step == OrderStep.QUANTITY) copy(menuRebuilt = true) else this
+    if (next.hasSelectableMenu() ||
+        next.step == OrderStep.QUANTITY ||
+        next.step == OrderStep.ADDRESS_TEXT ||
+        next.step == OrderStep.ADDRESS_LOCATION_COMPLEMENT
+    ) {
+        copy(menuRebuilt = true)
+    } else {
+        this
+    }
 
 /**
  * Marca a paginação ("Ver mais"/"Anteriores") como lista refeita só quando a página ou a lista exibida
@@ -2655,6 +2680,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
         }
 
         OrderStep.PAYMENT -> {
+            if (OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId) == null) return true
             val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer
             val valid = if (pixOnly) {
                 if (ctx.settings.accepts(PaymentMethod.PIX)) setOf("pay:PIX") else emptySet()

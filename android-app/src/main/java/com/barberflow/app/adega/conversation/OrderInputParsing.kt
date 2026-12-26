@@ -110,7 +110,7 @@ private val WISH_REGEX = Regex(
 /** Bebidas e o que se vende junto, sem acento. Marca que também é nome de gente (Stella, Petra, Jack) fica de fora. */
 private const val PRODUCT_WORDS =
     "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
-        "absolut|jack daniels|stella artois|red ?bull|red label|black label|white horse|old parr|ballantines|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
+        "absolut|jack daniel'?s|stella artois|red ?bull|red label|black label|white horse|old parr|ballantine'?s|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
         "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
         "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|cervejinhas?|geladas?|corote|copao|" +
         "combos?|kit \\S+|tequila|campari|conhaque|catuaba|suco|tonica|narguile|essencia|isqueiro|promocao|promocoes|catalogo|lista|tabela"
@@ -132,41 +132,48 @@ private val NOT_A_NAME_START = Regex(
 /** Pergunta no meio do texto com "tem" seguido de produto ("Carlos tem gelo"); não alcança nomes como "Carlos" ou "Temer". */
 private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:cervejas?|bebidas?|$PRODUCT_WORDS)\\b")
 
+/** Remove espaços/controles ASCII e marcas invisíveis de direção/BOM das pontas (`\u200E`, `\u200F`, `\uFEFF`). */
+private fun trimEdgeFormatAndSpace(text: String): String =
+    text.trim { it <= ' ' || it == '\u200E' || it == '\u200F' || it == '\uFEFF' }
+
 /**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.
  * Mesmo padrão que a antiga coordenadora da agenda usava.
  */
 internal fun normalizeCommand(text: String): String =
-    Normalizer.normalize(text.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+    Normalizer.normalize(trimEdgeFormatAndSpace(text).lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(DIACRITICS_REGEX, "")
         .replace(WHITESPACE_REGEX, " ")
 
 private fun stripCommandPunctuation(normalized: String): String =
     normalized.trimEnd { it in "?!.,;:" }.trim()
 
+private fun stripCommandDecorators(normalized: String): String =
+    normalized.trim { !it.isLetterOrDigit() }
+
 internal fun isApagarCommand(normalized: String): Boolean =
-    stripCommandPunctuation(normalized) in APAGAR_COMMANDS
+    stripCommandDecorators(normalized) in APAGAR_COMMANDS
 
 internal fun isStatusCommand(normalized: String): Boolean =
-    stripCommandPunctuation(normalized) in STATUS_COMMANDS
+    stripCommandDecorators(normalized) in STATUS_COMMANDS
 
 /**
  * "Atendente!", "*loja*", "atendente 🙏" e "¡Atendente!" são o mesmo pedido de uma pessoa: tira tudo o que não é letra nem
- * dígito das duas pontas (só aqui; os outros comandos seguem com a pontuação final de [stripCommandPunctuation]).
+ * dígito das duas pontas (mesma regra dos demais comandos de texto).
  */
 internal fun isHumanCommand(normalized: String): Boolean =
-    normalized.trim { !it.isLetterOrDigit() } in HUMAN_COMMANDS
+    stripCommandDecorators(normalized) in HUMAN_COMMANDS
 
 internal fun isMenuCommand(normalized: String, rawText: String = normalized): Boolean =
-    stripCommandPunctuation(normalized) in MENU_COMMANDS || parseMenuNumber(rawText) == 0
+    stripCommandDecorators(normalized) in MENU_COMMANDS || parseMenuNumber(rawText) == 0
 
 internal fun isBackCommand(normalized: String): Boolean =
-    stripCommandPunctuation(normalized) == "voltar"
+    stripCommandDecorators(normalized) == "voltar"
 
 private fun unwrapBalancedAsterisks(text: String): String {
-    val trimmed = text.trim()
+    val trimmed = trimEdgeFormatAndSpace(text)
     return if (trimmed.length >= 2 && trimmed.startsWith('*') && trimmed.endsWith('*')) {
-        trimmed.substring(1, trimmed.length - 1).trim()
+        trimEdgeFormatAndSpace(trimmed.substring(1, trimmed.length - 1))
     } else {
         trimmed
     }
@@ -185,19 +192,21 @@ private fun parseDigitToken(token: String): String? = when {
  * emojis de tecla (`1️⃣`, `1️⃣0️⃣`, `🔟`). Recusa números dentro de frases, decimais e intervalos.
  */
 internal fun parseMenuNumber(text: String): Int? {
-    val trimmed = text.trim()
+    val trimmed = trimEdgeFormatAndSpace(text)
     if (trimmed.isEmpty()) return null
     val hasOuterStars = trimmed.length >= 2 && trimmed.startsWith('*') && trimmed.endsWith('*')
-    var body = if (hasOuterStars) trimmed.substring(1, trimmed.length - 1).trim() else trimmed
+    var body = if (hasOuterStars) trimEdgeFormatAndSpace(trimmed.substring(1, trimmed.length - 1)) else trimmed
     if (body.isEmpty()) return null
 
     val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it == '\u00A0' }
     if (firstSpace > 0) {
         if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
-        body = body.substring(firstSpace).trimStart { it == ' ' || it == '\t' || it == '\u00A0' }
+        body = body.substring(firstSpace).trimStart {
+            it == ' ' || it == '\t' || it == '\u00A0' || it == '\u200E' || it == '\u200F' || it == '\uFEFF'
+        }
         if (body.isEmpty()) return null
         if (!hasOuterStars && body.length >= 2 && body.startsWith('*') && body.endsWith('*')) {
-            body = body.substring(1, body.length - 1).trim()
+            body = trimEdgeFormatAndSpace(body.substring(1, body.length - 1))
             if (body.isEmpty()) return null
         }
     }
@@ -211,7 +220,7 @@ internal fun parseMenuNumber(text: String): Int? {
 
 /** Só dígitos ASCII puros (`0`, `1`, `2`…), sem pontuação nem enfeite: usado na rajada de endereço. */
 internal fun parsePlainMenuNumber(text: String): Int? {
-    val trimmed = text.trim()
+    val trimmed = trimEdgeFormatAndSpace(text)
     if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' }) return null
     return trimmed.toIntOrNull()
 }

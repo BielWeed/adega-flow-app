@@ -159,4 +159,47 @@ class OrderInputParsingTest {
             assertFalse("'$notZero' não pode devolver ao robô", HumanWaiting.isReturnCommand(notZero))
         }
     }
+
+    @Test
+    fun `commands accept bold asterisks and emojis around words`() {
+        for (cmd in listOf("*APAGAR*", "apagar 🙏", "¡APAGAR!", "*apagar meus dados*")) {
+            assertTrue("'$cmd'", isApagarCommand(normalizeCommand(cmd)))
+        }
+        for (cmd in listOf("*STATUS*", "status? 📦", "*meu pedido*", "¡status!")) {
+            assertTrue("'$cmd'", isStatusCommand(normalizeCommand(cmd)))
+        }
+        for (cmd in listOf("*voltar*", "voltar 👈", "¡voltar!")) {
+            assertTrue("'$cmd'", isBackCommand(normalizeCommand(cmd)))
+        }
+        for (cmd in listOf("*menu*", "menu 🏠", "¡menu!", "*reiniciar*")) {
+            assertTrue("'$cmd'", isMenuCommand(normalizeCommand(cmd), cmd))
+        }
+        assertFalse(isMenuCommand(normalizeCommand("*00*"), "*00*"))
+        assertFalse(isBackCommand(normalizeCommand("voltar 2")))
+    }
+
+    @Test
+    fun `invisible edge marks are stripped in command and number parsers`() {
+        assertEquals("apagar", normalizeCommand("\u200EApagar\u200F"))
+        assertEquals("status", normalizeCommand("\uFEFFstatus\u200E"))
+        assertTrue(isApagarCommand(normalizeCommand("\u200E*APAGAR*\uFEFF")))
+        assertEquals(1, parseMenuNumber("\u200E1\u200F"))
+        assertEquals(1, parseMenuNumber("\uFEFF*1*\u200E"))
+        assertEquals(1, parseMenuNumber("*\u200E1\u200F*"))
+        assertEquals(1, parseMenuNumber("opção \u200E1\u200F"))
+        assertEquals(2, parsePlainMenuNumber("\u200E2\u200F"))
+        assertEquals(3, parseQuantity("\uFEFF3\u200E"))
+        assertEquals(3, parseQuantity("\u200E*3*\u200F"))
+        assertEquals(CashAnswer.Amount(5_000L), parseCashChange("\u200E50\uFEFF"))
+    }
+
+    @Test
+    fun `apostrophe liquor brands are rejected as names and trailing newline is trimmed`() {
+        assertNull(parseOrderClientName("Jack Daniel's"))
+        assertNull(parseOrderClientName("Ballantine's"))
+        assertEquals("Jack", parseOrderClientName("Jack"))
+        assertEquals("Lucas", parseOrderClientName("Lucas\n"))
+        assertEquals("Lucas", parseOrderClientName("\r\nLucas\n"))
+        assertNull(parseOrderClientName("Lucas\nSilva"))
+    }
 }
