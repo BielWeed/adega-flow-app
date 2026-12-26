@@ -199,6 +199,63 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         editor.apply()
     }
 
+    /**
+     * Persiste a sessão ativa do `PackageInstaller` (antes de `session.commit()`) para que eventos
+     * entregues após Process Death durante o diálogo do sistema não sejam descartados.
+     */
+    internal fun writeActiveInstallSession(sessionId: Int, update: VerifiedUpdate): Boolean {
+        if (sessionId < 0) {
+            clearActiveInstallSession()
+            return false
+        }
+        return prefs.edit()
+            .putInt(KEY_ACTIVE_INSTALL_SESSION_ID, sessionId)
+            .putInt(KEY_ACTIVE_INSTALL_VERSION_CODE, update.versionCode)
+            .putString(KEY_ACTIVE_INSTALL_VERSION_NAME, update.versionName)
+            .putString(KEY_ACTIVE_INSTALL_DOWNLOAD_URL, update.downloadUrl)
+            .putString(KEY_ACTIVE_INSTALL_SHA256, update.sha256)
+            .putLong(KEY_ACTIVE_INSTALL_EXPIRES_AT, update.expiresAt)
+            .commit()
+    }
+
+    internal fun readActiveInstallSession(): PersistedInstallSession? {
+        val sessionId = prefs.getInt(KEY_ACTIVE_INSTALL_SESSION_ID, -1)
+        val versionCode = prefs.getInt(KEY_ACTIVE_INSTALL_VERSION_CODE, -1)
+        val versionName = prefs.getString(KEY_ACTIVE_INSTALL_VERSION_NAME, null) ?: return null
+        val downloadUrl = prefs.getString(KEY_ACTIVE_INSTALL_DOWNLOAD_URL, null) ?: return null
+        val sha256 = prefs.getString(KEY_ACTIVE_INSTALL_SHA256, null) ?: return null
+        val expiresAt = prefs.getLong(KEY_ACTIVE_INSTALL_EXPIRES_AT, -1L)
+        if (sessionId < 0 || versionCode <= 0 || expiresAt <= 0L) return null
+        if (!VERSION_NAME_REGEX.matches(versionName) || !SHA256_REGEX.matches(sha256)) return null
+        if (runCatching { UpdateConfiguration.secureUri(downloadUrl) }.isFailure) return null
+        return PersistedInstallSession(
+            sessionId = sessionId,
+            update = VerifiedUpdate(
+                versionCode = versionCode,
+                versionName = versionName,
+                downloadUrl = downloadUrl,
+                sha256 = sha256,
+                expiresAt = expiresAt,
+            ),
+        )
+    }
+
+    internal fun clearActiveInstallSession() {
+        if (!prefs.contains(KEY_ACTIVE_INSTALL_SESSION_ID) &&
+            !prefs.contains(KEY_ACTIVE_INSTALL_VERSION_CODE)
+        ) {
+            return
+        }
+        prefs.edit()
+            .remove(KEY_ACTIVE_INSTALL_SESSION_ID)
+            .remove(KEY_ACTIVE_INSTALL_VERSION_CODE)
+            .remove(KEY_ACTIVE_INSTALL_VERSION_NAME)
+            .remove(KEY_ACTIVE_INSTALL_DOWNLOAD_URL)
+            .remove(KEY_ACTIVE_INSTALL_SHA256)
+            .remove(KEY_ACTIVE_INSTALL_EXPIRES_AT)
+            .apply()
+    }
+
     companion object {
         internal const val PREFS_NAME: String = "barber_flow_update_prefs"
         internal const val KEY_LAST_CHECK_MS: String = "last_auto_check_ms"
@@ -219,6 +276,12 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         internal const val KEY_CACHED_ISSUED_AT: String = "cached_update_manifest_issued_at"
         internal const val KEY_CACHED_ISSUED_AT_VERSION: String = "cached_update_manifest_issued_at_version"
         internal const val KEY_MAX_MANIFEST_ISSUED_AT: String = "max_manifest_issued_at"
+        internal const val KEY_ACTIVE_INSTALL_SESSION_ID: String = "active_install_session_id"
+        internal const val KEY_ACTIVE_INSTALL_VERSION_CODE: String = "active_install_version_code"
+        internal const val KEY_ACTIVE_INSTALL_VERSION_NAME: String = "active_install_version_name"
+        internal const val KEY_ACTIVE_INSTALL_DOWNLOAD_URL: String = "active_install_download_url"
+        internal const val KEY_ACTIVE_INSTALL_SHA256: String = "active_install_sha256"
+        internal const val KEY_ACTIVE_INSTALL_EXPIRES_AT: String = "active_install_expires_at"
         private const val MAX_DIAGNOSTIC_LENGTH: Int = 120
         private val VERSION_NAME_REGEX = Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}")
         private val SHA256_REGEX = Regex("[a-f0-9]{64}")
@@ -227,6 +290,12 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 
 /** A leitura trouxe um manifesto mais velho que o mais novo que este aparelho já leu (K5): vale como se não tivesse havido leitura. */
 internal class StaleManifestReadingException : Exception()
+
+/** Snapshot mínimo da sessão do `PackageInstaller` persistido para sobreviver a Process Death. */
+internal data class PersistedInstallSession(
+    val sessionId: Int,
+    val update: VerifiedUpdate,
+)
 
 /**
  * Checagem automática silenciosa ao abrir o app:
