@@ -87,8 +87,9 @@ class OrderDetailSheetBindingsFailureTest : ClientesSheetHarness() {
             )
         }
         esperar("esperava pedido carregado na folha") {
-            nodeWithTextOrNull("Gelo 5 kg") != null
+            texts().any { it.contains("Gelo 5 kg") }
         }
+        repeat(3) { settle() }
     }
 
     private fun botaoHabilitadoOrNull(texto: String): Boolean? =

@@ -327,8 +327,7 @@ object UpdateRuntime {
      * diálogo do sistema aberto: a sessão é abandonada (como em [checkForUpdates]), então o diálogo não instala mais nada e o botão da
      * tela não reabre a confirmação. Só se chega aqui com uma consulta que DEU CERTO (falha de rede nunca chama isto), e uma operação
      * em curso (baixando, conferindo) não é interrompida: ela termina e a próxima consulta decide.
-     */
-    /**
+     *
      * Deve ser chamado com [scopeLock] adquirido; devolve o `sessionId` para abandonar fora da trava.
      */
     private fun applyNoUpdateAvailableLocked(context: Context?, nowMs: Long, readingIssuedAt: Long): Int {
