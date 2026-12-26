@@ -1409,7 +1409,7 @@ private fun CompactOrderCard(
     val showNotifyButton = OrderAction.NOTIFY_CUSTOMER in card.actions
     val headerColor = when (order.status) {
         OrderStatus.ACCEPTED -> MaterialTheme.colorScheme.primary
-        OrderStatus.OUT_FOR_DELIVERY -> BarberColors.Ok
+        OrderStatus.OUT_FOR_DELIVERY -> BarberColors.OkText
         OrderStatus.DELIVERED -> BarberColors.OkText
         OrderStatus.CANCELLED -> MaterialTheme.colorScheme.onSurfaceVariant
         OrderStatus.NEW -> MaterialTheme.colorScheme.onSurfaceVariant

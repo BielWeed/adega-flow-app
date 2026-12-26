@@ -1,5 +1,9 @@
 package com.barberflow.app.clientesconversas
 
+import java.util.Locale
+
+private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
+
 /**
  * TODOS os textos fixos da tela Clientes com conversas, nas palavras da Adega: a pessoa é cliente de PEDIDOS, o "atendente" é a
  * loja, e nenhum texto fala de barbeiro, horário ou agenda. É a fonte única da tela (o desenho do Barber Flow está em
@@ -202,7 +206,7 @@ internal object ClientesTextos {
     const val CORRIGIR_TITULO = "Corrigir conversa"
     fun corrigirIntro(nome: String): String =
         "$nome tem 2 conversas no WhatsApp. Para ninguém ver os pedidos de outra pessoa, o robô parou nas duas."
-    fun corrigirEstaConversa(nomeNoWhatsApp: String): String = "ESTA CONVERSA APARECE COMO “${nomeNoWhatsApp.uppercase()}”"
+    fun corrigirEstaConversa(nomeNoWhatsApp: String): String = "ESTA CONVERSA APARECE COMO “${nomeNoWhatsApp.uppercase(PT_BR)}”"
     const val OUTRO_CLIENTE = "É outro cliente"
     const val OUTRO_CLIENTE_SUB = "Escolher o cliente certo"
     const val SEPARAR = "Separar"

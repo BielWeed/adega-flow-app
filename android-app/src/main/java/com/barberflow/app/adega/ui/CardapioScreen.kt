@@ -119,7 +119,7 @@ internal fun cardapioSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = BarberColors.Ok,
     uncheckedThumbColor = Color.White,
     uncheckedTrackColor = SwitchOffTrackColor,
-    uncheckedBorderColor = SwitchOffTrackColor,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
 
 internal fun normalizeCardapioSearch(value: String): String {

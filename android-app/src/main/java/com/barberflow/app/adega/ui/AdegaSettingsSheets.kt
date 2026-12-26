@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,7 +72,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.domain.Neighborhood
@@ -200,7 +202,7 @@ private fun sheetSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = BarberColors.Ok,
     uncheckedThumbColor = Color.White,
     uncheckedTrackColor = UNCHECKED_SWITCH_TRACK,
-    uncheckedBorderColor = UNCHECKED_SWITCH_TRACK,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1114,6 +1116,7 @@ internal fun AdegaPixSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AdegaStoreHoursSheet(
     settings: StoreSettings,
@@ -1350,65 +1353,113 @@ internal fun AdegaStoreHoursSheet(
                     WEEKDAY_OPTIONS.maxOf { measurer.measure(it.shortLabel, dayMeasureStyle).size.width }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    // 4 dp do padding(2.dp) + 2 dp da borda + 4 dp de folga para a sigla não encostar na curva da bolinha.
-                    val availablePx = with(density) { (maxWidth / WEEKDAY_OPTIONS.size - 10.dp).coerceAtLeast(1.dp).toPx() }
-                    val dayScale = if (widestDayPx > availablePx) (availablePx / widestDayPx.toFloat()) * 0.99f else 1f
-                    val dayFontSize = dayBaseStyle.fontSize * dayScale
-                    val dayLineHeight = if (dayBaseStyle.lineHeight.isSpecified) {
-                        dayBaseStyle.lineHeight * dayScale
-                    } else {
-                        dayBaseStyle.lineHeight
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .selectableGroup(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WEEKDAY_OPTIONS.forEach { option ->
-                            val selected = selectedDay == option.dayOfWeek
-                            // A célula inteira (>= 44dp em celular de 360dp) é o alvo de toque; o círculo visível fica 4dp menor.
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .clip(CircleShape)
-                                    .semantics { contentDescription = option.fullName }
-                                    .selectable(
-                                        selected = selected,
-                                        enabled = !busy,
-                                        role = Role.RadioButton,
-                                        onClick = {
-                                            selectedDay = option.dayOfWeek
-                                            sheetError = null
-                                        },
-                                    ),
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
-                                    ),
+                    // Em telas estreitas (< 7 × 48dp) ou com fonte ampliada, quebra em FlowRow mantendo alvo >= 48×48dp e texto sem encolher.
+                    val singleRowMinWidth = 48.dp * WEEKDAY_OPTIONS.size
+                    val singleRowAvailablePx = with(density) { (maxWidth / WEEKDAY_OPTIONS.size - 10.dp).coerceAtLeast(1.dp).toPx() }
+                    val fitsSingleRow = maxWidth >= singleRowMinWidth && widestDayPx <= singleRowAvailablePx
+                    if (fitsSingleRow) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectableGroup(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WEEKDAY_OPTIONS.forEach { option ->
+                                val selected = selectedDay == option.dayOfWeek
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .semantics { contentDescription = option.fullName }
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !busy,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                selectedDay = option.dayOfWeek
+                                                sheetError = null
+                                            },
+                                        ),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(2.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = option.shortLabel,
+                                                style = dayBaseStyle.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectableGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            WEEKDAY_OPTIONS.forEach { option ->
+                                val selected = selectedDay == option.dayOfWeek
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(CircleShape)
+                                        .semantics { contentDescription = option.fullName }
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !busy,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                selectedDay = option.dayOfWeek
+                                                sheetError = null
+                                            },
+                                        )
                                         .padding(2.dp),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = option.shortLabel,
-                                            style = dayBaseStyle.copy(
-                                                fontSize = dayFontSize,
-                                                lineHeight = dayLineHeight,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            ),
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                        )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+                                        ),
+                                        modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = option.shortLabel,
+                                                style = dayBaseStyle.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                ),
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
                                     }
                                 }
                             }

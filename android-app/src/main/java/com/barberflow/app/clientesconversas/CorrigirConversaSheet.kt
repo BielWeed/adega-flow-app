@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
@@ -138,7 +138,7 @@ private fun OpcaoCorrigir(icone: ImageVector, titulo: String, sub: String, habil
             Text(text = titulo, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = cores.onSurface)
             Text(text = sub, style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant)
         }
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = cores.outline, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = cores.outline, modifier = Modifier.size(18.dp))
     }
 }
 

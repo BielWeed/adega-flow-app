@@ -1,6 +1,8 @@
 package com.barberflow.app.conversas
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -8,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.RapidTapGuard
 
@@ -25,9 +28,9 @@ internal fun BlockConfirmationDialog(
     // Já nasce marcado: impede que o segundo toque de quem abriu o diálogo confirme o bloqueio sem a dona ler.
     val tapGuard = remember { RapidTapGuard().apply { screenChanged() } }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(blockConfirmationTitle(name)) },
-        text = { Text(BLOCK_CONFIRMATION_MESSAGE) },
+        text = { Text(BLOCK_CONFIRMATION_MESSAGE, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             TextButton(
                 enabled = !busy,

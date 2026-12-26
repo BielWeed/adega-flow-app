@@ -618,7 +618,7 @@ private fun greenSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = BarberColors.Ok,
     uncheckedThumbColor = Color.White,
     uncheckedTrackColor = UNCHECKED_TRACK_COLOR,
-    uncheckedBorderColor = UNCHECKED_TRACK_COLOR,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
 
 @Composable

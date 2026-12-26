@@ -101,7 +101,10 @@ import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
+import java.util.Locale
 import java.util.UUID
+
+private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 
 private const val PRODUCT_NAME_MAX_LENGTH = 80
 private const val VARIANT_LABEL_MAX_LENGTH = 60
@@ -1554,7 +1557,7 @@ internal fun variantRowDescription(
     append(draft.label.trim().ifEmpty { "Nova embalagem" }).append(". ")
     fun price(kind: String, raw: String) {
         val cents = AdegaMoney.parseBrlCents(raw.trim())
-        append(if (cents != null) "$kind ${AdegaMoney.format(cents)}. " else "não vende ${kind.lowercase()}. ")
+        append(if (cents != null) "$kind ${AdegaMoney.format(cents)}. " else "não vende ${kind.lowercase(PT_BR)}. ")
     }
     if (temperatureApplies) {
         price("Natural", draft.naturalPrice)
@@ -1910,13 +1913,24 @@ private fun VariantSheet(
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    val enabledNow by rememberUpdatedState(enabled)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden || enabledNow },
+    )
+    val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
+        podeFechar = enabled,
+        onFechar = { if (enabledNow) onDismiss() },
+    )
+    ModalBottomSheet(
+        onDismissRequest = fechamento.aoDispensar,
+        sheetState = sheetState,
+        properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
+        VoltarDaFolha(fechamento)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

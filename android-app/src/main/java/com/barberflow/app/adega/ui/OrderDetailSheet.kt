@@ -97,7 +97,7 @@ private val SheetWarningBorder = Color(0xFFEED38B)
 private val SheetWarningText = Color(0xFF7A4900)
 private val SheetSoftPinkBg = Color(0xFFF9E5E9)
 private val SheetSoftPinkDisabledBg = Color(0xFFF4ECEE)
-private val SheetSoftPinkDisabledText = Color(0xFFA78890)
+private val SheetSoftPinkDisabledText = Color(0xFF7A5C64)
 
 /**
  * Localiza a conversa EXATA do pedido (`order.conversationId`) em `messaging_bindings`.
