@@ -98,6 +98,15 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
 )
 
 /**
+ * Voto de festa ou de bom descanso ("Feliz ano novo!", "um bom Natal", "boas festas"): precisa do voto E da ocasião, no
+ * começo da frase. "Feliz" e "Natal" sozinhos podem ser nome.
+ */
+private val WISH_REGEX = Regex(
+    "^(?:um |uma )?(?:feliz|bom|boa|boas|otimo|otima|excelente|prospero) " +
+        "(?:natal|ano|festas|entradas|virada|reveillon|feriado|feriadao|pascoa|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
+)
+
+/**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.
  * Mesmo padrão que a antiga coordenadora da agenda usava.
  */
@@ -231,7 +240,7 @@ private fun parseMoneyTokenToCents(token: String): Long? {
 
 /**
  * Valida nome de cliente no primeiro contato da adega: reutiliza [parseClientName] e recusa
- * termos típicos de pedido/cardápio para evitar gravar frase de compra como nome do cliente.
+ * termos típicos de pedido/cardápio e votos de festa para evitar gravar uma frase como nome do cliente.
  */
 internal fun parseOrderClientName(text: String): String? {
     val parsed = parseClientName(text) ?: return null
@@ -243,5 +252,6 @@ internal fun parseOrderClientName(text: String): String? {
     ) {
         return null
     }
+    if (WISH_REGEX.containsMatchIn(normalized)) return null
     return parsed
 }
