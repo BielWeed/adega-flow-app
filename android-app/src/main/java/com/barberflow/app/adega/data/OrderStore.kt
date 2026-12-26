@@ -5,6 +5,7 @@ import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CashierDay
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderDraft
@@ -31,8 +32,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import java.text.Normalizer
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 
 /**
  * [onOrderCancelled] (opcional) é chamado com o id do pedido DEPOIS que a transação do cancelamento gravou, e só quando
@@ -192,13 +195,15 @@ class OrderStore(
                 occurredAt = now,
             ),
         )
-        customersDao.rememberDelivery(
-            clientId = profile.clientId,
-            address = trimmedAddress,
-            reference = trimmedReference.ifEmpty { null },
-            neighborhoodId = priced.neighborhood.id,
-            at = now,
-        )
+        if (!isPickupNeighborhood(priced.neighborhood)) {
+            customersDao.rememberDelivery(
+                clientId = profile.clientId,
+                address = trimmedAddress,
+                reference = trimmedReference.ifEmpty { null },
+                neighborhoodId = priced.neighborhood.id,
+                at = now,
+            )
+        }
 
         CreateOrderResult.Created(OrderWithItems(order, items))
     }
@@ -361,7 +366,15 @@ class OrderStore(
         existingItems: List<OrderItem>,
         draft: OrderDraft,
     ): Boolean {
-        if (existing.clientId != draft.clientId || existing.paymentMethod != draft.paymentMethod) {
+        if (existing.clientId != draft.clientId ||
+            existing.paymentMethod != draft.paymentMethod ||
+            existing.neighborhoodId != draft.neighborhoodId ||
+            existing.deliveryAddress != draft.deliveryAddress.trim() ||
+            existing.deliveryReference != draft.deliveryReference.trim() ||
+            existing.hasLocationPin != draft.hasLocationPin ||
+            existing.cashChangeForCents != draft.cashChangeForCents ||
+            existing.totalCents != draft.expectedTotalCents
+        ) {
             return false
         }
         if (existingItems.size != draft.items.size) return false
@@ -371,9 +384,37 @@ class OrderStore(
             stored.productId == line.productId &&
                 stored.variantId == line.variantId &&
                 stored.temperature == line.temperature &&
-                stored.quantity == line.quantity
+                stored.quantity == line.quantity &&
+                (!stored.hasReturnableDepositSnapshot || stored.customerBringsDeposit == draft.customerBringsDeposit)
         }
     }
+}
+
+private val PICKUP_DIACRITICS_REGEX = Regex("\\p{M}+")
+private val PICKUP_SPACES_REGEX = Regex("\\s+")
+private val PICKUP_NEIGHBORHOOD_NAMES = setOf(
+    "retirar na loja",
+    "retirada na loja",
+    "retirar na adega",
+    "retirada na adega",
+    "retirar no local",
+    "retirada no local",
+    "retirar no balcao",
+    "retirada no balcao",
+    "retirar",
+    "retirada",
+)
+
+internal fun isPickupNeighborhood(neighborhood: Neighborhood): Boolean {
+    if (neighborhood.deliveryFeeCents != 0L) return false
+    val normalized = Normalizer.normalize(neighborhood.name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        .replace(PICKUP_DIACRITICS_REGEX, "")
+        .replace(PICKUP_SPACES_REGEX, " ")
+    return normalized in PICKUP_NEIGHBORHOOD_NAMES ||
+        normalized.startsWith("retirar na loja ") ||
+        normalized.startsWith("retirar na loja -") ||
+        normalized.startsWith("retirada na loja ") ||
+        normalized.startsWith("retirada na loja -")
 }
 
 /**

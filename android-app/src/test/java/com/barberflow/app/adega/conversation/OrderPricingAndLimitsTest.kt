@@ -332,4 +332,79 @@ class OrderPricingAndLimitsTest {
         val prompt = currentPromptOptions(state, overflowDepositCtx)
         assertTrue("deposito acima de Cents.MAX deve cair em R$ 0,00: $prompt", prompt.contains("R$ 0,00"))
     }
+
+    @Test
+    fun `paused or removed returnable item in cart is removed before bottle return or address prompt`() {
+        val pausedLitraoCatalog = AdegaTestFixture.catalog.copy(
+            products = AdegaTestFixture.catalog.products.map {
+                if (it.id == "p-skol-litrao") it.copy(inStock = false) else it
+            },
+        )
+        val pausedCtx = AdegaTestFixture.context(catalog = pausedLitraoCatalog)
+        val onlyPaused = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "miss-1",
+            cart = listOf(litraoLine(qty = 3)),
+        )
+        assertTrue(currentDepositLines(onlyPaused.cart, pausedCtx).isEmpty())
+
+        val closeOnlyPaused = machine.handle(onlyPaused, OrderInput("1"), pausedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CATEGORY, closeOnlyPaused.next.step)
+        assertTrue(closeOnlyPaused.next.cart.isEmpty())
+        assertTrue(closeOnlyPaused.reply is OrderReply.CartEmptied)
+        assertTrue(closeOnlyPaused.menuRebuilt)
+
+        // Com outro item válido, remove o indisponível no CART e não pergunta troca de casco nem endereço.
+        val mixed = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "miss-2",
+            cart = listOf(litraoLine(qty = 2), geloLine(qty = 1)),
+        )
+        val closeMixed = machine.handle(mixed, OrderInput("1"), pausedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, closeMixed.next.step)
+        assertEquals(listOf("p-gelo-filtrado"), closeMixed.next.cart.map { it.productId })
+        val summary = closeMixed.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.OUT_OF_STOCK_CONFIRM, summary.variant)
+        assertEquals(listOf("Skol Litrão 1 L · gelada"), summary.removedItems)
+        assertTrue(closeMixed.menuRebuilt)
+
+        // Chamar askBottleReturn direto com linha ausente também remove em vez de seguir para endereço.
+        val fromBottle = OrderCheckout.askBottleReturn(mixed, pausedCtx)
+        assertEquals(OrderStep.CART, fromBottle.next.step)
+        assertEquals(listOf("p-gelo-filtrado"), fromBottle.next.cart.map { it.productId })
+        assertTrue(fromBottle.menuRebuilt)
+    }
+
+    @Test
+    fun `BelowMinimum rejection from createOrder marks menuRebuilt`() {
+        val state = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "below-min-rej",
+            cart = listOf(geloLine(qty = 1, priceCents = 2200L)),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 2700L,
+        )
+        val draft = OrderDraft(
+            orderKey = "below-min-rej",
+            clientId = AdegaTestFixture.confirmedCustomer().clientId,
+            conversationId = null,
+            items = emptyList(),
+            customerBringsDeposit = null,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            deliveryAddress = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            expectedTotalCents = 2700L,
+        )
+        val rejected = machine.afterOrder(
+            state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.BelowMinimum(subtotalCents = 2200L, minimumCents = 3000L)),
+            AdegaTestFixture.context(),
+        )
+        assertEquals(OrderStep.CART, rejected.next.step)
+        assertTrue(rejected.reply is OrderReply.MinOrderNotMet)
+        assertTrue(rejected.menuRebuilt)
+    }
 }

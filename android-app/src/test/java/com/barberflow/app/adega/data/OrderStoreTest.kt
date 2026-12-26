@@ -998,4 +998,119 @@ class OrderStoreTest {
             db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'CANCELLED' WHERE id = 'sabado'")
             assertEquals("a única venda de sábado foi cancelada", LocalDate.of(2026, 12, 18), lastSale()?.businessDate)
         }
+
+    @Test
+    fun `pickup neighborhood never overwrites saved residential address`() = runBlocking {
+        val pickup = Neighborhood("b-retirar", "Retirar na loja", deliveryFeeCents = 0L, sortOrder = 3)
+        storeRepo.saveNeighborhood(pickup)
+
+        assertTrue(isPickupNeighborhood(pickup))
+        assertTrue(isPickupNeighborhood(Neighborhood("b-r2", "Retirada na Adega", deliveryFeeCents = 0L)))
+        assertFalse("bairro com nome Retiro não é retirada", isPickupNeighborhood(Neighborhood("b-retiro", "Retiro", deliveryFeeCents = 0L)))
+        assertFalse("bairro com taxa cobrada não é retirada grátis", isPickupNeighborhood(Neighborhood("b-r3", "Retirar na loja", deliveryFeeCents = 500L)))
+
+        // Sem endereço salvo: pedido de retirada não grava "vou retirar" como endereço.
+        val firstPickup = orderStore.createOrder(
+            baseDraft(
+                orderKey = "ord-pickup-first",
+                neighborhoodId = pickup.id,
+                deliveryAddress = "vou retirar",
+                deliveryReference = "",
+                expectedTotalCents = 7690L,
+            ),
+            baseNow,
+        )
+        assertTrue(firstPickup is CreateOrderResult.Created)
+        val afterFirstPickup = requireNotNull(customerRepo.profile("cli-1"))
+        assertNull(afterFirstPickup.savedAddress)
+        assertNull(afterFirstPickup.savedNeighborhoodId)
+
+        // Com endereço residencial salvo: novo pedido de retirada preserva o endereço residencial.
+        val delivery = orderStore.createOrder(
+            baseDraft(
+                orderKey = "ord-home-delivery",
+                deliveryAddress = "Rua das Flores, 120",
+                deliveryReference = "Portão azul",
+                neighborhoodId = centro.id,
+                expectedTotalCents = 8390L,
+            ),
+            baseNow + 13L * 60L * 60_000L,
+        )
+        assertTrue(delivery is CreateOrderResult.Created)
+
+        val secondPickup = orderStore.createOrder(
+            baseDraft(
+                orderKey = "ord-pickup-second",
+                neighborhoodId = pickup.id,
+                deliveryAddress = "vou retirar",
+                deliveryReference = "",
+                expectedTotalCents = 7690L,
+            ),
+            baseNow + 26L * 60L * 60_000L,
+        )
+        assertTrue(secondPickup is CreateOrderResult.Created)
+        val afterSecondPickup = requireNotNull(customerRepo.profile("cli-1"))
+        assertEquals("Rua das Flores, 120", afterSecondPickup.savedAddress)
+        assertEquals("Portão azul", afterSecondPickup.savedReference)
+        assertEquals(centro.id, afterSecondPickup.savedNeighborhoodId)
+    }
+
+    @Test
+    fun `same key with different address, neighborhood, pin, deposit, change or total is a conflict`() = runBlocking {
+        val original = baseDraft(
+            orderKey = "ord-conflict-fields",
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            expectedTotalCents = 8390L,
+        )
+        val created = (orderStore.createOrder(original, baseNow) as CreateOrderResult.Created).order
+
+        // Espaços nas pontas continuam sendo retry idêntico.
+        assertEquals(
+            CreateOrderResult.AlreadyCreated(created),
+            orderStore.createOrder(
+                original.copy(deliveryAddress = "  Rua das Flores, 123  ", deliveryReference = "  Portão azul  "),
+                baseNow + 1_000L,
+            ),
+        )
+
+        val conflicts = listOf(
+            original.copy(deliveryAddress = "Rua B, 999"),
+            original.copy(deliveryReference = "Fundos"),
+            original.copy(hasLocationPin = true),
+            original.copy(neighborhoodId = jardins.id, expectedTotalCents = 8890L),
+            original.copy(cashChangeForCents = 20_000L),
+            original.copy(expectedTotalCents = 9000L),
+        )
+        for (conflict in conflicts) {
+            assertEquals(
+                "esperava conflito para $conflict",
+                CreateOrderResult.Rejected(OrderRejection.OrderKeyConflict),
+                orderStore.createOrder(conflict, baseNow + 1_000L),
+            )
+        }
+
+        // Mesmo pedido retornável trocando customerBringsDeposit (true -> false) também é conflito.
+        val litraoItem = OrderDraftItem(
+            productId = skol.id,
+            variantId = litrao.id,
+            temperature = Temperature.COLD,
+            quantity = 3,
+            expectedUnitPriceCents = 1090L,
+        )
+        val depositDraft = baseDraft(
+            orderKey = "ord-conflict-deposit",
+            items = listOf(litraoItem),
+            customerBringsDeposit = true,
+            expectedTotalCents = 3970L,
+        )
+        assertTrue(orderStore.createOrder(depositDraft, baseNow + 13L * 60L * 60_000L) is CreateOrderResult.Created)
+        assertEquals(
+            CreateOrderResult.Rejected(OrderRejection.OrderKeyConflict),
+            orderStore.createOrder(
+                depositDraft.copy(customerBringsDeposit = false),
+                baseNow + 13L * 60L * 60_000L + 1_000L,
+            ),
+        )
+    }
 }

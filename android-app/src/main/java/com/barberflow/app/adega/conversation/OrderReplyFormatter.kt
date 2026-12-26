@@ -679,8 +679,10 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "*Previsão de entrega:* ${reply.eta}",
         )
         val pixBlock = if (reply.paymentMethod == PaymentMethod.PIX && !reply.pixKey.isNullOrBlank()) {
-            val holderSuffix = reply.pixHolder?.trim()?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            "${prefix("💸 ")}*Chave Pix:* ${reply.pixKey}$holderSuffix\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
+            val cleanKey = reply.pixKey.trim()
+            val formattedKey = if ("```" !in cleanKey) "```$cleanKey```" else cleanKey
+            val holderSuffix = reply.pixHolder?.let { safe(it).trim() }?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "${prefix("💸 ")}*Chave Pix:*$holderSuffix\n$formattedKey\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
         } else {
             ""
         }

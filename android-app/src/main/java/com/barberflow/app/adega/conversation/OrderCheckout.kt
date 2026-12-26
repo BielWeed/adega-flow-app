@@ -243,6 +243,7 @@ internal object OrderCheckout {
             ),
             isConfirmation = false,
             orderId = null,
+            menuRebuilt = true,
         )
     }
 
@@ -265,6 +266,8 @@ internal object OrderCheckout {
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
         val rebuilt = mutableListOf<CartLine>()
         val removed = mutableListOf<String>()
+        val remainingStockByVariant = mutableMapOf<String, Int>()
+        var reducedByStock = false
 
         for (item in last.items) {
             val offer = if (item.productId != null && item.variantId != null) {
@@ -276,17 +279,47 @@ internal object OrderCheckout {
                 removed += formatItemLabel(item.productNameSnapshot, item.variantLabelSnapshot, item.temperature)
                 continue
             }
-            val qty = item.quantity.coerceIn(1, ctx.settings.maxUnitsPerItem)
+            val requestedQty = item.quantity.coerceIn(1, ctx.settings.maxUnitsPerItem)
+            val stockCount = offer.variant.stockCount
             val existingIdx = rebuilt.indexOfFirst {
                 it.productId == offer.product.id &&
                     it.variantId == offer.variant.id &&
                     it.temperature == offer.temperature
             }
-            if (existingIdx >= 0) {
-                val mergedQty = (rebuilt[existingIdx].quantity + qty).coerceAtMost(ctx.settings.maxUnitsPerItem)
+            if (stockCount != null) {
+                val remaining = remainingStockByVariant.getOrPut(offer.variant.id) { stockCount }
+                if (remaining <= 0) {
+                    removed += formatItemLabel(item.productNameSnapshot, item.variantLabelSnapshot, item.temperature)
+                    reducedByStock = true
+                    continue
+                }
+                if (existingIdx >= 0) {
+                    val already = rebuilt[existingIdx].quantity
+                    val targetTotal = (already.toLong() + requestedQty.toLong())
+                        .coerceAtMost(ctx.settings.maxUnitsPerItem.toLong())
+                        .toInt()
+                    val needed = (targetTotal - already).coerceAtLeast(0)
+                    val addQty = needed.coerceAtMost(remaining)
+                    if (addQty < needed) {
+                        reducedByStock = true
+                    }
+                    if (addQty > 0) {
+                        rebuilt[existingIdx] = toCartLine(offer, quantity = already + addQty)
+                        remainingStockByVariant[offer.variant.id] = remaining - addQty
+                    }
+                } else if (rebuilt.size < OrderConversationState.MAX_CART_LINES) {
+                    val qty = requestedQty.coerceAtMost(remaining)
+                    if (qty < requestedQty) {
+                        reducedByStock = true
+                    }
+                    rebuilt += toCartLine(offer, quantity = qty)
+                    remainingStockByVariant[offer.variant.id] = remaining - qty
+                }
+            } else if (existingIdx >= 0) {
+                val mergedQty = (rebuilt[existingIdx].quantity + requestedQty).coerceAtMost(ctx.settings.maxUnitsPerItem)
                 rebuilt[existingIdx] = toCartLine(offer, quantity = mergedQty)
             } else if (rebuilt.size < OrderConversationState.MAX_CART_LINES) {
-                rebuilt += toCartLine(offer, quantity = qty)
+                rebuilt += toCartLine(offer, quantity = requestedQty)
             }
         }
 
@@ -324,6 +357,15 @@ internal object OrderCheckout {
                 feedback = "",
                 removedItems = removed,
                 variant = CartVariant.REPEAT_PARTIAL,
+            ).asRebuiltMenu()
+        }
+
+        if (reducedByStock) {
+            return openCart(
+                state = cleanBase,
+                cart = rebuilt,
+                ctx = ctx,
+                feedback = "Ajustamos as quantidades ao estoque de agora",
             ).asRebuiltMenu()
         }
 
@@ -487,6 +529,12 @@ internal object OrderCheckout {
     }
 
     fun askBottleReturn(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        val missingLines = state.cart.filter {
+            ctx.catalog.offer(it.productId, it.variantId, it.temperature) == null
+        }
+        if (missingLines.isNotEmpty()) {
+            return removeUnavailableLines(state, missingLines, ctx)
+        }
         val currentDeposits = currentDepositLines(state.cart, ctx)
         if (currentDeposits.isEmpty()) {
             return proceedAfterBottle(state.copy(customerBringsDeposit = null, reviewedTotalCents = null, softErrorCount = 0), ctx)
@@ -1574,7 +1622,7 @@ internal object OrderCheckout {
                     hasMore = catPage.hasMore,
                     hasPrevious = catPage.hasPrevious,
                 ),
-            )
+            ).asRebuiltMenu()
         }
 
         is OrderRejection.NeighborhoodUnavailable -> openNeighborhoods(
@@ -1884,6 +1932,39 @@ internal object OrderCheckout {
         fallbackLabel = line.label,
         ctx = ctx,
     )
+
+    internal fun removeUnavailableLines(
+        state: OrderConversationState,
+        lines: List<CartLine>,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val keys = lines.map { Triple(it.productId, it.variantId, it.temperature) }.toSet()
+        val removedLabels = lines.map { it.label }.distinct()
+        val remaining = state.cart.filterNot { Triple(it.productId, it.variantId, it.temperature) in keys }
+        val cleanBase = state.copy(
+            customerBringsDeposit = null,
+            paymentMethod = null,
+            cashChangeForCents = null,
+            reviewedTotalCents = null,
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+        )
+        if (remaining.isEmpty()) {
+            return openCartEmptied(cleanBase, removedLabels.joinToString(", "), ctx).asRebuiltMenu()
+        }
+        return openCart(
+            state = cleanBase,
+            cart = remaining,
+            ctx = ctx,
+            feedback = "",
+            removedItems = removedLabels,
+            variant = CartVariant.OUT_OF_STOCK_CONFIRM,
+        ).asRebuiltMenu()
+    }
 
     private fun removeUnavailableVariant(
         state: OrderConversationState,

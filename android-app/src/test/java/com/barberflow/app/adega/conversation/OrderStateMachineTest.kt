@@ -1432,7 +1432,7 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.COMPLETE, r5.next.step)
         val text = formatter.format(r5.reply!!)
         assertTrue(text.startsWith("✅ *Pedido #15 recebido, Mariana!*"))
-        assertTrue(text.contains("💸 *Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)"))
+        assertTrue(text.contains("💸 *Chave Pix:* (Adega do Zé Ltda)\n```12.345.678/0001-90```"))
     }
 
     @Test

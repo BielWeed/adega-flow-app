@@ -296,4 +296,17 @@ class AbandonedOrderTest {
         assertFalse(closing.next.hasLocationPin)
         assertNull(closing.next.address)
     }
+
+    @Test
+    fun `status at address location complement reopens neighborhoods when neighborhood was paused`() {
+        val paused = AdegaTestFixture.neighborhoods.map {
+            if (it.id == AdegaTestFixture.nbCentro.id) it.copy(active = false) else it
+        }
+        val ctx = AdegaTestFixture.context(neighborhoods = paused)
+        val status = reply(draftAt(OrderStep.ADDRESS_LOCATION_COMPLEMENT, pin = true), OrderInput("status"), ctx)
+        assertEquals(OrderStep.NEIGHBORHOOD, status.next.step)
+        assertTrue(status.menuRebuilt)
+        val nbReply = status.reply as OrderReply.ChooseNeighborhood
+        assertTrue(nbReply.afterLocation)
+    }
 }

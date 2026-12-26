@@ -204,4 +204,18 @@ class OrderInputParsingTest {
         assertEquals("Lucas", parseOrderClientName("\r\nLucas\n"))
         assertNull(parseOrderClientName("Lucas\nSilva"))
     }
+
+    @Test
+    fun `parseCashChange accepts common saturday phrases and keeps ambiguous phrase invalid`() {
+        assertEquals(CashAnswer.NoChange, parseCashChange("não preciso de troco"))
+        assertEquals(CashAnswer.NoChange, parseCashChange("não precisa de troco"))
+        assertEquals(CashAnswer.NoChange, parseCashChange("Não precisa de troco!"))
+        assertEquals(CashAnswer.Amount(5_000L), parseCashChange("troco p/ 50"))
+        assertEquals(CashAnswer.Amount(5_000L), parseCashChange("troco p/50"))
+        assertEquals(CashAnswer.Amount(5_000L), parseCashChange("p/ 50"))
+        assertEquals(CashAnswer.Amount(10_000L), parseCashChange("pago com 100"))
+        assertEquals(CashAnswer.Amount(10_000L), parseCashChange("pago com R$ 100,00"))
+        assertEquals(CashAnswer.Amount(10_000L), parseCashChange("vou dar 100"))
+        assertEquals(CashAnswer.Invalid, parseCashChange("não tenho troco"))
+    }
 }
