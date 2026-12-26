@@ -1191,71 +1191,77 @@ private fun NewOrderCard(
                 }
             }
 
-            val density = LocalDensity.current
-            if (density.fontScale >= 1.3f) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val density = LocalDensity.current
                 val measurer = rememberTextMeasurer()
                 val rejectStyle = MaterialTheme.typography.labelLarge
                 val acceptStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                // Letra grande: total na linha de cima e botões abaixo; empilha se não couberem em meia largura.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = card.totalText,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val halfWidth = (maxWidth - 8.dp) / 2
-                        val rejectNeeded = with(density) { measurer.measure("Recusar", rejectStyle).size.width.toDp() } + 30.dp
-                        val acceptNeeded = with(density) { measurer.measure("Aceitar", acceptStyle).size.width.toDp() } + 34.dp
-                        if (rejectNeeded > halfWidth || acceptNeeded > halfWidth) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OrderAcceptButton(enabled = !busy, onClick = onAccept, modifier = Modifier.fillMaxWidth())
-                                OrderRejectButton(enabled = !busy, onClick = onReject, modifier = Modifier.fillMaxWidth())
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OrderRejectButton(enabled = !busy, onClick = onReject, modifier = Modifier.weight(1f))
-                                OrderAcceptButton(enabled = !busy, onClick = onAccept, modifier = Modifier.weight(1f))
+                val rejectNeeded = with(density) { measurer.measure("Recusar", rejectStyle).size.width.toDp() } + 30.dp
+                val acceptNeeded = with(density) { measurer.measure("Aceitar", acceptStyle).size.width.toDp() } + 34.dp
+                val totalNeeded =
+                    with(density) { measurer.measure(card.totalText, MaterialTheme.typography.titleLarge).size.width.toDp() }
+                val fitsOneLine = totalNeeded + rejectNeeded + acceptNeeded + 16.dp <= maxWidth - 32.dp
+                if (density.fontScale >= 1.3f || !fitsOneLine) {
+                    // Letra grande, ou total comprido demais para dividir a linha com os botões: total em cima e botões abaixo;
+                    // empilha se não couberem em meia largura.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = card.totalText,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val halfWidth = (maxWidth - 8.dp) / 2
+                            if (rejectNeeded > halfWidth || acceptNeeded > halfWidth) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OrderAcceptButton(enabled = !busy, onClick = onAccept, modifier = Modifier.fillMaxWidth())
+                                    OrderRejectButton(enabled = !busy, onClick = onReject, modifier = Modifier.fillMaxWidth())
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OrderRejectButton(enabled = !busy, onClick = onReject, modifier = Modifier.weight(1f))
+                                    OrderAcceptButton(enabled = !busy, onClick = onAccept, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = card.totalText,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Spacer(Modifier.width(8.dp))
+                } else {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OrderRejectButton(enabled = !busy, onClick = onReject)
-                        OrderAcceptButton(enabled = !busy, onClick = onAccept)
+                        Text(
+                            text = card.totalText,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OrderRejectButton(enabled = !busy, onClick = onReject)
+                            OrderAcceptButton(enabled = !busy, onClick = onAccept)
+                        }
                     }
                 }
             }
