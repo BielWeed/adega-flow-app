@@ -98,12 +98,12 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
 )
 
 /**
- * Voto de festa ou de bom descanso ("Feliz ano novo!", "um bom Natal", "boas festas"): precisa do voto E da ocasião, no
- * começo da frase. "Feliz" e "Natal" sozinhos podem ser nome.
+ * Voto de festa ou de bom descanso ("Feliz ano novo!", "um bom Natal", "boas festas"): precisa do voto E da ocasião, um
+ * depois do outro. "Feliz" e "Natal" sozinhos podem ser nome.
  */
 private val WISH_REGEX = Regex(
-    "^(?:um |uma )?(?:feliz|bom|boa|boas|otimo|otima|excelente|prospero) " +
-        "(?:natal|ano|festas|entradas|virada|reveillon|feriado|feriadao|pascoa|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
+    "\\b(?:feliz|bom|boa|boas|otimo|otima|excelente|prospero) " +
+        "(?:natal|ano|festas|entradas|virada|reveillon|feriado|feriadao|pascoa|aniversario|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
 )
 
 /**

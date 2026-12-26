@@ -71,12 +71,14 @@ class NameAndHumanCommandTest {
             "Feliz ano novo!", "feliz ano novo 🎉", "FELIZ ANO NOVO", "Um feliz ano novo", "Feliz ano", "Bom ano novo", "Próspero ano novo",
             "Ótimo ano novo", "Feliz Natal", "Um bom Natal", "Boas festas!", "Boas entradas", "Feliz virada", "Boa virada",
             "Bom feriado", "Bom domingo", "Bom fim de semana", "Bom final de semana", "Feliz Páscoa", "Feliz dia das mães",
+            "Feliz aniversário", "Carlos feliz ano novo",
         ).forEach(::assertNotAName)
     }
 
     @Test
     fun `names that share a word with a wish are still confirmed`() {
-        listOf("Feliz", "Ana Feliz", "Natal", "Natal Souza", "João Bom", "Boaventura", "Domingos", "Pascoal", "Ana Festas").forEach {
+        listOf("Feliz", "Ana Feliz", "Natal", "Natal Souza", "João Bom", "Boaventura", "Domingos", "Pascoal", "Ana Festas", "João Natal", "Feliz Natalino",
+            "Ana Feliz Anacleto").forEach {
             assertEquals(it, listOf(OrderEffect.ConfirmName(it)), answer(it).effects)
         }
     }
