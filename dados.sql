@@ -11,9 +11,9 @@ INSERT INTO clients(id,name,phone,nameConfirmed,savedAddress,createdAt,lastOrder
  ('ens-k1','Ana Paula','34999990000',1,'Rua Inventada, 10',AGORA-86400000,AGORA-3600000),('ens-k2','Marcos Silva','34999990001',1,NULL,AGORA-86400000,AGORA-7200000);
 INSERT INTO orders(id,orderNumber,clientId,status,subtotalCents,depositTotalCents,deliveryFeeCents,totalCents,paymentMethod,pixPrepayRequired,neighborhoodId,neighborhoodName,deliveryAddress,deliveryReference,hasLocationPin,customerNameSnapshot,customerPhoneSnapshot,isNewCustomer,containsAlcohol,needsBottleExchange,estimatedDeliveryLabel,createdAt,acceptedAt,dispatchedAt,deliveredAt) VALUES
  ('ens-o1',9001,'ens-k1','NEW',122750,0,700,123450,'PIX',0,'ens-n1','Bairro Ensaio','Rua Inventada, 10','',0,'Ana Paula','34999990000',1,1,0,'40 a 60 min',AGORA-600000,NULL,NULL,NULL),
- ('ens-o2',9002,'ens-k2','ACCEPTED',4990,0,700,5690,'CARD',0,'ens-n1','Bairro Ensaio','Rua Inventada, 20','',0,'Marcos Silva','34999990001',0,1,0,'40 a 60 min',AGORA-900000,AGORA-800000,NULL,NULL),
+ ('ens-o2',9002,'ens-k2','ACCEPTED',146090,0,700,146790,'CARD',0,'ens-n1','Bairro Ensaio','Rua Inventada, 20','',0,'Marcos Silva','34999990001',0,1,0,'40 a 60 min',AGORA-900000,AGORA-800000,NULL,NULL),
  ('ens-o3',9003,'ens-k1','DELIVERED',500,0,700,1200,'CASH',0,'ens-n1','Bairro Ensaio','Rua Inventada, 10','',0,'Ana Paula','34999990000',0,1,0,'40 a 60 min',AGORA-3600000,AGORA-3500000,AGORA-3400000,AGORA-3300000);
 INSERT INTO order_items(id,orderId,productId,variantId,productNameSnapshot,variantLabelSnapshot,temperature,quantity,unitPriceCents,lineTotalCents,isAlcoholicSnapshot,hasReturnableDepositSnapshot,depositUnitCentsSnapshot,depositLineTotalCents) VALUES
- ('ens-i1','ens-o1','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',2,61375,122750,1,0,0,0),('ens-i2','ens-o2','ens-p2','ens-v3','Vinho Ensaio','Garrafa 750 ml','NONE',1,4990,4990,1,0,0,0),('ens-i3','ens-o3','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',1,500,500,1,0,0,0);
+ ('ens-i1','ens-o1','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',2,61375,122750,1,0,0,0),('ens-i2','ens-o2','ens-p2','ens-v3','Vinho Ensaio','Garrafa 750 ml','NONE',1,146090,146090,1,0,0,0),('ens-i3','ens-o3','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',1,500,500,1,0,0,0);
 COMMIT;
 PRAGMA wal_checkpoint(TRUNCATE);

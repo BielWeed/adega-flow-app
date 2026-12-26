@@ -71,10 +71,25 @@ for t in ('Pedidos','Cardápio','Clientes','Adega'):
 print('avisos',[(x['text'][:60],x['bounds']) for x in N if x['text'] and x['package']==P][:12])
 for t,nome in (('Cardápio','60-cardapio'),('Clientes','61-clientes'),('Adega','62-adega')):
     q=[x for x in achar(nos(),t) if cx(x)[1]>H*.8]
-    if q: tap(q[-1]); foto(nome)
+    if q: tap(q[-1]); serie(nome,5)
+def aba(t):
+    sh(f'am force-stop {P}'); abre(); q=[x for x in achar(nos(),t) if cx(x)[1]>H*.8]
+    if q: tap(q[-1])
+def visita(t,caminho,nome,n=5):
+    aba(t)
+    for c in caminho:
+        q=rola(c,vezes=14); diz(q is not None,'achou '+c+' em '+t)
+        if q is None: return
+        tap(q); time.sleep(1.5)
+    serie(nome,n)
+visita('Pedidos',['Marcos Silva'],'20-pedido-aberto')
+visita('Cardápio',['Cerveja Ensaio'],'30-produto')
+visita('Adega',['Bairros e taxas'],'40-bairros')
+visita('Adega',['Horário de funcionamento'],'41-horario')
+visita('Adega',['Parar álcool a partir de'],'42-alcool')
 sh(f'am force-stop {P}'); abre(); q=achar(nos(),'Instalação',False); diz(bool(q),'achou Instalação')
 if q:
-    tap(q[-1]); q=rola('Ativar o aparelho'); diz(q is not None,'achou Ativar o aparelho')
+    tap(q[-1]); serie('50-instalacao',4); [sh(f'input swipe {W//2} {int(H*.35)} {W//2} {int(H*.75)} 200') for _ in range(5)]; time.sleep(1); q=rola('Ativar o aparelho'); diz(q is not None,'achou Ativar o aparelho')
     if q is not None:
         tap(q); time.sleep(2); foto('70-ativacao')
         for t in ('Copiar','Enviar pelo WhatsApp','Colar','Ativar'):
