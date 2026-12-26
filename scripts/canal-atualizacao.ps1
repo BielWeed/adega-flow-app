@@ -74,6 +74,12 @@ function Ler-Manifesto([string]$arquivo) {
   foreach ($campo in 'versionCode', 'versionName', 'issuedAt', 'expiresAt', 'packageName', 'sha256', 'downloadUrl') {
     if (-not $m.$campo) { Parar "o manifesto $arquivo nao tem o campo $campo. Nada foi enviado." }
   }
+  foreach ($campo in 'versionCode', 'issuedAt', 'expiresAt') {
+    $valor = $m.$campo
+    if (-not (($valor -is [int]) -or ($valor -is [long])) -or $valor -le 0) {
+      Parar "o manifesto $arquivo tem $campo invalido (nao e' inteiro positivo). Nada foi enviado."
+    }
+  }
   if ($m.packageName -ne $Pacote) {
     Parar "o manifesto $arquivo e' do aplicativo $($m.packageName), nao de $Pacote. Nada foi enviado."
   }
@@ -257,7 +263,7 @@ switch ($Modo) {
     $ErrorActionPreference = 'Continue'
     $global:LASTEXITCODE = 1
     try {
-      $null = & gh release view "v$($velho.versionName)" --repo $RepoGitHub 2>&1
+      $saidaView = & gh release view "v$($velho.versionName)" --repo $RepoGitHub 2>&1
       $releaseViewExit = $LASTEXITCODE
     } catch {
       $ErrorActionPreference = $prefAnterior
@@ -266,6 +272,10 @@ switch ($Modo) {
     $ErrorActionPreference = $prefAnterior
     if ($releaseViewExit -eq 0) {
       Parar "a Release v$($velho.versionName) ainda existe no GitHub. Apague-a antes (passo R0). Nada foi enviado."
+    }
+    $textoView = ($saidaView | Out-String).Trim()
+    if ($textoView -notmatch '(?i)release not found|\bHTTP 404\b') {
+      Parar "nao consegui confirmar que a Release v$($velho.versionName) foi apagada (gh codigo $releaseViewExit): $textoView. Nada foi enviado."
     }
     $mensagem = "Canal: retirada da versao posterior a $Versao"
   }

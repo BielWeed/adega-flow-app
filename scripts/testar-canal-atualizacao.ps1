@@ -61,7 +61,10 @@ Add-Content "$env:CANAL_TESTE\gh.log" ($args -join ' ')
 $apk = "$env:CANAL_TESTE\releases\$($args[2]).apk"
 switch ($args[1]) {
   'download' { if (-not (Test-Path $apk)) { 'gh falso: release not found'; exit 1 }; Copy-Item -Force $apk (Join-Path $args[-1] 'android-app-release.apk') }
-  'view' { if (-not (Test-Path $apk)) { exit 1 } }
+  'view' {
+    if (Test-Path "$env:CANAL_TESTE\gh-view-erro") { 'HTTP 500: internal server error'; exit 1 }
+    if (-not (Test-Path $apk)) { 'release not found'; exit 1 }
+  }
   'create' { if (Test-Path "$env:CANAL_TESTE\gh-falha") { exit 1 }; Copy-Item -Force $args[3] $apk }
 }
 exit 0
@@ -269,6 +272,10 @@ exit 0
   Canal enviar retirar 0.3.9 $base; Para 'Release retirada ainda existe no GitHub' 'passo R0'
   Intacto 'Release retirada ainda existe' $antes
   SemRelease '0.4.0'
+  New-Item -ItemType File "$T\gh-view-erro" | Out-Null
+  Canal enviar retirar 0.3.9 $base; Para 'erro do gh ao conferir Release retirada' 'nao consegui confirmar que a Release'
+  Intacto 'erro do gh ao conferir Release retirada' $antes
+  Remove-Item "$T\gh-view-erro"
   Canal enviar retirar 0.3.9 $base; Passa 'enviar retirada'
   Confere 'o canal voltou a 0.3.9 (21)' ((NoAr).versionCode -eq 21) (NoAr)
   Release 23 '0.4.1'; $antes = Cabeca
@@ -316,6 +323,13 @@ exit 0
   $antes = Cabeca
   Canal enviar reassinar 0.3.9 $r; Para 'canal com expiresAt nao maior que issuedAt' 'expiresAt invalido'
   Intacto 'canal com expiresAt invalido' $antes
+  $expStr = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":1000,"expiresAt":"2000","sha256":"a","downloadUrl":"https://x"}'))
+  Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$expStr`",`"signature`":`"AAAA`"}"
+  git -C "$T\semente" commit --quiet -am 'expiresAt string'
+  git -C "$T\semente" push --quiet $remoto canal-atualizacao
+  $antes = Cabeca
+  Canal enviar reassinar 0.3.9 $r; Para 'canal com expiresAt em string' 'expiresAt invalido'
+  Intacto 'canal com expiresAt em string' $antes
   $pkgRuim = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"packageName":"com.outro.app","versionCode":21,"versionName":"0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}'))
   Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$pkgRuim`",`"signature`":`"AAAA`"}"
   git -C "$T\semente" commit --quiet -am 'packageName errado'
@@ -323,7 +337,7 @@ exit 0
   $antes = Cabeca
   Canal enviar reassinar 0.3.9 $r; Para 'canal com outro packageName' 'com.outro.app'
   Intacto 'canal com outro packageName' $antes
-  git -C "$T\semente" checkout --quiet HEAD~4 -- manifest.json
+  git -C "$T\semente" checkout --quiet HEAD~5 -- manifest.json
   git -C "$T\semente" commit --quiet -m 'restaura manifesto valido'
   git -C "$T\semente" push --quiet $remoto canal-atualizacao
 
