@@ -23,7 +23,7 @@
     <queries>
         <package android:name="com.whatsapp.w4b"/>
     </queries>
-    <application android:name=".BarberFlowApplication" android:allowBackup="false" android:icon="@drawable/ic_adega_flow" android:label="Adega Flow" android:theme="@style/Theme.BarberFlow" android:supportsRtl="true">
+    <application android:name=".BarberFlowApplication" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:icon="@drawable/ic_adega_flow" android:label="Adega Flow" android:theme="@style/Theme.BarberFlow" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/>

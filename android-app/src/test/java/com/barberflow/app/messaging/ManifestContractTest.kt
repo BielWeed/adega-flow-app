@@ -237,6 +237,25 @@ class ManifestContractTest {
         assertFalse("a variante play NÃO remove READ_CONTACTS", play.contains("CONTACTS"))
     }
 
+    @Test fun `manifest disables cloud backup and device-to-device transfer`() {
+        assertTrue(manifest.contains("""android:allowBackup="false""""))
+        assertTrue(manifest.contains("""android:dataExtractionRules="@xml/data_extraction_rules""""))
+        val rulesFile = File(moduleDir, "src/main/res/xml/data_extraction_rules.xml")
+        assertTrue("falta res/xml/data_extraction_rules.xml", rulesFile.isFile)
+
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(rulesFile)
+        fun hasRootExclude(sectionTag: String): Boolean {
+            val section = doc.getElementsByTagName(sectionTag).item(0) as? Element ?: return false
+            val excludes = section.getElementsByTagName("exclude")
+            return (0 until excludes.length).any { idx ->
+                val el = excludes.item(idx) as Element
+                el.getAttribute("domain") == "root" && el.getAttribute("path") == "."
+            }
+        }
+        assertTrue("cloud-backup deve excluir domain=root path=.", hasRootExclude("cloud-backup"))
+        assertTrue("device-transfer deve excluir domain=root path=.", hasRootExclude("device-transfer"))
+    }
+
     companion object {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         private const val TOOLS_NS = "http://schemas.android.com/tools"
