@@ -140,11 +140,19 @@ class AbandonedOrderTest {
 
     @Test
     fun `status while choosing products repeats the cart without invalidating an already delivered cart`() {
-        val status = reply(draftAt(OrderStep.CART), OrderInput("status"), AdegaTestFixture.context())
+        val ctx = AdegaTestFixture.context()
+        val deliveredCart = openCart(draftAt(OrderStep.CART), cart(), ctx, feedback = "").next
+        val status = reply(deliveredCart, OrderInput("status"), ctx)
         assertTrue("${status.reply}", status.reply is OrderReply.CartSummary)
         assertFalse("tela já entregue e inalterada não invalida o carrinho se o status falhar", status.menuRebuilt)
         assertEquals(OrderStep.CART, status.next.step)
         assertEquals(cart(), status.next.cart)
+        assertEquals(deliveredCart.menu, status.next.menu)
+
+        // Controle: com o menu do estado divergente/vazio, reapresentar o carrinho precisa marcar menuRebuilt.
+        val staleCartStatus = reply(draftAt(OrderStep.CART), OrderInput("status"), ctx)
+        assertTrue("${staleCartStatus.reply}", staleCartStatus.reply is OrderReply.CartSummary)
+        assertTrue("menu divergente deve marcar menuRebuilt", staleCartStatus.menuRebuilt)
     }
 
     @Test
