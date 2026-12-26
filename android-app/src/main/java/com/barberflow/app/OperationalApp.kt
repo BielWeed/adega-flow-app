@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.adega.ui.AdegaScreen
 import com.barberflow.app.adega.ui.CardapioScreen
 import com.barberflow.app.adega.ui.PedidosScreen
@@ -48,6 +49,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
 import com.barberflow.app.ui.shell.AppNavigationState
@@ -351,7 +353,20 @@ internal fun OperationalApp(
                         try {
                             val summary = exportBackupToUri(appContext, db, uri)
                             executionState.markCommitted()
-                            val (message, kind) = exportBackupFeedback(summary, zone)
+                            val exportZone = if (summary.ordersFromEpochMs != null) {
+                                try {
+                                    finishDespiteRotation {
+                                        withContext(Dispatchers.IO) { resolveStoreTimeZone(db) }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    zone
+                                }
+                            } else {
+                                zone
+                            }
+                            val (message, kind) = exportBackupFeedback(summary, exportZone)
                             executionState.deliverFeedback(compositionTelaId, message, kind)
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
@@ -391,28 +406,28 @@ internal fun OperationalApp(
         clearFeedback()
     }
     // Toque na notificação "versão nova" (MainActivity): abre a tela de atualizar uma vez por toque.
-    var handledOpenUpdatesRequest by remember { mutableIntStateOf(0) }
+    var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openUpdatesRequest) {
         if (openUpdatesRequest > handledOpenUpdatesRequest) {
             handledOpenUpdatesRequest = openUpdatesRequest
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
         }
     }
-    var handledOpenActivationRequest by remember { mutableIntStateOf(0) }
+    var handledOpenActivationRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openActivationRequest) {
         if (openActivationRequest > handledOpenActivationRequest) {
             handledOpenActivationRequest = openActivationRequest
             go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
         }
     }
-    var handledOpenRoboGuiaRequest by remember { mutableIntStateOf(0) }
+    var handledOpenRoboGuiaRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openRoboGuiaRequest) {
         if (openRoboGuiaRequest > handledOpenRoboGuiaRequest) {
             handledOpenRoboGuiaRequest = openRoboGuiaRequest
             go(nav.navigate(Destination.RoboGuia))
         }
     }
-    var handledOpenBateriaRequest by remember { mutableIntStateOf(0) }
+    var handledOpenBateriaRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openBateriaRequest) {
         if (openBateriaRequest > handledOpenBateriaRequest) {
             handledOpenBateriaRequest = openBateriaRequest
@@ -420,7 +435,7 @@ internal fun OperationalApp(
         }
     }
     // Toque na notificação de cliente ou de pedido (MainActivity): abre a aba pedida, uma vez por toque.
-    var handledOpenTabRequest by remember { mutableIntStateOf(0) }
+    var handledOpenTabRequest by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(openTabRequest) {
         if (openTabRequest > handledOpenTabRequest) {
             handledOpenTabRequest = openTabRequest
@@ -604,6 +619,7 @@ private fun DatabaseReadErrorScreen(onRetry: () -> Unit) {
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .ladosLivres()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

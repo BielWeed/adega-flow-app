@@ -14,10 +14,13 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.theme.BarberTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -149,6 +152,52 @@ class TestarRoboDialogTest {
         assertTrue(
             "O aviso fixo deveria continuar visível após recomeçar; textos: $afterRestartTexts",
             afterRestartTexts.any { it.contains("Nada aqui vira pedido de verdade") },
+        )
+    }
+
+    @Test(timeout = 30_000)
+    fun `keyboard and navigation bar insets do not double-pad the input bar and accessibility semantics are present`() {
+        val activity = launch()
+        val density = activity.resources.displayMetrics.density
+        val dialogDecor = ShadowDialog.getShownDialogs().last { it.isShowing }.window!!.decorView
+
+        assertFalse(
+            "Avatar decorativo 'A' não deve ser anunciado pelo TalkBack",
+            allTexts(activity).contains("A"),
+        )
+        val field = roots(activity).asReversed().flatMap { it.walk().toList() }
+            .firstOrNull { it.config.contains(SemanticsActions.SetText) }
+            ?: error("nenhum campo de texto encontrado")
+        assertTrue(
+            "Campo de texto deveria ter contentDescription persistente",
+            field.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Mensagem de teste"),
+        )
+
+        fun enviarButton(): SemanticsNode =
+            roots(activity).asReversed().flatMap { it.walk().toList() }.firstOrNull { candidate ->
+                candidate.config.contains(SemanticsActions.OnClick) &&
+                    candidate.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Enviar" }
+                    }
+            } ?: error("botão 'Enviar' não encontrado")
+
+        val telaAntes = roots(activity).last().boundsInRoot
+        val gapAntesDp = (telaAntes.bottom - enviarButton().boundsInRoot.bottom) / density
+
+        val navAndIme = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (48 * density).toInt()))
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (300 * density).toInt()))
+            .build()
+        dialogDecor.dispatchApplyWindowInsets(navAndIme.toWindowInsets()!!)
+        settle()
+
+        val telaDepois = roots(activity).last().boundsInRoot
+        val gapDepoisDp = (telaDepois.bottom - enviarButton().boundsInRoot.bottom) / density
+        assertEquals(
+            "O painel inferior deve subir apenas pelos 300dp do teclado, sem somar os 48dp da barra",
+            300f,
+            gapDepoisDp - gapAntesDp,
+            4f,
         )
     }
 }

@@ -180,7 +180,7 @@ private fun ClockTile(
         color = backgroundColor,
         border = border,
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(TILE_SHAPE)
             .selectable(
                 selected = selected,
@@ -267,17 +267,17 @@ internal fun ClockPicker(
                     .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for (row in 0 until 4) {
+                for (row in 0 until 6) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (col in 0 until 6) {
-                            val hour = row * 6 + col
+                        for (col in 0 until 4) {
+                            val hour = row * 4 + col
                             val selected = selectedHour == hour
                             val cellColor = when {
                                 selected && enabled -> MaterialTheme.colorScheme.primary
-                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
                                 enabled -> MaterialTheme.colorScheme.surface
                                 else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                             }
@@ -296,7 +296,7 @@ internal fun ClockPicker(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(HOUR_CELL_SHAPE)
                                     .selectable(
                                         selected = selected,
@@ -369,7 +369,7 @@ internal fun ClockPicker(
                             shadowElevation = if (selected && minutesEnabled) 1.dp else 0.dp,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(MINUTE_SEGMENT_SHAPE)
                                 .selectable(
                                     selected = selected,

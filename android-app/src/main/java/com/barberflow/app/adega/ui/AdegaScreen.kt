@@ -618,7 +618,7 @@ private fun greenSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = BarberColors.Ok,
     uncheckedThumbColor = Color.White,
     uncheckedTrackColor = UNCHECKED_TRACK_COLOR,
-    uncheckedBorderColor = UNCHECKED_TRACK_COLOR,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
 
 @Composable
@@ -676,10 +676,10 @@ private fun SettingsValueRow(
             val measurer = rememberTextMeasurer()
             val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
             val valueStyle = MaterialTheme.typography.bodyMedium
-            val wordPx = remember(title, titleStyle, density) {
+            val wordPx = remember(title, titleStyle, density, measurer) {
                 title.split(' ').maxOf { measurer.measure(it, titleStyle).size.width }
             }
-            val valuePx = remember(value, valueStyle, density) { measurer.measure(value, valueStyle).size.width }
+            val valuePx = remember(value, valueStyle, density, measurer) { measurer.measure(value, valueStyle).size.width }
             val sidePx = with(density) { minOf(valuePx, 175.dp.roundToPx()) + 8.dp.roundToPx() }
             val below = wordPx + sidePx > constraints.maxWidth
             val titleText: @Composable (Modifier) -> Unit = { textModifier ->

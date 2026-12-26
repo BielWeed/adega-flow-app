@@ -165,18 +165,58 @@ internal fun operationalExecute(
     onBusyChange(true)
     val job = try {
         scope.launch {
-            var finished: String? = null
+            var outcome: Result<String>? = null
+            var delivered = false
             try {
-                onFeedback(withContext(dispatcher) { block().also { finished = it } }, FeedbackKind.SUCCESS)
+                val message = withContext(dispatcher) {
+                    try {
+                        block().also { outcome = Result.success(it) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        outcome = Result.failure(failure)
+                        throw failure
+                    }
+                }
+                delivered = true
+                onFeedback(message, FeedbackKind.SUCCESS)
             } catch (cancelled: CancellationException) {
-                // Girar cancela a volta à thread principal mesmo com a ação já concluída: o aviso segue para a tela recriada.
-                // Vazio não segue: é a falha que a folha já mostrou, e quem espera a gravação precisa saber que ela não houve.
-                finished?.takeIf { it.isNotEmpty() }?.let { onFeedback(it, FeedbackKind.SUCCESS) }
+                // Girar cancela a volta à thread principal mesmo com a ação já concluída: sucesso não vazio, ressalva ou erro
+                // seguem para a tela recriada. Vazio não segue: é a falha que a folha já mostrou, e quem espera a gravação
+                // precisa saber que ela não houve.
+                if (!delivered) {
+                    outcome?.fold(
+                        onSuccess = { message ->
+                            if (message.isNotEmpty()) {
+                                delivered = true
+                                onFeedback(message, FeedbackKind.SUCCESS)
+                            }
+                        },
+                        onFailure = { failure ->
+                            when (failure) {
+                                is FeedbackNotice -> {
+                                    delivered = true
+                                    onFeedback(failure.message.orEmpty(), FeedbackKind.WARNING)
+                                }
+                                is Exception -> {
+                                    delivered = true
+                                    onFeedback(feedbackErrorMessage(failure), FeedbackKind.ERROR)
+                                }
+                            }
+                        },
+                    )
+                }
                 throw cancelled
             } catch (notice: FeedbackNotice) {
-                onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)
+                if (!delivered) {
+                    delivered = true
+                    onFeedback(notice.message.orEmpty(), FeedbackKind.WARNING)
+                }
             } catch (error: Exception) {
-                onFeedback(feedbackErrorMessage(error), FeedbackKind.ERROR)
+                if (!delivered) {
+                    delivered = true
+                    onFeedback(feedbackErrorMessage(error), FeedbackKind.ERROR)
+                }
             } finally {
                 if (inFlight.compareAndSet(true, false)) {
                     onBusyChange(false)

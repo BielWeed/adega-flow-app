@@ -83,6 +83,7 @@ import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
@@ -118,7 +119,7 @@ internal fun cardapioSwitchColors() = SwitchDefaults.colors(
     checkedBorderColor = BarberColors.Ok,
     uncheckedThumbColor = Color.White,
     uncheckedTrackColor = SwitchOffTrackColor,
-    uncheckedBorderColor = SwitchOffTrackColor,
+    uncheckedBorderColor = MaterialTheme.colorScheme.outline,
 )
 
 internal fun normalizeCardapioSearch(value: String): String {
@@ -566,7 +567,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
         }
 
-        if (!readFailed) {
+        if (catalogLoaded && !host.busy) {
             FloatingActionButton(
                 onClick = {
                     editingProductId = null
@@ -733,13 +734,7 @@ private fun CardapioSearchBar(
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (query.isEmpty()) {
-                            Text(
-                                text = SEARCH_PLACEHOLDER,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            DicaDaBusca(SEARCH_PLACEHOLDER, curta = "Buscar")
                         }
                         innerTextField()
                     }
@@ -869,8 +864,6 @@ private fun CardapioProductRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!product.inStock) {

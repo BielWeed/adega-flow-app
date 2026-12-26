@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -93,13 +94,17 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
+import java.util.Locale
 import java.util.UUID
+
+private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 
 private const val PRODUCT_NAME_MAX_LENGTH = 80
 private const val VARIANT_LABEL_MAX_LENGTH = 60
@@ -619,12 +624,39 @@ internal fun ProductEditSheet(
             PACKAGING_PRESETS.none { it.fillValue.equals(draft.label.trim(), ignoreCase = true) }
     }
 
-    var nameError by remember(formKey) { mutableStateOf<String?>(null) }
-    var categoryError by remember(formKey) { mutableStateOf<String?>(null) }
-    var variantsError by remember(formKey) { mutableStateOf<String?>(null) }
+    var nameError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var categoryError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var variantsError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var variantErrors by remember(formKey) { mutableStateOf<Map<String, VariantFieldErrors>>(emptyMap()) }
     var sheetError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
+    var validationAttempted by rememberSaveable(formKey) { mutableStateOf(false) }
     var confirmArchive by rememberSaveable(formKey) { mutableStateOf(false) }
+    val archiveTapGuard = remember(formKey) { RapidTapGuard() }
+
+    LaunchedEffect(formKey) {
+        if (sheetError != null && validationAttempted && variantErrors.isEmpty()) {
+            val restored = try {
+                validateProductEditForm(
+                    productId = targetProductId,
+                    existing = existing,
+                    copyFrom = copyFrom,
+                    defaultSortOrder = defaultSortOrder,
+                    rawName = name,
+                    categoryId = categoryId,
+                    categories = categories,
+                    isAlcoholic = isAlcoholic,
+                    isCombo = isCombo,
+                    temperatureApplies = temperatureApplies,
+                    drafts = variants,
+                )
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (restored != null && restored.variantErrors.isNotEmpty()) {
+                variantErrors = restored.variantErrors
+            }
+        }
+    }
     var salvandoAcao by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var salvandoCategoriaId by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var falhaSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
@@ -1018,8 +1050,11 @@ internal fun ProductEditSheet(
                         // Com a folha rolada até o fim, os erros do topo ficam fora da vista; este resumo junto
                         // do botão (liveRegion) mostra o que falta e faz o leitor de tela anunciar.
                         // O caractere invisível alterna a cada Salvar: texto igual não seria anunciado de novo.
+                        validationAttempted = true
                         noticeTick += 1
                         sheetError = validationSummary + if (noticeTick % 2 == 0) "\u200B" else ""
+                    } else {
+                        validationAttempted = false
                     }
                     if (validation.isValid) {
                         val productToSave = validation.parsedProduct
@@ -1192,6 +1227,8 @@ internal fun ProductEditSheet(
                     enabled = !host.busy,
                     onClick = {
                         sheetError = null
+                        // Evita que o segundo toque confirme "Confirmar" no diálogo que acabou de abrir.
+                        archiveTapGuard.screenChanged()
                         confirmArchive = true
                     },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1270,7 +1307,12 @@ internal fun ProductEditSheet(
 
     if (confirmArchive && existing != null) {
         AlertDialog(
-            onDismissRequest = { if (!host.busy) confirmArchive = false },
+            onDismissRequest = {
+                if (!host.busy) {
+                    archiveTapGuard.screenChanged()
+                    confirmArchive = false
+                }
+            },
             title = { Text("Tirar do cardápio?") },
             text = {
                 Text("${existing.name} deixa de aparecer no cardápio e no robô. Pedidos antigos continuam salvos.")
@@ -1280,34 +1322,36 @@ internal fun ProductEditSheet(
                     enabled = !host.busy,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
-                        confirmArchive = false
-                        val targetId = existing.id
-                        val targetName = existing.name
-                        falhaSeqAoIniciar = executionState?.failureSeq ?: 0
-                        commitSeqAoIniciar = executionState?.commitSeq ?: 0
-                        salvandoAcao = "arquivar"
-                        salvandoCategoriaId = null
-                        host.execute {
-                            runInsideOverlay(
-                                onError = {
-                                    salvandoAcao = null
-                                    salvandoCategoriaId = null
-                                    sheetError = it
-                                },
-                            ) {
-                                finishDespiteRotation {
-                                    val latest = repo.snapshot().product(targetId) ?: existing
-                                    if (!repo.saveProduct(latest.copy(active = false))) {
-                                        throw FeedbackNotice("Não foi possível atualizar o produto.")
+                        archiveTapGuard.tap {
+                            confirmArchive = false
+                            val targetId = existing.id
+                            val targetName = existing.name
+                            falhaSeqAoIniciar = executionState?.failureSeq ?: 0
+                            commitSeqAoIniciar = executionState?.commitSeq ?: 0
+                            salvandoAcao = "arquivar"
+                            salvandoCategoriaId = null
+                            host.execute {
+                                runInsideOverlay(
+                                    onError = {
+                                        salvandoAcao = null
+                                        salvandoCategoriaId = null
+                                        sheetError = it
+                                    },
+                                ) {
+                                    finishDespiteRotation {
+                                        val latest = repo.snapshot().product(targetId) ?: existing
+                                        if (!repo.saveProduct(latest.copy(active = false))) {
+                                            throw FeedbackNotice("Não foi possível atualizar o produto.")
+                                        }
                                     }
+                                    executionState?.markCommitted()
+                                    updateScreenAfterSave {
+                                        salvandoAcao = null
+                                        salvandoCategoriaId = null
+                                        onArchived()
+                                    }
+                                    "$targetName tirado do cardápio."
                                 }
-                                executionState?.markCommitted()
-                                updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoCategoriaId = null
-                                    onArchived()
-                                }
-                                "$targetName tirado do cardápio."
                             }
                         }
                     },
@@ -1318,7 +1362,10 @@ internal fun ProductEditSheet(
             dismissButton = {
                 TextButton(
                     enabled = !host.busy,
-                    onClick = { confirmArchive = false },
+                    onClick = {
+                        archiveTapGuard.screenChanged()
+                        confirmArchive = false
+                    },
                 ) {
                     Text("Voltar")
                 }
@@ -1510,7 +1557,7 @@ internal fun variantRowDescription(
     append(draft.label.trim().ifEmpty { "Nova embalagem" }).append(". ")
     fun price(kind: String, raw: String) {
         val cents = AdegaMoney.parseBrlCents(raw.trim())
-        append(if (cents != null) "$kind ${AdegaMoney.format(cents)}. " else "não vende ${kind.lowercase()}. ")
+        append(if (cents != null) "$kind ${AdegaMoney.format(cents)}. " else "não vende ${kind.lowercase(PT_BR)}. ")
     }
     if (temperatureApplies) {
         price("Natural", draft.naturalPrice)
@@ -1544,8 +1591,11 @@ private fun VariantSummaryTable(
     val measurer = rememberTextMeasurer()
     val headerStyle = MaterialTheme.typography.labelMedium
     val priceStyle = MaterialTheme.typography.bodyMedium
-    // Quando título ou preço não cabe em 76 dp (ex.: letra 2x), nome/avisos sobem e os preços dividem a largura.
-    val stacked = remember(variants, temperatureApplies, headerStyle, priceStyle, density) {
+    val nameStyle = MaterialTheme.typography.titleMedium
+    val warningStyle = MaterialTheme.typography.bodySmall
+    // Quando título/preço não cabe em 76 dp ou não sobra espaço para a maior palavra da embalagem/aviso (ex.: letra 2x),
+    // nome/avisos sobem e os preços dividem a largura.
+    val priceOverflow = remember(variants, temperatureApplies, headerStyle, priceStyle, density, measurer) {
         val columnWidthPx = with(density) { PRICE_COLUMN_WIDTH.toPx() }
         val headers = if (temperatureApplies) listOf("Natural", "Gelada") else listOf("Preço")
         val maxHeaderPx = headers
@@ -1565,6 +1615,25 @@ private fun VariantSummaryTable(
             .maxOfOrNull { measurer.measure(it, priceStyle).size.width } ?: 0
         maxOf(maxHeaderPx, maxPricePx) > columnWidthPx
     }
+    val maxLeftWordPx = remember(variants, temperatureApplies, variantErrors, productInStock, nameStyle, warningStyle, density, measurer) {
+        variants.maxOfOrNull { draft ->
+            val labelText = draft.label.trim().ifEmpty { "Nova embalagem" }
+            val labelPx = labelText.split(' ')
+                .filter { it.isNotEmpty() }
+                .maxOfOrNull { measurer.measure(it, nameStyle).size.width } ?: 0
+            val errorText = variantErrors[draft.id]?.takeIf { it.hasAny }?.let(::variantErrorSummary)
+            val infoTexts = if (errorText != null) {
+                listOf(errorText)
+            } else {
+                variantDraftWarnings(draft, temperatureApplies, productInStock).map { it.first }
+            }
+            val infoPx = infoTexts.asSequence()
+                .flatMap { it.split(' ').asSequence() }
+                .filter { it.isNotEmpty() }
+                .maxOfOrNull { measurer.measure(it, warningStyle).size.width } ?: 0
+            maxOf(labelPx, infoPx)
+        } ?: 0
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1572,7 +1641,12 @@ private fun VariantSummaryTable(
         color = MaterialTheme.colorScheme.background,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val fixedSidePx = with(density) {
+                (if (temperatureApplies) PRICE_COLUMN_WIDTH * 2 else PRICE_COLUMN_WIDTH).toPx() + CHEVRON_WIDTH.toPx()
+            }
+            val stacked = priceOverflow || maxLeftWordPx > (constraints.maxWidth - fixedSidePx)
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1726,6 +1800,7 @@ private fun VariantSummaryTable(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 }
             }
+            }
         }
     }
 }
@@ -1838,13 +1913,24 @@ private fun VariantSheet(
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
+    val enabledNow by rememberUpdatedState(enabled)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden || enabledNow },
+    )
+    val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
+        podeFechar = enabled,
+        onFechar = { if (enabledNow) onDismiss() },
+    )
+    ModalBottomSheet(
+        onDismissRequest = fechamento.aoDispensar,
+        sheetState = sheetState,
+        properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
+        VoltarDaFolha(fechamento)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

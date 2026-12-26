@@ -908,7 +908,7 @@ private fun BotaoDetalhe(rotulo: String, icone: ImageVector?, estilo: Estilo, ha
         Estilo.SUAVE -> { fundo = cores.primaryContainer; tom = cores.onPrimaryContainer; borda = null }
         Estilo.PERIGO -> { fundo = cores.surface; tom = cores.error; borda = BorderStroke(1.5.dp, cores.error) }
         Estilo.NEUTRO -> { fundo = cores.surface; tom = cores.onSurface; borda = BorderStroke(1.dp, cores.outline) }
-        Estilo.DESLIGADO -> { fundo = cores.surfaceVariant; tom = BarberColors.DarkCardLabel; borda = null }
+        Estilo.DESLIGADO -> { fundo = cores.surfaceVariant; tom = cores.onSurfaceVariant; borda = null }
     }
     Surface(
         onClick = onClick,

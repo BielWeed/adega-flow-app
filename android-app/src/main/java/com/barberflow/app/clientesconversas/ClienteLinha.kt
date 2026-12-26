@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.EmojiPeople
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.HelpOutline
@@ -44,6 +44,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.theme.BarberColors
 
 /** O desenho de cada ícone de estado (significado fixo, ver `ConversaIcone`). */
@@ -91,15 +92,19 @@ internal fun ClienteLinha(
     val ehTelefone = linha.nome.none { it.isLetter() }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val coluna = with(densidade) { (maxWidth - FORA_DA_COLUNA).roundToPx() }
+        val dataLarguraPx = linha.data?.let { medidor.measure(it, estiloDaData).size.width } ?: 0
+        val nomeLarguraPx = medidor.measure(linha.nome, estiloDoNome).size.width
+        val espacoDataPx = with(densidade) { 12.dp.roundToPx() }
+        val naoCabeAoLado = nomeLarguraPx + dataLarguraPx + espacoDataPx > coluna
         val dataEmbaixo = linha.data != null && (
             densidade.fontScale >= ESCALA_DATA_EMBAIXO ||
-                (
-                    (densidade.fontScale > 1f || ehTelefone) &&
-                        medidor.measure(linha.nome, estiloDoNome).size.width +
-                        medidor.measure(linha.data, estiloDaData).size.width +
-                        with(densidade) { 12.dp.roundToPx() } > coluna
-                    )
+                (naoCabeAoLado && (densidade.fontScale > 1f || ehTelefone || nomeLarguraPx <= coluna))
             )
+        val estiloFinalDoNome = if (dataEmbaixo) {
+            estiloSemPartirPalavra(linha.nome, estiloDoNome, coluna, medidor)
+        } else {
+            estiloDoNome
+        }
         // Embaixo de "Volta sozinho às 10:06" uma hora solta confunde: ali ela diz o que é.
         val data = if (dataEmbaixo && linha.terceiraLinha != null) linha.data?.let(ClientesTextos::ultimaMensagem) else linha.data
         val descricao = listOfNotNull(linha.nome, linha.segundaLinha, linha.terceiraLinha, data).joinToString(", ")
@@ -118,13 +123,9 @@ internal fun ClienteLinha(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = linha.nome,
-                        style = estiloDoNome,
+                        style = estiloFinalDoNome,
                         color = cores.onSurface,
-                        maxLines = when {
-                            !dataEmbaixo -> 1
-                            ehTelefone -> Int.MAX_VALUE
-                            else -> 2
-                        },
+                        maxLines = if (dataEmbaixo) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
@@ -148,7 +149,7 @@ internal fun ClienteLinha(
             }
             Spacer(Modifier.width(8.dp))
             Icon(
-                imageVector = Icons.Outlined.ChevronRight,
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = cores.outline,
                 modifier = Modifier.size(18.dp),

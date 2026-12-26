@@ -305,6 +305,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.doesNotShow("Número bloqueado")
 
         // Tocar em "Bloquear número" abre confirmação e ainda não grava no banco.
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows(
             "Bloquear Ana Paula?",
@@ -327,6 +328,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.shows("Bloquear número")
 
         // Confirmar grava blocked = true somente na conversa da Ana e troca o botão por "Número bloqueado".
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
@@ -365,6 +367,7 @@ class OrderDetailBlockTest : ShellHarness() {
         assertTrue(StoreRequestAlerts(app).raise(chatMarcos, "Marcos Silva"))
         activity.shows("#1", "Ana Paula")
         activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Bloquear")
@@ -388,6 +391,7 @@ class OrderDetailBlockTest : ShellHarness() {
         val activity = launch(null)
         activity.shows("#1", "Ana Paula")
         activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
@@ -413,6 +417,7 @@ class OrderDetailBlockTest : ShellHarness() {
         val activity = launch(null)
         activity.shows("#1", "Ana Paula")
         activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Não achei a conversa deste pedido. Bloqueie pelo WhatsApp.")
         activity.doesNotShow("Bloquear Ana Paula?")
@@ -445,6 +450,7 @@ class OrderDetailBlockTest : ShellHarness() {
         val activity = launch(null)
         activity.shows("#1", "Ana Paula")
         activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
@@ -488,6 +494,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Ver todos")
         activity.shows("#1", "Marcos Silva")
         activity.click("Marcos Silva")
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Marcos Silva?", "Bloquear")
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
@@ -539,6 +546,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Ana Paula")
         activity.shows("Bloquear número")
 
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
 
@@ -575,6 +583,7 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Ana Paula")
         activity.shows("Aceitar", "Bloquear número")
 
+        activity.awaitEnabled("Bloquear número")
         activity.click("Bloquear número")
         activity.shows("Bloquear Ana Paula?", "Bloquear")
         tapAt += 500L

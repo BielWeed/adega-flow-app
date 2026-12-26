@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlin.math.roundToInt
@@ -51,6 +55,48 @@ fun Modifier.safeBottomBarPadding(): Modifier = composed {
         }
         .padding(bottom = with(density) { maxOf(ownInset, overlap).toDp() })
 }
+
+/**
+ * Bottom padding for a bar anchored to the bottom of its window that also stays above the keyboard:
+ * takes `maxOf(ownNavInset, hostNavOverlap, imeInset)` and consumes the bottom `navigationBars` and
+ * `ime` insets so they never stack (Android 11–15 already include the navigation bar inside `ime`).
+ */
+fun Modifier.safeBottomBarOrImePadding(): Modifier = composed {
+    val activity = LocalContext.current.hostActivity()
+    var overlap by remember { mutableIntStateOf(0) }
+    val navInsets = WindowInsets.navigationBars
+    val imeInsets = WindowInsets.ime
+    val bottomInsets = remember(navInsets, imeInsets, overlap) {
+        object : WindowInsets {
+            override fun getLeft(density: Density, layoutDirection: LayoutDirection): Int = 0
+            override fun getTop(density: Density): Int = 0
+            override fun getRight(density: Density, layoutDirection: LayoutDirection): Int = 0
+            override fun getBottom(density: Density): Int = effectiveBottomInsetPx(
+                ownNavInset = navInsets.getBottom(density),
+                hostNavOverlap = overlap,
+                imeInset = imeInsets.getBottom(density),
+            )
+        }
+    }
+    this
+        .onGloballyPositioned { coordinates ->
+            val decor = activity?.window?.decorView ?: return@onGloballyPositioned
+            val insets = ViewCompat.getRootWindowInsets(decor) ?: return@onGloballyPositioned
+            val hostNav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val decorTop = IntArray(2).also(decor::getLocationOnScreen)[1]
+            val measured = bottomOverlapPx(
+                barBottomOnScreen = coordinates.localToScreen(Offset(0f, coordinates.size.height.toFloat())).y.roundToInt(),
+                hostBottomOnScreen = decorTop + decor.height,
+                hostNavigationInset = hostNav,
+            )
+            if (measured != overlap) overlap = measured
+        }
+        .windowInsetsPadding(bottomInsets)
+}
+
+/** Effective bottom inset in px when navigation bar, host overlap, and IME may overlap. */
+internal fun effectiveBottomInsetPx(ownNavInset: Int, hostNavOverlap: Int, imeInset: Int): Int =
+    maxOf(ownNavInset, hostNavOverlap, imeInset)
 
 /** How many pixels of the bar's bottom edge fall inside the host's navigation bar area (never negative). */
 internal fun bottomOverlapPx(barBottomOnScreen: Int, hostBottomOnScreen: Int, hostNavigationInset: Int): Int =

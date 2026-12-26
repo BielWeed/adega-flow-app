@@ -20,4 +20,21 @@ class SafeBottomPaddingTest {
     fun `bar above the safe area never produces negative padding`() {
         assertEquals(0, bottomOverlapPx(barBottomOnScreen = 1500, hostBottomOnScreen = 2220, hostNavigationInset = 126))
     }
+
+    @Test
+    fun `closed keyboard keeps the larger of own nav inset and host overlap`() {
+        assertEquals(63, effectiveBottomInsetPx(ownNavInset = 0, hostNavOverlap = 63, imeInset = 0))
+        assertEquals(126, effectiveBottomInsetPx(ownNavInset = 126, hostNavOverlap = 0, imeInset = 0))
+    }
+
+    @Test
+    fun `open keyboard never stacks navigation bar height on top of ime inset`() {
+        // Android 11-15 already include the navigation bar height inside WindowInsets.ime.
+        assertEquals(900, effectiveBottomInsetPx(ownNavInset = 126, hostNavOverlap = 126, imeInset = 900))
+    }
+
+    @Test
+    fun `host overlap larger than partial ime animation frame wins without stacking`() {
+        assertEquals(126, effectiveBottomInsetPx(ownNavInset = 0, hostNavOverlap = 126, imeInset = 40))
+    }
 }

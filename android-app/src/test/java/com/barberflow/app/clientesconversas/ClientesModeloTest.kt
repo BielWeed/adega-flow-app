@@ -742,4 +742,25 @@ class ClientesModeloTest {
         assertFalse(linha.marcador)
         assertEquals(listOf(r1.conversationId, r2.conversationId, marcRodrigo.conversationId), linha.conversationIds)
     }
+
+    @Test
+    fun `unloaded conversations without error do not claim the robot answers or show the error card`() {
+        val ana = cliente("Ana Paula", "(34) 99100-0010")
+        val conv = conversa("a1", "Ana Zap", ana.id, at("09:05"))
+        val modelo = montarClientes(
+            clients = listOf(ana),
+            bindings = listOf(conv),
+            sessions = emptyList(),
+            now = now,
+            zone = zone,
+            filtro = FiltroClientes.TODOS,
+            busca = "",
+            erro = false,
+            conversasLidas = false,
+        )
+        assertNull("sem erro de leitura, não vira cartão de erro", modelo.vazio)
+        assertEquals(0, modelo.atendendoAgora)
+        val linha = modelo.linhas.single()
+        assertEquals(ConversaEstado.NaoConferido, linha.estado)
+    }
 }

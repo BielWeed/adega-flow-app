@@ -6,6 +6,9 @@ import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.isWaitingForStore
 import com.barberflow.app.messaging.pauseExpired
 import com.barberflow.app.messaging.sharedClientIds
+import java.util.Locale
+
+private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 
 private const val MIN_PLAUSIBLE_EPOCH_MS = 1_577_836_800_000L // 2020-01-01T00:00:00Z
 private const val MINUTE_MS = 60_000L
@@ -52,7 +55,7 @@ internal fun waitingForStore(
                 requestedAt = binding.attentionAt?.takeIf { it > 0L } ?: session.updatedAt.takeIf { it > 0L },
             )
         }
-        .sortedWith(compareBy<WaitingForStore> { it.requestedAt ?: Long.MAX_VALUE }.thenBy { it.name.lowercase() })
+        .sortedWith(compareBy<WaitingForStore> { it.requestedAt ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(PT_BR) })
         .toList()
 }
 

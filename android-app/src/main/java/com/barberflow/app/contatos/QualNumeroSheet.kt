@@ -125,7 +125,7 @@ private fun OpcaoDeNumero(numero: NumeroContato, selecionada: Boolean, onClick: 
                     .size(20.dp)
                     .clip(CircleShape)
                     .background(cores.surface, CircleShape)
-                    .border(2.dp, if (selecionada) tinta else BarberColors.DarkCardLabel, CircleShape),
+                    .border(2.dp, if (selecionada) tinta else cores.outline, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 if (selecionada) Box(Modifier.size(10.dp).clip(CircleShape).background(tinta))

@@ -383,6 +383,7 @@ class DatabaseReadFailureDefectsTest {
             check(switchNode.config[SemanticsActions.OnClick].action!!.invoke()) { "a chave do robô recusou o toque" }
             settle()
             activity.shows("Desligar o robô para todos?", "Desligar")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
             activity.click("Desligar")
 
             awaitCondition { settings.paused }

@@ -101,6 +101,15 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         esperarPedidoCarregado()
     }
 
+    private fun esperarHabilitado(texto: String) {
+        esperar("esperava '$texto' habilitado na folha") {
+            roots().asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == texto } }
+            }?.isEnabled() == true
+        }
+    }
+
     private fun esperarPedidoCarregado() {
         esperar("esperava itens do pedido carregados na folha") {
             texts().any { it.contains("Bebida 12 350 ml") }
@@ -201,6 +210,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         assertTrue("a folha precisa estar rolada até o rodapé; scroll=$rolagemAntes", rolagemAntes > 0f)
 
         // Sem conversa vinculada em messaging_bindings, "Bloquear número" grava ORDER_CONVERSATION_NOT_FOUND.
+        esperarHabilitado("Bloquear número")
         clicar("Bloquear número")
         esperarAvisoVisivel(ORDER_CONVERSATION_NOT_FOUND)
         confereAvisoAssertivo(ORDER_CONVERSATION_NOT_FOUND)
@@ -216,6 +226,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         val avisoEscondido = requireNotNull(noNaFolhaComTextoOrNull(ORDER_CONVERSATION_NOT_FOUND))
         confereForaDaAreaVisivel(avisoEscondido, "aviso antes da segunda tentativa")
 
+        esperarHabilitado("Bloquear número")
         clicar("Bloquear número")
         esperarAvisoVisivel(ORDER_CONVERSATION_NOT_FOUND)
         val rolagemDepoisRepetido = posicaoRolagem()
@@ -257,6 +268,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         abrirFolhaPedido()
 
         rolarFolhaDoTopoAteOFim()
+        esperarHabilitado("Bloquear número")
         clicar("Bloquear número")
         esperarAvisoVisivel(ORDER_CONVERSATION_NOT_FOUND)
 
@@ -276,6 +288,7 @@ class OrderDetailSheetAvisoRolagemTest : ClientesSheetHarness() {
         // Depois de girar, uma nova ação no rodapé volta a rolar até o aviso.
         rolarFolhaDoTopoAteOFim()
         val rolagemNoFim = posicaoRolagem()
+        esperarHabilitado("Bloquear número")
         clicar("Bloquear número")
         esperarAvisoVisivel(ORDER_CONVERSATION_NOT_FOUND)
         assertTrue(

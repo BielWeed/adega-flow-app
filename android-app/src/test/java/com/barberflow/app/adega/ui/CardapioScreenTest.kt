@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -14,6 +15,7 @@ import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductSuggestions
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.ui.FreshSandboxRunner
+import com.barberflow.app.ui.RAPID_TAP_MS
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
 import com.barberflow.app.ui.rapidTapClock
@@ -29,7 +31,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /** Testes de tela da aba Cardápio (contagem, em falta num toque, cadastro/edição, validação e busca). */
 @RunWith(FreshSandboxRunner::class)
@@ -480,6 +484,7 @@ class CardapioScreenTest : ShellHarness() {
         activity.click("Tirar do cardápio")
         activity.shows("Tirar do cardápio?", "Confirmar")
         activity.awaitEnabled("Confirmar")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         activity.click("Confirmar")
 
         val afterArchive = awaitDb({ repo.snapshot() }, { it.product("p-gelo")?.active == false })
@@ -1343,6 +1348,7 @@ class CardapioScreenTest : ShellHarness() {
         activity.click("Tirar do cardápio")
         activity.shows("Tirar do cardápio?", "Confirmar")
         activity.awaitEnabled("Confirmar")
+        tapAt += RAPID_TAP_MS
         activity.click("Confirmar")
         awaitDb({ repo.snapshot() }, { it.product("p1")?.active == false })
         activity.awaitNotShowing("Editar produto")
@@ -1388,5 +1394,40 @@ class CardapioScreenTest : ShellHarness() {
         val snap = awaitDb({ repo.snapshot() }, { it.product("p2")?.inStock == false })
         assertFalse("primeiro produto ficou em falta", snap.product("p1")!!.inStock)
         assertFalse("segundo produto também grava com 100 ms de diferença", snap.product("p2")!!.inStock)
+    }
+
+    @Test
+    fun `double tap on tirar do cardapio does not confirm the archive dialog`() {
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = true, sortOrder = 1))
+            repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L))
+        }
+
+        val activity = launchCardapio()
+        activity.shows("Heineken 350 ml")
+        activity.click("Heineken 350 ml")
+        activity.shows("Editar produto", "Tirar do cardápio")
+        activity.awaitEnabled("Tirar do cardápio")
+        activity.click("Tirar do cardápio")
+        activity.shows("Tirar do cardápio?", "Confirmar")
+        activity.awaitEnabled("Confirmar")
+
+        tapAt += 200L
+        activity.click("Confirmar")
+        waitForAnyWrite()
+        activity.shows("Tirar do cardápio?", "Confirmar")
+        assertTrue(
+            "segundo toque em Tirar do cardápio não pode confirmar arquivamento",
+            runBlocking { repo.snapshot().product("p1")?.active } == true,
+        )
+
+        tapAt += RAPID_TAP_MS
+        activity.click("Confirmar")
+        val snap = awaitDb({ repo.snapshot() }, { it.product("p1")?.active == false })
+        assertFalse("um toque de verdade arquiva o produto", snap.product("p1")!!.active)
     }
 }

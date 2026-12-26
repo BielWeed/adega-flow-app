@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +56,7 @@ import com.barberflow.app.conversas.RobotHeaderTone
 import com.barberflow.app.conversas.robotHeaderStatus
 import com.barberflow.app.instalacao.evaluateRobotSwitch
 import com.barberflow.app.messaging.RobotStatus
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
@@ -149,28 +151,50 @@ internal fun RoboGeralCard(
     busy: Boolean = false,
 ) {
     var confirmando by rememberSaveable { mutableStateOf(false) }
+    val tapGuard = remember { RapidTapGuard() }
     when (estado) {
         is RoboGeralEstado.FaltaPasso -> CartaoFaltaPasso(
             estado = estado,
             busy = busy,
             onResolver = onResolver,
-            onDesligar = { confirmando = true },
+            onDesligar = {
+                tapGuard.tap {
+                    // Evita que o segundo toque confirme "Desligar" no diálogo que acabou de abrir.
+                    tapGuard.screenChanged()
+                    confirmando = true
+                }
+            },
             modifier = modifier,
         )
         else -> CartaoDaChave(
             estado = estado,
             busy = busy,
-            onMudar = { ligar -> if (ligar) onLigar() else confirmando = true },
+            onMudar = { ligar ->
+                tapGuard.tap {
+                    if (ligar) {
+                        onLigar()
+                    } else {
+                        // Evita que o segundo toque confirme "Desligar" no diálogo que acabou de abrir.
+                        tapGuard.screenChanged()
+                        confirmando = true
+                    }
+                }
+            },
             modifier = modifier,
         )
     }
     if (confirmando) {
         ConfirmarDesligarDialogo(
             onConfirmar = {
-                confirmando = false
-                onDesligar()
+                tapGuard.tap {
+                    confirmando = false
+                    onDesligar()
+                }
             },
-            onCancelar = { confirmando = false },
+            onCancelar = {
+                tapGuard.screenChanged()
+                confirmando = false
+            },
         )
     }
 }

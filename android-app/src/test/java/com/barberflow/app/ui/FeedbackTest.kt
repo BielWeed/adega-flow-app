@@ -296,6 +296,52 @@ class FeedbackTest {
         assertEquals(listOf(true, false), busyLog)
     }
 
+    /** Cancela a tela enquanto o bloco roda e garante que a falha lançada ao final ainda chegue uma única vez ao host. */
+    private fun giraAntesDeFalhar(failure: Exception): Pair<List<Pair<String, FeedbackKind>>, List<Boolean>> = runBlocking {
+        val shown = mutableListOf<Pair<String, FeedbackKind>>()
+        val busyLog = mutableListOf<Boolean>()
+        val comecou = CompletableDeferred<Unit>()
+        val podeTerminar = CountDownLatch(1)
+        val tela = Job()
+        val execute = operationalExecute(
+            scope = CoroutineScope(coroutineContext + tela),
+            dispatcher = Dispatchers.IO,
+            onBusyChange = { busyLog += it },
+            onFeedback = { text, kind -> shown += text to kind },
+        )
+        execute {
+            comecou.complete(Unit)
+            check(podeTerminar.await(10, TimeUnit.SECONDS)) { "a tela não foi cancelada" }
+            throw failure
+        }
+        withTimeout(10_000L) { comecou.await() }
+        tela.cancel()
+        podeTerminar.countDown()
+        withTimeout(10_000L) { tela.join() }
+        shown to busyLog
+    }
+
+    @Test fun `execute still delivers FeedbackNotice and errors once when rotation cancels the screen during IO`() {
+        val (noticeShown, noticeBusy) = giraAntesDeFalhar(FeedbackNotice("Ressalva importante."))
+        assertEquals(listOf("Ressalva importante." to FeedbackKind.WARNING), noticeShown)
+        assertEquals(listOf(true, false), noticeBusy)
+
+        val (argShown, argBusy) = giraAntesDeFalhar(IllegalArgumentException("campo invalido"))
+        assertEquals(listOf("Confira os campos: valores ou intervalo inválidos." to FeedbackKind.ERROR), argShown)
+        assertEquals(listOf(true, false), argBusy)
+
+        val (errShown, errBusy) = giraAntesDeFalhar(IllegalStateException("falha ao gravar"))
+        assertEquals(
+            listOf("Não foi possível salvar. Seus dados anteriores foram preservados." to FeedbackKind.ERROR),
+            errShown,
+        )
+        assertEquals(listOf(true, false), errBusy)
+
+        val (cancelShown, cancelBusy) = giraAntesDeFalhar(CancellationException("cancelado"))
+        assertTrue("CancellationException não vira erro", cancelShown.isEmpty())
+        assertEquals(listOf(true, false), cancelBusy)
+    }
+
     /** Gira (cancela quem chamou) durante a gravação, com um filho ainda encerrando, como o `withTransaction` do Room deixa. */
     private fun resultadoAposGirar(gravar: suspend (suspend () -> String) -> String): String? = runBlocking {
         val gravando = CompletableDeferred<Unit>()
