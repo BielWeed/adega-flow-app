@@ -213,7 +213,7 @@ internal class ContatosFluxo : ViewModel() {
     }
 }
 
-private fun Context.componentActivityOuNulo(): ComponentActivity? {
+internal fun Context.componentActivityOuNulo(): ComponentActivity? {
     var atual: Context? = this
     while (atual is ContextWrapper) {
         if (atual is ComponentActivity) return atual

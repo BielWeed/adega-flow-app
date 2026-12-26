@@ -65,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -89,7 +90,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -114,6 +118,7 @@ import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.TelaCheiaDialog
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
+import java.util.UUID
 
 // A lista "Contatos do celular" (telas 09 a 09g). Monta a TELA e as ESCOLHAS; salvar é da importação ([ContatosImportacao]).
 // O contrato do que ela entrega ao salvar (ContatosEscolhas, EscolhaContato, MarcaContato e escolhasValidas) mora em
@@ -121,7 +126,30 @@ import com.barberflow.app.ui.theme.BarberColors
 
 internal enum class FiltroContatos { TODOS, JA_CONVERSARAM, ESCOLHIDOS }
 
-/** O que a tela lembra: sobrevive à rotação (as escolhas são trabalho do dono, não podem sumir). */
+/**
+ * Guarda em memória (na Activity, via [ViewModel]) as marcas da lista de contatos para não serializar milhares de
+ * `LOOKUP_KEY`s no `Bundle` do `rememberSaveable` (evita `TransactionTooLargeException` em agendas grandes).
+ * Sobrevive à rotação; é limpo ao sair da lista sem girar ou quando a Activity termina.
+ */
+internal class ContatosMarcasHolder : ViewModel() {
+    private val porSessao = HashMap<String, Map<String, MarcaContato>>()
+
+    fun obter(chaveSessao: String): Map<String, MarcaContato> = porSessao[chaveSessao].orEmpty()
+
+    fun salvar(chaveSessao: String, marcas: Map<String, MarcaContato>) {
+        if (marcas.isEmpty()) porSessao.remove(chaveSessao) else porSessao[chaveSessao] = marcas
+    }
+
+    fun remover(chaveSessao: String) {
+        porSessao.remove(chaveSessao)
+    }
+
+    override fun onCleared() {
+        porSessao.clear()
+    }
+}
+
+/** O que a tela lembra: sobrevive à rotação (filtro/busca/diálogos no Bundle; marcas em [ContatosMarcasHolder]). */
 @Stable
 internal class ContatosListaEstado(
     filtro: FiltroContatos = FiltroContatos.TODOS,
@@ -130,13 +158,32 @@ internal class ContatosListaEstado(
     confirmarMarcar: Boolean = false,
     confirmarSair: Boolean = false,
     perguntarChave: String? = null,
+    internal val chaveSessao: String = UUID.randomUUID().toString(),
 ) {
     var filtro by mutableStateOf(filtro)
     var busca by mutableStateOf(busca)
-    var marcas by mutableStateOf(marcas)
+    private val marcasState = mutableStateOf(marcas)
+    private var holder: ContatosMarcasHolder? = null
+    var marcas: Map<String, MarcaContato>
+        get() = marcasState.value
+        set(valor) {
+            marcasState.value = valor
+            holder?.salvar(chaveSessao, valor)
+        }
     var confirmarMarcar by mutableStateOf(confirmarMarcar)
     var confirmarSair by mutableStateOf(confirmarSair)
     var perguntarChave by mutableStateOf(perguntarChave)
+
+    internal fun vincular(novoHolder: ContatosMarcasHolder) {
+        if (holder === novoHolder) return
+        holder = novoHolder
+        if (marcasState.value.isEmpty()) {
+            val guardadas = novoHolder.obter(chaveSessao)
+            if (guardadas.isNotEmpty()) marcasState.value = guardadas
+        } else {
+            novoHolder.salvar(chaveSessao, marcasState.value)
+        }
+    }
 
     fun marcar(chave: String, marca: MarcaContato?) {
         marcas = if (marca == null) marcas - chave else marcas + (chave to marca)
@@ -145,47 +192,49 @@ internal class ContatosListaEstado(
     companion object {
         val Saver: Saver<ContatosListaEstado, Any> = listSaver(
             save = { e ->
-                listOf<Any>(e.filtro.name, e.busca, e.confirmarMarcar, e.confirmarSair, e.perguntarChave.orEmpty(), codificar(e.marcas))
+                listOf<Any>(
+                    e.chaveSessao,
+                    e.filtro.name,
+                    e.busca,
+                    e.confirmarMarcar,
+                    e.confirmarSair,
+                    e.perguntarChave.orEmpty(),
+                )
             },
             restore = { l ->
                 runCatching {
-                    @Suppress("UNCHECKED_CAST")
                     ContatosListaEstado(
-                        filtro = FiltroContatos.valueOf(l[0] as String),
-                        busca = l[1] as String,
-                        confirmarMarcar = l[2] as Boolean,
-                        confirmarSair = l[3] as Boolean,
-                        perguntarChave = (l[4] as String).ifEmpty { null },
-                        marcas = decodificar(l[5] as ArrayList<String>),
+                        chaveSessao = l[0] as String,
+                        filtro = FiltroContatos.valueOf(l[1] as String),
+                        busca = l[2] as String,
+                        confirmarMarcar = l[3] as Boolean,
+                        confirmarSair = l[4] as Boolean,
+                        perguntarChave = (l[5] as String).ifEmpty { null },
                     )
                 }.getOrNull()
             },
         )
-
-        private fun codificar(marcas: Map<String, MarcaContato>): ArrayList<String> {
-            val saida = ArrayList<String>(marcas.size * 3)
-            for ((chave, marca) in marcas) {
-                saida += chave
-                saida += marca.tipo.name
-                saida += marca.indiceNumero.toString()
-            }
-            return saida
-        }
-
-        private fun decodificar(lista: List<String>): Map<String, MarcaContato> {
-            val mapa = LinkedHashMap<String, MarcaContato>()
-            var i = 0
-            while (i + 2 < lista.size) {
-                mapa[lista[i]] = MarcaContato(TipoEscolha.valueOf(lista[i + 1]), lista[i + 2].toInt())
-                i += 3
-            }
-            return mapa
-        }
     }
 }
 
 @Composable
-internal fun rememberContatosListaEstado(): ContatosListaEstado = rememberSaveable(saver = ContatosListaEstado.Saver) { ContatosListaEstado() }
+internal fun rememberContatosListaEstado(): ContatosListaEstado {
+    val estado = rememberSaveable(saver = ContatosListaEstado.Saver) { ContatosListaEstado() }
+    val contexto = LocalContext.current
+    val activity = contexto.componentActivityOuNulo()
+    val holder = remember(activity) {
+        if (activity != null) ViewModelProvider(activity)[ContatosMarcasHolder::class.java] else null
+    }
+    if (holder != null) {
+        estado.vincular(holder)
+        DisposableEffect(holder, estado.chaveSessao) {
+            onDispose {
+                if (!contexto.activityEstaGirando()) holder.remover(estado.chaveSessao)
+            }
+        }
+    }
+    return estado
+}
 
 /** [leitura] nula = lendo (09d). O que a dona escolhe fica em [estado] (sobrevive à rotação). */
 @Composable
