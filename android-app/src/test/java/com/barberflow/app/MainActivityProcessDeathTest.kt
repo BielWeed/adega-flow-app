@@ -14,13 +14,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.clientesconversas.ClientesTextos
+import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.shell.MainTab
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
@@ -29,10 +29,14 @@ import java.util.concurrent.TimeUnit
 /**
  * Regressões de [MainActivity] para Process Death, histórico (Recentes) e rotação após notificação.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+// FreshSandboxRunner: com vários métodos abrindo Compose/MainActivity, o RobolectricTestRunner reaproveita
+// AndroidUiDispatcher.Main com o Looper morto do 1º teste e os seguintes nunca recompõem.
+@RunWith(FreshSandboxRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp")
 class MainActivityProcessDeathTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    private fun carregouPedidos(textos: List<String>) = "PEDIDOS HOJE" in textos && "VENDIDO" in textos
 
     @Test
     fun `notification intent delivered after process death opens the requested tab and removes the extra`() {
@@ -65,7 +69,6 @@ class MainActivityProcessDeathTest {
             .resume()
             .visible()
         try {
-            fun carregouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
             val on = screenTexts(controller.get(), ::carregouPedidos)
             assertTrue("esperava permanecer em Pedidos ao voltar do histórico; tem: $on", carregouPedidos(on))
             assertFalse("Nenhum cliente ainda" in on)
@@ -88,13 +91,12 @@ class MainActivityProcessDeathTest {
 
             // Volta para Pedidos (aba inicial) e gira a tela: não pode pular de volta para Clientes.
             controller.get().onBackPressedDispatcher.onBackPressed()
-            fun voltouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
-            val emPedidos = screenTexts(controller.get(), ::voltouPedidos)
-            assertTrue("esperava voltar para Pedidos; tem: $emPedidos", voltouPedidos(emPedidos))
+            val emPedidos = screenTexts(controller.get(), ::carregouPedidos)
+            assertTrue("esperava voltar para Pedidos; tem: $emPedidos", carregouPedidos(emPedidos))
 
             controller.recreate()
-            val aposGirar = screenTexts(controller.get(), ::voltouPedidos)
-            assertTrue("rotação não pode reabrir Clientes; tem: $aposGirar", voltouPedidos(aposGirar))
+            val aposGirar = screenTexts(controller.get(), ::carregouPedidos)
+            assertTrue("rotação não pode reabrir Clientes; tem: $aposGirar", carregouPedidos(aposGirar))
             assertFalse("Nenhum cliente ainda" in aposGirar)
         } finally {
             controller.destroy()
@@ -115,9 +117,8 @@ class MainActivityProcessDeathTest {
             assertTrue("esperava aba Clientes no cold start; tem: $emClientes", chegouClientes(emClientes))
 
             first.get().onBackPressedDispatcher.onBackPressed()
-            fun voltouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
-            val emPedidos = screenTexts(first.get(), ::voltouPedidos)
-            assertTrue("esperava voltar para Pedidos; tem: $emPedidos", voltouPedidos(emPedidos))
+            val emPedidos = screenTexts(first.get(), ::carregouPedidos)
+            assertTrue("esperava voltar para Pedidos; tem: $emPedidos", carregouPedidos(emPedidos))
 
             first.saveInstanceState(savedState)
             first.pause().stop().destroy()
@@ -133,7 +134,6 @@ class MainActivityProcessDeathTest {
             .resume()
             .visible()
         try {
-            fun carregouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
             val aposRecriar = screenTexts(second.get(), ::carregouPedidos)
             assertTrue("esperava permanecer em Pedidos; tem: $aposRecriar", carregouPedidos(aposRecriar))
             assertFalse("Nenhum cliente ainda" in aposRecriar)
