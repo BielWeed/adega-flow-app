@@ -91,7 +91,8 @@ class AbandonedOrderTest {
 
     private suspend fun orders() = OrderStore(db).openOrdersForClient(client)
 
-    private fun cart() = listOf(toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!))
+    // Duas unidades (R$ 44,00): acima do pedido mínimo (R$ 30,00) para que REVIEW reapresente o resumo.
+    private fun cart() = listOf(toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!, quantity = 2))
 
     private fun draftAt(step: OrderStep, pin: Boolean = false) = OrderConversationState(
         step = step,
@@ -138,10 +139,10 @@ class AbandonedOrderTest {
     }
 
     @Test
-    fun `status while choosing products repeats the cart instead of the main menu and keeps the cart`() {
+    fun `status while choosing products repeats the cart without invalidating an already delivered cart`() {
         val status = reply(draftAt(OrderStep.CART), OrderInput("status"), AdegaTestFixture.context())
         assertTrue("${status.reply}", status.reply is OrderReply.CartSummary)
-        assertTrue("um 1 digitado antes de o carrinho sair não vale", status.menuRebuilt)
+        assertFalse("tela já entregue e inalterada não invalida o carrinho se o status falhar", status.menuRebuilt)
         assertEquals(OrderStep.CART, status.next.step)
         assertEquals(cart(), status.next.cart)
     }
@@ -184,7 +185,8 @@ class AbandonedOrderTest {
             }
             val status = reply(state, OrderInput("status"), ctx)
             assertNotEquals("passo $step não deve exibir OrderStatusNone", OrderReply.OrderStatusNone, status.reply)
-            assertTrue("passo $step deve marcar menuRebuilt", status.menuRebuilt)
+            val lostStatus = reply(state, OrderInput("status"), ctx.copy(screenUndelivered = true))
+            assertTrue("passo $step com tela perdida deve marcar menuRebuilt", lostStatus.menuRebuilt)
         }
         val mainStatus = reply(OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "aband-main"), OrderInput("status"), ctx)
         assertEquals(OrderReply.OrderStatusNone, mainStatus.reply)

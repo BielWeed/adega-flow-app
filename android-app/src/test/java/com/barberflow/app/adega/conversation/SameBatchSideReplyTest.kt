@@ -412,12 +412,14 @@ class SameBatchSideReplyTest {
     }
 
     @Test
-    fun `category list plus status - it printed the main menu, so the list is shown again`() = runBlocking<Unit> {
+    fun `category list plus status - status repeats the category list so 1 picks the first category`() = runBlocking<Unit> {
         val chat = newChat()
         say(chat, "Oi")
-        together(chat, "1", "status")
+        val side = together(chat, "1", "status")
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("Escolha uma categoria"))
         val result = turn(chat, "1")
-        assertNull(state(chat).categoryId)
-        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Escolha uma categoria"))
+        assertEquals(OrderStep.PRODUCT, state(chat).step)
+        assertEquals(SampleCatalog.CAT_CERVEJAS_ID, state(chat).categoryId)
+        assertNotNull(result.reply)
     }
 }

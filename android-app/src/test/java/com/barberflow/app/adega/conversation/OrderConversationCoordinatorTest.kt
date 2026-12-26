@@ -5,6 +5,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.conversation.sample.InMemoryAdega
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.CreateOrderResult
@@ -1501,12 +1504,23 @@ class OrderConversationCoordinatorTest {
     fun `erasing client skips saving an empty session afterwards`() = runBlocking<Unit> {
         seedClient()
         val counting = CountingOrderSessionStore(RoomOrderSessionStore(db))
-        val coord = coordinator(runner = newRunner(sessions = counting))
+        val runner = OrderTurnRunner(
+            catalog = RoomCatalogRepository(db),
+            store = RoomStoreRepository(db),
+            orders = OrderStore(db),
+            customers = RoomCustomerRepository(db),
+            writes = RoomOrderCustomerWrites(db),
+            sessions = counting,
+            storeStatus = DefaultStoreStatusProvider,
+            newOrderKey = { "er-key" },
+        )
+        val coord = coordinator(runner = runner)
         val ask = coord.process(turn("apagar", eventId = "er-1"), preservePendingPrompt = false)
         assertNotNull(ask.reply)
         val savesBefore = counting.saveCount
         val confirm = coord.process(turn("1", eventId = "er-2", now = baseNow + 1_000L), preservePendingPrompt = false)
         assertNotNull(confirm.reply)
+        assertNotNull("cliente deve ter sido anonimizado pelo eraseClient real", db.dao().client("c-1")?.anonymizedAt)
         assertEquals("APAGAR não deve chamar runner.saveSession", savesBefore, counting.saveCount)
         assertNull("sessão não deve ser recriada após APAGAR", db.dao().conversation(chat))
         assertNull("menu não deve ser recriado após APAGAR", db.menus().get(chat))

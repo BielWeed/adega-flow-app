@@ -305,10 +305,11 @@ class OrderStateMachine(
         if (latest == null) {
             // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
             if (ctx.storeStatus.open) {
-                // O "não encontrei" traz as opções do menu principal. Fora do menu principal, essas opções não combinam com a
-                // tela do passo (e onde o "1" confirma algo, induziriam o cliente ao erro): mostra de novo a própria tela.
+                // O "não encontrei" traz as opções do menu principal. Fora do menu principal, reapresenta a própria tela
+                // do passo sem invalidar uma tela já entregue e inalterada se o status falhar (salvo passos de confirmação
+                // ou tela perdida/alterada, onde um "1" adiantado não pode valer antes da tela sair).
                 return if (nextState.step != OrderStep.MAIN_MENU) {
-                    representScreen(nextState, ctx)
+                    statusCurrentScreen(nextState, ctx)
                 } else {
                     OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
                 }
@@ -1243,6 +1244,26 @@ class OrderStateMachine(
      * A tela do passo atual não chegou ao cliente: ele a recebe de novo, inteira e com o catálogo, o preço e o estoque de
      * agora, sem escolher nada nem contar erro. Ela só vale depois de sair (`menuRebuilt`).
      */
+    private fun statusCurrentScreen(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        val screen = currentScreen(state, ctx)
+        val next = if (screen.next.step == state.step) {
+            screen.next.copy(
+                invalidCount = state.invalidCount,
+                mediaCount = state.mediaCount,
+                softErrorCount = state.softErrorCount,
+            )
+        } else {
+            screen.next
+        }
+        val mustRebuild = screen.menuRebuilt ||
+            ctx.screenUndelivered ||
+            state.step in STATUS_REBUILD_STEPS ||
+            next.step != state.step ||
+            next.menu != state.menu ||
+            next.cart != state.cart
+        return screen.copy(next = next, menuRebuilt = mustRebuild)
+    }
+
     private fun representScreen(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val screen = currentScreen(state, ctx)
         val next = if (screen.next.step == state.step) {
@@ -2608,6 +2629,9 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
 /** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */
 internal fun OrderStep.runsWithStoreClosed(): Boolean =
     this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18
+
+/** Passos em que o "1" confirma algo que não se desfaz com outro número: mesmo entregue, status força menuRebuilt. */
+private val STATUS_REBUILD_STEPS = setOf(OrderStep.REVIEW, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM)
 
 /** Passos com pedido em montagem ou confirmação pendente, que o tempo esgotado descarta. Cadastro e menu não têm o que vencer. */
 internal fun OrderStep.holdsDraft(): Boolean = when (this) {
