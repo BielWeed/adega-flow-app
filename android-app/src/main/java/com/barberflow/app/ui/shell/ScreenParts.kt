@@ -32,8 +32,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
 import com.barberflow.app.ui.AoLadoOuEmbaixo
+import com.barberflow.app.ui.estiloSemPartirPalavra
 
 /** Margem lateral das telas do desenho. */
 private val ScreenMargin = 24.dp
@@ -99,20 +99,9 @@ fun SubHeader(
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
             val baseStyle = MaterialTheme.typography.headlineSmall
-            val largestWordPx = remember(title, baseStyle, density) {
-                title.split(' ')
-                    .filter { it.isNotEmpty() }
-                    .maxOfOrNull { measurer.measure(it, baseStyle).size.width } ?: 0
-            }
             val availablePx = constraints.maxWidth
-            val style = if (availablePx > 0 && largestWordPx > availablePx) {
-                val scale = (availablePx.toFloat() / largestWordPx.toFloat()) * 0.99f
-                baseStyle.copy(
-                    fontSize = baseStyle.fontSize * scale,
-                    lineHeight = if (baseStyle.lineHeight.isSpecified) baseStyle.lineHeight * scale else baseStyle.lineHeight,
-                )
-            } else {
-                baseStyle
+            val style = remember(title, baseStyle, availablePx, density, measurer) {
+                estiloSemPartirPalavra(title, baseStyle, availablePx, measurer)
             }
             Text(
                 title,

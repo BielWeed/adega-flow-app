@@ -1464,12 +1464,11 @@ private fun CompactOrderCard(
                     )
                 }
                 if (compactSummary.isNotBlank()) {
+                    // Em 320 dp com letra grande o resumo do pedido pode precisar de mais de duas linhas para não cortar o pagamento.
                     Text(
                         text = compactSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
