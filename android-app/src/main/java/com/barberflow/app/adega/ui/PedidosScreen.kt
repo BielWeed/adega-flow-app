@@ -743,7 +743,7 @@ internal fun buildActivationBanner(
     }
 
 @Composable
-private fun PedidosActionBanner(
+internal fun PedidosActionBanner(
     text: String,
     actionLabel: String,
     onClick: () -> Unit,
