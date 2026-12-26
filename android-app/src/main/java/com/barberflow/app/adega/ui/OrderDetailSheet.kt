@@ -75,6 +75,7 @@ import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
@@ -161,9 +162,9 @@ internal fun OrderDetailSheet(
     var acaoAlvoStatus by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var falhaSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
-    val allBindings by remember(db) {
+    val allBindings: List<MessagingBindingEntity>? by remember(db) {
         safeDatabaseFlow({ db.dao().messagingBindings() })
-    }.collectAsState(initial = emptyList())
+    }.collectAsState(initial = null)
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
         val fetched = withContext(Dispatchers.IO) {
@@ -192,15 +193,15 @@ internal fun OrderDetailSheet(
 
     val order = currentOrder.order
     val orderBinding = remember(order, allBindings) {
-        resolveOrderConversationBinding(order, allBindings)
+        allBindings?.let { resolveOrderConversationBinding(order, it) }
     }
     LaunchedEffect(order.status) {
         if (!order.status.isOpen) {
             confirmCancel = false
         }
     }
-    LaunchedEffect(orderBinding?.conversationId, orderBinding?.blocked) {
-        if (orderBinding == null || orderBinding.blocked) {
+    LaunchedEffect(allBindings != null, orderBinding?.conversationId, orderBinding?.blocked) {
+        if (allBindings != null && (orderBinding == null || orderBinding.blocked)) {
             confirmBlock = false
         }
     }
@@ -448,58 +449,59 @@ internal fun OrderDetailSheet(
                     val itemCount = currentOrder.items.size
                     sheet.lines.forEachIndexed { index, (label, amount) ->
                         val isItemLine = index < itemCount
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isItemLine) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                            )
-                            Text(
-                                text = amount,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isItemLine) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                        val lineColor = if (isItemLine) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         }
+                        AoLadoOuEmbaixo(
+                            principal = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = lineColor,
+                                )
+                            },
+                            lateral = {
+                                Text(
+                                    text = amount,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = lineColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                            vao = 12.dp,
+                            vaoEmbaixo = 2.dp,
+                            alinhamento = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 2.dp),
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
-                    Row(
+                    AoLadoOuEmbaixo(
+                        principal = {
+                            Text(
+                                text = "Total",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        lateral = {
+                            Text(
+                                text = sheet.totalText,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        },
+                        vao = 12.dp,
+                        vaoEmbaixo = 2.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Total",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = sheet.totalText,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
+                    )
                 }
             }
 
@@ -783,13 +785,16 @@ internal fun OrderDetailSheet(
                 } else {
                     OutlinedButton(
                         onClick = {
+                            if (allBindings == null) return@OutlinedButton
                             if (orderBinding == null) {
                                 showNotice(ORDER_CONVERSATION_NOT_FOUND, isWarning = true)
                             } else {
+                                // Evita que o segundo toque confirme "Bloquear" no diálogo que acabou de abrir.
+                                tapGuard.screenChanged()
                                 confirmBlock = true
                             }
                         },
-                        enabled = !host.busy,
+                        enabled = !host.busy && allBindings != null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),

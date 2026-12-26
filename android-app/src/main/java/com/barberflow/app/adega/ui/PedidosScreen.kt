@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -276,22 +277,24 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 busy = host.busy,
                 onRobotClick = { host.navigate(Destination.RoboGuia) },
                 onStoreClick = {
-                    val currentSettings = storeSettingsOrNull
-                    if (currentSettings != null) {
-                        val nextOpen = !currentSettings.isOpen
-                        host.execute {
-                            finishDespiteRotation { storeRepo.setOpen(nextOpen) }
-                            // Fora do turno o toque só libera a loja para o próximo turno: dizer "Loja aberta." seria falso.
-                            val opened = StoreAvailability.evaluate(
-                                settings = currentSettings.copy(isOpen = nextOpen),
-                                hours = storeHoursOrNull.orEmpty(),
-                                now = Instant.ofEpochMilli(pedidosNowEpochMs()),
-                                zone = zone,
-                            ).open
-                            when {
-                                !nextOpen -> "Loja fechada."
-                                opened -> "Loja aberta."
-                                else -> ""
+                    tapGuard.tap {
+                        val currentSettings = storeSettingsOrNull
+                        if (currentSettings != null) {
+                            val nextOpen = !currentSettings.isOpen
+                            host.execute {
+                                finishDespiteRotation { storeRepo.setOpen(nextOpen) }
+                                // Fora do turno o toque só libera a loja para o próximo turno: dizer "Loja aberta." seria falso.
+                                val opened = StoreAvailability.evaluate(
+                                    settings = currentSettings.copy(isOpen = nextOpen),
+                                    hours = storeHoursOrNull.orEmpty(),
+                                    now = Instant.ofEpochMilli(pedidosNowEpochMs()),
+                                    zone = zone,
+                                ).open
+                                when {
+                                    !nextOpen -> "Loja fechada."
+                                    opened -> "Loja aberta."
+                                    else -> ""
+                                }
                             }
                         }
                     }
@@ -433,10 +436,12 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         }
                     },
                     onReject = {
-                        // Evita que o segundo toque caia em "Recusar pedido" no diálogo que acabou de abrir.
-                        tapGuard.screenChanged()
-                        rejectCandidateId = order.id
-                        rejectCandidateNumber = order.orderNumber
+                        tapGuard.tap {
+                            // Evita que o segundo toque caia em "Recusar pedido" no diálogo que acabou de abrir.
+                            tapGuard.screenChanged()
+                            rejectCandidateId = order.id
+                            rejectCandidateNumber = order.orderNumber
+                        }
                     },
                     onNotifyCustomer = {
                         tapGuard.tap {
@@ -531,7 +536,12 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     rejectCandidateId?.let { candidateId ->
         AlertDialog(
-            onDismissRequest = { if (!host.busy) rejectCandidateId = null },
+            onDismissRequest = {
+                if (!host.busy) {
+                    tapGuard.screenChanged()
+                    rejectCandidateId = null
+                }
+            },
             title = { Text("Recusar o pedido #$rejectCandidateNumber?") },
             text = { Text("O cliente não é avisado sozinho.") },
             confirmButton = {
@@ -568,7 +578,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             dismissButton = {
                 TextButton(
                     enabled = !host.busy,
-                    onClick = { rejectCandidateId = null },
+                    onClick = {
+                        tapGuard.screenChanged()
+                        rejectCandidateId = null
+                    },
                 ) {
                     Text("Voltar")
                 }
@@ -1436,33 +1449,31 @@ private fun CompactOrderCard(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = headerColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                Row(
+                AoLadoOuEmbaixo(
+                    principal = {
+                        Text(
+                            text = card.customerName,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            // Permite quebrar o nome do cliente em 2 linhas em tela estreita ou letra grande.
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    lateral = {
+                        Text(
+                            text = card.totalText,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    vao = 8.dp,
+                    vaoEmbaixo = 2.dp,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = card.customerName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        // Permite quebrar o nome do cliente em 2 linhas em tela estreita ou letra grande.
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = card.totalText,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+                )
                 if (compactSummary.isNotBlank()) {
                     // Em 320 dp com letra grande o resumo do pedido pode precisar de mais de duas linhas para não cortar o pagamento.
                     Text(
@@ -1490,8 +1501,7 @@ private fun CompactOrderCard(
                     Text(
                         text = "Avisar cliente no WhatsApp",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
