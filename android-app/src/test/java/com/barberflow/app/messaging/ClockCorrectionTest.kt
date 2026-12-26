@@ -139,6 +139,41 @@ class ClockCorrectionTest : OwnerNoticeHarness() {
         }
     }
 
+    @Test fun `owner speech six seconds in the future is dropped from ownMemory while three seconds is kept`() = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val fakeClock = AtomicLong(clock)
+        val works = Channel<QueuedOperationalWork>(Channel.UNLIMITED)
+        val dispatcher = OperationalEventDispatcher(
+            scope = scope,
+            now = { fakeClock.get() },
+            processAttempt = { work ->
+                works.send(work)
+                null
+            },
+        )
+        try {
+            val farFutureOwn = event(
+                "own-6s",
+                "Já vou",
+                time = clock + OperationalEventDispatcher.MAX_RETRY_DELAY_MS + 1_000L,
+                own = true,
+            )
+            dispatcher.enqueue(batch(chat, farFutureOwn), "k-6s-1")
+            withTimeout(5_000) { works.receive() }
+            dispatcher.enqueue(batch(chat, event("c-6s", "oi", time = clock)), "k-6s-2")
+            assertEquals(emptyList<OperationalEvent>(), withTimeout(5_000) { works.receive() }.carriedOwnEvents)
+
+            val nearFutureOwn = event("own-3s", "Já vou", time = clock + 3_000L, own = true)
+            dispatcher.enqueue(batch(chat, nearFutureOwn), "k-3s-1")
+            withTimeout(5_000) { works.receive() }
+            dispatcher.enqueue(batch(chat, event("c-3s", "oi", time = clock)), "k-3s-2")
+            assertEquals(listOf(nearFutureOwn), withTimeout(5_000) { works.receive() }.carriedOwnEvents)
+        } finally {
+            dispatcher.close()
+            scope.cancel()
+        }
+    }
+
     @Test fun `the closed store notice goes out again after the clock is fixed`() = runBlocking<Unit> {
         RoomStoreRepository(db).setOpen(false)
         val early = ahead

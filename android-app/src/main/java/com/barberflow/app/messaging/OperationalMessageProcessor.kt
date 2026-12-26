@@ -1204,16 +1204,13 @@ class OperationalMessageProcessor(
                             if (!anySent) recordSilence(batch, gate.reason)
                             return@withLock finalResult
                         }
-                        is DispatchGate.Defer -> {
+                        DispatchGate.Defer -> {
                             if (isSecondaryAfterSent) {
                                 db.dao().cancelOutboxById(item.outboxId)
                                 break
                             }
                             // Pedido cancelado pela loja: esta confirmação morreu, as outras respostas do lote seguem.
                             if (confirmationCancelledWithItsOrder(item)) continue
-                            if (gate.notificationDismissed) {
-                                recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
-                            }
                             warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                             return@withLock finalResult
                         }
@@ -1230,11 +1227,8 @@ class OperationalMessageProcessor(
                                 if (!anySent) recordSilence(batch, gate.reason)
                                 return@withLock finalResult
                             }
-                            is DispatchGate.Defer -> {
+                            DispatchGate.Defer -> {
                                 if (confirmationCancelledWithItsOrder(item)) continue
-                                if (gate.notificationDismissed) {
-                                    recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
-                                }
                                 warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                                 return@withLock finalResult
                             }
@@ -1299,16 +1293,6 @@ class OperationalMessageProcessor(
                                         .filter { db.dao().outboxMessage(it)?.state == "FAILED" }
                                 }
                                 warnUnsentConfirmations(expectedClient, unsent)
-                            } else if (
-                                currentState == "PENDING" &&
-                                !DataMaintenanceLock.isMaintenanceActive &&
-                                enabled() &&
-                                !snapshotCurrent() &&
-                                notificationDismissed() &&
-                                (item.confirmationIds.isEmpty() ||
-                                    item.confirmationIds.any { db.dao().outboxMessage(it)?.state == "PENDING" })
-                            ) {
-                                recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                             } else if (currentState == "CANCELLED") {
                                 if (result is SendResult.Unavailable && confirmationCancelledWithItsOrder(item)) {
                                     cancelledResult = result
@@ -1333,14 +1317,6 @@ class OperationalMessageProcessor(
                             cancelRemainingItems(outcome.items, index, expectedClient)
                             warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                             return@withLock finalResult
-                        }
-                        if (!DataMaintenanceLock.isMaintenanceActive &&
-                            db.dao().outboxMessage(item.outboxId)?.state == "PENDING" &&
-                            enabled() &&
-                            !snapshotCurrent() &&
-                            notificationDismissed()
-                        ) {
-                            recordDismissedConfirmationIfNeeded(expectedClient, outcome.items, index)
                         }
                         warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
                         return@withLock finalResult
@@ -1461,26 +1437,6 @@ class OperationalMessageProcessor(
         settings?.diagnostic("$reason ($label)")
     }
 
-    private suspend fun recordDismissedConfirmationIfNeeded(
-        clientId: String,
-        items: List<DispatchItem>,
-        fromIndex: Int,
-    ) {
-        val confirmationIds = items.drop(fromIndex)
-            .filter { it.isConfirmation }
-            .flatMap { item -> item.confirmationIds.ifEmpty { listOf(item.outboxId) } }
-        if (confirmationIds.isEmpty()) return
-        // Só a confirmação que ainda estava PENDING e cujo pedido segue de pé: a dona que cancelou o pedido já cancelou a confirmação
-        // (CANCELLED) e não deve receber aviso de algo que ela mesma decidiu.
-        val dao = db.dao()
-        val unwarnedIds = confirmationIds.filter { id ->
-            settings?.isConfirmationWarningRecorded(id) != true &&
-                dao.outboxMessage(id)?.let { it.state == "PENDING" && savedOrderStillStands(it.deduplicationKey) } == true
-        }
-        if (unwarnedIds.isEmpty()) return
-        recordUnsentConfirmationWarning(clientId, unwarnedIds)
-    }
-
     private suspend fun recordUnsentConfirmationWarning(
         clientId: String?,
         warnedOutboxIds: Collection<String> = emptyList(),
@@ -1576,7 +1532,7 @@ class OperationalMessageProcessor(
     private suspend fun isRobotEcho(conversationId: String, body: String): Boolean {
         val normalized = normalizeBody(body)
         if (normalized.isEmpty()) return false
-        return db.dao().outboxForConversation(conversationId, ROBOT_ECHO_LOOKBACK).any { row ->
+        return db.dao().echoCandidatesForConversation(conversationId, ROBOT_ECHO_LOOKBACK).any { row ->
             // A confirmation cancelled while adapter.send is in flight leaves the row CANCELLED (attempts > 0)
             // even though the message already went out; recognize its own echo so the chat is not paused as human.
             val echoCandidate = row.state == "SENT" ||
@@ -1925,10 +1881,10 @@ class OperationalMessageProcessor(
         expectedClient: String,
         generation: Long,
     ): DispatchGate {
-        if (DataMaintenanceLock.isMaintenanceActive) return DispatchGate.Defer()
+        if (DataMaintenanceLock.isMaintenanceActive) return DispatchGate.Defer
         val dao = db.dao()
-        val row = dao.outboxMessage(outboxId) ?: return DispatchGate.Defer()
-        if (row.state != "PENDING" || row.attempts >= 3 || row.nextAttemptAt > now()) return DispatchGate.Defer()
+        val row = dao.outboxMessage(outboxId) ?: return DispatchGate.Defer
+        if (row.state != "PENDING" || row.attempts >= 3 || row.nextAttemptAt > now()) return DispatchGate.Defer
         val current = dao.messagingBinding(row.conversationId)
             ?: return DispatchGate.Cancel("Conversa sem vínculo disponível; o robô não respondeu")
         if (current.blocked) {
@@ -1970,20 +1926,20 @@ class OperationalMessageProcessor(
         }
         if (!enabled()) {
             return if (listenerDroppedWhileOn()) {
-                DispatchGate.Defer()
+                DispatchGate.Defer
             } else {
                 DispatchGate.Cancel("Robô desligado; não respondeu")
             }
         }
         if (!snapshotCurrent()) {
-            return DispatchGate.Defer(notificationDismissed = notificationDismissed())
+            return DispatchGate.Defer
         }
         return DispatchGate.Ready
     }
 
     private sealed interface DispatchGate {
         data object Ready : DispatchGate
-        data class Defer(val notificationDismissed: Boolean = false) : DispatchGate
+        data object Defer : DispatchGate
         data class Cancel(val reason: String) : DispatchGate
     }
 

@@ -238,9 +238,9 @@ internal class OperationalEventDispatcher(
 
     private fun rememberOwn(work: QueuedOperationalWork) {
         val rememberedAt = now()
-        // Fala com hora no futuro (relógio corrigido no meio) não é lembrada: ela recusaria todo lote da conversa.
+        // Fala com hora no futuro (acima da folga de relógio adiantado) não é lembrada: ela recusaria todo lote da conversa em loop.
         val own = (work.carriedOwnEvents + work.batch.events.filter { it.own })
-            .filter { it.timestamp - rememberedAt <= FUTURE_GENERATION_TOLERANCE_MS }
+            .filter { it.timestamp - rememberedAt <= MAX_RETRY_DELAY_MS }
             .distinctBy { it.eventKey }
         if (own.isEmpty()) return
         val id = work.batch.identityHash
@@ -288,7 +288,7 @@ internal class OperationalEventDispatcher(
             .filter {
                 it.eventKey !in live &&
                     arrivedAt - it.timestamp <= OperationalEventAge.OWN_OBSERVABLE_MS + OperationalEventAge.BLIND_ANSWER_LIMIT_MS &&
-                    it.timestamp - arrivedAt <= FUTURE_GENERATION_TOLERANCE_MS
+                    it.timestamp - arrivedAt <= MAX_RETRY_DELAY_MS
             }
             .distinctBy { it.eventKey }
             .sortedBy { it.timestamp }

@@ -411,7 +411,8 @@ class StuckConfirmationTest : OwnerNoticeHarness() {
 
     @Test fun `owner speech does not warn again when the pending confirmation was already warned`() = runBlocking {
         val confirmAt = leavePendingConfirmation("c1", dismiss = true)
-        assertTrue(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertFalse("sem aviso falso enquanto a linha segue PENDING", settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue(settings.recordUnsentConfirmationWarningIfNew("Lucas Teste", listOf("reply:c1"), t))
         assertEquals(1, settings.clearDismissedConfirmationWarnings())
         t += 2_000L
         val own = event("own-already-warned", "Já te respondo", time = t - 1_000L, own = true)
@@ -524,7 +525,8 @@ class StuckConfirmationTest : OwnerNoticeHarness() {
 
     @Test fun `label block does not warn again when the pending confirmation was already warned`() = runBlocking {
         val confirmAt = leavePendingConfirmation("c1", dismiss = true)
-        assertTrue(settings.isConfirmationWarningRecorded("reply:c1"))
+        assertFalse("sem aviso falso enquanto a linha segue PENDING", settings.isConfirmationWarningRecorded("reply:c1"))
+        assertTrue(settings.recordUnsentConfirmationWarningIfNew("Lucas Teste", listOf("reply:c1"), t))
         assertEquals(1, settings.clearDismissedConfirmationWarnings())
         savePreBlockMarker("João")
         t += 2_000L

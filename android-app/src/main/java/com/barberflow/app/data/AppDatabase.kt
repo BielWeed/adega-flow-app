@@ -187,6 +187,15 @@ interface AppDao {
     @Upsert suspend fun saveConversation(value: ConversationSessionEntity)
     @Query("SELECT * FROM outbox ORDER BY rowid") suspend fun outboxMessages(): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id ORDER BY rowid DESC LIMIT MIN(MAX(:limit,0),100)") suspend fun outboxForConversation(id: String, limit: Int): List<OutboxEntity>
+    @Query(
+        "SELECT * FROM outbox WHERE conversationId=:id " +
+            "AND (state IN ('SENT', 'UNCERTAIN', 'MANUAL_NOTIFY') " +
+            "OR (state = 'FAILED' AND attempts > 0) " +
+            "OR (state = 'CANCELLED' AND attempts > 0 " +
+            "AND (deduplicationKey LIKE 'confirm:%' OR deduplicationKey LIKE 'handoff:%' OR deduplicationKey LIKE 'wait:%'))) " +
+            "ORDER BY rowid DESC LIMIT MIN(MAX(:limit,0),100)",
+    )
+    suspend fun echoCandidatesForConversation(id: String, limit: Int): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' ORDER BY rowid LIMIT 100") suspend fun pendingOutboxForConversation(id: String): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("SELECT DISTINCT conversationId FROM outbox WHERE state='PENDING' AND deduplicationKey LIKE 'confirm:%'") suspend fun conversationsWithPendingConfirmations(): List<String>

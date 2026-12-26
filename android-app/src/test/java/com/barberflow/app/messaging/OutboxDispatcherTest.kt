@@ -328,4 +328,30 @@ class OutboxDispatcherTest {
         dispatchJob.join()
         assertEquals("SENT", db.dao().outboxMessage("cancel-sent")?.state)
     }
+
+    @Test fun `echoCandidatesForConversation filters only real echo states newest first`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("sent", "chat", "Enviada", "reply:sent", state = "SENT", attempts = 1))
+        db.dao().enqueue(OutboxEntity("unc", "chat", "Incerta", "reply:unc", state = "UNCERTAIN", attempts = 1))
+        db.dao().enqueue(OutboxEntity("manual", "chat", "Manual", "manual:1", state = "MANUAL_NOTIFY", attempts = 0))
+        db.dao().enqueue(OutboxEntity("fail1", "chat", "Falhou tentada", "reply:fail1", state = "FAILED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-confirm", "chat", "Confirm cancelada", "confirm:c1|o:o1", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-handoff", "chat", "Handoff cancelado", "handoff:chat:1:e1", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-wait", "chat", "Wait cancelado", "wait:chat:1:e2", state = "CANCELLED", attempts = 1))
+        // Não elegíveis (não devem consumir vagas do LIMIT).
+        db.dao().enqueue(OutboxEntity("pend", "chat", "Pendente", "reply:pend", state = "PENDING", attempts = 0))
+        db.dao().enqueue(OutboxEntity("fail0", "chat", "Falhou sem tentativa", "reply:fail0", state = "FAILED", attempts = 0))
+        db.dao().enqueue(OutboxEntity("canc0", "chat", "Cancelada sem tentativa", "confirm:c2|o:o2", state = "CANCELLED", attempts = 0))
+        db.dao().enqueue(OutboxEntity("canc-reply", "chat", "Reply cancelada", "reply:canc", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("other", "other-chat", "Outra", "reply:other", state = "SENT", attempts = 1))
+
+        assertEquals(
+            listOf("canc-wait", "canc-handoff", "canc-confirm", "fail1", "manual", "unc", "sent"),
+            db.dao().echoCandidatesForConversation("chat", 30).map { it.id },
+        )
+        assertEquals(
+            listOf("canc-wait", "canc-handoff"),
+            db.dao().echoCandidatesForConversation("chat", 2).map { it.id },
+        )
+        assertTrue(db.dao().echoCandidatesForConversation("chat", 0).isEmpty())
+    }
 }
