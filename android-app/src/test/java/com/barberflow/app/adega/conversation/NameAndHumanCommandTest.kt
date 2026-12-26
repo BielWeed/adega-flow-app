@@ -72,8 +72,35 @@ class NameAndHumanCommandTest {
             "Ótimo ano novo", "Feliz Natal", "Um bom Natal", "Boas festas!", "Boas entradas", "Feliz virada", "Boa virada",
             "Bom feriado", "Bom domingo", "Bom fim de semana", "Bom final de semana", "Feliz Páscoa", "Feliz dia das mães",
             "Feliz aniversário", "Carlos feliz ano novo", "Tenha um feliz natal", "Ótimas festas", "Feliz novo ano", "Boa entrada de ano",
-            "Boa passagem de ano", "Um abençoado Natal",
+            "Boa passagem de ano", "Um abençoado Natal", "Natal feliz", "Boas férias", "Bom descanso",
         ).forEach(::assertNotAName)
+    }
+
+    @Test
+    fun `what the customer wants is never saved as the name`() {
+        listOf(
+            "Tem cerveja gelada", "Tem gelo aí", "Tem Skol", "Skol", "Heineken gelada", "Uma Skol", "Duas Brahma", "Dois fardos de Skol",
+            "Fardo de Brahma", "Caixa de Heineken", "Gelo", "Gelo e carvão", "Carvão", "Vinho tinto", "Whisky", "Vodka", "Gin", "Energético",
+            "Refrigerante", "Coca", "Coca-Cola", "Água", "Latinha", "Litrão", "Breja gelada", "Red Bull", "Jack Daniels", "Promoção",
+            "Me vê uma Skol", "Me manda o cardápio", "Manda uma gelada", "Vou querer cerveja", "Só uma cerveja", "Eu quero cerveja",
+            "Quanto custa", "Quanto tá a Skol", "Qual o valor", "Preço da Skol", "Onde fica", "Que horas fecha", "Aceita cartão",
+            "Cartão", "Dinheiro", "Troco pra cem", "Taxa de entrega", "Entregam aí", "Vocês entregam", "Delivery", "Avenida Brasil",
+            "Sou cliente", "Sou eu", "Já sou cliente", "Pode ser", "Dá pra entregar", "Hoje", "Agora", "Amanhã", "Pra hoje",
+            "Alô", "Fala aí", "Salve", "Tudo certo", "Beleza", "Blz", "Oiii", "Kkkk", "Tá aberto", "Alguém aí", "Amigo tem gelo",
+        ).forEach(::assertNotAName)
+    }
+
+    @Test
+    fun `real names that look like shop words are still confirmed`() {
+        listOf(
+            "Stella", "Petra", "Jack", "Jack Souza", "Ruã", "Ruã Silva", "Alberto", "Temer", "Temístocles", "Gina", "Gino", "Geloni", "Vinhas",
+            "Ana Vinhos", "João Garrafa", "Maria Beleza", "Agostinho", "Pilar", "Umberto", "Umbelina", "Dorival", "Quênia", "Quésia", "Eunice",
+            "Euclides", "Jairo", "Jandira", "Tales", "Tainá", "Taxiane", "Salvador", "Salvina", "Falabella", "Mano", "Moça", "Só Pedro",
+            "De Paula", "Da Silva", "Do Carmo", "Onofre", "Comodoro", "Paraíso", "Valdir", "Valério", "Pretinho", "Caixeta", "Cocada", "Kaká",
+            "Ana Corona", "Hojer", "Podestá",
+        ).forEach {
+            assertEquals(it, listOf(OrderEffect.ConfirmName(it)), answer(it).effects)
+        }
     }
 
     @Test
