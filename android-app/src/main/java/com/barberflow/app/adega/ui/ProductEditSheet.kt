@@ -213,6 +213,12 @@ internal data class ProductVariantDraft(
     val stockCountSeen: Int? = null,
 )
 
+internal fun applyStockTrackToggle(draft: ProductVariantDraft, track: Boolean): ProductVariantDraft =
+    draft.copy(trackStock = track, stockCountText = "", stockCountSeen = null)
+
+internal fun applyStockCountChange(draft: ProductVariantDraft, text: String): ProductVariantDraft =
+    draft.copy(stockCountText = text, stockCountSeen = null)
+
 private data class VariantFieldErrors(
     val labelError: String? = null,
     val naturalPriceError: String? = null,
@@ -284,6 +290,33 @@ private val ProductVariantDraftListSaver: Saver<List<ProductVariantDraft>, Array
                 trackStock = chunk[10] as? Boolean ?: false,
                 stockCountText = chunk[11] as? String ?: "",
                 stockCountSeen = (chunk[12] as? Int)?.takeIf { it != STOCK_SEEN_NONE },
+            )
+        }
+    },
+)
+
+private val VariantFieldErrorsSaver: Saver<VariantFieldErrors, ArrayList<String>> = Saver(
+    save = { err ->
+        arrayListOf(
+            err.labelError.orEmpty(),
+            err.naturalPriceError.orEmpty(),
+            err.coldPriceError.orEmpty(),
+            err.depositPriceError.orEmpty(),
+            err.stockCountError.orEmpty(),
+            err.rowError.orEmpty(),
+        )
+    },
+    restore = { list ->
+        if (list.size != 6) {
+            VariantFieldErrors()
+        } else {
+            VariantFieldErrors(
+                labelError = list[0].ifEmpty { null },
+                naturalPriceError = list[1].ifEmpty { null },
+                coldPriceError = list[2].ifEmpty { null },
+                depositPriceError = list[3].ifEmpty { null },
+                stockCountError = list[4].ifEmpty { null },
+                rowError = list[5].ifEmpty { null },
             )
         }
     },
@@ -617,11 +650,8 @@ internal fun ProductEditSheet(
     }
     var workIsNew by rememberSaveable(formKey) { mutableStateOf(false) }
     var workOther by rememberSaveable(formKey) { mutableStateOf(false) }
-    fun openVariantSheet(draft: ProductVariantDraft, isNew: Boolean) {
-        work = listOf(draft)
-        workIsNew = isNew
-        workOther = draft.label.isNotBlank() &&
-            PACKAGING_PRESETS.none { it.fillValue.equals(draft.label.trim(), ignoreCase = true) }
+    var workErrors by rememberSaveable(formKey, stateSaver = VariantFieldErrorsSaver) {
+        mutableStateOf(VariantFieldErrors())
     }
 
     var nameError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
@@ -632,6 +662,14 @@ internal fun ProductEditSheet(
     var validationAttempted by rememberSaveable(formKey) { mutableStateOf(false) }
     var confirmArchive by rememberSaveable(formKey) { mutableStateOf(false) }
     val archiveTapGuard = remember(formKey) { RapidTapGuard() }
+
+    fun openVariantSheet(draft: ProductVariantDraft, isNew: Boolean) {
+        work = listOf(draft)
+        workIsNew = isNew
+        workErrors = variantErrors[draft.id] ?: VariantFieldErrors()
+        workOther = draft.label.isNotBlank() &&
+            PACKAGING_PRESETS.none { it.fillValue.equals(draft.label.trim(), ignoreCase = true) }
+    }
 
     LaunchedEffect(formKey) {
         if (sheetError != null && validationAttempted && variantErrors.isEmpty()) {
@@ -1259,7 +1297,6 @@ internal fun ProductEditSheet(
 
     work.firstOrNull()?.let { workDraft ->
         val workIndex = variants.indexOfFirst { it.id == workDraft.id }.takeIf { it >= 0 } ?: variants.size
-        val workErrors = variantErrors[workDraft.id] ?: VariantFieldErrors()
         VariantSheet(
             index = workIndex,
             draft = workDraft,
@@ -1273,12 +1310,7 @@ internal fun ProductEditSheet(
             onChange = { updated, clearErrors ->
                 work = listOf(updated)
                 if (clearErrors != null) {
-                    val nextErr = clearErrors(workErrors)
-                    variantErrors = if (nextErr.hasAny) {
-                        variantErrors + (workDraft.id to nextErr)
-                    } else {
-                        variantErrors - workDraft.id
-                    }
+                    workErrors = clearErrors(workErrors)
                 }
             },
             onDone = {
@@ -1287,7 +1319,34 @@ internal fun ProductEditSheet(
                 } else {
                     variants.map { if (it.id == workDraft.id) workDraft else it }
                 }
+                // Só atualiza/revalida os erros da embalagem no pai ao confirmar com "Pronto";
+                // dispensar a folha preserva exatamente o que estava em `variantErrors`.
+                if (workDraft.id in variantErrors) {
+                    val revalidated = try {
+                        validateProductEditForm(
+                            productId = targetProductId,
+                            existing = existing,
+                            copyFrom = copyFrom,
+                            defaultSortOrder = defaultSortOrder,
+                            rawName = name,
+                            categoryId = categoryId,
+                            categories = categories,
+                            isAlcoholic = isAlcoholic,
+                            isCombo = isCombo,
+                            temperatureApplies = temperatureApplies,
+                            drafts = listOf(workDraft),
+                        ).variantErrors[workDraft.id]
+                    } catch (_: IllegalArgumentException) {
+                        workErrors.takeIf { it.hasAny }
+                    }
+                    variantErrors = if (revalidated != null && revalidated.hasAny) {
+                        variantErrors + (workDraft.id to revalidated)
+                    } else {
+                        variantErrors - workDraft.id
+                    }
+                }
                 work = emptyList()
+                workErrors = VariantFieldErrors()
                 variantsError = null
                 sheetError = null
             },
@@ -1298,10 +1357,14 @@ internal fun ProductEditSheet(
                 variants = variants.filterNot { it.id == workDraft.id }
                 variantErrors = variantErrors - workDraft.id
                 work = emptyList()
+                workErrors = VariantFieldErrors()
                 variantsError = null
                 sheetError = null
             },
-            onDismiss = { work = emptyList() },
+            onDismiss = {
+                work = emptyList()
+                workErrors = VariantFieldErrors()
+            },
         )
     }
 
@@ -2103,11 +2166,13 @@ private fun VariantSheet(
                 error = errors.stockCountError,
                 enabled = enabled,
                 onTrackStockChange = { track ->
-                    // Ligar começa vazio para obrigar a dona a informar quantas ainda tem.
-                    onChange(draft.copy(trackStock = track, stockCountText = "")) { it.copy(stockCountError = null) }
+                    // Ligar começa vazio para obrigar a dona a informar quantas ainda tem;
+                    // alternar o switch limpa stockCountSeen para gravar a nova contagem mesmo se igual à lida.
+                    onChange(applyStockTrackToggle(draft, track)) { it.copy(stockCountError = null) }
                 },
                 onCountTextChange = { text ->
-                    onChange(draft.copy(stockCountText = text)) { it.copy(stockCountError = null) }
+                    // Editar manualmente a quantidade limpa stockCountSeen para não ignorar recontagem igual à lida.
+                    onChange(applyStockCountChange(draft, text)) { it.copy(stockCountError = null) }
                 },
             )
 

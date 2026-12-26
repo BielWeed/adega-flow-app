@@ -82,6 +82,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val POLL_INTERVAL_MS = 1_500L
+// Graça curta após ON_RESUME: se o callback de permissão ainda estiver chegando logo depois da retomada,
+// preserva `aguardandoAvisos` para não abrir o diálogo duas vezes; se morreu no processo, libera o botão.
+internal const val AGUARDANDO_AVISOS_RESUME_GRACE_MS = 500L
+
+internal fun shouldScheduleAwaitingAlertsRecovery(
+    aguardandoAvisos: Boolean,
+    perguntandoAvisos: Boolean,
+    resumed: Boolean,
+): Boolean = aguardandoAvisos && !perguntandoAvisos && resumed
 
 /** Texto aprovado (spec A): vem logo acima de "Ligar o robô agora" quando o celular vai perguntar sobre notificações. */
 internal const val AVISO_PERGUNTA_NOTIFICACAO =
@@ -159,6 +168,11 @@ fun RoboGuiaScreen(
     var erroLoja by rememberSaveable { mutableStateOf<String?>(null) }
     // Janela de avisos aberta por este botão: segura o segundo toque. Não é gravado, para o botão nunca nascer preso.
     var perguntandoAvisos by remember { mutableStateOf(false) }
+    // Avisos no celular (spec A): na instalação nova a pergunta vem junto de "Ligar o robô agora", com a frase aprovada.
+    var aguardandoAvisos by rememberSaveable { mutableStateOf(false) }
+    var resumedForAvisos by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     val atualizarEstados: suspend () -> Unit = {
         val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
@@ -183,14 +197,33 @@ fun RoboGuiaScreen(
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { atualizarEstados() }
-                erroLigar = null
-                perguntandoAvisos = false
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    scope.launch { atualizarEstados() }
+                    erroLigar = null
+                    perguntandoAvisos = false
+                    resumedForAvisos = true
+                }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY,
+                -> {
+                    resumedForAvisos = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(aguardandoAvisos, perguntandoAvisos, resumedForAvisos) {
+        if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
+            delay(AGUARDANDO_AVISOS_RESUME_GRACE_MS)
+            if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
+                aguardandoAvisos = false
+            }
+        }
     }
 
     LaunchedEffect(lifecycleOwner, context) {
@@ -254,8 +287,6 @@ fun RoboGuiaScreen(
         erroLoja = if (abriu) null else WHATSAPP_STORE_FALLBACK
     }
 
-    // Avisos no celular (spec A): na instalação nova a pergunta vem junto de "Ligar o robô agora", com a frase aprovada.
-    var aguardandoAvisos by rememberSaveable { mutableStateOf(false) }
     // Liga o robô (depois da pergunta de avisos, se houve). Roda a partir do botão ou da resposta da janela de permissão.
     val ligarRobo: () -> Unit = ligar@{
         if (ligandoRobo) return@ligar

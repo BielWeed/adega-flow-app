@@ -472,8 +472,20 @@ internal fun OperationalApp(
     )
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
-        onExport = { export.launch("adega-flow-dados.json") },
-        onPickBackup = { pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+        onExport = {
+            launchDocumentPickerSafely(
+                onUnavailable = { showFeedback(EXPORT_PICKER_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+            ) {
+                export.launch("adega-flow-dados.json")
+            }
+        },
+        onPickBackup = {
+            launchDocumentPickerSafely(
+                onUnavailable = { showFeedback(PICK_BACKUP_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+            ) {
+                pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }
+        },
         onRestoreDismiss = { restoreUriText = null },
         onRestoreConfirm = { uri ->
             restoreUriText = null
