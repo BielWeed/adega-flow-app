@@ -118,10 +118,17 @@ class DanoNoBancoSilenciaServicoTest {
         service: WhatsAppNotificationService,
         sbn: StatusBarNotification,
     ) {
-        safetyPrefs.edit().remove("diagnostic").commit()
-        service.onNotificationPosted(sbn)
+        fun postar() {
+            safetyPrefs.edit().remove("diagnostic").commit()
+            service.onNotificationPosted(sbn)
+        }
+        postar()
         withTimeout(10_000) {
-            while (safetyPrefs.getString("diagnostic", null) != "Evento observado; respostas de teste desativadas.") {
+            while (true) {
+                val visto = safetyPrefs.getString("diagnostic", null)
+                if (visto == "Evento observado; respostas de teste desativadas.") break
+                // A notificação anterior ainda estava em tratamento e gravou o diagnóstico dela por cima: posta esta de novo.
+                if (visto != null) postar()
                 shadowOf(Looper.getMainLooper()).idle()
                 delay(10)
             }
