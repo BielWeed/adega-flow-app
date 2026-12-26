@@ -103,7 +103,28 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
  */
 private val WISH_REGEX = Regex(
     "\\b(?:feliz|bom|boa|boas|otim[oa]s?|excelentes?|prosper[oa]|abencoad[oa]) " +
-        "(?:natal|ano|novo ano|festas|entradas?|passagem|virada|reveillon|feriado|feriadao|pascoa|aniversario|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
+        "(?:natal|ano|novo ano|festas|entradas?|passagem|virada|reveillon|feriado|feriadao|pascoa|aniversario|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b" +
+        "|\\bnatal feliz\\b|\\bboas ferias\\b|\\bbom descanso\\b",
+)
+
+/** Bebidas e o que se vende junto, sem acento. Marca que também é nome de gente (Stella, Petra, Jack) fica de fora. */
+private const val PRODUCT_WORDS =
+    "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
+        "absolut|jack daniels?|red ?bull|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
+        "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
+        "cigarros?|salgadinhos?|destilados?|drinks?|breja|geladas?|promocao|promocoes|catalogo|lista"
+
+/**
+ * Começo de quem ignora a pergunta do nome e já diz o que quer ("Tem cerveja gelada", "Uma Skol", "Quanto custa"). Só o
+ * COMEÇO e só a palavra inteira: "João Garrafa" e "Maria Beleza" são nomes. Conferido com os nomes do Censo (IBGE).
+ */
+private val NOT_A_NAME_START = Regex(
+    "^(?:$PRODUCT_WORDS|eu|ja|cliente|tem|pode|da (?:pra|para)|(?:pra|pro|para) \\S+|hoje|amanha|agora|mais tarde|" +
+        "um|uma|dois|duas|tres|quatro|cinco|seis|dez|meia|so (?:um|uma|o|a|quero|queria)|me (?:ve|da|manda|traz)|" +
+        "manda (?:um|uma|dois|duas|o|a|ai|pra)|mandar|vou|traz|trazer|comprar|pegar|estou|entregam|entregar|voces?|vcs?|" +
+        "quanto|qual|quando|onde|que|como|aceitam?|precos?|valor|endereco|cartao|dinheiro|troco|frete|taxa|delivery|avenida|bairro|" +
+        "abre|abrem|funciona|fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|(?:amigo|amiga|chefe|patrao|moco) \\S+|alguem|alo|" +
+        "salve|tudo|beleza|blz|vlw|oi{2,}|k{3,}|ta)\\b",
 )
 
 /**
@@ -240,7 +261,7 @@ private fun parseMoneyTokenToCents(token: String): Long? {
 
 /**
  * Valida nome de cliente no primeiro contato da adega: reutiliza [parseClientName] e recusa
- * termos típicos de pedido/cardápio e votos de festa para evitar gravar uma frase como nome do cliente.
+ * termos típicos de pedido/cardápio, votos de festa e o começo de quem já diz o que quer, para não gravar uma frase como nome.
  */
 internal fun parseOrderClientName(text: String): String? {
     val parsed = parseClientName(text) ?: return null
@@ -252,6 +273,6 @@ internal fun parseOrderClientName(text: String): String? {
     ) {
         return null
     }
-    if (WISH_REGEX.containsMatchIn(normalized)) return null
+    if (WISH_REGEX.containsMatchIn(normalized) || NOT_A_NAME_START.containsMatchIn(normalized)) return null
     return parsed
 }
