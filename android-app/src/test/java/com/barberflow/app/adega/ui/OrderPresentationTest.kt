@@ -7,6 +7,7 @@ import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.summarizeOrders
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -506,5 +507,28 @@ class OrderPresentationTest {
         // As outras etiquetas não mudam de texto.
         assertEquals("CLIENTE NOVO", with.badgeText(OrderBadge.NEW_CUSTOMER))
         assertEquals("TROCAR CASCO", with.badgeText(OrderBadge.BOTTLE_EXCHANGE))
+    }
+
+    @Test
+    fun `last sale writes the day, the total with the number of orders and each payment, and nothing when there was no sale`() {
+        val at = epochMs(thursday, 20, 0)
+        fun lastSale(vararg orders: OrderWithItems) =
+            buildLastSale(summarizeOrders(orders.map { it.order }, thursday, zone))
+
+        assertEquals(
+            LastSaleModel("Quinta, 17 de dezembro", "R$ 30 em 1 pedido", "Pix R$ 30 · Cartão R$ 0 · Dinheiro R$ 0"),
+            lastSale(simpleOrder("a", 1, OrderStatus.DELIVERED, 3_000L, createdAt = at)),
+        )
+        assertEquals(
+            LastSaleModel("Quinta, 17 de dezembro", "R$ 1.284,50 em 3 pedidos", "Pix R$ 612 · Cartão R$ 430,50 · Dinheiro R$ 242"),
+            lastSale(
+                simpleOrder("a", 1, OrderStatus.DELIVERED, 61_200L, PaymentMethod.PIX, createdAt = at),
+                simpleOrder("b", 2, OrderStatus.OUT_FOR_DELIVERY, 43_050L, PaymentMethod.CARD, createdAt = at),
+                simpleOrder("c", 3, OrderStatus.ACCEPTED, 24_200L, PaymentMethod.CASH, createdAt = at),
+                simpleOrder("d", 4, OrderStatus.NEW, 9_900L, createdAt = at),
+                simpleOrder("e", 5, OrderStatus.CANCELLED, 9_900L, createdAt = at),
+            ),
+        )
+        assertNull(lastSale(simpleOrder("d", 4, OrderStatus.NEW, 9_900L, createdAt = at)))
     }
 }

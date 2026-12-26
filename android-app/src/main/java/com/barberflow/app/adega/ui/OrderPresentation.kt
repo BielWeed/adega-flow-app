@@ -6,6 +6,7 @@ import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.OrdersTodaySummary
 import com.barberflow.app.adega.domain.summarizeOrders
 import java.time.Instant
 import java.time.ZoneId
@@ -74,6 +75,28 @@ internal data class CashierCardModel(
     val totalText: String,
     val breakdown: String,
 )
+
+/** Último dia em que houve venda, no fim da aba Pedidos: o caixa de hoje zera às 06:00 e a conferência é do dia anterior. */
+internal data class LastSaleModel(
+    val dateText: String,
+    val totalText: String,
+    val breakdown: String,
+)
+
+internal fun buildLastSale(summary: OrdersTodaySummary): LastSaleModel? {
+    val count = summary.cashierOrderCount
+    if (count == 0) return null
+    return LastSaleModel(
+        dateText = formatDayAndDate(summary.businessDate),
+        totalText = "${AdegaMoney.formatShort(summary.cashierTotalCents)} em $count ${if (count == 1) "pedido" else "pedidos"}",
+        breakdown = paymentBreakdown(summary),
+    )
+}
+
+private fun paymentBreakdown(summary: OrdersTodaySummary): String {
+    fun total(method: PaymentMethod) = AdegaMoney.formatShort(summary.byPayment[method]?.totalCents ?: 0L)
+    return "Pix ${total(PaymentMethod.PIX)} · Cartão ${total(PaymentMethod.CARD)} · Dinheiro ${total(PaymentMethod.CASH)}"
+}
 
 internal data class OrdersBoard(
     val cashier: CashierCardModel,
@@ -294,13 +317,10 @@ internal fun buildOrdersBoard(rawOrders: List<OrderWithItems>, nowEpochMs: Long,
     val window = CashierDay.window(businessDate, zone)
     val summary = summarizeOrders(orders.map { it.order }, businessDate, zone)
 
-    val pixCents = summary.byPayment[PaymentMethod.PIX]?.totalCents ?: 0L
-    val cardCents = summary.byPayment[PaymentMethod.CARD]?.totalCents ?: 0L
-    val cashCents = summary.byPayment[PaymentMethod.CASH]?.totalCents ?: 0L
     val cashier = CashierCardModel(
         orderCount = summary.cashierOrderCount,
         totalText = AdegaMoney.formatShort(summary.cashierTotalCents),
-        breakdown = "Pix ${AdegaMoney.formatShort(pixCents)} · Cartão ${AdegaMoney.formatShort(cardCents)} · Dinheiro ${AdegaMoney.formatShort(cashCents)}",
+        breakdown = paymentBreakdown(summary),
     )
 
     val queue = orders

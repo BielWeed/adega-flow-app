@@ -38,6 +38,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.ZonedDateTime
+import java.time.ZoneId
+import java.time.LocalDate
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -960,5 +963,39 @@ class OrderStoreTest {
                 listOf(createdAfter.id, cancelledAfter.id, deliveredAfter.id, acceptedAfter.id),
                 sinceFrom.map { it.id },
             )
+        }
+
+    @Test
+    fun `last sale day skips days without a sale, follows the 6 o'clock turnover and changes when the only sale is cancelled`() =
+        runBlocking {
+            val zone = ZoneId.of("America/Sao_Paulo")
+            fun at(day: Int, hour: Int) = ZonedDateTime.of(2026, 12, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()
+            suspend fun order(key: String, status: OrderStatus, createdAt: Long, acceptedAt: Long? = null) {
+                val result = orderStore.createOrder(baseDraft(orderKey = key), baseNow)
+                assertTrue("esperava pedido criado, veio $result", result is CreateOrderResult.Created)
+                db.openHelper.writableDatabase.execSQL(
+                    "UPDATE orders SET status = ?, createdAt = ?, acceptedAt = ? WHERE id = ?",
+                    arrayOf<Any?>(status.name, createdAt, acceptedAt, key),
+                )
+            }
+            suspend fun lastSale() = orderStore.observeLastSaleDay(at(22, 6), zone).first()
+            assertNull("primeiro uso", lastSale())
+
+            order("so-cancelado", OrderStatus.CANCELLED, at(21, 20))
+            order("de-hoje", OrderStatus.DELIVERED, at(22, 6), at(22, 6))
+            assertNull("cancelado e venda de hoje não são última venda", lastSale())
+
+            order("sexta", OrderStatus.DELIVERED, at(18, 20), at(18, 20))
+            assertEquals(LocalDate.of(2026, 12, 18), lastSale()?.businessDate)
+
+            // Pedido no sábado e aceito a 1h de domingo: caixa de sábado. No dia 21 só houve cancelamento: pula.
+            order("sabado", OrderStatus.DELIVERED, at(19, 23), at(20, 1))
+            order("sabado-novo", OrderStatus.NEW, at(19, 22))
+            val saturday = requireNotNull(lastSale())
+            assertEquals(LocalDate.of(2026, 12, 19), saturday.businessDate)
+            assertEquals(1, saturday.cashierOrderCount)
+
+            db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'CANCELLED' WHERE id = 'sabado'")
+            assertEquals("a única venda de sábado foi cancelada", LocalDate.of(2026, 12, 18), lastSale()?.businessDate)
         }
 }

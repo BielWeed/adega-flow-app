@@ -162,6 +162,14 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY createdAt ASC, orderNumber ASC")
     fun openOrdersFlow(): Flow<List<OrderEntity>>
 
+    /** Hora de caixa (a mesma de `summarizeOrders`) da venda mais recente antes de [until]; `null` = nenhuma. */
+    @Query(
+        "SELECT MAX(MAX(createdAt, COALESCE(acceptedAt, createdAt))) FROM orders " +
+            "WHERE status IN ('ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED') " +
+            "AND MAX(createdAt, COALESCE(acceptedAt, createdAt)) < :until",
+    )
+    fun lastSaleAtFlow(until: Long): Flow<Long?>
+
     @Query("SELECT * FROM orders WHERE createdAt >= :from AND createdAt < :until ORDER BY createdAt DESC, orderNumber DESC")
     suspend fun ordersBetween(from: Long, until: Long): List<OrderEntity>
 

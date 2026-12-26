@@ -2,6 +2,7 @@ package com.barberflow.app.adega.data
 
 import androidx.room.withTransaction
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
+import com.barberflow.app.adega.domain.CashierDay
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.OpenOrderPolicy
@@ -14,15 +15,21 @@ import com.barberflow.app.adega.domain.OrderRuleInput
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
+import com.barberflow.app.adega.domain.OrdersTodaySummary
 import com.barberflow.app.adega.domain.PricingOutcome
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.adega.domain.StoreAvailability
 import com.barberflow.app.adega.domain.StoreSettings
+import com.barberflow.app.adega.domain.summarizeOrders
 import com.barberflow.app.adega.ui.OrderMessages
 import com.barberflow.app.clientes.phonesMatchForComparison
 import com.barberflow.app.data.AppDatabase
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 
@@ -297,6 +304,15 @@ class OrderStore(
     /** Todos os pedidos em andamento (NEW/ACCEPTED/OUT_FOR_DELIVERY), sem janela de dia, mais antigos primeiro. */
     fun observeOpenOrders(): Flow<List<Order>> =
         db.orders().openOrdersFlow().map { list -> list.map { it.toDomain() } }
+
+    /** Resumo do último dia de caixa EM QUE HOUVE VENDA antes de [beforeEpochMs] (o início do dia de hoje); `null` = nenhum. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeLastSaleDay(beforeEpochMs: Long, zone: ZoneId): Flow<OrdersTodaySummary?> =
+        db.orders().lastSaleAtFlow(beforeEpochMs).distinctUntilChanged().flatMapLatest { saleAt ->
+            if (saleAt == null) return@flatMapLatest flowOf(null)
+            val day = CashierDay.businessDate(saleAt, zone)
+            observeOrdersSince(CashierDay.window(day, zone).fromEpochMs).map { summarizeOrders(it, day, zone) }
+        }
 
     override suspend fun markLocation(orderId: String): Boolean = db.orders().markLocation(orderId) == 1
 

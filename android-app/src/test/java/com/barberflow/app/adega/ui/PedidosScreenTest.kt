@@ -618,6 +618,58 @@ class PedidosScreenTest : ShellHarness() {
         activity.doesNotShow(ORDERS_READ_FAILED_MESSAGE)
     }
 
+    /** O pedido passa a ter sido feito, aceito e entregue na véspera de [fixedNow]. */
+    private fun deliveredYesterday(created: OrderWithItems) {
+        val yesterday = fixedNow - 24 * 60 * 60_000L
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE orders SET status = 'DELIVERED', createdAt = ?, acceptedAt = ?, deliveredAt = ? WHERE id = ?",
+            arrayOf<Any>(yesterday, yesterday, yesterday, created.order.id),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `the last day with a sale is the last thing on the list, also with the closed orders open`() {
+        runBlocking {
+            deliveredYesterday(createAnaCashOrder())
+            deliveredYesterday(createMarcosPixOrder())
+            createAnaCashOrder("ord-ana-hoje")
+        }
+
+        val activity = launch(null)
+        activity.shows(
+            "Aceitar",
+            "Quarta, 16 de dezembro",
+            "R$ 154,90 em 2 pedidos",
+            "Pix R$ 65 · Cartão R$ 0 · Dinheiro R$ 89,90",
+        )
+        fun top(text: String) = roots(activity).asReversed().flatMap { it.walk().toList() }.first { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text }
+        }.boundsInWindow.top
+        assertTrue("fica depois do pedido", top("Quarta, 16 de dezembro") > top("Aceitar"))
+
+        activity.click("Ver todos")
+        activity.shows("Nenhum pedido encerrado hoje.")
+        assertTrue("fica depois dos encerrados", top("Quarta, 16 de dezembro") > top("Nenhum pedido encerrado hoje."))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `a store that never sold before sees no last sale, and a failure reading it does not take the queue down`() {
+        runBlocking { createAnaCashOrder() }
+        val fresh = launch(null)
+        fresh.shows("Ana Paula", "Aceitar")
+        waitForAnyWrite()
+        fresh.doesNotShow("Quinta, 17 de dezembro", "Quarta, 16 de dezembro")
+
+        runBlocking { deliveredYesterday(createMarcosPixOrder()) }
+        db.openHelper.writableDatabase.execSQL("UPDATE orders SET paymentMethod = 'QUEBRADO' WHERE id = 'ord-marcos-2'")
+        val broken = relaunch(null)
+        broken.shows("Ana Paula", "Aceitar")
+        waitForAnyWrite()
+        broken.doesNotShow(ORDERS_READ_FAILED_MESSAGE, "Quarta, 16 de dezembro")
+    }
+
     @Test
     fun `accept moves order to accepted`() {
         val created = runBlocking { createAnaCashOrder() }

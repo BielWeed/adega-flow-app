@@ -3,6 +3,7 @@ package com.barberflow.app.adega.ui
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.Month
+import java.util.Locale
 
 /**
  * Formata a data do topo da tela de Pedidos em português do Brasil, em caixa alta e sem "-feira"
@@ -34,3 +35,7 @@ internal fun formatTodayDateHeader(date: LocalDate): String {
     }
     return "$weekday, ${date.dayOfMonth} DE $month"
 }
+
+/** A mesma data em letra comum: "Terça, 16 de dezembro". */
+internal fun formatDayAndDate(date: LocalDate): String =
+    formatTodayDateHeader(date).lowercase(Locale.ROOT).replaceFirstChar { it.uppercaseChar() }

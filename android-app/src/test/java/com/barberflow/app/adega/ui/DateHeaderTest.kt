@@ -27,4 +27,10 @@ class DateHeaderTest {
         assertEquals("QUINTA, 1 DE OUTUBRO", formatTodayDateHeader(LocalDate.of(2026, 10, 1)))
         assertEquals("DOMINGO, 1 DE NOVEMBRO", formatTodayDateHeader(LocalDate.of(2026, 11, 1)))
     }
+
+    @Test
+    fun `formatDayAndDate writes the same date in common letters`() {
+        assertEquals("Terça, 22 de dezembro", formatDayAndDate(LocalDate.of(2026, 12, 22)))
+        assertEquals("Sábado, 6 de março", formatDayAndDate(LocalDate.of(2027, 3, 6)))
+    }
 }

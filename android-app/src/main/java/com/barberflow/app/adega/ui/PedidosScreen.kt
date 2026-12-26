@@ -198,6 +198,15 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val ordersOrNull: List<Order>? by ordersFlow.collectAsState(initial = null)
     val orders = ordersOrNull.orEmpty()
     val ordersReady = !readFailed && zoneLoaded && ordersOrNull != null
+    // Leitura à parte: se falhar, o último dia só não aparece; a fila de pedidos segue na tela.
+    val lastSaleDay by remember(orderStore, zoneLoaded, businessDate, zone, readRetry) {
+        if (!zoneLoaded) {
+            emptyFlow()
+        } else {
+            safeDatabaseFlow({ orderStore.observeLastSaleDay(ordersBoardFrom(nowEpochMs, zone), zone) })
+        }
+    }.collectAsState(initial = null)
+    val lastSale = remember(lastSaleDay) { lastSaleDay?.let(::buildLastSale) }
 
     val storeSettingsOrNull: StoreSettings? by remember(storeRepo, readRetry) {
         safeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
@@ -493,6 +502,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     )
                 }
             }
+        }
+
+        if (ordersReady && lastSale != null) {
+            item(key = "last-sale") { LastSaleText(lastSale) }
         }
     }
 
@@ -883,6 +896,33 @@ private fun CashierDarkCard(model: CashierCardModel) {
                 color = BarberColors.DarkCardLabel,
             )
         }
+    }
+}
+
+@Composable
+private fun LastSaleText(model: LastSaleModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = model.dateText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = model.totalText,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = model.breakdown,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
