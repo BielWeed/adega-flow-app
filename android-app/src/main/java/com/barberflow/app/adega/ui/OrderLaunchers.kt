@@ -11,6 +11,7 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
+import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,16 @@ internal const val ECHO_RECORD_FAILED_WARNING =
     "Não deu para avisar o robô: ele vai pausar esta conversa quando você mandar."
 internal const val WHATSAPP_BUSINESS_MISSING_MESSAGE =
     "WhatsApp Business não encontrado neste celular."
+internal const val WHATSAPP_OPEN_BLOCKED_MESSAGE =
+    "Não foi possível abrir o WhatsApp Business neste celular."
+internal const val COURIER_SHARE_FAILED_MESSAGE =
+    "Não foi possível abrir o compartilhamento neste celular."
+
+private enum class LaunchResult {
+    OPENED,
+    NOT_FOUND,
+    BLOCKED,
+}
 
 internal enum class NotifyOutcome {
     OPENED_CHAT,
@@ -121,7 +132,9 @@ internal fun shareWithCourier(context: Context, text: String) {
         putExtra(Intent.EXTRA_TEXT, text)
     }
     val chooser = Intent.createChooser(sendIntent, "Mandar ao entregador")
-    startActivitySafely(context, chooser)
+    if (startActivitySafely(context, chooser) != LaunchResult.OPENED) {
+        throw FeedbackNotice(COURIER_SHARE_FAILED_MESSAGE)
+    }
 }
 
 private fun openWhatsAppBusiness(
@@ -129,6 +142,7 @@ private fun openWhatsAppBusiness(
     digits: String?,
     text: String,
 ): NotifyOutcome {
+    var blockedBySecurity = false
     if (digits != null) {
         val chatIntent = Intent(
             Intent.ACTION_VIEW,
@@ -136,8 +150,10 @@ private fun openWhatsAppBusiness(
         ).apply {
             setPackage(WHATSAPP_BUSINESS_PACKAGE)
         }
-        if (startActivitySafely(context, chatIntent)) {
-            return NotifyOutcome.OPENED_CHAT
+        when (startActivitySafely(context, chatIntent)) {
+            LaunchResult.OPENED -> return NotifyOutcome.OPENED_CHAT
+            LaunchResult.BLOCKED -> blockedBySecurity = true
+            LaunchResult.NOT_FOUND -> Unit
         }
     }
 
@@ -146,22 +162,27 @@ private fun openWhatsAppBusiness(
         putExtra(Intent.EXTRA_TEXT, text)
         setPackage(WHATSAPP_BUSINESS_PACKAGE)
     }
-    return if (startActivitySafely(context, shareIntent)) {
-        NotifyOutcome.OPENED_SHARE
-    } else {
-        NotifyOutcome.WHATSAPP_MISSING
+    return when (startActivitySafely(context, shareIntent)) {
+        LaunchResult.OPENED -> NotifyOutcome.OPENED_SHARE
+        LaunchResult.BLOCKED -> throw FeedbackNotice(WHATSAPP_OPEN_BLOCKED_MESSAGE)
+        LaunchResult.NOT_FOUND -> {
+            if (blockedBySecurity) throw FeedbackNotice(WHATSAPP_OPEN_BLOCKED_MESSAGE)
+            NotifyOutcome.WHATSAPP_MISSING
+        }
     }
 }
 
-private fun startActivitySafely(context: Context, intent: Intent): Boolean {
+private fun startActivitySafely(context: Context, intent: Intent): LaunchResult {
     if (context.findActivity() == null) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     return try {
         context.startActivity(intent)
-        true
+        LaunchResult.OPENED
     } catch (_: ActivityNotFoundException) {
-        false
+        LaunchResult.NOT_FOUND
+    } catch (_: SecurityException) {
+        LaunchResult.BLOCKED
     }
 }
 
