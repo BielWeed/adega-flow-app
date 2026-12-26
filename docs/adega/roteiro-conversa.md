@@ -853,11 +853,11 @@ Para acompanhar, responda *3*.
 PEDIDO — NÃO É DOCUMENTO FISCAL.
 Para acompanhar, responda *3*.
 ```
-*(Bloco `{{pix_block}}` — somente quando pagamento é Pix; **nunca** promete conferência automática:*
+*(Bloco `{{pix_block}}` — somente quando pagamento é Pix; **nunca** promete conferência automática; a chave sai isolada em linha própria entre crases triplas para desativar `_itálico_`/`*negrito*`/`~tachado~` no WhatsApp:*
 - **Com emojis:**
-  `💸 *Chave Pix:* {{pix_key}} ({{pix_holder}})\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.`
+  ````💸 *Chave Pix:* ({{pix_holder}})\n```{{pix_key}}```\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.````
 - **Sem emojis:**
-  `*Chave Pix:* {{pix_key}} ({{pix_holder}})\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.`
+  ````*Chave Pix:* ({{pix_holder}})\n```{{pix_key}}```\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.````
 *)*
 
 ---
@@ -1436,7 +1436,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Endereço:* Av. Brasil, 450, ap 32 — Vila Nova
 > *Previsão de entrega:* 30 a 45 min
 >
-> 💸 *Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)
+> 💸 *Chave Pix:* (Adega do Zé Ltda)
+> ```12.345.678/0001-90```
 > Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.
 >
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.

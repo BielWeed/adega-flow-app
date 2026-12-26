@@ -623,4 +623,51 @@ class StagedOrderAndStockTest {
         assertTrue(plain.format(replies[7]).endsWith("Seu carrinho continua salvo."))
         assertFalse(plain.format(replies[7]).contains("*0*"))
     }
+
+    @Test
+    fun `editing cart item quantity checks paused product, missing cold temperature and alcohol cutoff`() {
+        val c = ctx()
+        val beerLine = toCartLine(c.catalog.offer("p-hnk", "v-hnk-fardo", Temperature.COLD)!!, quantity = 2)
+        val cartState = OrderConversationState(
+            step = OrderStep.CART,
+            orderKey = "edit-unavail",
+            cart = listOf(beerLine),
+        )
+        val editQtyState = cartState.copy(step = OrderStep.QUANTITY)
+
+        // Temperatura gelada ficou em falta.
+        val coldGoneCatalog = stagedCatalog(
+            variants = listOf(vHnkUn, vHnkFardo.copy(coldInStock = false), vBrahmaUn, vVodka1L, vGelo5kg),
+        )
+        val coldGoneCtx = ctx(catalog = coldGoneCatalog)
+        val cartChoiceColdGone = reply(cartState, "2", coldGoneCtx)
+        assertEquals(OrderStep.CATEGORY, cartChoiceColdGone.next.step)
+        assertTrue(cartChoiceColdGone.next.cart.isEmpty())
+        assertTrue(cartChoiceColdGone.reply is OrderReply.CartEmptied)
+        assertTrue(cartChoiceColdGone.menuRebuilt)
+
+        val qtyEditColdGone = reply(editQtyState, "4", coldGoneCtx)
+        assertEquals(OrderStep.CATEGORY, qtyEditColdGone.next.step)
+        assertTrue(qtyEditColdGone.next.cart.isEmpty())
+        assertTrue(qtyEditColdGone.reply is OrderReply.CartEmptied)
+        assertTrue(qtyEditColdGone.menuRebuilt)
+
+        // Corte de álcool começou durante a edição da quantidade.
+        val cutoffStatus = com.barberflow.app.adega.domain.StoreStatus(
+            open = true,
+            closedReason = null,
+            alcoholAllowed = false,
+            nextOpeningAt = null,
+        )
+        val cutoffCtx = ctx(storeStatus = cutoffStatus)
+        val cartChoiceCutoff = reply(cartState, "2", cutoffCtx)
+        assertTrue(cartChoiceCutoff.reply is OrderReply.AlcoholCutoffMidOrder)
+        assertTrue(cartChoiceCutoff.next.cart.isEmpty())
+        assertTrue(cartChoiceCutoff.menuRebuilt)
+
+        val qtyEditCutoff = reply(editQtyState, "4", cutoffCtx)
+        assertTrue(qtyEditCutoff.reply is OrderReply.AlcoholCutoffMidOrder)
+        assertTrue(qtyEditCutoff.next.cart.isEmpty())
+        assertTrue(qtyEditCutoff.menuRebuilt)
+    }
 }

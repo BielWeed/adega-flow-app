@@ -1330,4 +1330,296 @@ class OrderCheckoutTest {
         assertEquals(OrderStep.CART, repeat.next.step)
         assertTrue("pino deve ser preservado ao repetir pedido", repeat.next.hasLocationPin)
     }
+
+    @Test
+    fun `changeTooLowDecision sets menuRebuilt from openReview, emitPlaceOrder and InsufficientCash`() {
+        val raisedCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 10_000L) else it
+            },
+        )
+        val raisedCtx = AdegaTestFixture.context(catalog = raisedCatalog)
+        val cart = listOf(heinekenLine(qty = 1, priceCents = 6490L))
+
+        val fromOpenReview = OrderCheckout.openReview(
+            OrderConversationState(
+                step = OrderStep.CHANGE,
+                orderKey = "k-low-rev",
+                cart = cart,
+                neighborhoodId = AdegaTestFixture.nbCentro.id,
+                address = "Rua das Flores, 120",
+                paymentMethod = PaymentMethod.CASH,
+                cashChangeForCents = 10_000L,
+            ),
+            raisedCtx,
+        )
+        assertTrue(fromOpenReview.reply is OrderReply.ChangeTooLow)
+        assertEquals(OrderStep.CHANGE, fromOpenReview.next.step)
+        assertTrue("openReview -> changeTooLowDecision deve marcar menuRebuilt", fromOpenReview.menuRebuilt)
+
+        val fromEmit = machine.handle(
+            reviewState(cart = cart, cashChangeForCents = 10_000L, orderKey = "k-low-emit"),
+            OrderInput("1"),
+            raisedCtx,
+        ) as OrderDecision.Reply
+        assertTrue(fromEmit.reply is OrderReply.ChangeTooLow)
+        assertEquals(OrderStep.CHANGE, fromEmit.next.step)
+        assertTrue("emitPlaceOrder -> changeTooLowDecision deve marcar menuRebuilt", fromEmit.menuRebuilt)
+
+        val baseState = reviewState(cart = cart, cashChangeForCents = 10_000L, orderKey = "k-low-rej")
+        val draft = OrderDraft(
+            orderKey = "k-low-rej",
+            clientId = AdegaTestFixture.confirmedCustomer().clientId,
+            conversationId = null,
+            items = emptyList(),
+            customerBringsDeposit = null,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            deliveryAddress = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            expectedTotalCents = 6990L,
+        )
+        val fromReject = machine.afterOrder(
+            baseState,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.InsufficientCash(totalCents = 10_500L, cashChangeForCents = 10_000L)),
+            AdegaTestFixture.context(),
+        )
+        assertTrue(fromReject.reply is OrderReply.ChangeTooLow)
+        assertEquals(OrderStep.CHANGE, fromReject.next.step)
+        assertTrue("InsufficientCash -> changeTooLowDecision deve marcar menuRebuilt", fromReject.menuRebuilt)
+    }
+
+    @Test
+    fun `startRepeatLastOrder caps partial stock before minOrder, bottle return and repeat address`() {
+        val customer = AdegaTestFixture.confirmedCustomer(
+            savedAddress = "Av. Brasil, 450",
+            savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        val litraoOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(id = "ord-lit", orderNumber = 9, status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "oi-lit",
+                    orderId = "ord-lit",
+                    productId = "p-skol-litrao",
+                    variantId = "v-skol-1l",
+                    productNameSnapshot = "Skol Litrão",
+                    variantLabelSnapshot = "1 L",
+                    temperature = Temperature.COLD,
+                    quantity = 6,
+                    unitPriceCents = 1090L,
+                    lineTotalCents = 6540L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = true,
+                    customerBringsDeposit = false,
+                    depositUnitCentsSnapshot = 500L,
+                    depositLineTotalCents = 3000L,
+                ),
+            ),
+        )
+        val partialLitraoCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-skol-1l") it.copy(stockCount = 2) else it
+            },
+        )
+        val partialLitrao = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep-lit"),
+            OrderInput("2"),
+            AdegaTestFixture.context(catalog = partialLitraoCatalog, customer = customer, lastOrder = litraoOrder),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, partialLitrao.next.step)
+        assertTrue(partialLitrao.menuRebuilt)
+        assertEquals(2, partialLitrao.next.cart.single().quantity)
+        val partialReply = partialLitrao.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.NORMAL, partialReply.variant)
+        assertEquals("Ajustamos as quantidades ao estoque de agora", partialReply.feedback)
+        assertEquals(820L, partialReply.minOrderMissingCents)
+
+        // Duas temperaturas da mesma embalagem com saldo 3: 2x gelada + 2x natural vira 2x gelada + 1x natural.
+        val twoTempsOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(id = "ord-temps", orderNumber = 10, status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "oi-cold",
+                    orderId = "ord-temps",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 2,
+                    unitPriceCents = 6490L,
+                    lineTotalCents = 12_980L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+                OrderItem(
+                    id = "oi-nat",
+                    orderId = "ord-temps",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.NATURAL,
+                    quantity = 2,
+                    unitPriceCents = 5990L,
+                    lineTotalCents = 11_980L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+            ),
+        )
+        val stock3Catalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(stockCount = 3) else it
+            },
+        )
+        val splitResult = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep-split"),
+            OrderInput("2"),
+            AdegaTestFixture.context(catalog = stock3Catalog, customer = customer, lastOrder = twoTempsOrder),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, splitResult.next.step)
+        assertTrue(splitResult.menuRebuilt)
+        assertEquals(listOf(2, 1), splitResult.next.cart.map { it.quantity })
+        assertEquals(listOf(Temperature.COLD, Temperature.NATURAL), splitResult.next.cart.map { it.temperature })
+
+        // Quando a 1ª linha consome todo o saldo (stockCount = 2), a 2ª temperatura sai em removedItems.
+        val stock2Catalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(stockCount = 2) else it
+            },
+        )
+        val droppedSecondTemp = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep-drop"),
+            OrderInput("2"),
+            AdegaTestFixture.context(catalog = stock2Catalog, customer = customer, lastOrder = twoTempsOrder),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, droppedSecondTemp.next.step)
+        assertTrue(droppedSecondTemp.menuRebuilt)
+        assertEquals(listOf(Temperature.COLD), droppedSecondTemp.next.cart.map { it.temperature })
+        assertEquals(listOf(2), droppedSecondTemp.next.cart.map { it.quantity })
+        val dropReply = droppedSecondTemp.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.REPEAT_PARTIAL, dropReply.variant)
+        assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · natural"), dropReply.removedItems)
+        assertEquals("Ajustamos as quantidades ao estoque de agora", dropReply.feedback)
+
+        // 3x gelada + 1x pausado com stockCount = 2: mostra tanto o removido quanto o aviso de ajuste de estoque.
+        val mixedRemovedAndReducedOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(id = "ord-mix", orderNumber = 11, status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "oi-hnk-3",
+                    orderId = "ord-mix",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 3,
+                    unitPriceCents = 6490L,
+                    lineTotalCents = 19_470L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+                OrderItem(
+                    id = "oi-brahma-paused",
+                    orderId = "ord-mix",
+                    productId = "p-brahma",
+                    variantId = "v-brahma-fardo",
+                    productNameSnapshot = "Brahma",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 1,
+                    unitPriceCents = 4490L,
+                    lineTotalCents = 4490L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+            ),
+        )
+        val stock2NoBrahmaCatalog = stock2Catalog.copy(
+            products = stock2Catalog.products.map {
+                if (it.id == "p-brahma") it.copy(inStock = false) else it
+            },
+        )
+        val mixedResult = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep-mix"),
+            OrderInput("2"),
+            AdegaTestFixture.context(catalog = stock2NoBrahmaCatalog, customer = customer, lastOrder = mixedRemovedAndReducedOrder),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, mixedResult.next.step)
+        assertTrue(mixedResult.menuRebuilt)
+        assertEquals(listOf(2), mixedResult.next.cart.map { it.quantity })
+        val mixedReply = mixedResult.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.REPEAT_PARTIAL, mixedReply.variant)
+        assertEquals(listOf("Brahma 350 ml (fardo c/ 12) · gelada"), mixedReply.removedItems)
+        assertEquals("Ajustamos as quantidades ao estoque de agora", mixedReply.feedback)
+
+        // Linhas duplicadas da mesma (productId, variantId, temperature) quando o saldo acaba nao vao para removedItems.
+        val duplicatedSameLineOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(id = "ord-dup", orderNumber = 12, status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "oi-dup-1",
+                    orderId = "ord-dup",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 2,
+                    unitPriceCents = 6490L,
+                    lineTotalCents = 12_980L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+                OrderItem(
+                    id = "oi-dup-2",
+                    orderId = "ord-dup",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    temperature = Temperature.COLD,
+                    quantity = 2,
+                    unitPriceCents = 6490L,
+                    lineTotalCents = 12_980L,
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+            ),
+        )
+        val dupResult = machine.handle(
+            OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k-rep-dup"),
+            OrderInput("2"),
+            AdegaTestFixture.context(catalog = stock2Catalog, customer = customer, lastOrder = duplicatedSameLineOrder),
+        ) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, dupResult.next.step)
+        assertTrue(dupResult.menuRebuilt)
+        assertEquals(listOf(2), dupResult.next.cart.map { it.quantity })
+        val dupReply = dupResult.reply as OrderReply.CartSummary
+        assertEquals(CartVariant.NORMAL, dupReply.variant)
+        assertTrue(dupReply.removedItems.isEmpty())
+        assertEquals("Ajustamos as quantidades ao estoque de agora", dupReply.feedback)
+    }
 }

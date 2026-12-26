@@ -20,7 +20,7 @@ private val ASCII_DIGITS_REGEX = Regex("^[0-9]+$")
 private val KEYCAP_DIGITS_REGEX = Regex("^(?:[0-9]\\uFE0F?\\u20E3)+$")
 
 private val CASH_WRAPPER_REGEX = Regex(
-    "^(?:(?:troco\\s+)?(?:para|pra|pro)\\s+|(?:uma\\s+)?nota\\s+de\\s+)?(?:r\\$\\s*)?([0-9][0-9.,]*)(?:\\s*reais?)?$",
+    "^(?:(?:troco\\s+)?(?:(?:para|pra|pro)\\s+|p/\\s*)|(?:uma\\s+)?nota\\s+de\\s+|(?:pago\\s+com|vou\\s+dar)\\s+)?(?:r\\$\\s*)?([0-9][0-9.,]*)(?:\\s*reais?)?$",
 )
 private val WHOLE_OR_COMMA_REGEX = Regex("^(\\d+)(?:,(\\d{1,2}))?$")
 private val THOUSANDS_COMMA_REGEX = Regex("^(\\d{1,3}(?:\\.\\d{3})+)(?:,(\\d{1,2}))?$")
@@ -61,6 +61,8 @@ private val NO_CHANGE_ANSWERS = setOf(
     "nao",
     "nao preciso",
     "nao precisa",
+    "nao preciso de troco",
+    "nao precisa de troco",
     "sem troco",
     "exato",
     "dinheiro exato",

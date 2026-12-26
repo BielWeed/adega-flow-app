@@ -1311,6 +1311,11 @@ class OrderStateMachine(
             } else {
                 asStored()
             }
+            OrderStep.ADDRESS_LOCATION_COMPLEMENT -> if (OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId) == null) {
+                OrderCheckout.openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+            } else {
+                asStored()
+            }
             OrderStep.PAYMENT -> OrderCheckout.openPayment(state, ctx)
             OrderStep.CHANGE -> if (OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId) == null) {
                 OrderCheckout.openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
@@ -1319,7 +1324,6 @@ class OrderStateMachine(
             }
             OrderStep.REVIEW -> OrderCheckout.openReview(state, ctx, newOrderKey)
             OrderStep.START -> if (!isRegistrationComplete(state, ctx)) handleStart(state, ctx) else asStored()
-            OrderStep.ADDRESS_LOCATION_COMPLEMENT,
             OrderStep.MAIN_MENU,
             OrderStep.LGPD_CONFIRM,
             OrderStep.COMPLETE,
@@ -1343,13 +1347,39 @@ class OrderStateMachine(
         }
         // Mudando a quantidade do último item do carrinho.
         val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
+        editLastItemUnavailable(state, last, ctx)?.let { return it }
         val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
-            ?: ctx.catalog.variant(last.variantId)?.stockCount
         return if (remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true) == 0) {
             OrderCheckout.removeUnavailableLine(state, last, ctx)
         } else {
             OrderDecision.Reply(next = state, reply = promptForStep(state, ctx))
         }
+    }
+
+    private fun editLastItemUnavailable(
+        state: OrderConversationState,
+        last: CartLine,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply? {
+        val offer = ctx.catalog.offer(last.productId, last.variantId, last.temperature)
+        val isAlcoholic = offer?.product?.isAlcoholic ?: last.isAlcoholic
+        if (!ctx.storeStatus.alcoholAllowed && isAlcoholic) {
+            val refreshedCart = refreshCartLines(state.cart, ctx)
+            val depositChanged = hasDepositChanged(state.cart, refreshedCart, state.customerBringsDeposit)
+            val priceUpdatePending = state.priceUpdatePending || depositChanged
+            val removed = refreshedCart.filter { it.isAlcoholic }.map { it.label }
+            val remaining = refreshedCart.filterNot { it.isAlcoholic }
+            return OrderCheckout.handleAlcoholCutoff(
+                state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                remaining,
+                removed,
+                ctx,
+            )
+        }
+        if (offer == null || (state.minorThisSession && isAlcoholic)) {
+            return OrderCheckout.removeUnavailableLine(state, last, ctx)
+        }
+        return null
     }
 
     private fun softQuantityError(
@@ -1416,6 +1446,16 @@ class OrderStateMachine(
                         ctx,
                     )
                 }
+                val missingLines = refreshedCart.filter {
+                    ctx.catalog.offer(it.productId, it.variantId, it.temperature) == null
+                }
+                if (missingLines.isNotEmpty()) {
+                    return OrderCheckout.removeUnavailableLines(
+                        state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                        missingLines,
+                        ctx,
+                    )
+                }
                 val subtotal = try {
                     Cents.sum(refreshedCart.map { it.lineTotalCents })
                 } catch (_: ArithmeticException) {
@@ -1457,8 +1497,8 @@ class OrderStateMachine(
 
             choice == 2 -> {
                 val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
+                editLastItemUnavailable(state, last, ctx)?.let { return it }
                 val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
-                    ?: ctx.catalog.variant(last.variantId)?.stockCount
                 val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
                 if (remaining != null && remaining == 0) {
                     return OrderCheckout.removeUnavailableLine(state, last, ctx)
@@ -1632,6 +1672,7 @@ class OrderStateMachine(
         }
 
         val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
+        editLastItemUnavailable(state, last, ctx)?.let { return it }
         val qty = parseQuantity(input.text)
         if (qty == null) {
             val nextInvalid = state.invalidCount + 1
@@ -1645,7 +1686,6 @@ class OrderStateMachine(
             )
         }
         val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
-            ?: ctx.catalog.variant(last.variantId)?.stockCount
         val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
         if (remaining != null && qty > remaining) {
             if (remaining == 0) {
@@ -2374,13 +2414,7 @@ internal fun hasDepositChanged(
 internal fun currentDepositLines(cart: List<CartLine>, ctx: OrderTurnContext): List<Pair<CartLine, Long>> =
     cart.mapNotNull { line ->
         val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
-        if (offer != null) {
-            if (offer.variant.hasReturnableDeposit) line to offer.depositUnitCents else null
-        } else if (line.hasReturnableDeposit) {
-            line to line.depositUnitCents
-        } else {
-            null
-        }
+        if (offer != null && offer.variant.hasReturnableDeposit) line to offer.depositUnitCents else null
     }
 
 internal fun openCart(

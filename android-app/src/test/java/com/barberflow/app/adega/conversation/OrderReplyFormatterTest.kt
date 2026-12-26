@@ -1082,7 +1082,8 @@ class OrderReplyFormatterTest {
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "💸 *Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)\n" +
+                "💸 *Chave Pix:* (Adega do Zé Ltda)\n" +
+                "```12.345.678/0001-90```\n" +
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
@@ -1096,7 +1097,8 @@ class OrderReplyFormatterTest {
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "*Chave Pix:* 12.345.678/0001-90 (Adega do Zé Ltda)\n" +
+                "*Chave Pix:* (Adega do Zé Ltda)\n" +
+                "```12.345.678/0001-90```\n" +
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
@@ -1107,11 +1109,11 @@ class OrderReplyFormatterTest {
         val pixConfirmedWithoutHolder = pixConfirmedWithHolder.copy(pixHolder = null)
         assertTrue(
             withEmojis.format(pixConfirmedWithoutHolder)
-                .contains("💸 *Chave Pix:* 12.345.678/0001-90\nEnvie o comprovante"),
+                .contains("💸 *Chave Pix:*\n```12.345.678/0001-90```\nEnvie o comprovante"),
         )
         assertTrue(
             plain.format(pixConfirmedWithoutHolder)
-                .contains("*Chave Pix:* 12.345.678/0001-90\nEnvie o comprovante"),
+                .contains("*Chave Pix:*\n```12.345.678/0001-90```\nEnvie o comprovante"),
         )
 
         val cardBottleConfirmed = OrderReply.OrderConfirmed(
@@ -2381,5 +2383,72 @@ class OrderReplyFormatterTest {
         val cutoffBullets = cutoff.lines().filter { it.startsWith("• ") }
         assertEquals("• Vinho Tinto", cutoffBullets[0])
         assertEquals("• ${"L".repeat(77)}…", cutoffBullets[1])
+    }
+
+    @Test
+    fun `pix email key with underscores is isolated in monospace block and holder is sanitized`() {
+        val emailKey = "adega_do_ze@gmail.com"
+        val reply = OrderReply.OrderConfirmed(
+            orderNumber = 21,
+            name = "Ana",
+            cart = listOf(heinekenCold),
+            totalCents = 6990L,
+            paymentMethod = PaymentMethod.PIX,
+            addressDisplay = "Rua A, 10 — Centro",
+            eta = "30 a 45 min",
+            pixKey = " $emailKey ",
+            pixHolder = "Adega *do* _Zé_",
+        )
+        val formatted = withEmojis.format(reply)
+        assertTrue(formatted, formatted.contains("💸 *Chave Pix:* (Adega do Zé)\n```$emailKey```\nEnvie o comprovante"))
+        assertTrue(formatted, formatted.contains("```adega_do_ze@gmail.com```"))
+
+        // Titular contendo apenas caracteres de formatação não deixa parênteses vazios.
+        val symbolsOnlyHolder = withEmojis.format(reply.copy(pixHolder = " * _ ~ "))
+        assertTrue(symbolsOnlyHolder, symbolsOnlyHolder.contains("💸 *Chave Pix:*\n```$emailKey```\nEnvie o comprovante"))
+        assertFalse(symbolsOnlyHolder, symbolsOnlyHolder.contains("()"))
+
+        // Chave com crase tripla não envolve em bloco triplo quebrado, mas preserva o valor literal.
+        val tripleBacktickKey = "a```b@gmail.com"
+        val fallback = plain.format(reply.copy(pixKey = tripleBacktickKey, pixHolder = null))
+        assertTrue(fallback, fallback.contains("*Chave Pix:*\n$tripleBacktickKey\nEnvie o comprovante"))
+        assertFalse(fallback, fallback.contains("```$tripleBacktickKey```"))
+    }
+
+    @Test
+    fun `repeat partial summary shows both removed items and stock adjustment feedback when present`() {
+        val withFeedback = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "Ajustamos as quantidades ao estoque de agora",
+                cart = listOf(heinekenCold),
+                removedItems = listOf("Brahma 350 ml (fardo c/ 12) · gelada"),
+                variant = CartVariant.REPEAT_PARTIAL,
+            ),
+        )
+        assertTrue(
+            withFeedback,
+            withFeedback.contains(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                    "• Brahma 350 ml (fardo c/ 12) · gelada\n" +
+                    "*Ajustamos as quantidades ao estoque de agora*",
+            ),
+        )
+
+        val withoutFeedback = withEmojis.format(
+            OrderReply.CartSummary(
+                feedback = "",
+                cart = listOf(heinekenCold),
+                removedItems = listOf("Brahma 350 ml (fardo c/ 12) · gelada"),
+                variant = CartVariant.REPEAT_PARTIAL,
+            ),
+        )
+        assertTrue(
+            withoutFeedback,
+            withoutFeedback.contains(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                    "• Brahma 350 ml (fardo c/ 12) · gelada\n\n" +
+                    "*No seu carrinho agora:*",
+            ),
+        )
     }
 }

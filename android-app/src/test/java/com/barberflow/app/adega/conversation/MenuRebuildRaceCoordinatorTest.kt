@@ -410,4 +410,46 @@ class MenuRebuildRaceCoordinatorTest {
         say("1")
         assertEquals(listOf("p-brahma"), state().cart.map { it.productId })
     }
+
+    // ---------- Troco insuficiente após aumento de taxa/preço ----------
+
+    @Test
+    fun `double 1 at review after fee or price increase keeps ChangeTooLow queued and never clears cash change silently`() = runBlocking<Unit> {
+        toPaymentList()
+        say("4") // Dinheiro (preciso de troco)
+        say("100") // R$ 100,00 para pedido de R$ 69,90 (64,90 + 5,00)
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals(10_000L, state().cashChangeForCents)
+
+        // Taxa sobe para R$ 40,00: novo total R$ 104,90 >= R$ 100,00.
+        val centro = adega.neighborhoods().first { it.id == "nb-centro" }
+        adega.saveNeighborhood(centro.copy(deliveryFeeCents = 4_000L))
+
+        val first = burst("1")
+        val changeOutboxId = requireNotNull(first.outboxId)
+        assertTrue(first.reply.orEmpty(), first.reply.orEmpty().contains("100,00"))
+        assertTrue(first.reply.orEmpty(), first.reply.orEmpty().contains("104,90"))
+        assertEquals(OrderStep.CHANGE, state().step)
+        assertNull(state().cashChangeForCents)
+        assertEquals(changeOutboxId, state().screenOutboxId)
+
+        // Segundo "1" no mesmo lote não pode cancelar ChangeTooLow nem virar "Dinheiro" sem troco.
+        val second = burst("1")
+        assertNull("segundo 1 adiantado deve aguardar ChangeTooLow sair", second.reply)
+        assertEquals(changeOutboxId, second.outboxId)
+        assertEquals(listOf(changeOutboxId), pendingIds())
+        assertEquals(OrderStep.CHANGE, state().step)
+        assertNull(state().cashChangeForCents)
+        assertEquals("PENDING", db.dao().outboxMessage(changeOutboxId)?.state)
+        assertEquals(first.reply, db.dao().outboxMessage(changeOutboxId)?.body)
+
+        // Depois que ChangeTooLow é entregue, um "1" consciente aí sim vai para REVIEW sem troco.
+        markSent(changeOutboxId)
+        val afterDelivered = say("1")
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals(PaymentMethod.CASH, state().paymentMethod)
+        assertNull(state().cashChangeForCents)
+        assertTrue(afterDelivered.reply.orEmpty().contains("*Pagamento:* Dinheiro"))
+        assertFalse(afterDelivered.reply.orEmpty().contains("*Troco para:*"))
+    }
 }
