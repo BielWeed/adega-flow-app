@@ -72,8 +72,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.ChooseCategory -> {
-            val header = if (reply.firstContactName != null) {
-                "Tudo certo, *${safe(reply.firstContactName)}*!${suffix(" 🍻")}"
+            val firstContactName = reply.firstContactName?.takeIf { it.isNotBlank() }
+            val header = if (firstContactName != null) {
+                "Tudo certo, *${safe(firstContactName)}*!${suffix(" 🍻")}"
             } else {
                 "${prefix("🍻 ")}*Cardápio — ${safe(reply.storeName)}*"
             }
