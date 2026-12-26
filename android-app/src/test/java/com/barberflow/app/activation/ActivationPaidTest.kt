@@ -50,6 +50,7 @@ private class PaidFakeClockStore(@Volatile var value: Instant? = null) : Activat
     @Volatile var readFails = false
     @Volatile var writeFails = false
     @Volatile var writes = 0
+    @Volatile var pendingJump: PendingClockJump? = null
 
     @Synchronized override fun read(): Instant? {
         if (readFails) throw ActivationStorageException()
@@ -60,6 +61,16 @@ private class PaidFakeClockStore(@Volatile var value: Instant? = null) : Activat
         writes++
         if (writeFails) throw ActivationStorageException()
         this.value = value
+    }
+
+    @Synchronized override fun readPendingJump(): PendingClockJump? {
+        if (readFails) throw ActivationStorageException()
+        return pendingJump
+    }
+
+    @Synchronized override fun writePendingJump(jump: PendingClockJump?) {
+        if (writeFails) throw ActivationStorageException()
+        pendingJump = jump
     }
 }
 
@@ -687,5 +698,125 @@ class ActivationPaidTest {
         assertEquals(19, results.count { it == ActivationResult.PAID_NOT_NEWER })
         assertEquals(1, store.writes)
         assertTrue(c.view().automationAllowed)
+    }
+
+    @Test fun pendingClockJump_persistsAcrossRestartInSameBoot_andPreventsBypass() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore()
+        var boot: Int? = 4
+        uptimeMs = 10_000L
+        fun bootedPhone() = ActivationController(
+            store,
+            keys.verifier,
+            { device },
+            clockStore,
+            uptime = { uptimeMs },
+            clock = { now },
+            bootCount = { boot },
+        )
+
+        val first = bootedPhone()
+        first.initialize()
+        assertEquals(ActivationResult.ACTIVATED, first.activate(paid(days = 30)))
+
+        // Relógio salta além do vencimento; o processo morre com apenas 3 horas de espera.
+        pass(Duration.ofDays(31))
+        val afterJump = bootedPhone()
+        afterJump.initialize()
+        assertFalse(afterJump.view().automationAllowed)
+        assertNotNull("salto pendente deve ser persistido", clockStore.pendingJump)
+        assertEquals(4, clockStore.pendingJump?.bootCount)
+
+        // Novo processo no mesmo boot após 3h: preserva o início do salto (não zera contagem de 6h).
+        pass(Duration.ofHours(3))
+        val reopened = bootedPhone()
+        reopened.initialize()
+        assertFalse("com apenas 3h ainda aguarda confirmação", reopened.view().automationAllowed)
+        assertEquals(10_000L + Duration.ofDays(31).toMillis(), clockStore.pendingJump?.uptimeMs)
+
+        // Mais 3h no mesmo boot (total 6h): confirma vencimento e atrasar relógio não devolve dias.
+        pass(Duration.ofHours(3))
+        reopened.checkpointClock()
+        assertEquals(expiryOf(), clockStore.value)
+        now = t0.plus(Duration.ofDays(5))
+        assertFalse("atrasar relógio após 6h distribuídas entre reinícios de app não devolve dias", reopened.view().automationAllowed)
+    }
+
+    @Test fun pendingClockJump_resetsWhenBootCountChangesOrUptimeDrops() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore()
+        var boot: Int? = 1
+        uptimeMs = 1_000L
+        fun bootedPhone() = ActivationController(
+            store,
+            keys.verifier,
+            { device },
+            clockStore,
+            uptime = { uptimeMs },
+            clock = { now },
+            bootCount = { boot },
+        )
+
+        val first = bootedPhone()
+        first.initialize()
+        assertEquals(ActivationResult.ACTIVATED, first.activate(paid(days = 30)))
+        val real = now
+        now = t0.plus(Duration.ofDays(40))
+        first.checkpointClock()
+        assertNotNull(clockStore.pendingJump)
+
+        // Aparelho reiniciou (bootCount mudou de 1 para 2) e o relógio ainda está no futuro: não confirma na hora.
+        boot = 2
+        uptimeMs = Duration.ofHours(8).toMillis()
+        val afterReboot = bootedPhone()
+        afterReboot.initialize()
+        assertFalse(afterReboot.view().automationAllowed)
+        assertEquals("reboot deve descartar salto antigo e não gravar o futuro", t0, clockStore.value)
+        assertEquals("novo salto nasce com o novo boot", 2, clockStore.pendingJump?.bootCount)
+
+        // Quando o bootCount não está disponível, uptime menor detecta reinício e descarta o salto salvo.
+        boot = null
+        clockStore.pendingJump = PendingClockJump(wallMs = now.toEpochMilli(), uptimeMs = 500_000L, bootCount = null)
+        uptimeMs = 100_000L
+        now = real.plus(Duration.ofHours(1))
+        val afterUptimeDrop = bootedPhone()
+        afterUptimeDrop.initialize()
+        assertTrue(afterUptimeDrop.view().automationAllowed)
+        assertNull("salto descartado após reboot é removido do disco", clockStore.pendingJump)
+    }
+
+    @Test fun activate_withoutInitialize_loadsClockStoreFirst() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore(value = t0.plus(Duration.ofDays(90)))
+        val c = controller(store, clockStore)
+        // Sem chamar initialize(): activate precisa carregar activation-clock.v1 antes de aceitar código com prazo.
+        assertEquals(ActivationResult.PAID_EXPIRED, c.activate(paid(issuedAt = t0, days = 30)))
+        assertNull(store.value)
+        assertFalse(c.view().automationAllowed)
+    }
+
+    @Test fun expiredOnlyNow_reusesCachedClassificationAcrossRepeatedViews() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore()
+        uptimeMs = 0L
+        val c = phone(store, clockStore)
+        c.initialize()
+        assertEquals(ActivationResult.ACTIVATED, c.activate(paid(days = 30)))
+
+        // Salto temporário além do vencimento: expiredOnlyNow == true não cacheia ActivationView,
+        // mas deve reaproveitar a classificação criptográfica (zero ECDSA repetido por segundo).
+        now = t0.plus(Duration.ofDays(40))
+        assertFalse(c.view().automationAllowed)
+        assertTrue(c.expiredByUnconfirmedClock())
+        val callsAfterFirstExpiredView = c.classifyCallsForTest.get()
+        repeat(10) {
+            assertFalse(c.view().automationAllowed)
+            uptimeMs += 1_000L
+        }
+        assertEquals(
+            "views repetidas com mesmo (state, deviceId) não devem repetir verificação ECDSA",
+            callsAfterFirstExpiredView,
+            c.classifyCallsForTest.get(),
+        )
     }
 }

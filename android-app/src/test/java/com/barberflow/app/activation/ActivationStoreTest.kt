@@ -205,4 +205,59 @@ class ActivationStoreTest {
         store.write("token")
         assertEquals(java.time.Instant.parse("2026-12-24T00:00:00Z"), FileActivationClockStore(clockFile).read())
     }
+
+    @Test fun clockFile_pendingJump_roundTripClearAndCorrupted() {
+        val clockFile = File(temporary.root, "activation-clock.v1")
+        val jumpFile = File(temporary.root, "activation-clock.v1.jump")
+        val moment = java.time.Instant.parse("2026-12-24T03:04:05Z")
+        val clock = FileActivationClockStore(clockFile)
+        clock.write(moment)
+
+        assertNull(clock.readPendingJump())
+
+        val withBoot = PendingClockJump(wallMs = 1_770_000_000_000L, uptimeMs = 45_000L, bootCount = 7)
+        clock.writePendingJump(withBoot)
+        assertEquals(withBoot, FileActivationClockStore(clockFile).readPendingJump())
+        assertEquals("salto pendente não corrompe activation-clock.v1", moment, FileActivationClockStore(clockFile).read())
+
+        val withoutBoot = PendingClockJump(wallMs = 1_770_000_123_000L, uptimeMs = 99_000L, bootCount = null)
+        clock.writePendingJump(withoutBoot)
+        assertEquals(withoutBoot, FileActivationClockStore(clockFile).readPendingJump())
+
+        val corrupted = listOf(
+            "lixo",
+            "123:456",
+            "0:10:1",
+            "100:-1:1",
+            "100:10:-2",
+            "999999999999999999999:10:1",
+            "x".repeat(200),
+        )
+        for (raw in corrupted) {
+            jumpFile.writeText(raw, Charsets.US_ASCII)
+            assertNull("corrompido=$raw", clock.readPendingJump())
+            assertEquals("activation-clock.v1 segue legível mesmo com .jump corrompido", moment, clock.read())
+        }
+
+        clock.writePendingJump(null)
+        assertNull(clock.readPendingJump())
+        assertFalse(jumpFile.exists())
+        // Idempotente quando o arquivo já não existe.
+        clock.writePendingJump(null)
+
+        val invalid = listOf(
+            PendingClockJump(wallMs = 0L, uptimeMs = 10L, bootCount = 1),
+            PendingClockJump(wallMs = 100L, uptimeMs = -1L, bootCount = 1),
+            PendingClockJump(wallMs = 100L, uptimeMs = 10L, bootCount = -1),
+        )
+        for (bad in invalid) {
+            var threw = false
+            try {
+                clock.writePendingJump(bad)
+            } catch (_: ActivationStorageException) {
+                threw = true
+            }
+            assertTrue("esperava ActivationStorageException para $bad", threw)
+        }
+    }
 }

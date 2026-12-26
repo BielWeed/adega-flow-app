@@ -53,6 +53,7 @@ object ActivationRuntime {
             acceptReviewCode = acceptReviewCode,
             clock = clock,
             uptime = SystemClock::elapsedRealtime,
+            bootCount = { readBootCount(app) },
         )
     }
 
@@ -75,6 +76,13 @@ object ActivationRuntime {
         if (androidId == null) null else DeviceCode.deviceIdFor(androidId, app.packageName)
     } catch (_: IllegalArgumentException) {
         null
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Contador de inicializações do aparelho (`null` se indisponível; o fallback compara `elapsedRealtime`). */
+    private fun readBootCount(app: Context): Int? = try {
+        Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT).takeIf { it >= 0 }
     } catch (_: Exception) {
         null
     }
@@ -116,6 +124,8 @@ private class LazyClockStore(private val create: () -> ActivationClockStore) : A
 
     override fun read(): Instant? = store().read()
     override fun write(value: Instant) = store().write(value)
+    override fun readPendingJump(): PendingClockJump? = store().readPendingJump()
+    override fun writePendingJump(jump: PendingClockJump?) = store().writePendingJump(jump)
 }
 
 /** Guarda o identificador do aparelho só depois de lê-lo com sucesso; `null` é tentado de novo. */

@@ -166,6 +166,8 @@ class ActivationController internal constructor(
     /** Milissegundos desde que o celular ligou (não muda com o ajuste da hora). Sem ele, todo instante é aceito na hora. */
     private val uptime: (() -> Long)? = null,
     private val clock: () -> Instant = Instant::now,
+    /** Identificador de boot do aparelho (ex.: `Settings.Global.BOOT_COUNT`), lido fora da thread principal. */
+    private val bootCount: (() -> Int?)? = null,
 ) {
     constructor(store: ActivationStore, verifier: LicenseVerifier, deviceId: () -> UUID?) :
         this(store, verifier, deviceId, MemoryActivationClockStore(), acceptReviewCode = false, clock = Instant::now)
@@ -185,8 +187,16 @@ class ActivationController internal constructor(
         val issuedAt: Instant,
     )
 
+    /** Cache só da classificação criptográfica (assinatura + aparelho), separado da checagem temporal. */
+    private data class CachedClassification(
+        val state: State,
+        val deviceId: UUID?,
+        val code: String,
+        val classified: Classified,
+    )
+
     /** O começo de um salto do relógio ainda não confirmado. */
-    private data class Jump(val wallMs: Long, val uptimeMs: Long)
+    private data class Jump(val wallMs: Long, val uptimeMs: Long, val bootCount: Int?)
 
     private sealed interface Classified {
         data class Lifetime(val license: VerifiedLicense) : Classified
@@ -199,12 +209,18 @@ class ActivationController internal constructor(
     private val mutex = Mutex()
     @Volatile private var state = State()
     @Volatile private var cached: Cached? = null
+    @Volatile private var cachedClassification: CachedClassification? = null
 
     /** Maior instante já visto (ms). Fora do [State] de propósito: `view()` roda sem trava e não pode trocar o retrato. */
     private val seen = AtomicLong(0L)
     /** Último valor que sei que está no arquivo do relógio (lido ou gravado). */
     @Volatile private var persistedSeen = 0L
     @Volatile private var jump: Jump? = null
+    /** Último salto pendente que sei que está gravado no arquivo `.jump` (lido ou gravado). */
+    @Volatile private var persistedJump: Jump? = null
+    @Volatile private var clockLoaded = false
+    @Volatile private var cachedBootCount: Int? = null
+    @Volatile private var bootCountRead = false
 
     /**
      * Lê o código guardado. Idempotente quando saudável; enquanto o problema for `STORAGE` tenta de
@@ -213,7 +229,13 @@ class ActivationController internal constructor(
     suspend fun initialize() {
         mutex.withLock {
             val current = state
-            if (current.initialized && !current.storageProblem) return@withLock
+            if (current.initialized && !current.storageProblem) {
+                if (!clockLoaded) {
+                    withContext(Dispatchers.IO) { loadClock() }
+                    clockLoaded = true
+                }
+                return@withLock
+            }
             state = withContext(Dispatchers.IO) {
                 try {
                     State(initialized = true, token = store.read())
@@ -221,7 +243,10 @@ class ActivationController internal constructor(
                     State(initialized = true, storageProblem = true)
                 }
             }
-            withContext(Dispatchers.IO) { loadClock() }
+            if (!clockLoaded) {
+                withContext(Dispatchers.IO) { loadClock() }
+                clockLoaded = true
+            }
             view() // já conta o instante de agora para o teste guardado
             withContext(Dispatchers.IO) { persistClockIfChanged() }
         }
@@ -282,6 +307,10 @@ class ActivationController internal constructor(
         val id = currentDeviceId() ?: return@withLock ActivationResult.NO_DEVICE_ID
         val token = normalizeActivationInput(input)
         if (token.isEmpty()) return@withLock ActivationResult.INVALID_CODE
+        if (!clockLoaded) {
+            withContext(Dispatchers.IO) { loadClock() }
+            clockLoaded = true
+        }
         when (val found = classifySafely(token, id)) {
             Classified.Invalid -> ActivationResult.INVALID_CODE
             Classified.WrongDevice -> ActivationResult.WRONG_DEVICE
@@ -416,45 +445,136 @@ class ActivationController internal constructor(
             return true
         }
         val start = jump
-        // Mudou de novo no meio da espera: conta do começo.
-        if (start == null || abs((wallMs - start.wallMs) - (up - start.uptimeMs)) > JUMP_DRIFT_MS) {
-            jump = Jump(wallMs, up)
+        // Mudou de novo ou o aparelho reiniciou no meio da espera: conta do começo.
+        if (
+            start == null ||
+            bootChanged(start, cachedBootCount, up) ||
+            abs((wallMs - start.wallMs) - (up - start.uptimeMs)) > JUMP_DRIFT_MS
+        ) {
+            jump = Jump(wallMs, up, cachedBootCount)
             return false
         }
         return up - start.uptimeMs >= JUMP_CONFIRM_MS
     }
 
+    private fun bootChanged(start: Jump, currentBoot: Int?, currentUptime: Long?): Boolean {
+        if (start.bootCount != null && currentBoot != null && start.bootCount != currentBoot) return true
+        if (currentUptime != null && currentUptime < start.uptimeMs) return true
+        return false
+    }
+
+    private fun refreshBootCount() {
+        if (bootCountRead) return
+        val reader = bootCount
+        if (reader == null) {
+            bootCountRead = true
+            cachedBootCount = null
+            return
+        }
+        val value = try {
+            reader()?.takeIf { it >= 0 }
+        } catch (_: Exception) {
+            null
+        }
+        if (value != null) {
+            cachedBootCount = value
+            bootCountRead = true
+        }
+    }
+
     private fun loadClock() {
+        refreshBootCount()
         val loaded = try {
             clockStore.read()
         } catch (_: Exception) {
             null // ilegível = ausente
-        } ?: return
-        val millis = loaded.toEpochMilli()
-        seen.accumulateAndGet(millis) { current, candidate -> if (candidate > current) candidate else current }
-        if (millis > persistedSeen) persistedSeen = millis
+        }
+        if (loaded != null) {
+            val millis = loaded.toEpochMilli()
+            seen.accumulateAndGet(millis) { current, candidate -> if (candidate > current) candidate else current }
+            if (millis > persistedSeen) persistedSeen = millis
+        }
+        val loadedJump = try {
+            clockStore.readPendingJump()
+        } catch (_: Exception) {
+            null
+        }
+        if (loadedJump != null && loadedJump.wallMs > 0L && loadedJump.uptimeMs >= 0L) {
+            val up = try {
+                uptime?.invoke()
+            } catch (_: Exception) {
+                null
+            }
+            val saved = Jump(loadedJump.wallMs, loadedJump.uptimeMs, loadedJump.bootCount)
+            if (bootChanged(saved, cachedBootCount, up)) {
+                // Aparelho reiniciou desde o salto: descarta e marca para apagar do disco.
+                jump = null
+                persistedJump = saved
+            } else {
+                jump = saved
+                persistedJump = saved
+            }
+        }
     }
 
     private fun persistClockIfChanged() {
+        refreshBootCount()
         val current = seen.get()
-        if (current <= persistedSeen) return
-        try {
-            clockStore.write(Instant.ofEpochMilli(current))
-            persistedSeen = current
-        } catch (_: Exception) {
-            // Melhor esforço: a próxima rodada tenta de novo; o teste nunca depende deste arquivo para funcionar.
+        if (current > persistedSeen) {
+            try {
+                clockStore.write(Instant.ofEpochMilli(current))
+                persistedSeen = current
+            } catch (_: Exception) {
+                // Melhor esforço: a próxima rodada tenta de novo; o teste nunca depende deste arquivo para funcionar.
+            }
+        }
+        val currentJump = jump
+        if (currentJump != persistedJump) {
+            try {
+                clockStore.writePendingJump(
+                    currentJump?.let { PendingClockJump(it.wallMs, it.uptimeMs, it.bootCount) },
+                )
+                persistedJump = currentJump
+            } catch (_: Exception) {
+                // Melhor esforço: a próxima rodada tenta gravar/limpar o salto pendente de novo.
+            }
         }
     }
 
     // ---- a conferência ----
 
     private fun compute(current: State, id: UUID?, rawNow: Instant): ActivationView {
-        val code = id?.let { runCatching { DeviceCode.format(it) }.getOrNull() }
-        if (!current.initialized) return ActivationView(false, code, false, null)
-        if (current.storageProblem) return ActivationView(true, code, false, ActivationProblem.STORAGE)
-        if (id == null || code == null) return ActivationView(true, null, false, ActivationProblem.NO_DEVICE_ID)
-        val token = current.token ?: return ActivationView(true, code, false, null)
-        return when (val found = classifySafely(token, id)) {
+        if (!current.initialized) {
+            val code = id?.let { runCatching { DeviceCode.format(it) }.getOrNull() }
+            return ActivationView(false, code, false, null)
+        }
+        if (current.storageProblem) {
+            val code = id?.let { runCatching { DeviceCode.format(it) }.getOrNull() }
+            return ActivationView(true, code, false, ActivationProblem.STORAGE)
+        }
+        if (id == null) return ActivationView(true, null, false, ActivationProblem.NO_DEVICE_ID)
+        val token = current.token
+        if (token == null) {
+            val code = runCatching { DeviceCode.format(id) }.getOrNull()
+            return if (code == null) {
+                ActivationView(true, null, false, ActivationProblem.NO_DEVICE_ID)
+            } else {
+                ActivationView(true, code, false, null)
+            }
+        }
+        val hit = cachedClassification
+        val code: String
+        val found: Classified
+        if (hit != null && hit.state == current && hit.deviceId == id) {
+            code = hit.code
+            found = hit.classified
+        } else {
+            code = runCatching { DeviceCode.format(id) }.getOrNull()
+                ?: return ActivationView(true, null, false, ActivationProblem.NO_DEVICE_ID)
+            found = classifySafely(token, id)
+            cachedClassification = CachedClassification(current, id, code, found)
+        }
+        return when (found) {
             is Classified.Lifetime -> ActivationView(true, code, true, null, plan = ActivationPlan.LIFETIME)
             is Classified.Trial -> timedView(
                 plan = ActivationPlan.TRIAL,
@@ -502,7 +622,11 @@ class ActivationController internal constructor(
         )
     }
 
+    /** Contador de chamadas de verificação criptográfica (para provar reuso de [cachedClassification]). */
+    internal val classifyCallsForTest = AtomicLong(0L)
+
     private fun classifySafely(token: String, id: UUID): Classified = try {
+        classifyCallsForTest.incrementAndGet()
         classify(token, id)
     } catch (_: Exception) {
         Classified.Invalid
