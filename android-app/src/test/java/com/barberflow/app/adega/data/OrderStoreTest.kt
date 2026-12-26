@@ -988,8 +988,8 @@ class OrderStoreTest {
             order("sexta", OrderStatus.DELIVERED, at(18, 20), at(18, 20))
             assertEquals(LocalDate.of(2026, 12, 18), lastSale()?.businessDate)
 
-            // Pedido no sábado e aceito a 1h de domingo: caixa de sábado. No dia 21 só houve cancelamento: pula.
-            order("sabado", OrderStatus.DELIVERED, at(19, 23), at(20, 1))
+            // Feito às 5h de sábado (ainda caixa de sexta) e aceito a 1h de domingo: caixa de sábado. No dia 21 só houve cancelamento: pula.
+            order("sabado", OrderStatus.DELIVERED, at(19, 5), at(20, 1))
             order("sabado-novo", OrderStatus.NEW, at(19, 22))
             val saturday = requireNotNull(lastSale())
             assertEquals(LocalDate.of(2026, 12, 19), saturday.businessDate)
