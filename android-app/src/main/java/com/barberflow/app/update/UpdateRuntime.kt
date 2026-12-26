@@ -340,11 +340,13 @@ object UpdateRuntime {
                 when (current) {
                     is UpdateCheckState.Available -> {
                         awaitingPermissionSettingsReturn = false
+                        sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
                         discardWithdrawnOffer(context, current.update)
                         _state.value = UpdateCheckState.UpToDate
                     }
                     is UpdateCheckState.NeedsPermission -> {
                         awaitingPermissionSettingsReturn = false
+                        sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
                         discardWithdrawnOffer(context, current.update)
                         _state.value = if (isUpdateExpired(current.update, nowMs)) {
                             UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
@@ -355,6 +357,7 @@ object UpdateRuntime {
                     // Falha que o "Tentar de novo" resolve repetindo o MESMO APK ou a mesma URL (fora de [refetchReasons]). As de
                     // [refetchReasons] ficam na tela com o erro: o botão delas apaga o APK e consulta o canal, então não instala nada.
                     is UpdateCheckState.InstallFailed -> if (current.reason !in refetchReasons) {
+                        sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
                         discardWithdrawnOffer(context, current.update)
                         _state.value = UpdateCheckState.UpToDate
                     }
@@ -368,6 +371,28 @@ object UpdateRuntime {
             }
         }
         abandonSessionOutsideLock(targetContext, sessionToAbandon)
+    }
+
+    /**
+     * Solta a sessão ativa (ex.: reidratada após Process Death enquanto a tela voltou para `Available`)
+     * quando ela pertence à oferta retirada ou quando a leitura também prova a retirada da versão dela
+     * com carimbo conhecido. Nunca abandona uma sessão de outra versão sem prova. Sempre sob [scopeLock].
+     */
+    private fun detachWithdrawnActiveSessionLocked(
+        context: Context?,
+        targetContext: Context?,
+        readingIssuedAt: Long,
+        withdrawnOffer: VerifiedUpdate,
+    ): Int {
+        if (activeSessionId == -1) return -1
+        val activeUpdate = activeInstallUpdate
+        val matchesWithdrawn = activeUpdate != null && activeUpdate.versionCode == withdrawnOffer.versionCode
+        val activeStamp = activeUpdate?.let { offerIssuedAtLocked(storeFor(context), it) }
+            ?: ManifestReading.UNKNOWN_ISSUED_AT
+        val provenWithdrawn = activeStamp > ManifestReading.UNKNOWN_ISSUED_AT &&
+            ManifestReading.provesWithdrawal(activeStamp, readingIssuedAt)
+        if (!matchesWithdrawn && !provenWithdrawn) return -1
+        return detachActiveSessionLocked(targetContext)
     }
 
     /** A oferta que o estado da tela carrega, se carrega uma. */

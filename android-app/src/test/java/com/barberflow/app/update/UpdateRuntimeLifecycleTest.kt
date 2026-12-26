@@ -400,4 +400,79 @@ class UpdateRuntimeLifecycleTest {
             assertFalse("chave órfã $key deve ser removida", prefs.contains(key))
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `withdrawing rehydrated Available update after process death detaches and abandons active session`() {
+        val v6 = writeApk(6)
+        val apkFile = File(UpdateCleanup.updatesDir(app), "6.apk")
+        assertTrue(apkFile.isFile)
+        val sessionId = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionId, v6))
+
+        // Simula Process Death: RAM zerada, disco mantém cache e sessão viva no PackageInstaller.
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(v6, UpdateRuntime.availableBannerUpdate.value)
+        assertEquals(sessionId, store.readActiveInstallSession()?.sessionId)
+
+        // Leitura mais velha que o manifesto da oferta não retira nem abandona a sessão reidratada.
+        assertFalse(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 1_000L))
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(sessionId, store.readActiveInstallSession()?.sessionId)
+        assertTrue(abandoned.isEmpty())
+
+        // Retirada provada do canal: limpa cache, APK, sessão persistida e abandona a sessão no sistema.
+        assertTrue(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+        assertNull(UpdateRuntime.availableBannerUpdate.value)
+        assertNull(store.readCachedUpdate())
+        assertNull(store.readActiveInstallSession())
+        assertFalse(apkFile.exists())
+        assertEquals(listOf(sessionId), abandoned)
+
+        // Evento atrasado da sessão retirada não reidrata nem sobrescreve UpToDate.
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `withdrawing Available v6 does not abandon rehydrated session for different version without proof`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val sessionV7 = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionV7, v7))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+
+        // v6 sai do canal, mas a sessão reidratada é de v7 sem carimbo conhecido: não deve ser abandonada.
+        assertTrue(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+        assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
+        assertTrue(abandoned.isEmpty())
+    }
 }
