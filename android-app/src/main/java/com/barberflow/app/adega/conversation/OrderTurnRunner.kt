@@ -87,6 +87,8 @@ data class OrderTurnOutcome(
      * `OrderConversationCoordinator.PIX_RECEIPT_SWALLOW_WINDOW_MS`).
      */
     val pixReceiptOrderId: String? = null,
+    /** true quando o cliente foi apagado (`APAGAR`): o coordenador não deve recriar sessão vazia para ele. */
+    val erased: Boolean = false,
 )
 
 /**
@@ -130,7 +132,9 @@ class OrderTurnRunner(
             timeoutMinutes = timeoutMinutes,
             reviewUndelivered = reviewUndelivered,
         )
-        sessions.save(conversationId, clientId, outcome.state, now)
+        if (!outcome.erased) {
+            sessions.save(conversationId, clientId, outcome.state, now)
+        }
         return outcome
     }
 
@@ -239,6 +243,7 @@ class OrderTurnRunner(
                 // O comprovante nasce de um pedido aberto de `ctx.openOrders`; sem achá-lo pelo número, o número serve de marca.
                 ctx.openOrders.firstOrNull { it.orderNumber == receipt.orderNumber }?.id ?: receipt.orderNumber.toString()
             },
+            erased = erased,
         )
     }
 

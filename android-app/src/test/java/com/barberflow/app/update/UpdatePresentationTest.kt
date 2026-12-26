@@ -1,5 +1,6 @@
 package com.barberflow.app.update
 
+import com.barberflow.app.BuildConfig
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,10 +22,8 @@ class UpdatePresentationTest {
     fun `not configured shows friendly gray message and hides check button`() {
         val view = presentUpdateState(UpdateCheckState.NotConfigured, installedVersionName = "0.4.0")
         assertEquals("0.4.0", view.versionLabel)
-        assertEquals(
-            "As atualizações automáticas ainda não foram ligadas neste aparelho. Quando houver versão nova, o suporte te envia.",
-            view.statusMessage,
-        )
+        val expected = if (BuildConfig.PLAY_DISTRIBUTION) UPDATE_FROM_PLAY_MESSAGE else UPDATE_NOT_CONFIGURED_MESSAGE
+        assertEquals(expected, view.statusMessage)
         assertEquals(UpdateStatusTone.GRAY, view.statusTone)
         assertFalse(view.isChecking)
         assertNull(view.progressFraction)
@@ -32,6 +31,15 @@ class UpdatePresentationTest {
         assertFalse(view.showCheckButton)
         assertFalse(view.checkButtonEnabled)
         assertFalse(view.showPrivacyNote)
+
+        assertEquals(
+            UPDATE_NOT_CONFIGURED_MESSAGE,
+            presentUpdateState(UpdateCheckState.NotConfigured, "0.4.0", playDistribution = false).statusMessage,
+        )
+        assertEquals(
+            UPDATE_FROM_PLAY_MESSAGE,
+            presentUpdateState(UpdateCheckState.NotConfigured, "0.4.0", playDistribution = true).statusMessage,
+        )
     }
 
     @Test(timeout = 30_000)

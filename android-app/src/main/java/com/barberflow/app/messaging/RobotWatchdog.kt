@@ -147,6 +147,7 @@ internal object RobotWatchdog {
     fun run(context: Context, expectedTickAt: Long? = null, countsAsRound: Boolean = true) {
         val app = context.applicationContext
         var robotActive = false
+        var licenseRoundRan = false
         try {
             val currentTime = clock()
             val watchState = RobotWatchState(app, now = clock)
@@ -187,6 +188,7 @@ internal object RobotWatchdog {
                 // Com o robô já pausado pela dona, ainda grava o marco do relógio (licenseRound), mas apenas desliga o
                 // vigia e o modo ligado sem levantar alarme. A pausa do limite da hora volta sozinha: ali o robô
                 // ficaria calado sem licença e sem aviso depois que ela acabasse, então avisa.
+                licenseRoundRan = true
                 val view = licenseRound(app)
                 // A dona pode ter ativado o aparelho durante licenseRound: confere de novo antes de avisar e desligar.
                 if (!robotLicenseProvider(app)) {
@@ -250,7 +252,7 @@ internal object RobotWatchdog {
             Log.w(TAG, "rodada do vigia falhou: ${error.javaClass.simpleName}")
         }
         if (robotActive) {
-            licenseRound(app)
+            if (!licenseRoundRan) licenseRound(app)
             // Fora de qualquer trava e isolado em try/catch: uma falha de atualização nunca derruba o vigia.
             try {
                 UpdateBackgroundCheck.runIfDue(app)

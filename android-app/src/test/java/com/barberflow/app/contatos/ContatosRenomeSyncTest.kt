@@ -852,4 +852,19 @@ class ContatosRenomeSyncTest {
         assertEquals("varios: acompanha a fusão para o marcador sobrevivente", 1, dao.inboundEventCount(variosEventKey(novoDiego)))
         assertEquals("na fusão fica a hora mais nova", 300L, dao.inboundEventAt(marcadoEventKey(novoDiego)))
     }
+
+    @Test
+    fun `anonymized client named Cliente removido does not block contact or marker rename`() = runBlocking {
+        dao.saveClient(ClientEntity("c-apagado", "Cliente removido", "", source = null, anonymizedAt = 1_000L))
+        dao.saveClient(trazido("c-diego", "Diego", "(34) 99811-2020", nomeNoWhatsApp = "Diego Costa", chave = "k-diego"))
+        val mDiego = preBlockId("k-diego")
+        dao.saveMessagingBinding(marcador(mDiego, "Diego Costa", clientId = "c-diego"))
+
+        val r = concluido(sincronizar(lidos(contato("k-diego", "Cliente removido", "(34) 99811-2020"))))
+
+        assertEquals(1, r.clientesAtualizados)
+        assertEquals(1, r.marcadoresAtualizados)
+        assertEquals("Cliente removido", origemDe("c-diego").nomeNoWhatsApp)
+        assertEquals("Cliente removido", dao.messagingBinding(mDiego)!!.displayLabel)
+    }
 }

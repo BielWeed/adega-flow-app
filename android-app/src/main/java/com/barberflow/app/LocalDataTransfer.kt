@@ -43,6 +43,7 @@ import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
 import com.barberflow.app.contatos.ehConversaDevolvidaReconhecivel
 import com.barberflow.app.contatos.isContactPreBlock
+import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.OperationalMessageProcessor
@@ -72,6 +73,9 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.Reader
 import java.io.StringReader
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CharsetDecoder
+import java.nio.charset.CodingErrorAction
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
@@ -204,23 +208,104 @@ class LocalDataTransfer internal constructor(
             "bot_settings",
         )
 
-        /** Lê o arquivo de cópia respeitando o teto de 25 MB antes de qualquer alteração local. */
-        fun readBackupStream(input: InputStream): String = try {
-            input.use { stream ->
-                val bytes = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = stream.read(buffer)
-                    if (count == -1) break
-                    if (bytes.size() + count > MAX_RESTORE_BYTES) {
+        private fun strictUtf8Decoder(): CharsetDecoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+
+        private fun skipSingleLeadingBom(reader: Reader): Reader {
+            val buffered = if (reader.markSupported()) reader else BufferedReader(reader, STREAM_BUFFER_BYTES)
+            buffered.mark(2)
+            val first = buffered.read()
+            if (first == '\uFEFF'.code) {
+                val second = buffered.read()
+                // android.util.JsonReader também ignora um BOM no início do próprio buffer; barra BOM duplo explicitamente.
+                if (second == '\uFEFF'.code) {
+                    throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
+                }
+                if (second != -1) {
+                    buffered.reset()
+                    buffered.read()
+                }
+            } else if (first != -1) {
+                buffered.reset()
+            }
+            return buffered
+        }
+
+        private class BoundedInputStream(
+            private val delegate: InputStream,
+            private val maxBytes: Int,
+        ) : InputStream() {
+            private var bytesRead: Long = 0L
+
+            override fun read(): Int {
+                // Falha do stream vira READ_FAILED aqui para não se confundir com o IOException do JsonReader estrito.
+                val value = try {
+                    delegate.read()
+                } catch (e: java.io.IOException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                } catch (e: SecurityException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                }
+                if (value != -1) {
+                    bytesRead += 1L
+                    if (bytesRead > maxBytes.toLong()) {
                         throw BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
                     }
-                    bytes.write(buffer, 0, count)
                 }
-                bytes.toString("UTF-8")
+                return value
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val count = try {
+                    delegate.read(b, off, len)
+                } catch (e: java.io.IOException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                } catch (e: SecurityException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                }
+                if (count > 0) {
+                    bytesRead += count.toLong()
+                    if (bytesRead > maxBytes.toLong()) {
+                        throw BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
+                    }
+                }
+                return count
+            }
+
+            override fun close() {
+                try {
+                    delegate.close()
+                } catch (e: java.io.IOException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                } catch (e: SecurityException) {
+                    throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
+                }
+            }
+        }
+
+        /** Lê o arquivo de cópia respeitando o teto de 25 MB e decodificação UTF-8 estrita antes de qualquer alteração local. */
+        fun readBackupStream(input: InputStream): String = try {
+            val bounded = BoundedInputStream(input, MAX_RESTORE_BYTES)
+            BufferedReader(InputStreamReader(bounded, strictUtf8Decoder()), STREAM_BUFFER_BYTES).use { reader ->
+                val first = reader.read()
+                if (first == -1) return@use ""
+                val result = StringBuilder()
+                if (first != '\uFEFF'.code) {
+                    result.append(first.toChar())
+                }
+                val buffer = CharArray(STREAM_BUFFER_BYTES)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count == -1) break
+                    result.append(buffer, 0, count)
+                }
+                result.toString()
             }
         } catch (e: BackupValidationException) {
             throw e
+        } catch (e: CharacterCodingException) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
         } catch (e: java.io.IOException) {
             throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
         } catch (e: SecurityException) {
@@ -365,58 +450,6 @@ class LocalDataTransfer internal constructor(
         val ordersFromEpochMs: Long?,
         val lastLeftOutEpochMs: Long? = null,
     )
-
-    private class BoundedInputStream(
-        private val delegate: InputStream,
-        private val maxBytes: Int,
-    ) : InputStream() {
-        private var bytesRead: Long = 0L
-
-        override fun read(): Int {
-            // Falha do stream vira READ_FAILED aqui para não se confundir com o IOException do JsonReader estrito.
-            val value = try {
-                delegate.read()
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
-            if (value != -1) {
-                bytesRead += 1L
-                if (bytesRead > maxBytes.toLong()) {
-                    throw BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
-                }
-            }
-            return value
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val count = try {
-                delegate.read(b, off, len)
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
-            if (count > 0) {
-                bytesRead += count.toLong()
-                if (bytesRead > maxBytes.toLong()) {
-                    throw BackupValidationException(BackupValidationError.FILE_TOO_LARGE)
-                }
-            }
-            return count
-        }
-
-        override fun close() {
-            try {
-                delegate.close()
-            } catch (e: java.io.IOException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            } catch (e: SecurityException) {
-                throw BackupValidationException(BackupValidationError.READ_FAILED, cause = e)
-            }
-        }
-    }
 
     private class JsonStream(private val reader: JsonReader) {
         var depth: Int = 0
@@ -805,7 +838,7 @@ class LocalDataTransfer internal constructor(
      */
     internal fun validateBackupStream(input: InputStream): ValidatedBackup = try {
         val bounded = BoundedInputStream(input, maxRestoreBytes)
-        val reader = BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), STREAM_BUFFER_BYTES)
+        val reader = BufferedReader(InputStreamReader(bounded, strictUtf8Decoder()), STREAM_BUFFER_BYTES)
         parseAndValidateReader(reader)
     } catch (oom: OutOfMemoryError) {
         throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
@@ -937,9 +970,16 @@ class LocalDataTransfer internal constructor(
     private fun parseAndValidateReader(inputReader: Reader): ValidatedBackup {
         var identifiedAdegaFlow = false
         try {
-            val stream = JsonStream(JsonReader(inputReader))
+            val cleanReader = try {
+                skipSingleLeadingBom(inputReader)
+            } catch (e: CharacterCodingException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
+            }
+            val stream = JsonStream(JsonReader(cleanReader))
             val firstToken = try {
                 stream.peek()
+            } catch (e: CharacterCodingException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             } catch (e: MalformedJsonException) {
                 throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW, cause = e)
             } catch (e: EOFException) {
@@ -1115,6 +1155,8 @@ class LocalDataTransfer internal constructor(
                 stream.peek()
             } catch (e: BackupValidationException) {
                 throw e
+            } catch (e: CharacterCodingException) {
+                throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
             } catch (e: MalformedJsonException) {
                 throw BackupValidationException(trailingError, cause = e)
             } catch (e: java.io.IOException) {
@@ -1165,6 +1207,8 @@ class LocalDataTransfer internal constructor(
             throw e
         } catch (oom: OutOfMemoryError) {
             throw BackupValidationException(BackupValidationError.OUT_OF_MEMORY, cause = oom)
+        } catch (e: CharacterCodingException) {
+            throw BackupValidationException(BackupValidationError.CORRUPTED_DATA, cause = e)
         } catch (e: MalformedJsonException) {
             throw BackupValidationException(
                 if (identifiedAdegaFlow) BackupValidationError.CORRUPTED_DATA else BackupValidationError.NOT_ADEGA_FLOW,
@@ -1434,14 +1478,17 @@ class LocalDataTransfer internal constructor(
         }
 
         val maxOrderNumber = resolvedOrders.maxOfOrNull { it.orderNumber } ?: 0
-        require(maxOrderNumber < Int.MAX_VALUE) { "Order number overflow" }
+        require(maxOrderNumber in 0 until (Int.MAX_VALUE - 1)) { "Order number overflow" }
         val minNextOrderNumber = maxOrderNumber + 1
         val resolvedStoreSettings = when (val existing = parsed.storeSettings) {
             null -> StoreSettings().toEntity(nextOrderNumber = minNextOrderNumber)
-            else -> if (existing.nextOrderNumber <= maxOrderNumber) {
-                existing.copy(nextOrderNumber = minNextOrderNumber)
-            } else {
-                existing
+            else -> {
+                require(existing.nextOrderNumber in 1 until Int.MAX_VALUE) { "Invalid nextOrderNumber" }
+                if (existing.nextOrderNumber <= maxOrderNumber) {
+                    existing.copy(nextOrderNumber = minNextOrderNumber)
+                } else {
+                    existing
+                }
             }
         }
 
@@ -1488,8 +1535,25 @@ class LocalDataTransfer internal constructor(
             } else {
                 0L
             }
-            val manuallyPausedUnlinked = raw.clientId == null && wasPaused
-            if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked) return@mapNotNull null
+            val rawEntity = MessagingBindingEntity(
+                conversationId = raw.conversationId,
+                displayLabel = raw.displayLabel,
+                clientId = raw.clientId,
+                paused = raw.wasPaused,
+                lastSeenAt = raw.lastSeenAt,
+                automationSince = raw.automationSince,
+                lastProcessedAt = raw.lastProcessedAt,
+                blocked = raw.blocked,
+                pausedAt = raw.pausedAt ?: 0L,
+            )
+            // Conversa da dona já devolvida ao robô (`paused = false`, `automationSince > 0`) segue reconhecível se trouxer
+            // a marca `devolvida:` da mesma geração no backup; sem essa marca, é descartada como conversa solta.
+            val returnedUnlinkedRecognizable = ehConversaDevolvidaReconhecivel(rawEntity) &&
+                devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys
+            val manuallyPausedUnlinked = resolvedClientId == null && wasPaused
+            if (!raw.blocked && resolvedClientId == null && !manuallyPausedUnlinked && !returnedUnlinkedRecognizable) {
+                return@mapNotNull null
+            }
             val restored = MessagingBindingEntity(
                 conversationId = raw.conversationId,
                 displayLabel = raw.displayLabel,
@@ -1548,19 +1612,7 @@ class LocalDataTransfer internal constructor(
             // Conversa criada só pela fala da dona (ou já devolvida antes, com marca devolvida: da mesma geração) volta com
             // automationSince = nowMs para não reprocessar histórico; a marca preserva o reconhecimento na primeira mensagem sem
             // confundir com conversa separada (automationSince > 0 sem marca devolvida: da geração).
-            val rawEntity = MessagingBindingEntity(
-                conversationId = raw.conversationId,
-                displayLabel = raw.displayLabel,
-                clientId = raw.clientId,
-                paused = raw.wasPaused,
-                lastSeenAt = raw.lastSeenAt,
-                automationSince = raw.automationSince,
-                lastProcessedAt = raw.lastProcessedAt,
-                blocked = raw.blocked,
-                pausedAt = raw.pausedAt ?: 0L,
-            )
-            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) ||
-                (ehConversaDevolvidaReconhecivel(rawEntity) && devolvidaEventKey(raw.conversationId, raw.automationSince) in backupDevolvidaKeys)
+            val wasOwnerOnlyUnlinked = ehConversaDaDonaSemCliente(rawEntity) || returnedUnlinkedRecognizable
             if (wasOwnerOnlyUnlinked && nowMs > 0L) {
                 ownerMarkEvents.add(InboundEventEntity(devolvidaEventKey(raw.conversationId, nowMs), nowMs))
             }
@@ -1898,6 +1950,9 @@ class LocalDataTransfer internal constructor(
         stream.endObject()
         // Só a linha 1 é lida pelo app (AdegaDaos: WHERE singleton = 1); outra chave é arquivo adulterado.
         require(requireField(singleton, "singleton") == 1) { "Invalid store settings identity" }
+        // Int.MAX_VALUE estouraria para -2147483648 no incrementOrderNumber() do próximo pedido.
+        val resolvedNextOrderNumber = requireField(nextOrderNumber, "nextOrderNumber")
+        require(resolvedNextOrderNumber in 1 until Int.MAX_VALUE) { "Invalid nextOrderNumber" }
         return StoreSettingsEntity(
             singleton = 1,
             storeName = requireField(storeName, "storeName"),
@@ -1918,7 +1973,7 @@ class LocalDataTransfer internal constructor(
             maxOpenOrdersPerClient = requireField(maxOpenOrdersPerClient, "maxOpenOrdersPerClient"),
             maxUnitsPerItem = requireField(maxUnitsPerItem, "maxUnitsPerItem"),
             inactiveClientRetentionDays = requireField(inactiveClientRetentionDays, "inactiveClientRetentionDays"),
-            nextOrderNumber = requireField(nextOrderNumber, "nextOrderNumber"),
+            nextOrderNumber = resolvedNextOrderNumber,
             cityDeliveryFeeCents = cityDeliveryFeeCents,
         ).also { it.toDomain() }
     }
@@ -2220,7 +2275,7 @@ class LocalDataTransfer internal constructor(
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "conversationId" -> conversationId = readStrictString(stream, "conversationId")
-                "displayLabel" -> displayLabel = readStrictString(stream, "displayLabel", allowBlank = true).take(120)
+                "displayLabel" -> displayLabel = takeCodePointsSafe(readStrictString(stream, "displayLabel", allowBlank = true), 120)
                 "clientId" -> clientId = readOptionalText(stream, "clientId")
                 "paused" -> wasPaused = if (skipIfNull(stream)) false else readStrictFlag(stream, "paused")
                 "blocked" -> blocked = if (skipIfNull(stream)) false else readStrictFlag(stream, "blocked")

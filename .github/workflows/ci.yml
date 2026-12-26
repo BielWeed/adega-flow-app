@@ -252,6 +252,7 @@ jobs:
               --tests 'com.barberflow.app.AppStartupRecoveryTest.performRebindListener skips WRITE_SECURE_SETTINGS toggle in play distribution' \
               --tests 'com.barberflow.app.MainActivityTest' \
               --tests 'com.barberflow.app.activation.*' \
+              --tests 'com.barberflow.app.update.UpdatePresentationTest' \
               --tests 'com.barberflow.app.update.UpdateRuntimeTest.when SELF_UPDATE_ENABLED is false*' \
               --tests 'com.barberflow.app.ui.BateriaScreenTest' \
             :android-app:lintDebug :android-app:assembleDebug

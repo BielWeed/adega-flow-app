@@ -158,8 +158,9 @@ class OrderEraseRelinkTest {
 
         assertNotNull(db.dao().client("client")!!.anonymizedAt)
         assertNull("o telefone apagado não volta", db.dao().messagingBinding(chat)!!.detectedPhone)
-        // O próprio APAGAR deixa a conversa zerada (START, sem dado da pessoa); a mensagem seguinte não pode movê-la.
-        assertEquals("a conversa fica zerada", "START", db.dao().conversation(chat)!!.step)
+        // O próprio APAGAR apaga a sessão e o menu sem recriá-los; a mensagem seguinte não pode movê-la.
+        assertNull("a conversa apagada não é recriada", db.dao().conversation(chat))
+        assertNull("o menu apagado não é recriado", db.menus().get(chat))
         assertEquals("a segunda mensagem foi consumida", 1, db.dao().inboundEventCount("e4"))
         assertEquals("sai só a resposta do APAGAR", sentBefore + 1, fake.sent.size)
     }

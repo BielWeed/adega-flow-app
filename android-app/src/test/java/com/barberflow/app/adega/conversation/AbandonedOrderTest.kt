@@ -91,7 +91,8 @@ class AbandonedOrderTest {
 
     private suspend fun orders() = OrderStore(db).openOrdersForClient(client)
 
-    private fun cart() = listOf(toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!))
+    // Duas unidades (R$ 44,00): acima do pedido mínimo (R$ 30,00) para que REVIEW reapresente o resumo.
+    private fun cart() = listOf(toCartLine(AdegaTestFixture.catalog.offer("p-gelo-filtrado", "v-gelo-5kg", Temperature.NONE)!!, quantity = 2))
 
     private fun draftAt(step: OrderStep, pin: Boolean = false) = OrderConversationState(
         step = step,
@@ -138,11 +139,73 @@ class AbandonedOrderTest {
     }
 
     @Test
-    fun `status while choosing products still answers that there is no order and keeps the cart`() {
-        val status = reply(draftAt(OrderStep.CART), OrderInput("status"), AdegaTestFixture.context())
-        assertEquals(OrderReply.OrderStatusNone, status.reply)
+    fun `status while choosing products repeats the cart without invalidating an already delivered cart`() {
+        val ctx = AdegaTestFixture.context()
+        val deliveredCart = openCart(draftAt(OrderStep.CART), cart(), ctx, feedback = "").next
+        val status = reply(deliveredCart, OrderInput("status"), ctx)
+        assertTrue("${status.reply}", status.reply is OrderReply.CartSummary)
+        assertFalse("tela já entregue e inalterada não invalida o carrinho se o status falhar", status.menuRebuilt)
         assertEquals(OrderStep.CART, status.next.step)
         assertEquals(cart(), status.next.cart)
+        assertEquals(deliveredCart.menu, status.next.menu)
+
+        // Controle: com o menu do estado divergente/vazio, reapresentar o carrinho precisa marcar menuRebuilt.
+        val staleCartStatus = reply(draftAt(OrderStep.CART), OrderInput("status"), ctx)
+        assertTrue("${staleCartStatus.reply}", staleCartStatus.reply is OrderReply.CartSummary)
+        assertTrue("menu divergente deve marcar menuRebuilt", staleCartStatus.menuRebuilt)
+    }
+
+    @Test
+    fun `status without open orders never shows main menu options outside MAIN_MENU`() {
+        val ctx = AdegaTestFixture.context()
+        val nonMainSteps = listOf(
+            OrderStep.CATEGORY,
+            OrderStep.PRODUCT,
+            OrderStep.VARIANT,
+            OrderStep.TEMPERATURE,
+            OrderStep.CART,
+            OrderStep.QUANTITY,
+            OrderStep.RETURNABLE_BOTTLE,
+            OrderStep.REPEAT_ADDRESS,
+            OrderStep.ADDRESS_CHOICE,
+            OrderStep.NEIGHBORHOOD,
+            OrderStep.ADDRESS_TEXT,
+            OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+            OrderStep.PAYMENT,
+            OrderStep.CHANGE,
+            OrderStep.REVIEW,
+            OrderStep.LGPD_CONFIRM,
+        )
+        for (step in nonMainSteps) {
+            val state = when (step) {
+                OrderStep.CATEGORY -> draftAt(step).copy(menu = listOf("cat:cat-cervejas"))
+                OrderStep.PRODUCT -> draftAt(step).copy(categoryId = "cat-cervejas", menu = listOf("prod:p-heineken", "back"))
+                OrderStep.VARIANT -> draftAt(step).copy(categoryId = "cat-cervejas", selectedProductId = "p-heineken", menu = listOf("var:v-heineken-fardo", "back"))
+                OrderStep.TEMPERATURE -> draftAt(step).copy(
+                    categoryId = "cat-cervejas",
+                    selectedProductId = "p-heineken",
+                    selectedVariantId = "v-heineken-fardo",
+                    menu = listOf("temp:COLD", "temp:NATURAL", "back"),
+                )
+                OrderStep.NEIGHBORHOOD -> draftAt(step).copy(menu = listOf("nb:nb-centro"))
+                OrderStep.PAYMENT -> draftAt(step).copy(menu = listOf("pay:PIX", "pay:CARD"))
+                else -> draftAt(step)
+            }
+            val status = reply(state, OrderInput("status"), ctx)
+            assertNotEquals("passo $step não deve exibir OrderStatusNone", OrderReply.OrderStatusNone, status.reply)
+            val lostStatus = reply(state, OrderInput("status"), ctx.copy(screenUndelivered = true))
+            assertTrue("passo $step com tela perdida deve marcar menuRebuilt", lostStatus.menuRebuilt)
+        }
+        val mainStatus = reply(OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "aband-main"), OrderInput("status"), ctx)
+        assertEquals(OrderReply.OrderStatusNone, mainStatus.reply)
+        val completeStatus = reply(OrderConversationState(step = OrderStep.COMPLETE, orderKey = "aband-done"), OrderInput("status"), ctx)
+        assertEquals(OrderReply.OrderStatusNone, completeStatus.reply)
+
+        val unregCtx = AdegaTestFixture.context(customer = AdegaTestFixture.newCustomer())
+        val startStatus = reply(OrderConversationState(step = OrderStep.START, orderKey = "aband-start"), OrderInput("status"), unregCtx)
+        assertEquals(OrderStep.ASK_NAME, startStatus.next.step)
+        assertTrue("${startStatus.reply}", startStatus.reply is OrderReply.AskName)
+        assertTrue(startStatus.menuRebuilt)
     }
 
     // ---------- áudio, figurinha, foto, localização ou "status" depois do tempo esgotado ----------

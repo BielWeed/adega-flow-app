@@ -13,6 +13,13 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.barberflow.app.AppStartup
 import com.barberflow.app.MainActivity
+import com.barberflow.app.activation.ActivationController
+import com.barberflow.app.activation.ActivationRuntime
+import com.barberflow.app.activation.ActivationStore
+import com.barberflow.app.activation.MemoryActivationClockStore
+import com.barberflow.app.licensing.LicenseVerifier
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -480,6 +487,43 @@ class RobotWatchdogTest {
         assertNull("o modo robô ligado não é parado", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
         assertEquals("com a licença válida, segue para runRobotChecks", 1, rebinds)
         assertNotNull("lembrete de bateria não foi cancelado como se faltasse licença", batteryReminder())
+    }
+
+    @Test fun `activation completing during licenseRound runs licenseRound only once`() {
+        fun freshController(clockCalls: AtomicInteger) = ActivationController(
+            store = object : ActivationStore {
+                private var data: String? = null
+                override fun read(): String? = data
+                override fun write(value: String) { data = value }
+                override fun clear() { data = null }
+            },
+            verifier = LicenseVerifier(emptyMap()),
+            deviceId = { null },
+            clockStore = MemoryActivationClockStore(),
+            clock = {
+                clockCalls.incrementAndGet()
+                Instant.ofEpochMilli(1_800_000_000_000L)
+            },
+        )
+        try {
+            // Rodada baseline (ja licenciada): executa licenseRound exatamente 1 vez.
+            val baselineCalls = AtomicInteger(0)
+            ActivationRuntime.setForTest(freshController(baselineCalls))
+            robotLicenseProvider = { true }
+            RobotWatchdog.run(context)
+            val singleRoundCalls = baselineCalls.get()
+            assertTrue("baseline deve consultar relogio da ativacao", singleRoundCalls > 0)
+
+            // Ativacao completa durante licenseRound: nao pode executar licenseRound uma segunda vez.
+            val secondCalls = AtomicInteger(0)
+            ActivationRuntime.setForTest(freshController(secondCalls))
+            var checks = 0
+            robotLicenseProvider = { ++checks > 1 }
+            RobotWatchdog.run(context)
+            assertEquals("licenseRound deve rodar apenas uma vez no mesmo goAsync", singleRoundCalls, secondCalls.get())
+        } finally {
+            ActivationRuntime.resetForTest()
+        }
     }
 
     @Test fun `activation completing right before alert post drops alert and keeps watchdog armed`() {

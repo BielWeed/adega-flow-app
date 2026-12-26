@@ -1257,4 +1257,77 @@ class OrderCheckoutTest {
         assertEquals(OrderStep.REVIEW, nextReview.next.step)
         assertTrue("Sem o item que mudou de preço, volta a ser resumo comum", nextReview.reply is OrderReply.Review)
     }
+
+    @Test
+    fun `askBottleReturn triggered from openReview and emitPlaceOrder sets menuRebuilt`() {
+        val depositCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(hasReturnableDeposit = true, depositPriceCents = 500L) else it
+            },
+        )
+        val depositCtx = AdegaTestFixture.context(catalog = depositCatalog)
+
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "bot-rev-1",
+            cart = listOf(heinekenLine(priceCents = 6490L)),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            customerBringsDeposit = null,
+        )
+        val fromPayment = machine.handle(inPayment, OrderInput("1"), depositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, fromPayment.next.step)
+        assertTrue("openReview -> askBottleReturn deve marcar menuRebuilt", fromPayment.menuRebuilt)
+
+        val inReview = reviewState(
+            cart = listOf(heinekenLine(priceCents = 6490L)),
+            paymentMethod = PaymentMethod.PIX,
+            cashChangeForCents = null,
+        ).copy(customerBringsDeposit = null)
+        val fromReview = machine.handle(inReview, OrderInput("1"), depositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, fromReview.next.step)
+        assertTrue("emitPlaceOrder -> askBottleReturn deve marcar menuRebuilt", fromReview.menuRebuilt)
+    }
+
+    @Test
+    fun `startRepeatLastOrder preserves location pin instead of jumping to REPEAT_ADDRESS`() {
+        val lastOrder = OrderWithItems(
+            order = AdegaTestFixture.sampleOrder(status = OrderStatus.DELIVERED),
+            items = listOf(
+                OrderItem(
+                    id = "oi-1",
+                    orderId = "ord-14",
+                    productId = "p-heineken",
+                    variantId = "v-heineken-fardo",
+                    temperature = Temperature.COLD,
+                    quantity = 1,
+                    unitPriceCents = 6490L,
+                    lineTotalCents = 6490L,
+                    productNameSnapshot = "Heineken",
+                    variantLabelSnapshot = "350 ml (fardo c/ 12)",
+                    isAlcoholicSnapshot = true,
+                    hasReturnableDepositSnapshot = false,
+                    customerBringsDeposit = null,
+                    depositUnitCentsSnapshot = 0L,
+                    depositLineTotalCents = 0L,
+                ),
+            ),
+        )
+        val ctx = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(
+                savedAddress = "Av. Brasil, 450",
+                savedNeighborhoodId = AdegaTestFixture.nbCentro.id,
+            ),
+            lastOrder = lastOrder,
+        )
+        val stateWithPin = OrderConversationState(
+            step = OrderStep.MAIN_MENU,
+            orderKey = "rep-pin-1",
+            hasLocationPin = true,
+        )
+        val repeat = machine.handle(stateWithPin, OrderInput("2"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, repeat.next.step)
+        assertTrue("pino deve ser preservado ao repetir pedido", repeat.next.hasLocationPin)
+    }
 }

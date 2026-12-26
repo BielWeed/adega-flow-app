@@ -173,8 +173,8 @@ class OrderStateMachine(
         val screenLost = ctx.screenUndelivered && state.step.answersAScreen()
         val menuNumbers = !screenLost && menuNumberShortcutsActive(state, ctx)
         // STATUS e mídia respondem antes da regra 7 e renovam a hora da conversa: sem isto, o pedido abandonado ontem
-        // voltava a valer e um "1" o confirmava.
-        val live = if (ctx.timedOut && state.step.holdsDraft()) {
+        // voltava a valer (e um "1" o confirmava) ou o "menor nesta sessão" sobrevivia ao tempo esgotado.
+        val live = if (ctx.timedOut && (state.step.holdsDraft() || state.minorThisSession)) {
             OrderConversationState(step = OrderStep.START, orderKey = newOrderKey())
         } else {
             state
@@ -195,7 +195,7 @@ class OrderStateMachine(
 
         // 6. 0 / menu / reiniciar.
         if (isMenuCommand(normalized, input.text)) {
-            return handleMenuReset(state, ctx)
+            return handleMenuReset(live, ctx)
         }
 
         // 7. Tempo esgotado (limpa rascunho e zera minorThisSession).
@@ -305,10 +305,11 @@ class OrderStateMachine(
         if (latest == null) {
             // Loja fechada: o menu de pedidos do "não encontrei" cairia no silêncio do aviso de loja fechada. Diz só o horário.
             if (ctx.storeStatus.open) {
-                // O "não encontrei" traz as opções do menu principal. Onde o "1" do passo atual confirma algo (o pedido, os
-                // 18 anos, apagar os dados), o "1 Fazer pedido" cairia nessa confirmação: mostra de novo a própria pergunta.
-                return if (nextState.step in CONFIRMING_STEPS) {
-                    representScreen(nextState, ctx)
+                // O "não encontrei" traz as opções do menu principal. Fora do menu principal, reapresenta a própria tela
+                // do passo sem invalidar uma tela já entregue e inalterada se o status falhar (salvo passos de confirmação
+                // ou tela perdida/alterada, onde um "1" adiantado não pode valer antes da tela sair).
+                return if (nextState.step != OrderStep.MAIN_MENU) {
+                    statusCurrentScreen(nextState, ctx)
                 } else {
                     OrderDecision.Reply(next = nextState, reply = OrderReply.OrderStatusNone)
                 }
@@ -499,7 +500,7 @@ class OrderStateMachine(
                 reply = OrderReply.LocationReceivedAskComplement,
             )
 
-            OrderStep.ADDRESS_CHOICE, OrderStep.NEIGHBORHOOD -> OrderCheckout.openNeighborhoods(
+            OrderStep.ADDRESS_CHOICE, OrderStep.NEIGHBORHOOD, OrderStep.REPEAT_ADDRESS -> OrderCheckout.openNeighborhoods(
                 state.copy(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
@@ -510,9 +511,11 @@ class OrderStateMachine(
                 page = 0,
                 afterLocation = true,
             ).let { opened ->
-                // Já havia uma lista de bairros na tela do cliente e a nova pode ser outra, ou a dele nem chegou: a tela
-                // passa a ser esta, e os números esperam ela sair.
-                if (state.step == OrderStep.NEIGHBORHOOD && (ctx.screenUndelivered || opened.next.menu != state.menu)) {
+                // Já havia uma lista na tela do cliente e a nova pode ser outra, ou a dele nem chegou: a tela
+                // passa a ser esta, e os números/textos esperam ela sair.
+                if (state.step == OrderStep.REPEAT_ADDRESS ||
+                    (state.step == OrderStep.NEIGHBORHOOD && (ctx.screenUndelivered || opened.next.menu != state.menu))
+                ) {
                     opened.asRebuiltMenu()
                 } else {
                     opened
@@ -1241,6 +1244,26 @@ class OrderStateMachine(
      * A tela do passo atual não chegou ao cliente: ele a recebe de novo, inteira e com o catálogo, o preço e o estoque de
      * agora, sem escolher nada nem contar erro. Ela só vale depois de sair (`menuRebuilt`).
      */
+    private fun statusCurrentScreen(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        val screen = currentScreen(state, ctx)
+        val next = if (screen.next.step == state.step) {
+            screen.next.copy(
+                invalidCount = state.invalidCount,
+                mediaCount = state.mediaCount,
+                softErrorCount = state.softErrorCount,
+            )
+        } else {
+            screen.next
+        }
+        val mustRebuild = screen.menuRebuilt ||
+            ctx.screenUndelivered ||
+            state.step in STATUS_REBUILD_STEPS ||
+            next.step != state.step ||
+            next.menu != state.menu ||
+            next.cart != state.cart
+        return screen.copy(next = next, menuRebuilt = mustRebuild)
+    }
+
     private fun representScreen(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val screen = currentScreen(state, ctx)
         val next = if (screen.next.step == state.step) {
@@ -1295,10 +1318,10 @@ class OrderStateMachine(
                 asStored()
             }
             OrderStep.REVIEW -> OrderCheckout.openReview(state, ctx, newOrderKey)
+            OrderStep.START -> if (!isRegistrationComplete(state, ctx)) handleStart(state, ctx) else asStored()
             OrderStep.ADDRESS_LOCATION_COMPLEMENT,
             OrderStep.MAIN_MENU,
             OrderStep.LGPD_CONFIRM,
-            OrderStep.START,
             OrderStep.COMPLETE,
             OrderStep.HANDOFF,
             -> asStored()
@@ -1380,18 +1403,35 @@ class OrderStateMachine(
                 if (state.cart.isEmpty()) {
                     return openCategories(state, ctx, page = 0)
                 }
-                if (!ctx.storeStatus.alcoholAllowed && state.containsAlcohol) {
-                    val removed = state.cart.filter { it.isAlcoholic }.map { it.label }
-                    val remaining = state.cart.filterNot { it.isAlcoholic }
-                    return OrderCheckout.handleAlcoholCutoff(state, remaining, removed, ctx)
+                val refreshedCart = refreshCartLines(state.cart, ctx)
+                val depositChanged = hasDepositChanged(state.cart, refreshedCart, state.customerBringsDeposit)
+                val priceUpdatePending = state.priceUpdatePending || depositChanged
+                if (!ctx.storeStatus.alcoholAllowed && refreshedCart.any { it.isAlcoholic }) {
+                    val removed = refreshedCart.filter { it.isAlcoholic }.map { it.label }
+                    val remaining = refreshedCart.filterNot { it.isAlcoholic }
+                    return OrderCheckout.handleAlcoholCutoff(
+                        state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                        remaining,
+                        removed,
+                        ctx,
+                    )
                 }
-                val subtotal = state.subtotalCents
+                val subtotal = try {
+                    Cents.sum(refreshedCart.map { it.lineTotalCents })
+                } catch (_: ArithmeticException) {
+                    return handoffHuman(state, ctx)
+                }
+                if (!Cents.isValid(subtotal)) {
+                    return handoffHuman(state, ctx)
+                }
                 val minOrder = ctx.settings.minOrderCents
                 if (minOrder > 0L && subtotal < minOrder) {
                     val catPage = cartCategoryPage(state, ctx, page = 0)
                     return OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.CART,
+                            cart = refreshedCart,
+                            priceUpdatePending = priceUpdatePending,
                             reviewedTotalCents = null,
                             menu = catPage.tokens,
                             page = catPage.page,
@@ -1402,14 +1442,17 @@ class OrderStateMachine(
                         reply = OrderReply.MinOrderNotMet(
                             minOrderCents = minOrder,
                             missingCents = minOrder - subtotal,
-                            cart = state.cart,
+                            cart = refreshedCart,
                             categoriesFrom4 = catPage.names,
                             hasMore = catPage.hasMore,
                             hasPrevious = catPage.hasPrevious,
                         ),
-                    )
+                    ).asRebuiltMenu()
                 }
-                OrderCheckout.proceedFromCartToCheckout(state, ctx)
+                OrderCheckout.proceedFromCartToCheckout(
+                    state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                    ctx,
+                )
             }
 
             choice == 2 -> {
@@ -1552,14 +1595,18 @@ class OrderStateMachine(
                 state.cart.filterIndexed { i, _ -> i != existingIdx } + updatedLine
             } else {
                 if (state.cart.size >= OrderConversationState.MAX_CART_LINES) {
-                    return openCart(state, state.cart, ctx, feedback = "")
+                    return openCart(
+                        state = state,
+                        cart = state.cart,
+                        ctx = ctx,
+                        feedback = "Seu carrinho já tem ${OrderConversationState.MAX_CART_LINES} itens diferentes (limite por pedido).",
+                    ).asRebuiltMenu()
                 }
                 state.cart + addedLine
             }
 
             val totalOk = try {
-                Cents.sum(updatedCart.map { it.lineTotalCents })
-                true
+                Cents.isValid(Cents.sum(updatedCart.map { it.lineTotalCents }))
             } catch (_: ArithmeticException) {
                 false
             }
@@ -1609,11 +1656,10 @@ class OrderStateMachine(
         if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
-        val updatedLast = last.copy(quantity = qty)
-        val updatedCart = state.cart.dropLast(1) + updatedLast
+        val updatedCart = refreshCartLines(state.cart.dropLast(1) + last.copy(quantity = qty), ctx)
+        val updatedLast = updatedCart.last()
         val totalOk = try {
-            Cents.sum(updatedCart.map { it.lineTotalCents })
-            true
+            Cents.isValid(Cents.sum(updatedCart.map { it.lineTotalCents }))
         } catch (_: ArithmeticException) {
             false
         }
@@ -2189,6 +2235,19 @@ internal fun openQuantityForOffer(
     ctx: OrderTurnContext,
     offer: MenuOffer,
 ): OrderDecision.Reply {
+    val alreadyInCart = state.cart.any {
+        it.productId == offer.product.id &&
+            it.variantId == offer.variant.id &&
+            it.temperature == offer.temperature
+    }
+    if (!alreadyInCart && state.cart.size >= OrderConversationState.MAX_CART_LINES) {
+        return openCart(
+            state = state,
+            cart = state.cart,
+            ctx = ctx,
+            feedback = "Seu carrinho já tem ${OrderConversationState.MAX_CART_LINES} itens diferentes (limite por pedido).",
+        ).asRebuiltMenu()
+    }
     val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
     val header = formatQuantityItemHeader(offer.product.name, offer.variant.label, offer.temperature)
     if (remaining != null && remaining == 0) return noStockLeft(state, ctx, offer)
@@ -2280,6 +2339,50 @@ internal fun cartCategoryPage(
     )
 }
 
+/**
+ * Recota linhas do carrinho com o catálogo atual, preservando linhas ausentes (que serão tratadas
+ * como indisponíveis nos passos de fechamento) e mantendo `priceUpdated = true` se o preço mudou.
+ */
+internal fun refreshCartLines(cart: List<CartLine>, ctx: OrderTurnContext): List<CartLine> =
+    cart.map { line ->
+        val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
+            ?: return@map line
+        line.copy(
+            unitPriceCents = offer.unitPriceCents,
+            productName = offer.product.name,
+            variantLabel = offer.variant.label,
+            isAlcoholic = offer.product.isAlcoholic,
+            hasReturnableDeposit = offer.variant.hasReturnableDeposit,
+            depositUnitCents = offer.depositUnitCents,
+            priceUpdated = line.priceUpdated || line.unitPriceCents != offer.unitPriceCents,
+        )
+    }
+
+/** Detecta mudanca de existencia ou valor de casco quando o cliente ja respondeu que nao traz casco. */
+internal fun hasDepositChanged(
+    oldCart: List<CartLine>,
+    refreshedCart: List<CartLine>,
+    customerBringsDeposit: Boolean?,
+): Boolean = customerBringsDeposit == false && oldCart.zip(refreshedCart).any { (old, updated) ->
+    old.hasReturnableDeposit != updated.hasReturnableDeposit || old.depositUnitCents != updated.depositUnitCents
+}
+
+/**
+ * Cascos retornáveis vigentes apenas para exibição em `RETURNABLE_BOTTLE` (sem gravar em `state.cart`,
+ * para não mascarar mudança de casco na detecção posterior de `openReview`/`emitPlaceOrder`).
+ */
+internal fun currentDepositLines(cart: List<CartLine>, ctx: OrderTurnContext): List<Pair<CartLine, Long>> =
+    cart.mapNotNull { line ->
+        val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
+        if (offer != null) {
+            if (offer.variant.hasReturnableDeposit) line to offer.depositUnitCents else null
+        } else if (line.hasReturnableDeposit) {
+            line to line.depositUnitCents
+        } else {
+            null
+        }
+    }
+
 internal fun openCart(
     state: OrderConversationState,
     cart: List<CartLine>,
@@ -2290,14 +2393,25 @@ internal fun openCart(
     page: Int = 0,
     extraEffects: List<OrderEffect> = emptyList(),
 ): OrderDecision.Reply {
+    val refreshedCart = refreshCartLines(cart, ctx)
+    val depositChanged = hasDepositChanged(cart, refreshedCart, state.customerBringsDeposit)
+    val priceUpdatePending = state.priceUpdatePending || depositChanged
+    val subtotal = try {
+        Cents.sum(refreshedCart.map { it.lineTotalCents })
+    } catch (_: ArithmeticException) {
+        return handoffHuman(state, ctx)
+    }
+    if (!Cents.isValid(subtotal)) {
+        return handoffHuman(state, ctx)
+    }
     val catPage = cartCategoryPage(state, ctx, page = page)
-    val subtotal = Cents.sum(cart.map { it.lineTotalCents })
     val minOrder = ctx.settings.minOrderCents
     val missing = if (minOrder > 0L && subtotal < minOrder) minOrder - subtotal else 0L
     return OrderDecision.Reply(
         next = state.copy(
             step = OrderStep.CART,
-            cart = cart,
+            cart = refreshedCart,
+            priceUpdatePending = priceUpdatePending,
             reviewedTotalCents = null,
             menu = catPage.tokens,
             page = catPage.page,
@@ -2312,7 +2426,7 @@ internal fun openCart(
         ),
         reply = OrderReply.CartSummary(
             feedback = feedback,
-            cart = cart,
+            cart = refreshedCart,
             minOrderMissingCents = missing,
             minOrderCents = minOrder,
             categoriesFrom4 = catPage.names,
@@ -2516,8 +2630,8 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
 internal fun OrderStep.runsWithStoreClosed(): Boolean =
     this == OrderStep.LGPD_CONFIRM || this == OrderStep.ASK_NAME || this == OrderStep.ASK_AGE_18
 
-/** Passos em que o "1" confirma algo que não se desfaz com outro número. */
-private val CONFIRMING_STEPS = setOf(OrderStep.REVIEW, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM)
+/** Passos em que o "1" confirma algo que não se desfaz com outro número: mesmo entregue, status força menuRebuilt. */
+private val STATUS_REBUILD_STEPS = setOf(OrderStep.REVIEW, OrderStep.ASK_AGE_18, OrderStep.LGPD_CONFIRM)
 
 /** Passos com pedido em montagem ou confirmação pendente, que o tempo esgotado descarta. Cadastro e menu não têm o que vencer. */
 internal fun OrderStep.holdsDraft(): Boolean = when (this) {
@@ -2534,7 +2648,15 @@ internal fun OrderStep.answersAScreen(): Boolean =
  * sobrou com uma opção só cai direto na quantidade: o número digitado para a lista velha não pode virar quantidade.
  */
 internal fun OrderDecision.Reply.asRebuiltMenu(): OrderDecision.Reply =
-    if (next.hasSelectableMenu() || next.step == OrderStep.QUANTITY) copy(menuRebuilt = true) else this
+    if (next.hasSelectableMenu() ||
+        next.step == OrderStep.QUANTITY ||
+        next.step == OrderStep.ADDRESS_TEXT ||
+        next.step == OrderStep.ADDRESS_LOCATION_COMPLEMENT
+    ) {
+        copy(menuRebuilt = true)
+    } else {
+        this
+    }
 
 /**
  * Marca a paginação ("Ver mais"/"Anteriores") como lista refeita só quando a página ou a lista exibida
@@ -2655,6 +2777,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
         }
 
         OrderStep.PAYMENT -> {
+            if (OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId) == null) return true
             val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer
             val valid = if (pixOnly) {
                 if (ctx.settings.accepts(PaymentMethod.PIX)) setOf("pay:PIX") else emptySet()
@@ -2833,11 +2956,16 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.RETURNABLE_BOTTLE -> {
-        val depositLines = state.cart.filter { it.hasReturnableDeposit }
-        val totalDeposit = Cents.sum(depositLines.map { Cents.times(it.depositUnitCents, it.quantity) })
+        val currentDeposits = currentDepositLines(state.cart, ctx)
+        val totalDeposit = try {
+            Cents.sum(currentDeposits.map { (line, depositUnitCents) -> Cents.times(depositUnitCents, line.quantity) })
+                .takeIf(Cents::isValid) ?: 0L
+        } catch (_: ArithmeticException) {
+            0L
+        }
         OrderReply.AskBottleReturn(
-            quantity = state.bottleQuantity,
-            items = depositLines.map { it.labelWithoutTemperature }.distinct(),
+            quantity = currentDeposits.sumOf { it.first.quantity },
+            items = currentDeposits.map { it.first.labelWithoutTemperature }.distinct(),
             totalCents = totalDeposit,
         )
     }

@@ -783,6 +783,9 @@ class UpdateRuntimeTest {
             assertEquals(UpdateCheckState.NotConfigured, UpdateRuntime.initialStateFromBuildConfig())
 
             val candidate = sampleUpdate(versionCode = BuildConfig.VERSION_CODE + 1)
+            val updatesDir = UpdateCleanup.updatesDir(app).apply { mkdirs() }
+            val inheritedApk = File(updatesDir, "${BuildConfig.VERSION_CODE + 5}.apk").apply { writeText("apk-herdado") }
+            val inheritedPart = File(updatesDir, "${BuildConfig.VERSION_CODE + 5}.apk.part").apply { writeText("parcial") }
             // Quem instala a versão Play por cima do APK herda as preferências: uma atualização guardada pelo
             // atualizador antigo não pode acender o aviso "versão nova" (ele levaria a uma tela sem botão).
             SharedPrefsUpdateCheckStore(app).writeCachedUpdate(candidate)
@@ -791,6 +794,10 @@ class UpdateRuntimeTest {
             UpdateRuntime.runStartupTasks(app)
             assertTrue("alarme herdado do APK cancelado na abertura", shadowOf(alarmManager).scheduledAlarms.isEmpty())
             assertTrue("aviso herdado do APK sai da bandeja", shadowOf(notifications).allNotifications.isEmpty())
+            assertNull("cache herdado do APK é apagado", SharedPrefsUpdateCheckStore(app).readCachedUpdate())
+            assertFalse("pasta filesDir/updates é apagada por inteiro", updatesDir.exists())
+            assertFalse(inheritedApk.exists())
+            assertFalse(inheritedPart.exists())
             UpdateRuntime.checkForUpdates(app)
             UpdateRuntime.startUpdate(app, candidate)
             UpdateRuntime.openPermissionSettings(app)

@@ -13,6 +13,7 @@ import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -59,7 +60,7 @@ internal object UpdateBackgroundCheck {
 
     private val networkExecutor = ThreadPoolExecutor(
         0,
-        2,
+        4,
         30L,
         TimeUnit.SECONDS,
         SynchronousQueue(),
@@ -274,7 +275,11 @@ internal object UpdateBackgroundCheck {
                 )
             }
         }
-        val future = networkExecutor.submit(callable)
+        val future = try {
+            networkExecutor.submit(callable)
+        } catch (_: RejectedExecutionException) {
+            throw TimeoutException("update network executor saturated")
+        }
         return try {
             future.get(fetchTimeoutMs, TimeUnit.MILLISECONDS)
         } catch (timeout: TimeoutException) {

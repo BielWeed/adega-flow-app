@@ -5,6 +5,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.conversation.sample.InMemoryAdega
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
+import com.barberflow.app.adega.data.OrderStore
+import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.CreateOrderResult
@@ -1419,5 +1422,107 @@ class OrderConversationCoordinatorTest {
         assertEquals(OrderStep.REVIEW, loaded.state.step)
         assertEquals(PaymentMethod.CARD, loaded.state.paymentMethod)
         assertEquals("Rua B, 45", loaded.state.address)
+    }
+
+    @Test
+    fun `house number after street name containing digits joins address instead of picking payment`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+        RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+
+        val addr = coord.process(turn("Rua 15 de Novembro", eventId = "r15-0"), preservePendingPrompt = true)
+        assertNotNull(addr.reply)
+        val house = coord.process(turn("2", eventId = "r15-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+        assertNull("2 deve juntar ao endereço sem escolher pagamento", house.reply)
+        assertEquals(addr.outboxId, house.outboxId)
+        val joined = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+        assertEquals(OrderStep.PAYMENT, joined.step)
+        assertNull(joined.paymentMethod)
+        assertEquals("Rua 15 de Novembro, 2", joined.address)
+
+        // Endereço com marcador explícito ("nº 2") já tem número da casa: "2" escolhe pagamento.
+        db.dao().deleteConversation(chat)
+        val coord2 = coordinator()
+        advanceToAddressText(coord2)
+        RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+        coord2.process(turn("Rua 15 de Novembro nº 2", eventId = "r15n-0"), preservePendingPrompt = true)
+        val payReply = coord2.process(turn("2", eventId = "r15n-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+        assertNotNull(payReply.reply)
+        assertEquals(OrderStep.REVIEW, RoomOrderSessionStore(db).load(chat)?.state?.step)
+        assertEquals(PaymentMethod.CARD, RoomOrderSessionStore(db).load(chat)?.state?.paymentMethod)
+
+        // Endereços sem número da casa ainda anexam "2" antes de aceitar como opção.
+        for (streetOnly in listOf("Av 7 de Setembro", "Quadra 3", "Rua N10")) {
+            db.dao().deleteConversation(chat)
+            val c = coordinator()
+            advanceToAddressText(c)
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+            val a = c.process(turn(streetOnly, eventId = "no-num-$streetOnly-0"), preservePendingPrompt = true)
+            val b = c.process(turn("2", eventId = "no-num-$streetOnly-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+            assertNull("'$streetOnly' + '2' deve anexar ao endereço", b.reply)
+            assertEquals(a.outboxId, b.outboxId)
+            val st = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(OrderStep.PAYMENT, st.step)
+            assertNull(st.paymentMethod)
+            assertEquals("$streetOnly, 2", st.address)
+        }
+
+        // Endereços com número da casa (inclusive no fim sem vírgula) aceitam "2" como escolha de pagamento.
+        for (withNumber in listOf("Rua das Flores 120", "Rua das Flores, 120", "Rua das Flores 120, casa 2")) {
+            db.dao().deleteConversation(chat)
+            val c = coordinator()
+            advanceToAddressText(c)
+            RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+            c.process(turn(withNumber, eventId = "with-num-$withNumber-0"), preservePendingPrompt = true)
+            val b = c.process(turn("2", eventId = "with-num-$withNumber-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+            assertNotNull("'$withNumber' + '2' deve aceitar '2' como pagamento", b.reply)
+            val st = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(OrderStep.REVIEW, st.step)
+            assertEquals(PaymentMethod.CARD, st.paymentMethod)
+        }
+    }
+
+    @Test
+    fun `address burst truncation never splits UTF-16 surrogate pair`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+        RoomOrderSessionStore(db).load(chat)?.state?.screenOutboxId?.let { markSent(it) }
+
+        val base = "A".repeat(235)
+        coord.process(turn(base, eventId = "sur-0"), preservePendingPrompt = true)
+        // "${base}, " tem 237 chars; "XX🏠" coloca o emoji nas posições 239..240, exatamente na fronteira de 240.
+        coord.process(turn("XX\uD83C\uDFE0", eventId = "sur-1", now = baseNow + 1_000L), preservePendingPrompt = true)
+        val merged = requireNotNull(RoomOrderSessionStore(db).load(chat)?.state?.address)
+        assertTrue("tamanho <= 240: ${merged.length}", merged.length <= 240)
+        assertFalse("não pode terminar com high surrogate isolado", Character.isHighSurrogate(merged.last()))
+        assertEquals("$base, XX", merged)
+    }
+
+    @Test
+    fun `erasing client skips saving an empty session afterwards`() = runBlocking<Unit> {
+        seedClient()
+        val counting = CountingOrderSessionStore(RoomOrderSessionStore(db))
+        val runner = OrderTurnRunner(
+            catalog = RoomCatalogRepository(db),
+            store = RoomStoreRepository(db),
+            orders = OrderStore(db),
+            customers = RoomCustomerRepository(db),
+            writes = RoomOrderCustomerWrites(db),
+            sessions = counting,
+            storeStatus = DefaultStoreStatusProvider,
+            newOrderKey = { "er-key" },
+        )
+        val coord = coordinator(runner = runner)
+        val ask = coord.process(turn("apagar", eventId = "er-1"), preservePendingPrompt = false)
+        assertNotNull(ask.reply)
+        val savesBefore = counting.saveCount
+        val confirm = coord.process(turn("1", eventId = "er-2", now = baseNow + 1_000L), preservePendingPrompt = false)
+        assertNotNull(confirm.reply)
+        assertNotNull("cliente deve ter sido anonimizado pelo eraseClient real", db.dao().client("c-1")?.anonymizedAt)
+        assertEquals("APAGAR não deve chamar runner.saveSession", savesBefore, counting.saveCount)
+        assertNull("sessão não deve ser recriada após APAGAR", db.dao().conversation(chat))
+        assertNull("menu não deve ser recriado após APAGAR", db.menus().get(chat))
     }
 }

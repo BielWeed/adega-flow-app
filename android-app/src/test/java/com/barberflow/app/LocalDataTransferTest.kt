@@ -16,7 +16,9 @@ import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.clientesconversas.ConversaEstado
 import com.barberflow.app.clientesconversas.estadoDaConversa
 import com.barberflow.app.clientesconversas.seloComVoce
+import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
+import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.conversas.waitingForStore
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.adega.data.ErasedClientEntity
@@ -646,7 +648,14 @@ class LocalDataTransferTest {
         assertEquals(0L, blockedOrphan.lastProcessedAt)
         assertEquals(0, blockedOrphan.invalidStreak)
 
-        assertNull(targetDb.dao().messagingBinding(chatOrphan))
+        val pausedOrphan = requireNotNull(targetDb.dao().messagingBinding(chatOrphan))
+        assertNull(pausedOrphan.clientId)
+        assertTrue(pausedOrphan.paused)
+        assertFalse(pausedOrphan.blocked)
+        assertEquals(restoreNow, pausedOrphan.automationSince)
+        assertEquals(0L, pausedOrphan.lastProcessedAt)
+        assertEquals(0, pausedOrphan.invalidStreak)
+        assertEquals(0L, pausedOrphan.pausedAt)
         assertNull(targetDb.dao().messagingBinding(chatUnknown))
 
         val manualPaused = requireNotNull(targetDb.dao().messagingBinding(chatManualPaused))
@@ -3291,6 +3300,265 @@ class LocalDataTransferTest {
             first.close()
             second.close()
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `restore keeps returned owner-only conversation with devolvida mark and drops one without mark`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val src = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val dst = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val tGen = 1_800_000_000_000L
+            val tRestore = tGen + 60_000L
+            val chatComMarca = "wa:" + "1".repeat(64)
+            val chatSemMarca = "wa:" + "2".repeat(64)
+            src.dao().saveSettings(BotSettingsEntity())
+            src.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatComMarca,
+                    displayLabel = "Ana Devolvida",
+                    clientId = null,
+                    paused = false,
+                    lastSeenAt = tGen,
+                    automationSince = tGen,
+                    lastProcessedAt = 0L,
+                    blocked = false,
+                    pausedAt = 0L,
+                ),
+            )
+            src.dao().insertEvent(InboundEventEntity(devolvidaEventKey(chatComMarca, tGen), tGen))
+            src.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatSemMarca,
+                    displayLabel = "Sem Marca",
+                    clientId = null,
+                    paused = false,
+                    lastSeenAt = tGen,
+                    automationSince = tGen,
+                    lastProcessedAt = 0L,
+                    blocked = false,
+                    pausedAt = 0L,
+                ),
+            )
+
+            val bytes = LocalDataTransfer(src, context = context, now = { tGen }).exportJson().toByteArray(Charsets.UTF_8)
+            val validated = LocalDataTransfer(dst, context = context, now = { tRestore })
+                .validateBackupStream(ByteArrayInputStream(bytes))
+            LocalDataTransfer(dst, context = context, now = { tRestore }).restoreValidated(validated, context)
+
+            val restored = dst.dao().messagingBinding(chatComMarca)
+            assertNotNull("conversa devolvida com marca devolvida: deve ser restaurada", restored)
+            assertFalse(restored!!.paused)
+            assertEquals(tRestore, restored.automationSince)
+            assertTrue("deve seguir reconhecivel na proxima mensagem", ehConversaReconhecivel(dst, restored))
+            assertEquals(1, dst.dao().inboundEventCount(devolvidaEventKey(chatComMarca, tRestore)))
+            assertNull("conversa sem cliente e sem marca devolvida: continua descartada", dst.dao().messagingBinding(chatSemMarca))
+        } finally {
+            src.close()
+            dst.close()
+        }
+    }
+
+    @Test
+    fun utf8InvalidoRecusadoEBomUtf8Aceito() = withTwoDatabases { sourceDb, targetDb ->
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        seedRichAdega(sourceDb)
+        val valid = LocalDataTransfer(sourceDb, context = context, now = { baseNow }).exportJson()
+        val validBytes = valid.toByteArray(Charsets.UTF_8)
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val bomBytes = bom + validBytes
+
+        assertEquals("", LocalDataTransfer.readBackupStream(ByteArrayInputStream(bom)))
+        assertEquals(valid, LocalDataTransfer.readBackupStream(ByteArrayInputStream(bomBytes)))
+        val transfer = LocalDataTransfer(targetDb, context = context, now = { baseNow + 10_000L })
+        transfer.validateBackup("\uFEFF$valid")
+        val validatedFromBom = transfer.validateBackupStream(ByteArrayInputStream(bomBytes))
+        transfer.restoreValidated(validatedFromBom, context)
+        assertEquals("Maria Teste", targetDb.dao().client("cli-1")?.name)
+
+        // BOM duplo: só o primeiro é removido; o segundo continua recusado como NOT_ADEGA_FLOW.
+        val doubleBom = bom + bomBytes
+        val strippedOnce = LocalDataTransfer.readBackupStream(ByteArrayInputStream(doubleBom))
+        assertTrue(strippedOnce.startsWith('\uFEFF'))
+        val doubleBomError = runCatching { transfer.validateBackupStream(ByteArrayInputStream(doubleBom)) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(doubleBomError)
+        assertEquals(BackupValidationError.NOT_ADEGA_FLOW, doubleBomError!!.error)
+
+        // UTF-8 inválido no início, BOM truncado, byte inválido no nome do cliente e sequência incompleta no fim.
+        val mariaBytes = "Maria Teste".toByteArray(Charsets.UTF_8)
+        val mariaIndex = (0..validBytes.size - mariaBytes.size).firstOrNull { start ->
+            mariaBytes.indices.all { offset -> validBytes[start + offset] == mariaBytes[offset] }
+        } ?: -1
+        assertTrue(mariaIndex >= 0)
+        val invalidInsideName = validBytes.copyOf().also { it[mariaIndex] = 0xFF.toByte() }
+        val invalidCases = listOf(
+            byteArrayOf(0xFF.toByte()) + validBytes,
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte()),
+            invalidInsideName,
+            validBytes + byteArrayOf(0xC3.toByte()),
+        )
+        for (badBytes in invalidCases) {
+            val readError = runCatching { LocalDataTransfer.readBackupStream(ByteArrayInputStream(badBytes)) }
+                .exceptionOrNull() as? BackupValidationException
+            assertNotNull("esperava CORRUPTED_DATA em readBackupStream", readError)
+            assertEquals(BackupValidationError.CORRUPTED_DATA, readError!!.error)
+
+            val streamError = runCatching { transfer.validateBackupStream(ByteArrayInputStream(badBytes)) }
+                .exceptionOrNull() as? BackupValidationException
+            assertNotNull("esperava CORRUPTED_DATA em validateBackupStream", streamError)
+            assertEquals(BackupValidationError.CORRUPTED_DATA, streamError!!.error)
+        }
+        assertEquals("Maria Teste", targetDb.dao().client("cli-1")?.name)
+
+        // readBackupStream respeita o teto de 25 MB sem ler além do limite.
+        val oversizedStream = object : InputStream() {
+            private var remaining = LocalDataTransfer.MAX_RESTORE_BYTES.toLong() + 1L
+            override fun read(): Int {
+                if (remaining <= 0L) return -1
+                remaining -= 1L
+                return ' '.code
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0L) return -1
+                val count = minOf(len.toLong(), remaining).toInt()
+                b.fill(' '.code.toByte(), off, off + count)
+                remaining -= count.toLong()
+                return count
+            }
+        }
+        val sizeError = runCatching { LocalDataTransfer.readBackupStream(oversizedStream) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(sizeError)
+        assertEquals(BackupValidationError.FILE_TOO_LARGE, sizeError!!.error)
+    }
+
+    @Test
+    fun nextOrderNumberLimiteOuInvalidoRecusado() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow })
+        val exported = transfer.exportJson()
+
+        for (badNext in listOf(Int.MAX_VALUE, 0, -1)) {
+            val root = JSONObject(exported)
+            root.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0)
+                .put("nextOrderNumber", badNext)
+            val error = runCatching { transfer.validateBackup(root.toString()) }
+                .exceptionOrNull() as? BackupValidationException
+            assertNotNull("esperava CORRUPTED_DATA para nextOrderNumber=$badNext", error)
+            assertEquals(BackupValidationError.CORRUPTED_DATA, error!!.error)
+        }
+
+        // maxOrderNumber == Int.MAX_VALUE - 1 também levaria nextOrderNumber a Int.MAX_VALUE.
+        val overflowByOrder = JSONObject(exported)
+        setOrderNumber(overflowByOrder, "ord-open", Int.MAX_VALUE - 1)
+        overflowByOrder.getJSONObject("tables").remove("store_settings")
+        val orderOverflowError = runCatching { transfer.validateBackup(overflowByOrder.toString()) }
+            .exceptionOrNull() as? BackupValidationException
+        assertNotNull(orderOverflowError)
+        assertEquals(BackupValidationError.CORRUPTED_DATA, orderOverflowError!!.error)
+
+        // Nada foi alterado no banco.
+        assertNotNull(db.orders().order("ord-closed"))
+        assertTrue(db.store().settings()!!.nextOrderNumber in 1 until Int.MAX_VALUE)
+
+        // Limite imediatamente válido (Int.MAX_VALUE - 1) continua sendo aceito.
+        val validLimit = JSONObject(exported)
+        validLimit.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0)
+            .put("nextOrderNumber", Int.MAX_VALUE - 1)
+        transfer.restoreJson(validLimit.toString())
+        assertEquals(Int.MAX_VALUE - 1, db.store().settings()!!.nextOrderNumber)
+    }
+
+    @Test
+    fun conversaPausadaComClientIdOrfaoPreservaPausaMasNaoPausadaOuVencidaDescarta() = withTwoDatabases { sourceDb, targetDb ->
+        seedRichAdega(sourceDb)
+        val restoreNow = baseNow + 60_000L
+        val chatPausedActive = "wa:" + "11".repeat(32)
+        val chatPausedExpired = "wa:" + "22".repeat(32)
+        val chatUnpausedOrphan = "wa:" + "33".repeat(32)
+        val dao = sourceDb.dao()
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatPausedActive,
+                displayLabel = "Pausada Órfã Ativa",
+                clientId = "cli-inexistente",
+                paused = true,
+                lastSeenAt = baseNow,
+                blocked = false,
+                pausedAt = baseNow,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatPausedExpired,
+                displayLabel = "Pausada Órfã Vencida",
+                clientId = "cli-inexistente",
+                paused = true,
+                lastSeenAt = baseNow - PAUSE_AUTO_RESUME_MS,
+                blocked = false,
+                pausedAt = baseNow - PAUSE_AUTO_RESUME_MS,
+            ),
+        )
+        dao.saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatUnpausedOrphan,
+                displayLabel = "Ativa Órfã",
+                clientId = "cli-inexistente",
+                paused = false,
+                lastSeenAt = baseNow,
+                blocked = false,
+                pausedAt = 0L,
+            ),
+        )
+
+        val exported = LocalDataTransfer(sourceDb, now = { baseNow }).exportJson()
+        LocalDataTransfer(targetDb, now = { restoreNow }).restoreJson(exported)
+
+        val active = requireNotNull(targetDb.dao().messagingBinding(chatPausedActive))
+        assertNull(active.clientId)
+        assertTrue(active.paused)
+        assertFalse(active.blocked)
+        assertEquals(restoreNow, active.pausedAt)
+        assertEquals(restoreNow, active.automationSince)
+        assertNull(targetDb.dao().messagingBinding(chatPausedExpired))
+        assertNull(targetDb.dao().messagingBinding(chatUnpausedOrphan))
+    }
+
+    @Test
+    fun displayLabelComEmojiNoLimite120NaoParteSurrogatePair() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow })
+        val exported = JSONObject(transfer.exportJson())
+        val label121 = "a".repeat(119) + "\uD83C\uDF7B"
+        val label120 = "b".repeat(118) + "\uD83C\uDF7B"
+        val chat121 = "wa:" + "44".repeat(32)
+        val chat120 = "wa:" + "55".repeat(32)
+        val bindings = exported.getJSONObject("tables").getJSONArray("messaging_bindings")
+        bindings.put(
+            JSONObject()
+                .put("conversationId", chat121)
+                .put("displayLabel", label121)
+                .put("paused", true)
+                .put("blocked", true)
+                .put("lastSeenAt", baseNow),
+        )
+        bindings.put(
+            JSONObject()
+                .put("conversationId", chat120)
+                .put("displayLabel", label120)
+                .put("paused", true)
+                .put("blocked", true)
+                .put("lastSeenAt", baseNow),
+        )
+
+        transfer.restoreJson(exported.toString())
+
+        val restored121 = requireNotNull(db.dao().messagingBinding(chat121))
+        assertEquals("a".repeat(119), restored121.displayLabel)
+        assertFalse(Character.isHighSurrogate(restored121.displayLabel.last()))
+        val restored120 = requireNotNull(db.dao().messagingBinding(chat120))
+        assertEquals(label120, restored120.displayLabel)
     }
 
     private fun countTableRows(db: AppDatabase, tableName: String): Int =

@@ -162,4 +162,46 @@ class NomeWhatsAppTest {
         assertFalse(isContactPreBlock(row(blocked = false, lastSeenAt = 0L)))
         assertFalse(isContactPreBlock(row(blocked = false, lastSeenAt = 1_000L)))
     }
+
+    @Test
+    fun `invisible format characters and unicode dashes are stripped or treated as phone separators`() {
+        val invisiveis = listOf('\u200B', '\u200C', '\u2060', '\u00AD', '\u061C', '\u2063', '\u034F')
+        for (c in invisiveis) {
+            assertEquals("andré souza", contactNameKey("${c}André${c} Souza${c}"))
+            assertEquals("AndréSouza", contactDisplayName("André${c}Souza"))
+            assertFalse("tilde com $c deve continuar inválido", isMatchableLabel("${c}~Carlos"))
+            assertFalse("só $c deve ser inválido", isMatchableLabel("$c"))
+        }
+        assertFalse(isMatchableLabel("\u200B+55 34 99999-1234"))
+        assertFalse(isMatchableLabel("\u200BConversa"))
+        assertFalse(isMatchableLabel("\u061C\u2060\u034F"))
+        // ZWJ (U+200D) permanece fora de marcaInvisivel para não quebrar emojis compostos.
+        assertEquals("👩\u200D💻", contactDisplayName("👩\u200D💻"))
+        // U+2063 gera a mesma chave em nomeParaOrigem e contactNameKey.
+        assertEquals(contactNameKey(requireNotNull(nomeParaOrigem("A\u2063B"))), contactNameKey("A\u2063B"))
+
+        for (dash in listOf('\u2012', '\u2013', '\u2014', '\u2212')) {
+            val phone = "+55 34 99999${dash}1234"
+            assertTrue("traço $dash deve contar como telefone", pareceRotuloDeTelefone(phone))
+            assertFalse("traço $dash não deve ser nome casável", isMatchableLabel(phone))
+        }
+    }
+
+    @Test
+    fun `takeCodePointsSafe and nomeParaOrigem never split emoji surrogate pairs at 120`() {
+        val emoji = "\uD83C\uDF7B"
+        val com121 = "a".repeat(119) + emoji
+        assertEquals(121, com121.length)
+        assertEquals("a".repeat(119), takeCodePointsSafe(com121, 120))
+        assertEquals("a".repeat(119), nomeParaOrigem(com121))
+        assertFalse(Character.isHighSurrogate(takeCodePointsSafe(com121, 120).last()))
+
+        val com120 = "a".repeat(118) + emoji
+        assertEquals(120, com120.length)
+        assertEquals(com120, takeCodePointsSafe(com120, 120))
+        assertEquals(com120, nomeParaOrigem(com120))
+
+        assertEquals("a".repeat(119), takeCodePointsSafe(com121 + "x", 120))
+        assertEquals("", takeCodePointsSafe("a", 0))
+    }
 }
