@@ -65,21 +65,19 @@ abre(); N=nos()
 for x in N:
     if x['text'] in ('Recusar','Aceitar','CLIENTE NOVO') or '9001' in x['text'] or '1.234' in x['text']: print('pedido novo',x['text'],x['bounds'])
 serie('10-pedidos',5)
-for num,nome in (('9001','20-novo'),('9002','30-preparo')):
-    sh(f'am force-stop {P}'); abre(); q=rola('#'+num,False) or rola(num,False,4); diz(q is not None,'achou '+num)
-    if q is not None: tap(q); time.sleep(1); serie(nome,7)
+N=nos()
+for t in ('Pedidos','Cardápio','Clientes','Adega'):
+    q=[x for x in achar(N,t) if cx(x)[1]>H*.8]; diz(bool(q),'aba '+t+' embaixo '+(q[-1]['bounds'] if q else ''))
+print('avisos',[(x['text'][:60],x['bounds']) for x in N if x['text'] and x['package']==P][:12])
+for t,nome in (('Cardápio','60-cardapio'),('Clientes','61-clientes'),('Adega','62-adega')):
+    q=[x for x in achar(nos(),t) if cx(x)[1]>H*.8]
+    if q: tap(q[-1]); foto(nome)
 sh(f'am force-stop {P}'); abre(); q=achar(nos(),'Instalação',False); diz(bool(q),'achou Instalação')
 if q:
-    tap(q[-1]); q=rola('Cópia de segurança'); diz(q is not None,'achou Cópia')
+    tap(q[-1]); q=rola('Ativação'); diz(q is not None,'achou Ativação')
     if q is not None:
-        tap(q); q=rola('Apagar dados do aparelho'); diz(q is not None,'achou Apagar')
-        if q is not None:
-            tap(q); foto('40-apagar'); T=nos(); print([(x['text'][:40],x['bounds']) for x in T if x['text']])
-            for t in ('Cancelar','Apagar dados'): diz(any(x['text']==t for x in T),'janela mostra '+t)
-sh(f'am force-stop {P}'); time.sleep(1); sh(f'rm -f {B}-wal {B}-shm; dd if=/dev/urandom of={B} bs=4096 count=8 conv=notrunc'); arruma()
-abre(); time.sleep(6); foto('50-danificado'); print(textos(nos()))
-q=rola('Começar do zero'); diz(q is not None,'achou Começar do zero')
-if q is not None:
-    tap(q); foto('51-zero'); T=nos(); print([(x['text'][:40],x['bounds']) for x in T if x['text']])
-    for t in ('Voltar','Sim, começar do zero'): diz(any(x['text']==t for x in T),'janela mostra '+t)
+        tap(q); time.sleep(2); foto('70-ativacao')
+        for t in ('Copiar','Enviar pelo WhatsApp','Colar','Ativar'):
+            q=rola(t,vezes=6); diz(q is not None,'botão '+t+' '+(q['bounds'] if q else ''))
+            foto('71-'+t.split()[0].lower())
 q=sh('logcat -d -b crash').count(P); diz(q==0,f'travamentos {q}'); sys.exit(1 if ruim else 0)

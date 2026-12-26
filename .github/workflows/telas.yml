@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - {nome: n320-f10, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '1.0', botoes: sim}
-          - {nome: n360-f12, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.2', botoes: sim}
+          - {nome: n320-f20, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '2.0', botoes: sim}
           - {nome: n360-f10, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
           - {nome: n360-f20, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '2.0', botoes: sim}
     env:
@@ -31,8 +31,8 @@ jobs:
       - name: Aplicativo no ar
         run: |
           mkdir -p saida apk
-          gh release download ensaio-0.4.39 -R BielWeed/adega-flow-app --dir apk -p '*.apk'
-          echo "dd5ab41fc1d95cc03da2f821cd56dbbc82340d840609be9a07721527cac95bf7  apk/android-app-release.apk" | sha256sum -c
+          gh release download ensaio-0.4.40 -R BielWeed/adega-flow-app --dir apk -p '*.apk'
+          echo "108928b4e4a6a0ca712662c866890f3a0a8ebcf602a1f44c8d716c2cc79c7b3d  apk/android-app-release.apk" | sha256sum -c
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
