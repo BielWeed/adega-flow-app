@@ -123,10 +123,12 @@ class OrderStore(
 
         val profile = requireNotNull(customer)
         val detectedPhone = draft.conversationId?.let { db.dao().messagingBinding(it)?.detectedPhone }.orEmpty()
+        val detectedPhoneWithPlus = detectedPhone.takeIf { it.isNotBlank() }?.let { "+${it.trimStart('+')}" }.orEmpty()
         val phoneSnapshot = when {
             profile.phone.isBlank() -> detectedPhone.ifBlank { "" }
             // Cadastro sem DDD não abre a conversa no "Avisar cliente": vale o detectado, se for o MESMO número completo.
-            OrderMessages.waMeDigits(profile.phone) == null && OrderMessages.waMeDigits(detectedPhone) != null &&
+            OrderMessages.waMeDigits(profile.phone) == null &&
+                OrderMessages.waMeDigits(detectedPhoneWithPlus) != null &&
                 phonesMatchForComparison(profile.phone, detectedPhone) -> detectedPhone
             else -> profile.phone
         }

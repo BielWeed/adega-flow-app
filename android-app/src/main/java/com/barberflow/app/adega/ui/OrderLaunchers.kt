@@ -11,6 +11,7 @@ import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
+import com.barberflow.app.messaging.isWhatsAppBusinessInstalled
 import com.barberflow.app.ui.finishDespiteRotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,7 @@ internal suspend fun notifyCustomerDetailed(
     // O aviso vai pelo compartilhar comum; o pedido em andamento ainda tem a conversa, mas o eco ficaria para sempre.
     val erased = isClientErased(db, order.order.clientId)
     val conversationId = order.order.conversationId.takeUnless { erased }
-    if (conversationId != null) {
+    if (conversationId != null && isWhatsAppBusinessInstalled(context)) {
         try {
             finishDespiteRotation { ManualNotifyEcho.record(db, conversationId, text) }
         } catch (cancelled: CancellationException) {

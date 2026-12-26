@@ -737,6 +737,29 @@ class OrderStoreTest {
             ) as CreateOrderResult.Created
             ).order.order
         assertEquals("99999-1111", noDddDetectedOrder.customerPhoneSnapshot)
+
+        // "+55" sem DDD (11 dígitos começando com 55) também não substitui o cadastro.
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = "wa:conv-no-ddd-other",
+                displayLabel = "Lucas Teste",
+                clientId = "cli-no-ddd-other",
+                paused = false,
+                lastSeenAt = baseNow + 26L * 60L * 60_000L,
+                detectedPhone = "55999991111",
+            ),
+        )
+        val brNoDddDetectedOrder = (
+            orderStore.createOrder(
+                baseDraft(
+                    orderKey = "ord-br-no-ddd-detected",
+                    clientId = "cli-no-ddd-other",
+                    conversationId = "wa:conv-no-ddd-other",
+                ),
+                baseNow + 26L * 60L * 60_000L,
+            ) as CreateOrderResult.Created
+            ).order.order
+        assertEquals("99999-1111", brNoDddDetectedOrder.customerPhoneSnapshot)
     }
 
     @Test

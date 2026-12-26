@@ -903,4 +903,114 @@ class OperationalNotificationParserTest {
         val other = person("Outro", "other")
         assertNull(parse(notification(listOf(message("\u3000", 1000, other), message("Oi", 2000, peer)))))
     }
+
+    @Test fun `real mime wins over emoji prefixes and DELETED requires no media data`() {
+        val cases = listOf(
+            Triple("image/jpeg", "🚫", MediaKind.IMAGE_WITH_CAPTION),
+            Triple("image/jpeg", "🎤 pix", MediaKind.IMAGE_WITH_CAPTION),
+            Triple("image/jpeg", "📍 Rua das Flores, 120", MediaKind.IMAGE_WITH_CAPTION),
+            Triple("image/jpeg", "📄 comprovante", MediaKind.IMAGE_WITH_CAPTION),
+            Triple("image/jpeg", "📍 Localização", MediaKind.LOCATION),
+            Triple("video/mp4", "📷 Olha isso", MediaKind.OTHER),
+            Triple("video/mp4", "🚫", MediaKind.OTHER),
+            Triple("audio/ogg", "📄", MediaKind.AUDIO),
+            Triple("application/pdf", "🚫", MediaKind.DOCUMENT),
+        )
+        cases.forEachIndexed { idx, (mime, text, expected) ->
+            val msg = message(text, 8000L + idx)
+                .setData(mime, Uri.parse("content://com.whatsapp.w4b/media/${800 + idx}"))
+            val event = requireBatch(notification(listOf(msg))).events.single()
+            assertTrue("Esperava media=true para $mime '$text'", event.media)
+            assertFalse(event.mediaFromBodyOnly)
+            assertEquals("Mime '$mime' com texto '$text'", expected, event.mediaKind)
+        }
+
+        val ownPhotoForbidden = message("🚫 hoje sem gelo", 8050L, self)
+            .setData("image/jpeg", Uri.parse("content://com.whatsapp.w4b/media/850"))
+        val ownEvent = requireBatch(notification(listOf(ownPhotoForbidden))).events.single()
+        assertTrue(ownEvent.own)
+        assertEquals(MediaKind.IMAGE_WITH_CAPTION, ownEvent.mediaKind)
+    }
+
+    @Test fun `keycap emoji reactions are recognized as REACTION`() {
+        val keycaps = listOf(
+            "Reagiu com 0️⃣ a uma foto",
+            "Reagiu com 5️⃣ ao vídeo",
+            "Reagiu com 9️⃣ a uma mensagem de voz",
+            "Reagiu com #️⃣ a uma foto",
+            "Reagiu com *️⃣ ao áudio",
+            "Reacted 1️⃣ to a photo",
+        )
+        keycaps.forEachIndexed { idx, text ->
+            val event = requireBatch(notification(listOf(message(text, 8100L + idx)))).events.single()
+            assertTrue("Keycap '$text' deve ser mídia", event.media)
+            assertEquals(MediaKind.REACTION, event.mediaKind)
+        }
+        val plain = requireBatch(notification(listOf(message("Reagiu com 2 a 3 dias", 8150L)))).events.single()
+        assertFalse(plain.media)
+        assertEquals(MediaKind.TEXT, plain.mediaKind)
+    }
+
+    @Test fun `later blank peer metadata never wipes earlier label or phone and label never splits surrogate pair`() {
+        val firstPeer = person("Maria", "peer", uri = "tel:+5534999990000")
+        val secondPeer = person(" ", "peer", uri = null)
+        val batch = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, firstPeer), message("tudo bem?", 2000L, secondPeer)),
+                shortcut = "chat",
+            ),
+        )
+        assertEquals("Maria", batch.displayLabel)
+        assertEquals("5534999990000", batch.detectedPhone)
+
+        val emojiName = "A".repeat(159) + "\uD83D\uDE00"
+        val emojiBatch = requireBatch(
+            notification(listOf(message("oi", 1000L, person(emojiName, "peer"))), shortcut = "chat"),
+        )
+        assertEquals("A".repeat(159), emojiBatch.displayLabel)
+        assertFalse(emojiBatch.displayLabel.last().isHighSurrogate())
+    }
+
+    @Test fun `eventKey collision prefers real attachment over text or body-only marker`() {
+        val marker = message("📷 Foto", 1000L, peer)
+        val realSticker = message("📷 Foto", 1000L, peer)
+            .setData("image/webp", Uri.parse("content://com.whatsapp.w4b/media/500"))
+        val stickerWinner = requireBatch(notification(listOf(marker, realSticker))).events.single()
+        assertFalse(stickerWinner.mediaFromBodyOnly)
+        assertEquals(MediaKind.STICKER, stickerWinner.mediaKind)
+
+        val plain = message("Oi", 1001L, peer)
+        val realVideo = message("Oi", 1001L, peer)
+            .setData("video/mp4", Uri.parse("content://com.whatsapp.w4b/media/501"))
+        val videoWinner = requireBatch(notification(listOf(plain, realVideo))).events.single()
+        assertTrue(videoWinner.media)
+        assertFalse(videoWinner.mediaFromBodyOnly)
+        assertEquals(MediaKind.OTHER, videoWinner.mediaKind)
+    }
+
+    @Test fun `normalizePhone rejects plus 55 without area code and accepts BOM and unicode hyphens`() {
+        val brNoDdd = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Cliente", "peer", uri = "tel:+55 99999-0000"))),
+                shortcut = "chat",
+            ),
+        )
+        assertNull(brNoDdd.detectedPhone)
+
+        val unicodeTel = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("Cliente", "peer", uri = "tel:\uFEFF+55 34 99999\u20110000"))),
+                shortcut = "chat",
+            ),
+        )
+        assertEquals("5534999990000", unicodeTel.detectedPhone)
+
+        val unicodeName = requireBatch(
+            notification(
+                listOf(message("oi", 1000L, person("\uFEFF+55 34 99999\u20100000", "peer"))),
+                shortcut = "90873639526453@lid",
+            ),
+        )
+        assertEquals("5534999990000", unicodeName.detectedPhone)
+    }
 }
