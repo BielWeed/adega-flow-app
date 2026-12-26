@@ -104,6 +104,42 @@ class ProductEditFormTest {
     }
 
     @Test
+    fun `productStockBadges shows what the owner marked em falta even without a stock count`() {
+        val beer = Product("p1", "cat-beer", "Heineken", isAlcoholic = true, inStock = true)
+        val lata = ProductVariant("v-lata", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L)
+        fun red(text: String) = CardapioStockBadge(text, StockBadgeTone.SOLD_OUT)
+        fun badges(vararg variants: ProductVariant, product: Product = beer) = productStockBadges(product, variants.toList())
+
+        assertEquals(listOf(red("Gelada em falta")), badges(lata.copy(coldInStock = false)))
+        assertEquals(listOf(red("Natural em falta")), badges(lata.copy(naturalInStock = false)))
+        assertEquals(listOf(red("Em falta")), badges(lata.copy(naturalInStock = false, coldInStock = false)))
+
+        // Só vende gelada: sem a gelada não sobra nada. Temperatura sem preço nunca é falta.
+        assertEquals(listOf(red("Em falta")), badges(lata.copy(naturalPriceCents = null, coldInStock = false)))
+        assertTrue(badges(lata.copy(coldPriceCents = null, coldInStock = false)).isEmpty())
+        assertTrue(badges(lata.copy(naturalPriceCents = null, naturalInStock = false)).isEmpty())
+
+        // Com contagem: o que falta e quantas restam. Esgotada, a embalagem inteira já não vende: um selo só.
+        val coldOff = lata.copy(coldInStock = false)
+        assertEquals(
+            listOf(red("Gelada em falta"), CardapioStockBadge("Restam 3", StockBadgeTone.LOW)),
+            badges(coldOff.copy(stockCount = 3)),
+        )
+        assertEquals(listOf(red("Esgotado")), badges(coldOff.copy(stockCount = 0)))
+
+        // Mais de uma embalagem: diz qual. A desativada não conta.
+        val fardo = lata.copy(id = "v-fardo", label = "Fardo com 12", sortOrder = 1, naturalInStock = false, coldInStock = false)
+        val old = fardo.copy(id = "v-old", label = "Antiga", sortOrder = 2, active = false)
+        assertEquals(listOf(red("Lata · Gelada em falta"), red("Fardo com 12 · Em falta")), badges(old, fardo, coldOff))
+
+        // Produto sem gelada/natural (salgadinho): só "Em falta". Produto inteiro em falta já diz isso na linha: nenhum selo.
+        val snack = beer.copy(temperatureApplies = false)
+        assertEquals(listOf(red("Em falta")), badges(lata.copy(coldPriceCents = null, naturalInStock = false), product = snack))
+        assertTrue(badges(lata.copy(coldInStock = false), product = snack).isEmpty())
+        assertTrue(badges(coldOff, product = beer.copy(inStock = false)).isEmpty())
+    }
+
+    @Test
     fun `draft remembers the stock count the sheet read when it opened`() {
         val tracked = ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L, stockCount = 4).toDraft()
         assertTrue(tracked.trackStock)

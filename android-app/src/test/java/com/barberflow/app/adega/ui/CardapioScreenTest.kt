@@ -1244,6 +1244,24 @@ class CardapioScreenTest : ShellHarness() {
         activity.doesNotShow("Restam 4")
     }
 
+    @Test
+    fun `cardapio list shows which temperature is em falta without a stock count`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p-cold", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+            repo.saveVariant(
+                ProductVariant("v-cold", "p-cold", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L, coldInStock = false),
+            )
+            repo.saveProduct(Product("p-ok", "cat-beer", "Brahma 350 ml", isAlcoholic = true, sortOrder = 2))
+            repo.saveVariant(ProductVariant("v-ok", "p-ok", "Lata", naturalPriceCents = 490L, coldPriceCents = 550L))
+        }
+
+        val activity = launchCardapio()
+        activity.shows("Heineken 350 ml", "Gelada em falta", "Brahma 350 ml")
+        activity.doesNotShow("Natural em falta")
+    }
+
     private fun ShellTestActivity.awaitSwitchEnabled(description: String) {
         var tries = 0
         while (tries++ < 40) {
