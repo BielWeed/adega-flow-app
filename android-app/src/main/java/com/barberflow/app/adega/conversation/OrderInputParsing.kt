@@ -102,8 +102,8 @@ private val ADEGA_REJECTED_NAME_PREFIXES = listOf(
  * depois do outro. "Feliz" e "Natal" sozinhos podem ser nome.
  */
 private val WISH_REGEX = Regex(
-    "\\b(?:feliz|bom|boa|boas|otimo|otima|excelente|prospero) " +
-        "(?:natal|ano|festas|entradas|virada|reveillon|feriado|feriadao|pascoa|aniversario|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
+    "\\b(?:feliz|bom|boa|boas|otim[oa]s?|excelentes?|prosper[oa]|abencoad[oa]) " +
+        "(?:natal|ano|novo ano|festas|entradas?|passagem|virada|reveillon|feriado|feriadao|pascoa|aniversario|carnaval|semana|fim de|final de|sabado|domingo|dia)\\b",
 )
 
 /**
