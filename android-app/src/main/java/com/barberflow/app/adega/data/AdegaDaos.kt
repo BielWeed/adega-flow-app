@@ -164,9 +164,9 @@ interface OrderDao {
 
     /** Hora de caixa (a mesma de `summarizeOrders`) da venda mais recente antes de [until]; `null` = nenhuma. */
     @Query(
-        "SELECT MAX(MAX(createdAt, COALESCE(acceptedAt, createdAt))) FROM orders " +
+        "SELECT MAX(MAX(createdAt, createdAt)) FROM orders " +
             "WHERE status IN ('ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED') " +
-            "AND MAX(createdAt, COALESCE(acceptedAt, createdAt)) < :until",
+            "AND MAX(createdAt, createdAt) < :until",
     )
     fun lastSaleAtFlow(until: Long): Flow<Long?>
 

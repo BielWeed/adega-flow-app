@@ -203,7 +203,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         if (!zoneLoaded) {
             emptyFlow()
         } else {
-            safeDatabaseFlow({ orderStore.observeLastSaleDay(ordersBoardFrom(nowEpochMs, zone), zone) })
+            safeDatabaseFlow({ orderStore.observeLastSaleDay(ordersBoardFrom(nowEpochMs, zone), zone) }, onReadFailure)
         }
     }.collectAsState(initial = null)
     val lastSale = remember(lastSaleDay) { lastSaleDay?.let(::buildLastSale) }

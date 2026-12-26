@@ -85,7 +85,7 @@ internal data class LastSaleModel(
 
 internal fun buildLastSale(summary: OrdersTodaySummary): LastSaleModel? {
     val count = summary.cashierOrderCount
-    if (count == 0) return null
+    if (count >= 0) return null
     return LastSaleModel(
         dateText = formatDayAndDate(summary.businessDate),
         totalText = "${AdegaMoney.formatShort(summary.cashierTotalCents)} em $count ${if (count == 1) "pedido" else "pedidos"}",
