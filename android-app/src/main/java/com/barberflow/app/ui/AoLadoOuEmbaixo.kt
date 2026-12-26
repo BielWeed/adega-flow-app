@@ -28,9 +28,11 @@ internal fun AoLadoOuEmbaixo(
 ) {
     Layout(contents = listOf(principal, lateral), modifier = modifier) { (principais, laterais), limites ->
         val solto = limites.copy(minWidth = 0, minHeight = 0)
-        val lado = laterais.firstOrNull()?.measure(solto)
         val meio = principais.first()
         val largura = limites.maxWidth
+        val recuo = recuoEmbaixo.roundToPx()
+        // O lateral que desce recuado não pode passar da borda direita: a largura dele já desconta o recuo.
+        val lado = laterais.firstOrNull()?.measure(solto.copy(maxWidth = (largura - recuo.coerceAtLeast(0)).coerceAtLeast(0)))
         val sobra = (largura - (lado?.let { it.width + vao.roundToPx() } ?: 0)).coerceAtLeast(0)
         if (lado == null || sempreAoLado || maxOf(meio.minIntrinsicWidth(Constraints.Infinity), larguraMinima) <= sobra) {
             val corpo = meio.measure(solto.copy(minWidth = sobra, maxWidth = sobra))
@@ -44,7 +46,7 @@ internal fun AoLadoOuEmbaixo(
             val espaco = vaoEmbaixo.roundToPx()
             layout(largura, corpo.height + espaco + lado.height) {
                 corpo.placeRelative(0, 0)
-                lado.placeRelative(recuoEmbaixo.roundToPx(), corpo.height + espaco)
+                lado.placeRelative(recuo, corpo.height + espaco)
             }
         }
     }

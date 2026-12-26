@@ -133,7 +133,7 @@ class BotoesInteirosAdegaTest : ClientesHarness() {
         val aparelho = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
         ActivationRuntime.setForTest(ActivationController(MemoryActivationStore(), LicenseVerifier(emptyMap())) { aparelho })
         mostrar(escala) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
                 ActivationPanel(playDistribution = false)
             }
         }
@@ -163,10 +163,12 @@ class BotoesInteirosAdegaTest : ClientesHarness() {
     // ---- Avisos no alto de Pedidos ----
 
     private fun abreAviso(escala: Float, texto: String, acao: String) {
-        mostrar(escala) { Box(Modifier.padding(horizontal = 16.dp)) { PedidosActionBanner(texto, acao, {}) } }
+        mostrar(escala) { Box(Modifier.padding(horizontal = 24.dp)) { PedidosActionBanner(texto, acao, {}) } }
         confereInteiro(textoSolto(texto), "aviso ${escala}x")
         confereInteiro(textoSolto(acao), "ação do aviso ${escala}x")
-        confereNaTela(textoSolto(acao), "ação do aviso ${escala}x")
+        val cartao = clickableWithText(acao)
+        val fimDoCartao = cartao.direita() - 16f * density
+        assertTrue("ação passa da margem do aviso ${escala}x", textoSolto(acao).direita() <= fimDoCartao + 1f)
     }
 
     @Test
@@ -178,6 +180,11 @@ class BotoesInteirosAdegaTest : ClientesHarness() {
     @Config(sdk = [34], qualifiers = ESTREITA)
     fun `aviso de teste vencido inteiro em 320dp com a letra 1_3x`() =
         abreAviso(1.3f, TRIAL_EXPIRED_MESSAGE, "Enviar meu código")
+
+    @Test
+    @Config(sdk = [34], qualifiers = ESTREITA)
+    fun `aviso de teste vencido inteiro em 320dp com a letra 2x`() =
+        abreAviso(2f, TRIAL_EXPIRED_MESSAGE, "Enviar meu código")
 
     @Test
     fun `aviso de teste vencido inteiro em 360dp com a letra 2x`() {
