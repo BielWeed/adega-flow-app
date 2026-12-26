@@ -112,7 +112,7 @@ private const val PRODUCT_WORDS =
     "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
         "absolut|jack daniels|stella artois|red ?bull|red label|black label|white horse|old parr|ballantines|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
         "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
-        "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|cervejinha|geladas?|corote|copao|" +
+        "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|cervejinhas?|geladas?|corote|copao|" +
         "combos?|kit \\S+|tequila|campari|conhaque|catuaba|suco|tonica|narguile|essencia|isqueiro|promocao|promocoes|catalogo|lista|tabela"
 
 /**
@@ -130,7 +130,7 @@ private val NOT_A_NAME_START = Regex(
 )
 
 /** Pergunta no meio do texto com "tem" seguido de produto ("Carlos tem gelo"); não alcança nomes como "Carlos" ou "Temer". */
-private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:$PRODUCT_WORDS)\\b")
+private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:cervejas?|bebidas?|$PRODUCT_WORDS)\\b")
 
 /**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.

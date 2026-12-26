@@ -510,13 +510,13 @@ class StuckConfirmationServiceTest {
         }
 
         service.onListenerConnected()
-        delay(400)
+        delay(650)
         assertEquals(1, reads.get())
 
         service.onListenerConnected()
         assertEquals(2, reads.get())
-        // Espera o fim da primeira janela (600 ms restantes) sem chegar à segunda (1000 ms).
-        delay(750)
+        // 1150 ms desde a 1ª conexão (já teria vencido se não fosse cancelada) e apenas 500 ms da 2ª (500 ms de margem).
+        delay(500)
         assertEquals("o primeiro check foi cancelado e ainda não leu de novo", 2, reads.get())
         assertEquals("PENDING", state("reply:orfa-recon"))
 

@@ -744,7 +744,7 @@ internal fun OrderDetailSheet(
                     )
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    // 10 dp do vão entre os botões e 20 dp do padding horizontal de cada botão; se "entregador" não couber, empilha.
+                    // 10 dp do vão entre os botões e 20 dp do padding horizontal de cada botão; se "entregador" ou "Mandar ao" não couber, empilha.
                     val halfTextWidthPx = with(density) { ((maxWidth - 10.dp) / 2 - 20.dp).toPx() }
                     if (courierWordPx > halfTextWidthPx) {
                         Column(

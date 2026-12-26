@@ -90,7 +90,8 @@ class NameAndHumanCommandTest {
             "Faz entrega", "Estão abertos", "Até que horas", "Ainda entrega", "Fica onde", "Manda cardápio", "Localização", "Valores",
             "Tabela de preços", "Combo de whisky", "Copão", "Vende cigarro", "Posso retirar", "Passa débito", "Chave pix", "Red Label",
             "Corote", "Cerva gelada", "Kit churrasco", "Me ajuda", "Só olhando", "Atendimento humano", "Eae", "Deixa quieto",
-            "Tenho interesse", "Cervejinha", "Stella Artois", "Carlos tem gelo", "Sera que tem", "Será que tem", "Opaa", "Quer",
+            "Tenho interesse", "Cervejinha", "Cervejinhas", "Stella Artois", "Carlos tem gelo", "Carlos tem cerveja",
+            "Sera que tem", "Será que tem", "Opa", "Opaa", "Quer",
         ).forEach(::assertNotAName)
     }
 
@@ -102,7 +103,7 @@ class NameAndHumanCommandTest {
             "Euclides", "Jairo", "Jandira", "Tales", "Tainá", "Taxiane", "Salvador", "Salvina", "Falabella", "Mano", "Moça", "Só Pedro",
             "De Paula", "Da Silva", "Do Carmo", "Onofre", "Comodoro", "Paraíso", "Valdir", "Valério", "Pretinho", "Caixeta", "Cocada", "Kaká",
             "Ana Corona", "Hojer", "Podestá", "Jack Daniel", "Kit", "Fabiana", "Fábio", "Vendelino", "Passos", "Ficagna", "Esperança",
-            "Atena", "Atílio", "Deixmar", "Comba", "Fazio", "Opa", "Serafim", "Querida",
+            "Atena", "Atílio", "Deixmar", "Comba", "Fazio", "Serafim", "Querida",
         ).forEach {
             assertEquals(it, listOf(OrderEffect.ConfirmName(it)), answer(it).effects)
         }

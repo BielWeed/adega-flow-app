@@ -207,7 +207,7 @@ interface InboundConversationCoordinator {
 
 ### 3.2 Máquina de estados (`OrderStep`) otimizada para o freio de 600/h e 120/h/chat
 
-Como cada resposta consome cota ([MessagingSettings.kt:403-405](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L403-L405)), o motor **pula automaticamente qualquer etapa com escolha única** (1 categoria, 1 variação/combo, 1 temperatura, sem casco, endereço repetido, nome e 18+ já confirmados). Na medição de `OrderReplyCountTest` (catálogo com 2 embalagens/temperaturas por item), um pedido limpo consome **11/20/31 envios** (cliente conhecido) ou **13/22/33 envios** (cliente novo) para **1/3/6 itens** — a meta inicial do desenho era 6–10 envios para pedidos de 1 item/diretos (ou 4–5 via "Repetir último pedido").
+Como cada resposta consome cota ([MessagingSettings.kt:786-795](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L786-L795)), o motor **pula automaticamente qualquer etapa com escolha única** (1 categoria, 1 variação/combo, 1 temperatura, sem casco, endereço repetido, nome e 18+ já confirmados). Na medição de `OrderReplyCountTest` (catálogo com 2 embalagens/temperaturas por item), um pedido limpo consome **11/20/31 envios** (cliente conhecido) ou **13/22/33 envios** (cliente novo) para **1/3/6 itens** — a meta inicial do desenho era 6–10 envios para pedidos de 1 item/diretos (ou 4–5 via "Repetir último pedido").
 
 ```
 START
