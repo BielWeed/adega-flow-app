@@ -45,6 +45,7 @@ import com.barberflow.app.data.SaidaDoDano
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
+import com.barberflow.app.ui.ladosLivres
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +94,15 @@ internal fun DadosDanificadosTela(
     val ocupado = EstadoSaidaDoDano.emCurso
     val aviso = EstadoSaidaDoDano.falha?.takeIf { BancoDanificado.mesmaMarca(dano, it.first) }?.second.orEmpty()
     val limpeza = EstadoSaidaDoDano.limpezaPendente?.takeIf { BancoDanificado.mesmaMarca(dano, it.dano) }
+        ?: if (dano.limpezaTexto.isNotEmpty()) {
+            LimpezaPendenteDoDano(
+                dano = dano,
+                titulo = dano.limpezaTitulo.ifEmpty { "Dados atualizados" },
+                texto = dano.limpezaTexto,
+            )
+        } else {
+            null
+        }
     var confirmar by rememberSaveable { mutableStateOf(false) }
     var horaDoAviso by rememberSaveable { mutableStateOf(dano.hora) }
 
@@ -108,26 +118,36 @@ internal fun DadosDanificadosTela(
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                try {
-                    when (BancoDanificado.tirar(context, vista)) {
-                        SaidaDoDano.LIBERADO -> {
-                            EstadoSaidaDoDano.limpezaPendente = null
-                            EstadoSaidaDoDano.falha = null
-                        }
-                        SaidaDoDano.MARCA_MANTIDA -> {
-                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
-                            } else {
-                                EstadoSaidaDoDano.limpezaPendente = null
-                            }
+            var limparPendencia = false
+            var falhaFinal: Pair<DanoNoBanco, String>? = null
+            try {
+                val (saida, aindaMesma) = withContext(NonCancellable + Dispatchers.IO) {
+                    val resultado = BancoDanificado.tirar(context, vista)
+                    val mesma = resultado == SaidaDoDano.MARCA_MANTIDA && BancoDanificado.aindaNaMesmaMarca(context, vista)
+                    resultado to mesma
+                }
+                when (saida) {
+                    SaidaDoDano.LIBERADO -> {
+                        limparPendencia = true
+                        falhaFinal = null
+                    }
+                    SaidaDoDano.MARCA_MANTIDA -> {
+                        if (aindaMesma) {
+                            falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
+                        } else {
+                            limparPendencia = true
                         }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
-                } finally {
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
+            } finally {
+                // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (limparPendencia) EstadoSaidaDoDano.limpezaPendente = null
+                    EstadoSaidaDoDano.falha = falhaFinal
                     EstadoSaidaDoDano.emCurso = false
                 }
             }
@@ -146,33 +166,57 @@ internal fun DadosDanificadosTela(
         EstadoSaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                try {
+            var limparPendencia = false
+            var novaLimpeza: LimpezaPendenteDoDano? = null
+            var atualizarFalha = false
+            var falhaFinal: Pair<DanoNoBanco, String>? = null
+            try {
+                withContext(NonCancellable + Dispatchers.IO) {
                     when (trabalho()) {
                         RestoreCompletion.COMPLETE -> {
                             when (BancoDanificado.tirar(context, vista)) {
                                 SaidaDoDano.LIBERADO -> {
-                                    EstadoSaidaDoDano.falha = null
-                                    EstadoSaidaDoDano.limpezaPendente = null
+                                    atualizarFalha = true
+                                    falhaFinal = null
+                                    limparPendencia = true
                                 }
                                 SaidaDoDano.MARCA_MANTIDA -> {
                                     if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                        EstadoSaidaDoDano.falha = vista to MENSAGEM_FALHA_CONCLUIR
+                                        atualizarFalha = true
+                                        falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
                                     }
                                 }
                             }
                         }
                         RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> {
-                            if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                EstadoSaidaDoDano.limpezaPendente = LimpezaPendenteDoDano(vista, tituloLimpeza, textoLimpeza)
+                            val marcada = BancoDanificado.marcarLimpezaPendente(
+                                context = context,
+                                vista = vista,
+                                titulo = tituloLimpeza,
+                                texto = textoLimpeza,
+                            )
+                            if (marcada != null) {
+                                novaLimpeza = LimpezaPendenteDoDano(marcada, tituloLimpeza, textoLimpeza)
                             }
                         }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (erro: Throwable) {
-                    EstadoSaidaDoDano.falha = vista to falha(erro)
-                } finally {
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (erro: Throwable) {
+                atualizarFalha = true
+                falhaFinal = vista to falha(erro)
+            } finally {
+                // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (novaLimpeza != null) {
+                        EstadoSaidaDoDano.limpezaPendente = novaLimpeza
+                    } else if (limparPendencia) {
+                        EstadoSaidaDoDano.limpezaPendente = null
+                    }
+                    if (atualizarFalha) {
+                        EstadoSaidaDoDano.falha = falhaFinal
+                    }
                     EstadoSaidaDoDano.emCurso = false
                 }
             }
@@ -194,6 +238,7 @@ internal fun DadosDanificadosTela(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .ladosLivres()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
