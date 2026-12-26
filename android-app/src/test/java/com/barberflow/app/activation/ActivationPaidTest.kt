@@ -26,12 +26,14 @@ import org.robolectric.annotation.Config
 /** O arquivo do código, em memória, que dois controllers podem dividir (como dois processos veriam o mesmo disco). */
 private class PaidSharedStore(var value: String? = null) : ActivationStore {
     @Volatile var readFails = false
+    @Volatile var readCorrupted = false
     @Volatile var writeFails = false
     @Volatile var reads = 0
     @Volatile var writes = 0
 
     @Synchronized override fun read(): String? {
         reads++
+        if (readCorrupted) throw CorruptedActivationStorageException()
         if (readFails) throw ActivationStorageException()
         return value
     }
@@ -48,6 +50,7 @@ private class PaidSharedStore(var value: String? = null) : ActivationStore {
 /** O arquivo do "maior instante já visto", em memória. */
 private class PaidFakeClockStore(@Volatile var value: Instant? = null) : ActivationClockStore {
     @Volatile var readFails = false
+    @Volatile var readPendingJumpFails = false
     @Volatile var writeFails = false
     @Volatile var writes = 0
     @Volatile var pendingJump: PendingClockJump? = null
@@ -64,7 +67,7 @@ private class PaidFakeClockStore(@Volatile var value: Instant? = null) : Activat
     }
 
     @Synchronized override fun readPendingJump(): PendingClockJump? {
-        if (readFails) throw ActivationStorageException()
+        if (readFails || readPendingJumpFails) throw ActivationStorageException()
         return pendingJump
     }
 
@@ -873,5 +876,98 @@ class ActivationPaidTest {
         now = t0.plus(Duration.ofDays(40))
         c.checkpointClock()
         assertEquals(9, clockStore.pendingJump?.bootCount)
+    }
+
+    @Test fun activatePaid_recoversFromCorruptedStorage_whileRealIoErrorReturnsStorage() = runBlocking {
+        val ioStore = PaidSharedStore().apply { readFails = true }
+        val ioController = controller(ioStore)
+        ioController.initialize()
+        assertEquals(ActivationResult.STORAGE, ioController.activate(paid()))
+        assertNull(ioStore.value)
+
+        val corruptedStore = PaidSharedStore("corrompido").apply { readCorrupted = true }
+        val corruptedController = controller(corruptedStore)
+        corruptedController.initialize()
+        val token = paid()
+        assertEquals(ActivationResult.ACTIVATED, corruptedController.activate(token))
+        assertEquals(token, corruptedStore.value)
+        assertTrue(corruptedController.view().automationAllowed)
+    }
+
+    @Test fun isolatedPendingJumpReadFailure_keepsClockUnloadedAndReloadsSavedJump() = runBlocking {
+        val token = paid(issuedAt = t0, days = 30)
+        val savedJump = PendingClockJump(
+            wallMs = t0.plus(Duration.ofDays(40)).toEpochMilli(),
+            uptimeMs = 1_000L,
+            bootCount = 1,
+        )
+
+        // Caso A: com salto futuro ativo em memoria, falha so em readPendingJump() nao sobrescreve .jump.
+        val storeA = PaidSharedStore(token)
+        val clockA = PaidFakeClockStore(value = t0).apply {
+            pendingJump = savedJump
+            readPendingJumpFails = true
+        }
+        now = t0.plus(Duration.ofDays(40)).plus(Duration.ofMinutes(10))
+        uptimeMs = 1_000L + Duration.ofMinutes(10).toMillis()
+        val cA = ActivationController(storeA, keys.verifier, { device }, clockA, uptime = { uptimeMs }, bootCount = { 1 }, clock = { now })
+        cA.initialize()
+        assertEquals("falha isolada em readPendingJump nao pode sobrescrever salto salvo", savedJump, clockA.pendingJump)
+        assertEquals(t0, clockA.value)
+
+        // Caso B: quando .jump volta a ficar legivel, nova initialize() recarrega o salto original e confirma as 6 h.
+        val storeB = PaidSharedStore(token)
+        val clockB = PaidFakeClockStore(value = t0).apply {
+            pendingJump = savedJump
+            readPendingJumpFails = true
+        }
+        now = t0
+        uptimeMs = 1_000L
+        val cB = ActivationController(storeB, keys.verifier, { device }, clockB, uptime = { uptimeMs }, bootCount = { 1 }, clock = { now })
+        cB.initialize()
+        assertEquals(savedJump, clockB.pendingJump)
+
+        clockB.readPendingJumpFails = false
+        now = t0.plus(Duration.ofDays(40)).plus(Duration.ofHours(6))
+        uptimeMs = 1_000L + Duration.ofHours(6).toMillis()
+        cB.initialize()
+        assertEquals("salto original recarregado apos 6 h confirma o vencimento", expiryOf(), clockB.value)
+        assertEquals(ActivationProblem.PAID_EXPIRED, cB.view().problem)
+    }
+
+    @Test fun clockJump_driftingBeyondTwoMinutesMidWait_restartsSixHourConfirmation() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore()
+        uptimeMs = 0L
+        val c = phone(store, clockStore)
+        c.initialize()
+        assertEquals(ActivationResult.ACTIVATED, c.activate(paid(days = 30)))
+
+        now = t0.plus(Duration.ofDays(31))
+        c.checkpointClock()
+        val initialJump = requireNotNull(clockStore.pendingJump)
+
+        pass(Duration.ofHours(5))
+        c.checkpointClock()
+        assertEquals(initialJump, clockStore.pendingJump)
+
+        // Deriva de +3 min so no relogio de parede (acima de JUMP_DRIFT_MS = 2 min) reinicia a contagem.
+        now = now.plus(Duration.ofMinutes(3))
+        c.checkpointClock()
+        val restartedJump = requireNotNull(clockStore.pendingJump)
+        assertEquals(now.toEpochMilli(), restartedJump.wallMs)
+        assertEquals(uptimeMs, restartedJump.uptimeMs)
+
+        // Somaria 6 h desde o primeiro salto, mas so 1 h desde a deriva: ainda nao confirma.
+        pass(Duration.ofHours(1))
+        c.checkpointClock()
+        assertEquals("deriva no meio da espera impede confirmacao com 6 h totais", t0, clockStore.value)
+        assertTrue(c.expiredByUnconfirmedClock())
+
+        // Mais 5 h estaveis (6 h apos o reinicio): agora confirma.
+        pass(Duration.ofHours(5))
+        c.checkpointClock()
+        assertEquals(expiryOf(), clockStore.value)
+        assertFalse(c.expiredByUnconfirmedClock())
     }
 }

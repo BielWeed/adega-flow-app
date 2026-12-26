@@ -30,6 +30,7 @@ import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.toEntity
 import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.CreateOrderResult
 import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.adega.domain.Neighborhood
@@ -3559,6 +3560,75 @@ class LocalDataTransferTest {
         assertFalse(Character.isHighSurrogate(restored121.displayLabel.last()))
         val restored120 = requireNotNull(db.dao().messagingBinding(chat120))
         assertEquals(label120, restored120.displayLabel)
+    }
+
+    @Test
+    fun mergeTombstonesKeepsEarlierErasedAtInBothDirections() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val baseBackupJson = transfer.exportJson()
+
+        // Direcao 1: banco local tem 1000 e backup traz 5000 -> permanece 1000.
+        val newerBackup = JSONObject(baseBackupJson)
+        newerBackup.getJSONObject("tables").put(
+            "erased_clients",
+            JSONArray().put(JSONObject().put("clientId", "cli-1").put("erasedAt", 5_000L)),
+        )
+        db.adegaCustomers().insertErasedClient(ErasedClientEntity("cli-1", 1_000L))
+        transfer.restoreJson(newerBackup.toString())
+        assertEquals(1_000L, db.adegaCustomers().erasedClients().single { it.clientId == "cli-1" }.erasedAt)
+        assertEquals(1_000L, requireNotNull(db.dao().client("cli-1")).anonymizedAt)
+
+        // Direcao 2: banco local tem 5000 e backup traz 1000 -> reduz para 1000.
+        val olderBackup = JSONObject(baseBackupJson)
+        olderBackup.getJSONObject("tables").put(
+            "erased_clients",
+            JSONArray().put(JSONObject().put("clientId", "cli-1").put("erasedAt", 1_000L)),
+        )
+        db.openHelper.writableDatabase.execSQL("DELETE FROM erased_clients")
+        db.adegaCustomers().insertErasedClient(ErasedClientEntity("cli-1", 5_000L))
+        transfer.restoreJson(olderBackup.toString())
+        assertEquals(1_000L, db.adegaCustomers().erasedClients().single { it.clientId == "cli-1" }.erasedAt)
+        assertEquals(1_000L, requireNotNull(db.dao().client("cli-1")).anonymizedAt)
+    }
+
+    @Test
+    fun restoreRejectsOutOfRangeStockCountAndCashChangeForCentsWithoutTouchingDb() = withDatabase { db ->
+        seedRichAdega(db)
+        val transfer = LocalDataTransfer(db, now = { baseNow + 10_000L })
+        val baseBackupJson = transfer.exportJson()
+
+        fun assertCorruptedRejected(tampered: JSONObject, label: String) {
+            val error = runCatching { transfer.restoreJson(tampered.toString()) }
+                .exceptionOrNull() as? BackupValidationException
+            assertNotNull("$label deveria lancar BackupValidationException", error)
+            assertEquals(label, BackupValidationError.CORRUPTED_DATA, error!!.error)
+            assertNotNull("$label nao pode alterar pedidos existentes", db.orders().order("ord-closed"))
+            assertEquals("$label nao pode alterar variantes existentes", null, db.catalog().variant(fardo.id)?.stockCount)
+        }
+
+        for (badStock in listOf(-1, ProductVariant.MAX_STOCK_COUNT + 1)) {
+            val tampered = JSONObject(baseBackupJson)
+            tampered.getJSONObject("tables").getJSONArray("product_variants").getJSONObject(0)
+                .put("stockCount", badStock)
+            assertCorruptedRejected(tampered, "stockCount=$badStock")
+        }
+
+        for (badChange in listOf(-1L, Cents.MAX + 1L)) {
+            val tampered = JSONObject(baseBackupJson)
+            val orders = tampered.getJSONObject("tables").getJSONArray("orders")
+            var cashOrder: JSONObject? = null
+            for (i in 0 until orders.length()) {
+                val candidate = orders.getJSONObject(i)
+                if (candidate.getString("paymentMethod") == "CASH") {
+                    cashOrder = candidate
+                    break
+                }
+            }
+            assertNotNull("fixture deve ter pedido em dinheiro", cashOrder)
+            cashOrder!!.put("cashChangeForCents", badChange)
+            assertCorruptedRejected(tampered, "cashChangeForCents=$badChange")
+        }
     }
 
     private fun countTableRows(db: AppDatabase, tableName: String): Int =

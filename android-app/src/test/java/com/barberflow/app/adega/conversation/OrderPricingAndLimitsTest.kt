@@ -407,4 +407,131 @@ class OrderPricingAndLimitsTest {
         assertTrue(rejected.reply is OrderReply.MinOrderNotMet)
         assertTrue(rejected.menuRebuilt)
     }
+
+    @Test
+    fun `minOrder uses subtotal instead of total when deposit and delivery fee push total above minimum`() {
+        // 2x Skol litrao = subtotal 2180 (< 3000), casco 1000 + taxa 500 -> total 3680 (>= 3000).
+        val ctx = AdegaTestFixture.context()
+
+        val inPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "min-sub-rev",
+            cart = listOf(litraoLine(qty = 2, depositCents = 500L)),
+            customerBringsDeposit = false,
+            menu = listOf("pay:PIX", "pay:CARD"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+        )
+        val fromPayment = machine.handle(inPayment, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, fromPayment.next.step)
+        assertTrue(fromPayment.menuRebuilt)
+        val revReply = fromPayment.reply as OrderReply.MinOrderNotMet
+        assertEquals(3000L, revReply.minOrderCents)
+        assertEquals(820L, revReply.missingCents)
+
+        val inReview = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "min-sub-place",
+            cart = listOf(litraoLine(qty = 2, depositCents = 500L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 3680L,
+        )
+        val fromReview = machine.handle(inReview, OrderInput("1"), ctx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, fromReview.next.step)
+        assertTrue(fromReview.menuRebuilt)
+        val placeReply = fromReview.reply as OrderReply.MinOrderNotMet
+        assertEquals(3000L, placeReply.minOrderCents)
+        assertEquals(820L, placeReply.missingCents)
+
+        val stockState = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "min-sub-stock",
+            cart = listOf(litraoLine(qty = 3, depositCents = 500L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 5270L,
+        )
+        val draft = OrderDraft(
+            orderKey = "min-sub-stock",
+            clientId = AdegaTestFixture.confirmedCustomer().clientId,
+            conversationId = null,
+            items = emptyList(),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            deliveryAddress = "Rua das Flores, 120",
+            deliveryReference = "",
+            hasLocationPin = false,
+            paymentMethod = PaymentMethod.PIX,
+            cashChangeForCents = null,
+            expectedTotalCents = 5270L,
+        )
+        val afterShortage = machine.afterOrder(
+            stockState,
+            draft,
+            CreateOrderResult.Rejected(
+                OrderRejection.StockShortage("p-skol-litrao", "v-skol-1l", requested = 3, available = 2),
+            ),
+            ctx,
+        )
+        assertEquals(OrderStep.CART, afterShortage.next.step)
+        assertTrue(afterShortage.menuRebuilt)
+        val stockReply = afterShortage.reply as OrderReply.MinOrderNotMet
+        assertEquals(3000L, stockReply.minOrderCents)
+        assertEquals(820L, stockReply.missingCents)
+    }
+
+    @Test
+    fun `deposit change directly between REVIEW and confirm returns PriceChangedConfirm with new orderKey`() {
+        val raisedDepositCtx = AdegaTestFixture.context(catalog = catalogWithLitraoDeposit(800L))
+        val reviewWithDeposit = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "dep-emit-1",
+            cart = listOf(litraoLine(qty = 3, depositCents = 500L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            addressLocked = true,
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 5_270L,
+        )
+        val decision1 = machine.handle(reviewWithDeposit, OrderInput("1"), raisedDepositCtx)
+        assertTrue("mudanca apenas de casco nao pode emitir PlaceOrder: $decision1", decision1 is OrderDecision.Reply)
+        val reply1 = decision1 as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reply1.next.step)
+        assertTrue("nova orderKey deve ser gerada", reply1.next.orderKey != "dep-emit-1")
+        assertTrue(reply1.next.priceUpdatePending)
+        val changed1 = reply1.reply as OrderReply.PriceChangedConfirm
+        assertEquals(6_170L, changed1.review.totalCents)
+
+        val addedDepositCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(hasReturnableDeposit = true, depositPriceCents = 500L) else it
+            },
+        )
+        val addedDepositCtx = AdegaTestFixture.context(catalog = addedDepositCatalog)
+        val reviewWithoutDeposit = OrderConversationState(
+            step = OrderStep.REVIEW,
+            orderKey = "dep-emit-2",
+            cart = listOf(heinekenLine(qty = 1, priceCents = 6490L)),
+            customerBringsDeposit = false,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            addressLocked = true,
+            paymentMethod = PaymentMethod.PIX,
+            reviewedTotalCents = 6_990L,
+        )
+        val decision2 = machine.handle(reviewWithoutDeposit, OrderInput("1"), addedDepositCtx)
+        assertTrue("item que ganhou casco nao pode emitir PlaceOrder: $decision2", decision2 is OrderDecision.Reply)
+        val reply2 = decision2 as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, reply2.next.step)
+        assertTrue("nova orderKey deve ser gerada", reply2.next.orderKey != "dep-emit-2")
+        assertTrue(reply2.next.priceUpdatePending)
+        val changed2 = reply2.reply as OrderReply.PriceChangedConfirm
+        assertEquals(7_490L, changed2.review.totalCents)
+    }
 }

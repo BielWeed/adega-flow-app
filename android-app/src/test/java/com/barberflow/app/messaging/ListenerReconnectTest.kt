@@ -549,4 +549,52 @@ class ListenerReconnectTest {
             settings.clearLocalData()
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `scheduleTraySweep stops and skips exhausted diagnostic when activeInstance is replaced without disconnect`() {
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+            diagnostic("Nenhum evento")
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        val otherController = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.reconnectSweepRetryDelaysMs = listOf(120L)
+            service.listenerAccessReader = { true }
+            service.rebindRequester = { }
+            val reads = AtomicInteger(0)
+            service.activeNotificationsProvider = {
+                reads.incrementAndGet()
+                null
+            }
+
+            service.onListenerConnected()
+            assertEquals("leitura inicial sincrona deve ter ocorrido", 1, reads.get())
+
+            // Troca activeInstance sem chamar onListenerDisconnected, mantendo listenerConnected = true.
+            WhatsAppNotificationService.activeInstance = otherController.get()
+            settings.setListenerConnected(true)
+            Thread.sleep(350)
+
+            assertEquals("instancia substituida nao pode rodar releitura tardia", 1, reads.get())
+            assertFalse(
+                "instancia substituida nao pode gravar diagnostico de bandeja ilegivel",
+                settings.lastDiagnostic == TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC,
+            )
+            assertTrue(settings.listenerConnected)
+        } finally {
+            val active = WhatsAppNotificationService.activeInstance
+            if (active === otherController.get() || active === controller.get()) {
+                WhatsAppNotificationService.activeInstance = null
+            }
+            otherController.destroy()
+            controller.destroy()
+            settings.setListenerConnected(false)
+            settings.clearLocalData()
+        }
+    }
 }

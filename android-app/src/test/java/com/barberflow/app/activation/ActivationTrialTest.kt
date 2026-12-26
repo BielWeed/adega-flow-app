@@ -26,12 +26,14 @@ import org.robolectric.annotation.Config
 /** O arquivo do código, em memória, que dois controllers podem dividir (como dois processos veriam o mesmo disco). */
 private class SharedStore(var value: String? = null) : ActivationStore {
     @Volatile var readFails = false
+    @Volatile var readCorrupted = false
     @Volatile var writeFails = false
     @Volatile var reads = 0
     @Volatile var writes = 0
 
     @Synchronized override fun read(): String? {
         reads++
+        if (readCorrupted) throw CorruptedActivationStorageException()
         if (readFails) throw ActivationStorageException()
         return value
     }
@@ -599,5 +601,21 @@ class ActivationTrialTest {
         assertEquals(19, results.count { it == ActivationResult.TRIAL_NOT_NEWER })
         assertEquals(1, store.writes)
         assertTrue(c.view().automationAllowed)
+    }
+
+    @Test fun activateTrial_recoversFromCorruptedStorage_whileRealIoErrorReturnsStorage() = runBlocking {
+        val ioStore = SharedStore().apply { readFails = true }
+        val ioController = controller(ioStore)
+        ioController.initialize()
+        assertEquals(ActivationResult.STORAGE, ioController.activate(trial()))
+        assertNull(ioStore.value)
+
+        val corruptedStore = SharedStore("corrompido").apply { readCorrupted = true }
+        val corruptedController = controller(corruptedStore)
+        corruptedController.initialize()
+        val token = trial()
+        assertEquals(ActivationResult.ACTIVATED, corruptedController.activate(token))
+        assertEquals(token, corruptedStore.value)
+        assertTrue(corruptedController.view().automationAllowed)
     }
 }

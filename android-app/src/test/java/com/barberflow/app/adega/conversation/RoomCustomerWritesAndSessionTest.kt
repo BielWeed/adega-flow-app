@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.conversation
 
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCustomerRepository
@@ -108,5 +109,47 @@ class RoomCustomerWritesAndSessionTest {
         val corrupt = requireNotNull(store.load(corruptChat))
         assertEquals(OrderStep.HANDOFF, corrupt.state.step)
         assertEquals("ord-bad", corrupt.state.orderKey)
+
+        // Sessao HANDOFF com orderKey vazio e menu valido em CART preserva HANDOFF e herda orderKey do menu.
+        val blankKeyChat = "wa:" + "d".repeat(64)
+        db.dao().saveConversation(ConversationSessionEntity(blankKeyChat, "c1", "HANDOFF", 40L, ""))
+        db.menus().save(
+            ConversationMenuEntity(
+                blankKeyChat,
+                RoomOrderSessionStore.MENU_KIND_ORDER_STATE,
+                OrderStateCodec.encode(OrderConversationState(step = OrderStep.CART, orderKey = "ord-from-menu")),
+                40L,
+            ),
+        )
+        val blankKey = requireNotNull(store.load(blankKeyChat))
+        assertEquals(OrderStep.HANDOFF, blankKey.state.step)
+        assertEquals("ord-from-menu", blankKey.state.orderKey)
+    }
+
+    @Test
+    fun `session store save rolls back conversation session when menu write fails`() = runBlocking {
+        val store = RoomOrderSessionStore(db, newOrderKey = { "generated-key" })
+        val chat = "wa:" + "e".repeat(64)
+        db.dao().saveConversation(ConversationSessionEntity(chat, "c1", "CART", 10L, "ord-old"))
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER abort_menu_insert BEFORE INSERT ON conversation_menus " +
+                "WHEN NEW.conversationId = '$chat' BEGIN SELECT RAISE(ABORT, 'menu insert failure'); END",
+        )
+
+        val failure = runCatching {
+            store.save(
+                conversationId = chat,
+                clientId = "c1",
+                state = OrderConversationState(step = OrderStep.REVIEW, orderKey = "ord-new"),
+                now = 20L,
+            )
+        }.exceptionOrNull()
+
+        assertTrue("falha ao gravar menu deve propagar: $failure", failure is SQLiteConstraintException)
+        val storedSession = requireNotNull(db.dao().conversation(chat))
+        assertEquals("CART", storedSession.step)
+        assertEquals("ord-old", storedSession.orderKey)
+        assertEquals(10L, storedSession.updatedAt)
+        assertNull(db.menus().get(chat))
     }
 }

@@ -806,6 +806,10 @@ class OrderRulesTest {
         assertEquals(null, OrderRules.quote(listOf(offer to 2), customerBringsDeposit = null, deliveryFeeCents = 0L))
         assertEquals(null, OrderRules.quote(listOf(offer to 1), customerBringsDeposit = null, deliveryFeeCents = 1L))
         assertEquals(null, OrderRules.quote(listOf(offer to 0), customerBringsDeposit = null, deliveryFeeCents = 0L))
+        val cheap = ProductVariant("v-cheap", ice.id, "1 kg", naturalPriceCents = 100L, coldPriceCents = null)
+        val cheapOffer = catalog.copy(variants = listOf(fardo, litrao, gelo5, cheap)).offer(ice.id, cheap.id, Temperature.NONE)!!
+        assertEquals(null, OrderRules.quote(listOf(cheapOffer to 1), customerBringsDeposit = null, deliveryFeeCents = -1L))
+        assertEquals(null, OrderRules.quote(listOf(cheapOffer to 1), customerBringsDeposit = null, deliveryFeeCents = Cents.MAX + 1L))
     }
 
     private companion object {

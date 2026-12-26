@@ -1622,4 +1622,106 @@ class OrderCheckoutTest {
         assertTrue(dupReply.removedItems.isEmpty())
         assertEquals("Ajustamos as quantidades ao estoque de agora", dupReply.feedback)
     }
+
+    @Test
+    fun `change exactly equal to total returns to CHANGE across review and rejection paths`() {
+        // Heineken 9500 + taxa Centro 500 = 10000 exatamente igual ao troco informado.
+        val exactCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(coldPriceCents = 9_500L) else it
+            },
+        )
+        val exactCtx = AdegaTestFixture.context(catalog = exactCatalog)
+        val expectedReply = OrderReply.ChangeTooLow(
+            typedCents = 10_000L,
+            totalCents = 10_000L,
+            suggestedCents = 20_000L,
+        )
+        fun assertBackToChange(decision: OrderDecision.Reply, label: String) {
+            assertEquals("$label deve voltar para CHANGE", OrderStep.CHANGE, decision.next.step)
+            assertNull("$label deve limpar cashChangeForCents", decision.next.cashChangeForCents)
+            assertFalse("$label nao pode confirmar", decision.isConfirmation)
+            assertTrue("$label deve marcar menuRebuilt", decision.menuRebuilt)
+            assertEquals(label, expectedReply, decision.reply)
+        }
+
+        val singleCart = listOf(heinekenLine(qty = 1, priceCents = 6_490L))
+        assertBackToChange(
+            OrderCheckout.openReview(
+                OrderConversationState(
+                    step = OrderStep.CHANGE,
+                    orderKey = "k-eq-rev",
+                    cart = singleCart,
+                    neighborhoodId = AdegaTestFixture.nbCentro.id,
+                    address = "Rua das Flores, 120",
+                    paymentMethod = PaymentMethod.CASH,
+                    cashChangeForCents = 10_000L,
+                ),
+                exactCtx,
+            ),
+            "openReview",
+        )
+
+        val emitState = reviewState(
+            cart = singleCart,
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            orderKey = "k-eq-emit",
+        )
+        assertBackToChange(
+            machine.handle(emitState, OrderInput("1"), exactCtx) as OrderDecision.Reply,
+            "emitPlaceOrder",
+        )
+
+        val baseDraft = OrderDraft(
+            orderKey = "k-eq-rej",
+            clientId = AdegaTestFixture.confirmedCustomer().clientId,
+            conversationId = null,
+            items = emptyList(),
+            customerBringsDeposit = null,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            deliveryAddress = "Rua das Flores, 120, portão azul",
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            expectedTotalCents = 6_990L,
+        )
+        assertBackToChange(
+            machine.afterOrder(
+                reviewState(cart = singleCart, cashChangeForCents = 10_000L, orderKey = "k-eq-price"),
+                baseDraft.copy(orderKey = "k-eq-price"),
+                CreateOrderResult.Rejected(
+                    OrderRejection.PriceChanged("p-heineken", "v-heineken-fardo", Temperature.COLD, 6_490L, 9_500L),
+                ),
+                exactCtx,
+            ),
+            "handlePriceChanged",
+        )
+        assertBackToChange(
+            machine.afterOrder(
+                reviewState(cart = singleCart, cashChangeForCents = 10_000L, orderKey = "k-eq-total"),
+                baseDraft.copy(orderKey = "k-eq-total"),
+                CreateOrderResult.Rejected(
+                    OrderRejection.TotalChanged(expectedTotalCents = 6_990L, currentTotalCents = 10_000L),
+                ),
+                exactCtx,
+            ),
+            "handleTotalChanged",
+        )
+        assertBackToChange(
+            machine.afterOrder(
+                reviewState(
+                    cart = listOf(heinekenLine(qty = 2, priceCents = 9_500L)),
+                    cashChangeForCents = 10_000L,
+                    reviewedTotalCents = 19_500L,
+                    orderKey = "k-eq-stock",
+                ),
+                baseDraft.copy(orderKey = "k-eq-stock", expectedTotalCents = 19_500L),
+                CreateOrderResult.Rejected(
+                    OrderRejection.StockShortage("p-heineken", "v-heineken-fardo", requested = 2, available = 1),
+                ),
+                exactCtx,
+            ),
+            "handleStockShortage",
+        )
+    }
 }

@@ -227,7 +227,13 @@ exit 0
   $j = Get-Content "$out\manifest.json" -Raw | ConvertFrom-Json
   $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.payload)) -replace '"issuedAt":(\d+)', '"issuedAt":9$1'
   Set-Content -Encoding ASCII "$out\manifest.json" "{`"payload`":`"$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))`",`"signature`":`"$($j.signature)`"}"
-  Canal enviar publicar 0.4.0 $out; Para 'manifesto adulterado' 'assinatura do manifesto nao confere'
+  Canal enviar publicar 0.4.0 $out; Para 'manifesto adulterado com expiresAt <= issuedAt' 'expiresAt invalido'
+  Intacto 'adulterado com expiresAt invalido' $antes
+  Canal assinar publicar 0.4.0 $out
+  $j = Get-Content "$out\manifest.json" -Raw | ConvertFrom-Json
+  $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.payload)) -replace '"expiresAt":(\d+)', '"expiresAt":9$1'
+  Set-Content -Encoding ASCII "$out\manifest.json" "{`"payload`":`"$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))`",`"signature`":`"$($j.signature)`"}"
+  Canal enviar publicar 0.4.0 $out; Para 'manifesto adulterado (assinatura)' 'assinatura do manifesto nao confere'
   Intacto 'adulterado' $antes
 
   '=== pull, push e programa ausente'

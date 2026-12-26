@@ -1582,6 +1582,80 @@ class UpdateManifestToolTest {
         assertTrue(channelErr.message!!.contains("tamanho máximo", ignoreCase = true))
     }
 
+    @Test
+    fun validator_enforcesPayloadLimit8192SignatureLengthAndValidityBoundaries() {
+        val dir = File(tempFolder.root, "cofre-limites-contrato")
+        val vault = UpdateKeyVault(dir)
+        val publicBase64 = vault.create()
+        val privateKey = vault.loadPrivateKey()
+
+        fun envelopeWith(payloadBytes: ByteArray, signatureBytes: ByteArray): String {
+            val encoder = Base64.getEncoder()
+            return """{"payload":"${encoder.encodeToString(payloadBytes)}","signature":"${encoder.encodeToString(signatureBytes)}"}"""
+        }
+        fun sign(payloadBytes: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
+            initSign(privateKey)
+            update(payloadBytes)
+            sign()
+        }
+        fun payloadJson(issuedAt: Long = 1000L, expiresAt: Long = 2000L): String =
+            """{"packageName":"com.barberflow.app","versionCode":2,"versionName":"0.2.0","issuedAt":$issuedAt,"expiresAt":$expiresAt,"downloadUrl":"$releaseUrl","sha256":"${"a".repeat(64)}"}"""
+
+        val baseJson = payloadJson()
+        val baseBytes = baseJson.toByteArray(Charsets.UTF_8)
+        val maxPayload = baseJson + " ".repeat(UpdateManifestValidator.MAX_PAYLOAD_BYTES - baseBytes.size)
+        val maxBytes = maxPayload.toByteArray(Charsets.UTF_8)
+        assertEquals(UpdateManifestValidator.MAX_PAYLOAD_BYTES, maxBytes.size)
+        val maxEnvelope = envelopeWith(maxBytes, sign(maxBytes))
+        assertTrue(maxEnvelope.toByteArray(Charsets.UTF_8).size <= UpdateManifestValidator.MAX_ENVELOPE_BYTES)
+        assertEquals(2, UpdateManifestValidator.verifyEnvelope(maxEnvelope, "com.barberflow.app", publicBase64, 1500L).versionCode)
+
+        val oversizedBytes = (maxPayload + " ").toByteArray(Charsets.UTF_8)
+        assertEquals(UpdateManifestValidator.MAX_PAYLOAD_BYTES + 1, oversizedBytes.size)
+        val oversizedEnvelope = envelopeWith(oversizedBytes, sign(oversizedBytes))
+        assertTrue(oversizedEnvelope.toByteArray(Charsets.UTF_8).size <= UpdateManifestValidator.MAX_ENVELOPE_BYTES)
+        val verifySizeErr = assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestValidator.verifyEnvelope(oversizedEnvelope, "com.barberflow.app", publicBase64, 1500L)
+        }
+        assertTrue(verifySizeErr.message!!.contains("Tamanho de payload ou assinatura inválido"))
+        val prevSizeErr = assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestValidator.readPreviousManifest(oversizedEnvelope, "com.barberflow.app", publicBase64)
+        }
+        assertTrue(prevSizeErr.message!!.contains("Payload do manifesto anterior inválido"))
+        val chanSizeErr = assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestValidator.readIssuedAtFromManifest(oversizedEnvelope, "com.barberflow.app", publicBase64)
+        }
+        assertTrue(chanSizeErr.message!!.contains("Payload do manifesto do canal inválido"))
+
+        for (badSigLength in listOf(7, 73)) {
+            val badSigEnvelope = envelopeWith(baseBytes, ByteArray(badSigLength))
+            val verifySigErr = assertThrows(IllegalArgumentException::class.java) {
+                UpdateManifestValidator.verifyEnvelope(badSigEnvelope, "com.barberflow.app", publicBase64, 1500L)
+            }
+            assertTrue(verifySigErr.message!!.contains("Tamanho de payload ou assinatura inválido"))
+            val prevSigErr = assertThrows(IllegalArgumentException::class.java) {
+                UpdateManifestValidator.readPreviousManifest(badSigEnvelope, "com.barberflow.app", publicBase64)
+            }
+            assertTrue(prevSigErr.message!!.contains("Tamanho de assinatura inválido no manifesto anterior"))
+            val chanSigErr = assertThrows(IllegalArgumentException::class.java) {
+                UpdateManifestValidator.readIssuedAtFromManifest(badSigEnvelope, "com.barberflow.app", publicBase64)
+            }
+            assertTrue(chanSigErr.message!!.contains("Tamanho de assinatura inválido no manifesto do canal"))
+        }
+
+        // Fronteiras temporais: issuedAt == nowMs e aceito; issuedAt > expiresAt falha como janela invalida.
+        val equalNowBytes = payloadJson(issuedAt = 1500L, expiresAt = 2000L).toByteArray(Charsets.UTF_8)
+        assertEquals(
+            1500L,
+            UpdateManifestValidator.verifyEnvelope(envelopeWith(equalNowBytes, sign(equalNowBytes)), "com.barberflow.app", publicBase64, 1500L).issuedAt,
+        )
+        val invertedBytes = payloadJson(issuedAt = 2001L, expiresAt = 2000L).toByteArray(Charsets.UTF_8)
+        val invertedErr = assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestValidator.verifyEnvelope(envelopeWith(invertedBytes, sign(invertedBytes)), "com.barberflow.app", publicBase64, 1500L)
+        }
+        assertTrue(invertedErr.message!!.contains("Janela de validade do manifesto inválida"))
+    }
+
     private fun writeRawManifest(
         file: File,
         payloadJson: String,

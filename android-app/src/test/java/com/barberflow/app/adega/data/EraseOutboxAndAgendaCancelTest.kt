@@ -219,4 +219,40 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("PENDING", outbox("conf-open-other").state)
         assertEquals("Pedido #9 Joao Teste", outbox("conf-open-other").body)
     }
+
+    @Test
+    fun `confirmation cleanup queries with empty orderId never touch other rows`() = runBlocking {
+        seed()
+        put("empty-ord-pend", chatMaria, "PENDING", key = "confirm:x|o:", body = "Confirmacao pendente")
+        put("empty-ord-unc", chatMaria, "UNCERTAIN", key = "confirm:y|o:", body = "Confirmacao incerta")
+        put("empty-ord-sent", chatMaria, "SENT", key = "confirm:z|o:", body = "Confirmacao enviada")
+
+        assertEquals(0, db.orders().cancelConfirmationsByOrderId(""))
+        assertEquals(0, db.orders().clearFinishedOrderConfirmationBodies(""))
+
+        assertEquals("PENDING", outbox("empty-ord-pend").state)
+        assertEquals("Confirmacao pendente", outbox("empty-ord-pend").body)
+        assertEquals("UNCERTAIN", outbox("empty-ord-unc").state)
+        assertEquals("Confirmacao incerta", outbox("empty-ord-unc").body)
+        assertEquals("SENT", outbox("empty-ord-sent").state)
+        assertEquals("Confirmacao enviada", outbox("empty-ord-sent").body)
+    }
+
+    @Test
+    fun `cancelConfirmationsForOrder clears body only for anonymized clients`() = runBlocking {
+        seed()
+        val chatAnon = "wa:" + "e".repeat(64)
+        db.dao().saveClient(ClientEntity(id = "cli-anon", name = "Cliente removido", phone = "", anonymizedAt = 2_000L))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(chatAnon, "Conversa", "cli-anon", paused = false, lastSeenAt = 1L))
+        put("anon-conf", chatAnon, "PENDING", key = "confirm:a1|o:ord-anon", body = "Pedido de cliente apagado")
+        put("active-conf", chatMaria, "PENDING", key = "confirm:m1|o:ord-maria", body = "Pedido de Maria Teste")
+
+        assertEquals(1, db.orders().cancelConfirmationsForOrder("cli-anon", "ord-anon"))
+        assertEquals(1, db.orders().cancelConfirmationsForOrder("cli-maria", "ord-maria"))
+
+        assertEquals("CANCELLED", outbox("anon-conf").state)
+        assertEquals("", outbox("anon-conf").body)
+        assertEquals("CANCELLED", outbox("active-conf").state)
+        assertEquals("Pedido de Maria Teste", outbox("active-conf").body)
+    }
 }

@@ -149,4 +149,41 @@ class UpdateVerifierTest {
             rejectsSecurity { UpdateVerifier(config).verify(env, "com.barberflow.app", 1, 1500) }
         }
     }
+
+    @Test(timeout = 30_000) fun payloadLimit8192AndDerSignatureLengthBoundariesAreEnforced() {
+        val basePayload = payload().toString()
+        val maxPayload = basePayload + " ".repeat(8192 - basePayload.toByteArray(Charsets.UTF_8).size)
+        val maxBytes = maxPayload.toByteArray(Charsets.UTF_8)
+        assertEquals(8192, maxBytes.size)
+        val maxSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(maxBytes) }.sign()
+        val maxEnvelope = JSONObject()
+            .put("payload", Base64.getEncoder().encodeToString(maxBytes))
+            .put("signature", Base64.getEncoder().encodeToString(maxSig))
+            .toString()
+        assertTrue(maxEnvelope.toByteArray(Charsets.UTF_8).size <= UpdateVerifier.MAX_BYTES)
+        assertEquals(2, UpdateVerifier(config).verify(maxEnvelope, "com.barberflow.app", 1, 1500)?.versionCode)
+
+        val oversizedBytes = (maxPayload + " ").toByteArray(Charsets.UTF_8)
+        assertEquals(8193, oversizedBytes.size)
+        val oversizedSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(oversizedBytes) }.sign()
+        val oversizedEnvelope = JSONObject()
+            .put("payload", Base64.getEncoder().encodeToString(oversizedBytes))
+            .put("signature", Base64.getEncoder().encodeToString(oversizedSig))
+            .toString()
+        assertTrue(oversizedEnvelope.toByteArray(Charsets.UTF_8).size <= UpdateVerifier.MAX_BYTES)
+        rejectsSecurity { UpdateVerifier(config).verify(oversizedEnvelope, "com.barberflow.app", 1, 1500) }
+
+        val validEnvelope = signed(payload())
+        for (badSigLength in listOf(7, 73)) {
+            val badEnvelope = JSONObject(validEnvelope)
+                .put("signature", Base64.getEncoder().encodeToString(ByteArray(badSigLength)))
+                .toString()
+            rejectsSecurity { UpdateVerifier(config).verify(badEnvelope, "com.barberflow.app", 1, 1500) }
+        }
+    }
+
+    @Test(timeout = 30_000) fun issuedAtEqualToNowIsAcceptedAndIssuedAtAfterExpiresAtIsSecurityRejection() {
+        assertEquals(2, verify(payload().put("issuedAt", 1500L).put("expiresAt", 2000L))?.versionCode)
+        rejectsSecurity { verify(payload().put("issuedAt", 2001L).put("expiresAt", 2000L)) }
+    }
 }
