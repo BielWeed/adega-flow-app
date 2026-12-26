@@ -161,6 +161,32 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         assertEquals("PIX_RECEIPT", bindings.get(chat)?.attentionReason)
     }
 
+    @Test fun `receipt still pending and the last of the next messages deleted still sends the receipt, once`() = runBlocking<Unit> {
+        inMainMenuWithOpenPix()
+        val f1 = photo("f1")
+        deliverDeferred(f1)
+        t += 2_000L
+        val p1 = event("p1", "paguei", t)
+        deliverDeferred(f1, p1)
+        t += 2_000L
+        val p2 = event("p2", "chegou aí?", t)
+        deliverDeferred(f1, p1, p2)
+        assertTrue(sent().isEmpty())
+        assertEquals("PENDING", row("reply:f1")?.state)
+        assertNull(row("reply:p1"))
+        assertNull(row("reply:p2"))
+
+        t += 1_000L
+        val p2Deleted = OperationalEvent("p2-del", "🚫 Mensagem apagada", p2.timestamp, own = false, media = true, mediaKind = MediaKind.DELETED, mediaFromBodyOnly = true)
+        deliver(f1, p1, p2Deleted)
+        assertOnlyTheReceiptWentOut("foto + paguei + mensagem apagada")
+        assertEquals("SENT", row("reply:f1")?.state)
+
+        t += 1_000L
+        deliver(f1, p1, p2Deleted)
+        assertOnlyTheReceiptWentOut("o mesmo lote de novo")
+    }
+
     @Test fun `photo and photo send one receipt and the second photo queues nothing`() = runBlocking<Unit> {
         inMainMenuWithOpenPix()
         deliver(photo("f1", t - 1), photo("f2", t))

@@ -60,6 +60,8 @@ class DanoNoBancoSilenciaServicoTest {
     }
 
     @After fun encerrar() {
+        // Fechar o Room enquanto outra thread do serviço ainda o abre trava as duas para sempre: espera a abertura terminar.
+        runCatching { AppDatabase.open(context).openHelper.writableDatabase }
         limparEstado()
     }
 

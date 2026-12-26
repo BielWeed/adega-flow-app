@@ -417,6 +417,75 @@ class CacaHTest : OwnerNoticeHarness() {
         assertEquals(1, allOrders().size)
     }
 
+    // ---------- H9 (692b2709 do BF): três balões seguidos e o último apagado antes da resposta ----------
+
+    private fun deleted(id: String, of: OperationalEvent) =
+        OperationalEvent(id, "🚫 Mensagem apagada", of.timestamp, own = false, media = true, mediaKind = MediaKind.DELETED, mediaFromBodyOnly = true)
+
+    /** Três balões, um por lote, e a espera do envio interrompida nos três: só o 1º tem resposta, ainda PENDING. */
+    private suspend fun threeBubblesWaiting(key: String, first: String, second: String, third: String): List<OperationalEvent> {
+        var valid = true
+        val defer = ReplyPacing { valid = false }
+        val events = mutableListOf<OperationalEvent>()
+        for ((i, body) in listOf(first, second, third).withIndex()) {
+            t += 2_000L
+            valid = true
+            events += event("$key-e${i + 1}", body, t)
+            proc(pacing = defer, snapshotCurrent = { valid }).process(batch(chat, *events.toTypedArray()))
+        }
+        assertEquals("PENDING", db.dao().outboxMessage("reply:$key-e1")?.state)
+        assertNull(db.dao().outboxMessage("reply:$key-e2"))
+        assertNull(db.dao().outboxMessage("reply:$key-e3"))
+        assertEquals(events.last().timestamp, binding().lastProcessedAt)
+        assertTrue(sent().isEmpty())
+        return events
+    }
+
+    private suspend fun assertFirstReplyGoesOutOnce(key: String, events: List<OperationalEvent>) {
+        t += 1_000L
+        val lot = batch(chat, events[0], events[1], deleted("$key-e3-del", events[2]))
+        val result = proc().process(lot)
+        assertEquals("a resposta do 1º balão tem que sair: ${db.dao().outboxMessage("reply:$key-e1")?.state}", SendResult.Sent, result)
+        assertEquals("SENT", db.dao().outboxMessage("reply:$key-e1")?.state)
+        assertEquals(1, sent().size)
+
+        // O mesmo lote volta: a resposta não se repete.
+        t += 1_000L
+        proc().process(lot)
+        assertEquals(1, sent().size)
+    }
+
+    @Test fun `caca H9 - three bubble burst - deleting the third bubble while waiting still delivers the reply of the first`() = runBlocking {
+        assertFirstReplyGoesOutOnce("h9a", threeBubblesWaiting("h9a", "Oi", "tudo bem?", "quero cerveja"))
+    }
+
+    @Test fun `caca H9 - store request - deleting the third bubble while waiting still delivers the notice of the first`() = runBlocking {
+        assertFirstReplyGoesOutOnce("h9b", threeBubblesWaiting("h9b", "atendente", "alô?", "tem alguém aí?"))
+        assertEquals("HANDOFF", db.dao().conversation(chat)?.step)
+    }
+
+    @Test fun `caca H9 control - deleting the third bubble after the first reply was sent sends nothing`() = runBlocking {
+        val e1 = event("h9c-e1", "Oi", t)
+        val e2 = event("h9c-e2", "tudo bem?", t + 1_000L)
+        val e3 = event("h9c-e3", "quero cerveja", t + 2_000L)
+        t += 2_000L
+        proc().process(batch(chat, e1, e2, e3))
+        val before = sent()
+        assertTrue("o lote foi respondido", before.isNotEmpty())
+
+        t += 1_000L
+        proc().process(batch(chat, e1, e2, deleted("h9c-e3-del", e3)))
+        assertEquals(before, sent())
+    }
+
+    @Test fun `caca H9 control - deleting the three bubbles while waiting sends nothing`() = runBlocking {
+        val events = threeBubblesWaiting("h9d", "Oi", "tudo bem?", "quero cerveja")
+        t += 1_000L
+        val all = events.mapIndexed { i, e -> deleted("h9d-e${i + 1}-del", e) }
+        assertNull(proc().process(batch(chat, *all.toTypedArray())))
+        assertTrue(sent().isEmpty())
+    }
+
     // ---------- H8 (38db740 do BF): confirmação de pedido já gravado cancelada sem avisar a loja ----------
 
     @Test fun `caca H8 - global hourly limit during the wait - the saved order confirmation that is cancelled warns the owner`() = runBlocking {
