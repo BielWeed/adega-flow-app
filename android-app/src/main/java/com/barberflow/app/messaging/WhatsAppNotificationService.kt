@@ -544,6 +544,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private val events = Channel<Pair<IncomingMessage, Notification>>(32)
     private val settings by lazy { MessagingSettings(this) }
     private val dispatcherLock = Any()
+    private val fatalPauseLock = Any()
     @Volatile private var operationalDispatcher: OperationalEventDispatcher? = null
     private val maintenanceResetHook: () -> Unit = {
         synchronized(dispatcherLock) { operationalDispatcher }?.resetState()
@@ -554,6 +555,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
     @Volatile private var serviceDestroyed = false
     @Volatile private var fatalPauseFailed = false
+    @Volatile private var fatalPauseWasRunning = false
+    private val fatalPauseRetryInFlight = AtomicBoolean(false)
     internal var databaseProvider: (() -> AppDatabase)? = null
     private val db by lazy { databaseProvider?.invoke() ?: AppDatabase.open(this) }
     internal var replyPacing: ReplyPacing = ReplyPacing.Default
@@ -626,6 +629,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
                         if (delayMs <= SWEEP_AWAKE_LIMIT_MS) withCpuAwake(delayMs + 5_000L) { delay(delayMs) } else delay(delayMs)
                         if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
                         var shouldCloseOrphans = false
+                        // Mantido sob trayOrderLock: ler a bandeja e enfileirar precisa ser atômico frente a
+                        // onNotificationPosted, senão um retrato velho sobrescreve uma mensagem recém-chegada.
                         val retry = synchronized(trayOrderLock) {
                             readActiveNotificationsOrNull()?.also { read ->
                                 shouldCloseOrphans = synchronized(sweepLock) {
@@ -1048,24 +1053,115 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
+    private fun pauseForSafetyBestEffort(diagnostic: String, onlyIfNotPaused: Boolean = false) {
+        var wasLikelyRunning = true
+        val shouldAlert: Boolean
+        val persisted: Boolean
+        try {
+            synchronized(fatalPauseLock) {
+                wasLikelyRunning = try {
+                    !settings.pausedAsStored || settings.pausedOnlyForHourlyLimit()
+                } catch (_: RuntimeException) {
+                    true
+                }
+                if (onlyIfNotPaused && !wasLikelyRunning) return
+                val wasRunning = settings.pauseForSafety()
+                val hadPendingRunning = fatalPauseWasRunning
+                fatalPauseFailed = false
+                fatalPauseWasRunning = false
+                shouldAlert = wasRunning || hadPendingRunning
+                persisted = true
+            }
+        } catch (_: RuntimeException) {
+            synchronized(fatalPauseLock) {
+                fatalPauseFailed = true
+                if (wasLikelyRunning) fatalPauseWasRunning = true
+            }
+            clearListenerConnectedIfCurrent()
+            Log.e("BarberFlow", "Não foi possível persistir a pausa; serviço interrompido.")
+            try {
+                settings.diagnostic(diagnostic)
+            } catch (_: RuntimeException) { }
+            if (wasLikelyRunning) {
+                try {
+                    if (settings.operationalEnabled) {
+                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS)
+                    }
+                } catch (_: RuntimeException) { }
+            }
+            return
+        }
+        if (!persisted) return
+        try {
+            settings.diagnostic(diagnostic)
+        } catch (_: RuntimeException) { }
+        if (shouldAlert) {
+            try {
+                RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                    settings.alertStillApplies(RobotAlertKind.FALHAS)
+                }
+            } catch (_: RuntimeException) { }
+        }
+    }
+
+    /**
+     * Quando uma falha anterior não conseguiu gravar a pausa no disco (`fatalPauseFailed`), tenta persistir
+     * novamente antes de aceitar reconexão/novo dispatcher. Se gravar, mantém o robô pausado por segurança
+     * no disco e libera `fatalPauseFailed` para que o dispatcher seja recriado quando a dona religar.
+     */
+    private fun tryRecoverFatalPause(): Boolean {
+        if (!fatalPauseFailed) return true
+        val shouldAlert: Boolean
+        try {
+            synchronized(fatalPauseLock) {
+                if (!fatalPauseFailed) return true
+                if (!settings.operationalEnabled) {
+                    fatalPauseFailed = false
+                    fatalPauseWasRunning = false
+                    return true
+                }
+                val wasRunning = settings.pauseForSafety()
+                shouldAlert = wasRunning || fatalPauseWasRunning
+                fatalPauseFailed = false
+                fatalPauseWasRunning = false
+            }
+        } catch (_: RuntimeException) {
+            clearListenerConnectedIfCurrent()
+            Log.e("BarberFlow", "Não foi possível persistir a pausa; serviço permanece interrompido.")
+            return false
+        }
+        try {
+            settings.diagnostic("Automação pausada após falha. Confira a conversa antes de retomar.")
+        } catch (_: RuntimeException) { }
+        if (shouldAlert) {
+            try {
+                RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                    settings.alertStillApplies(RobotAlertKind.FALHAS)
+                }
+            } catch (_: RuntimeException) { }
+        }
+        return true
+    }
+
+    private fun scheduleFatalPauseRecovery() {
+        if (serviceDestroyed || !fatalPauseRetryInFlight.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                tryRecoverFatalPause()
+            } finally {
+                fatalPauseRetryInFlight.set(false)
+            }
+        }
+    }
+
     private fun createOperationalDispatcher(): OperationalEventDispatcher = OperationalEventDispatcher(
         scope = scope,
         now = { clock() },
         onFatalError = {
             Log.e("BarberFlow", "Falha operacional; automação interrompida sem repetição de envio.")
-            try {
-                // Se a dona já tinha pausado, não há novidade para avisar. A pausa da hora conta como "rodando": o erro
-                // fatal a troca por uma pausa que não volta sozinha, e o aviso quieto "volta às HH:mm" ficaria mentindo.
-                val wasRunning = settings.pauseForSafety()
-                settings.diagnostic("Automação pausada após falha. Confira a conversa antes de retomar.")
-                if (wasRunning) {
-                    RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
-                }
-            } catch (_: RuntimeException) {
-                fatalPauseFailed = true
-                clearListenerConnectedIfCurrent()
-                Log.e("BarberFlow", "Não foi possível persistir a pausa; serviço interrompido.")
-            }
+            // Se a dona já tinha pausado, não há novidade para avisar. A pausa da hora conta como "rodando": o erro
+            // fatal a troca por uma pausa que não volta sozinha, e o aviso quieto "volta às HH:mm" ficaria mentindo.
+            pauseForSafetyBestEffort("Automação pausada após falha. Confira a conversa antes de retomar.")
         },
         keepAwake = { timeoutMs, block -> withCpuAwake(timeoutMs, block) },
         processAttempt = { work -> withCpuAwake { operationalAttemptHandler?.invoke(work) ?: processOperationalAttempt(work) } },
@@ -1084,6 +1180,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         synchronized(dispatcherLock) {
             serviceDestroyed = false
             fatalPauseFailed = false
+            fatalPauseWasRunning = false
+            fatalPauseRetryInFlight.set(false)
             operationalDispatcher = createOperationalDispatcher()
         }
         DataMaintenanceLock.addMaintenanceHook(maintenanceResetHook)
@@ -1108,6 +1206,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         cancelTraySweep()
         cancelOrphanConfirmations()
+        // Se uma falha fatal anterior não pôde persistir a pausa no disco, só reconecta após gravá-la;
+        // o robô segue pausado até a dona conferir, mas o dispatcher deixa de ficar travado para sempre.
+        if (fatalPauseFailed && !tryRecoverFatalPause()) return
+        // Sequência síncrona mantida de propósito: marca conectado, fecha janela/reabre vigia e varre a bandeja
+        // sob trayOrderLock antes de liberar notificações novas (ver ListenerReconnectTest).
         markListenerConnected()
         try {
             val state = watchState()
@@ -1194,10 +1297,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // Instância já destruída recebendo notificação atrasada do Android (o Handler do sistema não é limpo no
         // onDestroy): não grava sinal de vida nem pausa o robô; a instância nova relê a bandeja em onListenerConnected.
         if (serviceDestroyed) return
+        // recordAliveSignal() e trayOrderLock permanecem síncronos para preservar a ordem frente a scheduleTraySweep
+        // e a atualização imediata do sinal de vida (BlindWindowTest / ListenerReconnectTest).
         recordAliveSignal()
         synchronized(trayOrderLock) { handlePosted(sbn) }
-        // Uma pausa da hora que terminou sozinha avisa o fim aqui (a trava só grava; quem fala com o sistema é fora dela).
-        deliverPendingAlert()
+        // Dreno de sinal pendente fora da Main Thread (evita commit() de takeAlertSignal e notify() na Main Thread).
+        if (try { settings.hasAlertSignal } catch (_: RuntimeException) { false }) {
+            scope.launch { deliverPendingAlert() }
+        }
     }
 
     private fun handlePosted(sbn: StatusBarNotification?) {
@@ -1233,11 +1340,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 // Destruído no meio do caminho: teardown normal, não é falha da fila.
                 if (serviceDestroyed) return
                 if (dispatcher == null || dispatcher.isClosed) {
-                    if (!settings.paused) {
-                        settings.pauseForSafety()
-                        settings.diagnostic("Pausado: fila operacional indisponível.")
-                        // Pausa de segurança que a dona não fez: avisa. Já fora da trava (o setter terminou).
-                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS)
+                    if (fatalPauseFailed) {
+                        scheduleFatalPauseRecovery()
+                    } else {
+                        pauseForSafetyBestEffort("Pausado: fila operacional indisponível.", onlyIfNotPaused = true)
                     }
                 } else {
                     settings.diagnostic("Fila operacional momentaneamente cheia; novas mensagens serão reavaliadas.")
@@ -1257,8 +1363,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (parsed == null) return
         if (events.trySend(parsed to value.notification).isFailure) {
             if (serviceDestroyed) return
-            settings.paused = true
-            settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
+            try {
+                settings.paused = true
+                settings.diagnostic("Pausado: fila de eventos indisponível ou cheia.")
+            } catch (_: RuntimeException) {
+                Log.e("BarberFlow", "Não foi possível persistir a pausa do modo de teste.")
+            }
         }
     }
 

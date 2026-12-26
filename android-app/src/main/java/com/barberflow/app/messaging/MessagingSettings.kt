@@ -119,9 +119,15 @@ class MessagingSettings(
     val lastNotificationObservedAt: Long get() = preferences.getLong("notification_observed_at", 0)
 
     internal fun recordNotificationObservation(value: String) {
-        check(preferences.edit().putString("notification_observation", value)
-            .putLong("notification_observed_at", now()).commit())
+        // Diagnóstico informativo do modo de teste técnico: apply() mantém leitura imediata em memória
+        // sem bloquear a Main Thread em commit() síncrono de disco.
+        preferences.edit().putString("notification_observation", value)
+            .putLong("notification_observed_at", now()).apply()
     }
+
+    /** Leitura leve sem trava para evitar agendar dreno de aviso quando não há sinal pendente. */
+    internal val hasAlertSignal: Boolean
+        get() = preferences.getString(KEY_ALERT_SIGNAL, null) != null
 
     internal fun setListenerConnected(value: Boolean) {
         connected = value
