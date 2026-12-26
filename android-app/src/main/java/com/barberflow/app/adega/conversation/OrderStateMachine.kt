@@ -1596,8 +1596,9 @@ class OrderStateMachine(
                 return quantityOfferGone(state, ctx, selectedProductId, selectedVariantId, selectedTemperature)
             }
 
-            val qty = parseQuantity(input.text)
-            if (qty == null) {
+            val rawQty = parseQuantity(input.text)
+            val qtyOverflow = rawQty == null && isQuantityOverflow(input.text)
+            if (rawQty == null && !qtyOverflow) {
                 val nextInvalid = state.invalidCount + 1
                 if (nextInvalid >= 3) {
                     return loopBreaker(state, ctx)
@@ -1610,6 +1611,11 @@ class OrderStateMachine(
             }
 
             val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
+            if (qtyOverflow) {
+                if (remaining == 0) return noStockLeft(state, ctx, offer)
+                return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
+            }
+            val qty = requireNotNull(rawQty)
             if (remaining != null && qty > remaining) {
                 if (remaining == 0) return noStockLeft(state, ctx, offer)
                 return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
@@ -1620,10 +1626,12 @@ class OrderStateMachine(
                     it.variantId == offer.variant.id &&
                     it.temperature == offer.temperature
             }
-            val finalQty = if (existingIdx >= 0) state.cart[existingIdx].quantity + qty else qty
-            if (finalQty > ctx.settings.maxUnitsPerItem || finalQty > CartLine.MAX_QUANTITY) {
+            val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
+            val existingQty = if (existingIdx >= 0) state.cart[existingIdx].quantity else 0
+            if (qty > maxAllowed || qty > maxAllowed - existingQty) {
                 return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
             }
+            val finalQty = existingQty + qty
 
             val addedLine = toCartLine(offer, quantity = qty)
             val updatedCart = if (existingIdx >= 0) {
@@ -1673,8 +1681,9 @@ class OrderStateMachine(
 
         val last = state.cart.lastOrNull() ?: return openCategories(state, ctx, page = 0)
         editLastItemUnavailable(state, last, ctx)?.let { return it }
-        val qty = parseQuantity(input.text)
-        if (qty == null) {
+        val rawQty = parseQuantity(input.text)
+        val qtyOverflow = rawQty == null && isQuantityOverflow(input.text)
+        if (rawQty == null && !qtyOverflow) {
             val nextInvalid = state.invalidCount + 1
             if (nextInvalid >= 3) {
                 return loopBreaker(state, ctx)
@@ -1687,13 +1696,21 @@ class OrderStateMachine(
         }
         val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
         val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
+        if (qtyOverflow) {
+            if (remaining == 0) {
+                return OrderCheckout.removeUnavailableLine(state, last, ctx)
+            }
+            return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
+        }
+        val qty = requireNotNull(rawQty)
         if (remaining != null && qty > remaining) {
             if (remaining == 0) {
                 return OrderCheckout.removeUnavailableLine(state, last, ctx)
             }
             return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
         }
-        if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
+        val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
+        if (qty > maxAllowed) {
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
         val updatedCart = refreshCartLines(state.cart.dropLast(1) + last.copy(quantity = qty), ctx)

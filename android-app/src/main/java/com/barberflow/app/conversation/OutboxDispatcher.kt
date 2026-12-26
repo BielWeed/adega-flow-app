@@ -143,7 +143,7 @@ class OutboxDispatcher(
             catch (cancelled: CancellationException) { cancelledAfterResult = cancelled; delivered ?: throw cancelled }
             catch (_: Exception) { return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.") }
             val quotaBlocked = MessagingSettings.isQuotaUnavailable(result)
-            val attemptsBefore = maxOf(message.attempts, partners.maxOfOrNull { it.attempts } ?: 0)
+            val canRetryUnavailable = retryUnavailable && !quotaBlocked && !cancelOnUnavailable && result is SendResult.Unavailable
             // Não nulo: uma parceira caiu no meio do envio; tentar já de novo com estas que sobraram.
             val survivingPartners: List<String>? = withContext(NonCancellable) {
                 db.withTransaction {
@@ -161,13 +161,28 @@ class OutboxDispatcher(
                             partner.id.takeIf { dao.unclaimOutboxForRetry(it, 0L) == 1 }
                         }
                         survived.takeIf { mainBack && it.size < partners.size }
-                    } else if (retryUnavailable && !quotaBlocked && result is SendResult.Unavailable && attemptsBefore < 2) {
-                        val delay = if (attemptsBefore == 0) 1_000L else 5_000L
+                    } else if (canRetryUnavailable && (message.attempts < 2 || partners.any { it.attempts < 2 })) {
+                        // Avalia tentativa por linha: uma confirmação parceira esgotada vira FAILED sem encerrar
+                        // a linha principal (ex.: aviso `handoff:`) que ainda tem tentativas disponíveis.
+                        val maxRetryAttempts = (listOf(message) + partners)
+                            .filter { it.attempts < 2 }
+                            .maxOf { it.attempts }
+                        val delay = if (maxRetryAttempts == 0) 1_000L else 5_000L
                         val next = Math.addExact(now(), delay)
                         // Nada foi entregue: a linha volta com o próprio texto, e a próxima tentativa monta o texto de novo.
                         if (bodyOverwritten) dao.setClaimedOutboxBody(id, message.body)
-                        dao.retryOutbox(id, next)
-                        for (partner in partners) dao.retryOutbox(partner.id, next)
+                        if (message.attempts < 2) {
+                            dao.retryOutbox(id, next)
+                        } else {
+                            dao.finishOutbox(id, "FAILED")
+                        }
+                        for (partner in partners) {
+                            if (partner.attempts < 2) {
+                                dao.retryOutbox(partner.id, next)
+                            } else {
+                                dao.finishOutbox(partner.id, "FAILED")
+                            }
+                        }
                         null
                     } else {
                         val terminalState = when {

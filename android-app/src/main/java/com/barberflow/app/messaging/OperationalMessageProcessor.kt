@@ -1305,6 +1305,14 @@ class OperationalMessageProcessor(
                                 // gravado morreu sem sair e a loja precisa saber. Os seguintes do lote também não saem.
                                 for (j in (index + 1) until outcome.items.size) cancelItem(outcome.items[j])
                                 warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            } else if (currentState == "PENDING") {
+                                // Envio combinado em que a linha principal voltou à fila mas uma parceira esgotou tentativas e virou FAILED.
+                                val failedPartners = item.confirmationIds.filter {
+                                    db.dao().outboxMessage(it)?.state == "FAILED"
+                                }
+                                if (failedPartners.isNotEmpty()) {
+                                    warnUnsentConfirmations(expectedClient, failedPartners)
+                                }
                             }
                         }
                         return@withLock result

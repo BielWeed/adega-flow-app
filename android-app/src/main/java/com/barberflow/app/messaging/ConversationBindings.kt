@@ -9,7 +9,7 @@ import com.barberflow.app.contatos.gravarEscolhaDoDono
 import com.barberflow.app.contatos.lerAgendaParaReconhecer
 import com.barberflow.app.contatos.reconhecerNaPrimeiraMensagem
 import com.barberflow.app.contatos.separadaEventKey
-import com.barberflow.app.contatos.takeCodePointsSafe
+import com.barberflow.app.contatos.truncateLabelPreservingKey
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.AppDatabase
@@ -178,9 +178,10 @@ class ConversationBindings(
     suspend fun observe(id: String, label: String, now: Long) {
         // A agenda do celular (se o reconhecimento ou a mudança de rótulo precisar dela) é lida ANTES e FORA da transação:
         // o Room não fica preso esperando o ContentResolver.
-        val agenda = lerAgendaParaReconhecer(db, id, takeCodePointsSafe(label, 120))
+        val cleanLabel = truncateLabelPreservingKey(label, 120)
+        val agenda = lerAgendaParaReconhecer(db, id, cleanLabel)
         // Nome novo que a dona já tinha bloqueado: a conversa nasce bloqueada aqui e deixa de esperar a loja.
-        val outcome = observeEmTransacao(id, label, now, agenda)
+        val outcome = observeEmTransacao(id, cleanLabel, now, agenda)
         if (outcome.blockedByLabel) {
             onLeftWaiting(id)
             notifyCancelledConfirmations(outcome.clientId, outcome.cancelledConfirmations)
@@ -200,10 +201,10 @@ class ConversationBindings(
         // O cliente que nasce ligado continua com `nameConfirmed = false` e sem `age18ConfirmedAt`/`lgpdNoticeShownAt`: o robô de
         // pedidos pergunta o nome (com o aviso LGPD) e a idade como sempre. Nada aqui grava esses campos.
         if ((current == null || ehConversaReconhecivel(db, current)) &&
-            reconhecerNaPrimeiraMensagem(db, id, takeCodePointsSafe(label, 120), vistoEm, current, agenda)
+            reconhecerNaPrimeiraMensagem(db, id, truncateLabelPreservingKey(label, 120), vistoEm, current, agenda)
         ) return@withTransaction ObserveOutcome()
         if (current == null && dao.unknownBindingCount() >= 100) return@withTransaction ObserveOutcome()
-        val incomingLabel = takeCodePointsSafe(label, 120)
+        val incomingLabel = truncateLabelPreservingKey(label, 120)
         val preservedLabel = if (
             current != null &&
             (incomingLabel.isBlank() || incomingLabel == "Conversa") &&
