@@ -43,39 +43,43 @@ sh('logcat -c'); sh('logcat -b crash -c'); abre(); time.sleep(12)
 print(sh('dumpsys window | grep -iE "navigationBars|type=nav" | head -4')); N=nos(); print('abertura',textos(N)[:12]); foto('00-abertura')
 sh(f'am force-stop {P}'); a('root'); time.sleep(5); subprocess.run(ADB+['wait-for-device'],timeout=60)
 B=f'/data/data/{P}/databases/adega-flow.db'; dono=sh(f'stat -c %u:%g {B}')
-agora=int(time.time()); quando=(agora-48*3600)*1000
-valores=[('PIX',6000)]*9+[('PIX',7200)]+[('CARD',6000)]*6+[('CARD',7000)]+[('CASH',4000)]*5+[('CASH',4200)]
-venda='INSERT INTO orders(id,orderNumber,clientId,status,subtotalCents,depositTotalCents,deliveryFeeCents,totalCents,paymentMethod,pixPrepayRequired,neighborhoodId,neighborhoodName,deliveryAddress,deliveryReference,hasLocationPin,customerNameSnapshot,customerPhoneSnapshot,isNewCustomer,containsAlcohol,needsBottleExchange,estimatedDeliveryLabel,createdAt,acceptedAt,dispatchedAt,deliveredAt) VALUES\n'+',\n'.join(f"('ens-u{n}',{8000+n},'ens-k1','DELIVERED',{v},0,0,{v},'{m}',0,'ens-n1','Bairro Ensaio','Rua Inventada, 10','',0,'Ana Paula','34999990000',0,1,0,'40 a 60 min',{quando},{quando},{quando},{quando})" for n,(m,v) in enumerate(valores))+';\nCOMMIT;'
-t0=open('dados.sql',encoding='utf-8').read().replace('AGORA',str(agora)+'000'); assert t0.count('COMMIT;')==1
-open('/tmp/d.sql','w',encoding='utf-8').write(t0.replace('COMMIT;',venda))
-import datetime
-d=(datetime.datetime.fromtimestamp(agora-48*3600,datetime.timezone.utc)-datetime.timedelta(hours=9)).date()
-DIA=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'][d.weekday()]+f', {d.day} de '+['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'][d.month-1]
+agora=int(time.time())
+open('/tmp/d.sql','w',encoding='utf-8').write(open('dados.sql',encoding='utf-8').read().replace('AGORA',str(agora)+'000'))
 a('push','/tmp/d.sql','/data/local/tmp/d.sql'); print(sh(f'sqlite3 {B} < /data/local/tmp/d.sql'))
-sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
-diz(sh(f'sqlite3 {B} "select count(*) from products"')=='6','produtos de ensaio gravados'); sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
-sh(f'am start -W -n {P}/$(cmd package resolve-activity --brief {P} | tail -1 | cut -d/ -f2)'); time.sleep(6)
-W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:]); N=nos()
-if not textos(N): abre(); N=nos()
-esperado=(DIA,'R$ 1.284 em 23 pedidos','Pix R$ 612 · Cartão R$ 430 · Dinheiro R$ 242'); foto('01-pedidos')
-def fim(nome):
+def arruma(): sh(f'chown {dono} /data/data/{P}/databases/*; restorecon -R /data/data/{P}/databases')
+arruma(); diz(sh(f'sqlite3 {B} "select totalCents from orders where orderNumber=9001"')=='123450','pedido de ensaio gravado'); arruma()
+W,H=map(int,re.findall(r'\d+',sh('wm size'))[-2:])
+def desce(): sh(f'input swipe {W//2} {int(H*.70)} {W//2} {int(H*.35)} 300'); time.sleep(1.2)
+def rola(txt,exato=True,vezes=12):
+    for _ in range(vezes):
+        q=[n for n in achar(nos(),txt,exato) if cx(n)[3]<=H]
+        if q: return q[-1]
+        desce()
+def serie(nome,n=6):
     antes=None
-    for k in range(9):
-        sh(f'input swipe {W//2} {int(H*.72)} {W//2} {int(H*.30)} 300'); time.sleep(1); T=textos(nos())
+    for k in range(n):
+        T=[(x['text'],x['bounds']) for x in nos() if x.get('text')]
         if T==antes: break
-        antes=T
-    foto(nome); return antes
-T=fim('02-fim'); print(T)
-for t in esperado: diz(t in T,'no fim da lista: '+t)
-for _ in range(9): sh(f'input swipe {W//2} {int(H*.35)} {W//2} {int(H*.75)} 200')
-time.sleep(1); q=[]
-for _ in range(5):
-    q=[n for n in nos() if n['text']=='Ver todos']
-    if q: break
-    sh(f'input swipe {W//2} {int(H*.6)} {W//2} {int(H*.45)} 300'); time.sleep(1)
-diz(bool(q),'achou Ver todos')
+        foto(f'{nome}-{k}'); antes=T; desce()
+abre(); N=nos()
+for x in N:
+    if x['text'] in ('Recusar','Aceitar','CLIENTE NOVO') or '9001' in x['text'] or '1.234' in x['text']: print('pedido novo',x['text'],x['bounds'])
+serie('10-pedidos',5)
+for num,nome in (('9001','20-novo'),('9002','30-preparo')):
+    sh(f'am force-stop {P}'); abre(); q=rola('#'+num,False) or rola(num,False,4); diz(q is not None,'achou '+num)
+    if q is not None: tap(q); time.sleep(1); serie(nome,7)
+sh(f'am force-stop {P}'); abre(); q=achar(nos(),'Instalação',False); diz(bool(q),'achou Instalação')
 if q:
-    tap(q[-1]); T=fim('03-fim-ver-todos'); print(T)
-    for t in esperado: diz(t in T,'no fim, com Ver todos: '+t)
-    diz(DIA in T and T.index(DIA)>max([k for k,x in enumerate(T) if '#9003' in x or 'Ana Paula' in x] or [-1]),'depois dos encerrados')
+    tap(q[-1]); q=rola('Cópia de segurança'); diz(q is not None,'achou Cópia')
+    if q is not None:
+        tap(q); q=rola('Apagar dados do aparelho'); diz(q is not None,'achou Apagar')
+        if q is not None:
+            tap(q); foto('40-apagar'); T=nos(); print([(x['text'][:40],x['bounds']) for x in T if x['text']])
+            for t in ('Cancelar','Apagar dados'): diz(any(x['text']==t for x in T),'janela mostra '+t)
+sh(f'am force-stop {P}'); time.sleep(1); sh(f'rm -f {B}-wal {B}-shm; dd if=/dev/urandom of={B} bs=4096 count=8 conv=notrunc'); arruma()
+abre(); time.sleep(6); foto('50-danificado'); print(textos(nos()))
+q=rola('Começar do zero'); diz(q is not None,'achou Começar do zero')
+if q is not None:
+    tap(q); foto('51-zero'); T=nos(); print([(x['text'][:40],x['bounds']) for x in T if x['text']])
+    for t in ('Voltar','Sim, começar do zero'): diz(any(x['text']==t for x in T),'janela mostra '+t)
 q=sh('logcat -d -b crash').count(P); diz(q==0,f'travamentos {q}'); sys.exit(1 if ruim else 0)
