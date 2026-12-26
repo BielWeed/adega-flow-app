@@ -66,6 +66,22 @@ class NameAndHumanCommandTest {
     }
 
     @Test
+    fun `a holiday wish is never saved as the name`() {
+        listOf(
+            "Feliz ano novo!", "feliz ano novo 🎉", "FELIZ ANO NOVO", "Um feliz ano novo", "Feliz ano", "Bom ano novo", "Próspero ano novo",
+            "Ótimo ano novo", "Feliz Natal", "Um bom Natal", "Boas festas!", "Boas entradas", "Feliz virada", "Boa virada",
+            "Bom feriado", "Bom domingo", "Bom fim de semana", "Bom final de semana", "Feliz Páscoa", "Feliz dia das mães",
+        ).forEach(::assertNotAName)
+    }
+
+    @Test
+    fun `names that share a word with a wish are still confirmed`() {
+        listOf("Feliz", "Ana Feliz", "Natal", "Natal Souza", "João Bom", "Boaventura", "Domingos", "Pascoal", "Ana Festas").forEach {
+            assertEquals(it, listOf(OrderEffect.ConfirmName(it)), answer(it).effects)
+        }
+    }
+
+    @Test
     fun `a real name is still confirmed`() {
         val d = answer("Lucas")
         assertEquals(listOf(OrderEffect.ConfirmName("Lucas")), d.effects)
