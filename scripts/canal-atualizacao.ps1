@@ -39,7 +39,11 @@ function Parar([string]$motivo) {
 function Nativo([string]$falha, [scriptblock]$comando) {
   $ErrorActionPreference = 'Continue'
   $global:LASTEXITCODE = 1
-  & $comando
+  try {
+    & $comando
+  } catch {
+    Parar "$falha ($($_.Exception.Message))."
+  }
   if ($global:LASTEXITCODE -ne 0) { Parar "$falha (codigo $global:LASTEXITCODE)." }
 }
 
@@ -67,8 +71,14 @@ function Ler-Manifesto([string]$arquivo) {
   } catch {
     Parar "nao consegui ler o manifesto $arquivo. Nada foi enviado."
   }
-  foreach ($campo in 'versionCode', 'versionName', 'issuedAt', 'sha256', 'downloadUrl') {
+  foreach ($campo in 'versionCode', 'versionName', 'issuedAt', 'expiresAt', 'packageName', 'sha256', 'downloadUrl') {
     if (-not $m.$campo) { Parar "o manifesto $arquivo nao tem o campo $campo. Nada foi enviado." }
+  }
+  if ($m.packageName -ne $Pacote) {
+    Parar "o manifesto $arquivo e' do aplicativo $($m.packageName), nao de $Pacote. Nada foi enviado."
+  }
+  if (-not ($m.expiresAt -gt $m.issuedAt)) {
+    Parar "o manifesto $arquivo tem expiresAt invalido (nao e' depois de issuedAt). Nada foi enviado."
   }
   return $m
 }
@@ -186,6 +196,9 @@ if ($Passo -eq 'assinar') {
     if ($lido.pacote -ne $Pacote -or $lido.versionName -ne $Versao) {
       Parar "o APK da Release v$Versao e' $($lido.pacote) $($lido.versionName). Nada foi assinado."
     }
+    if (-not ($lido.versionCode -lt $velho.versionCode)) {
+      Parar "retirada pede versionCode menor que o do canal ($($velho.versionCode)). Nada foi assinado."
+    }
     Gravar-Metadados $lido.versionCode $lido.versionName
   } elseif (-not (Test-Path -LiteralPath $apk) -or -not (Test-Path -LiteralPath $metadados)) {
     Parar "faltam android-app-release.apk e output-metadata.json em $trabalho."
@@ -240,6 +253,20 @@ switch ($Modo) {
   }
   'retirar' {
     if (-not ($novo.versionCode -lt $velho.versionCode)) { Parar "retirada pede versionCode menor que o do canal. Nada foi enviado." }
+    $prefAnterior = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 1
+    try {
+      $null = & gh release view "v$($velho.versionName)" --repo $RepoGitHub 2>&1
+      $releaseViewExit = $LASTEXITCODE
+    } catch {
+      $ErrorActionPreference = $prefAnterior
+      Parar "nao consegui conferir se a Release v$($velho.versionName) foi apagada ($($_.Exception.Message)). Nada foi enviado."
+    }
+    $ErrorActionPreference = $prefAnterior
+    if ($releaseViewExit -eq 0) {
+      Parar "a Release v$($velho.versionName) ainda existe no GitHub. Apague-a antes (passo R0). Nada foi enviado."
+    }
     $mensagem = "Canal: retirada da versao posterior a $Versao"
   }
   'reassinar' {

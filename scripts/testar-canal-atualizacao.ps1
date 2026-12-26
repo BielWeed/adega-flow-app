@@ -266,10 +266,14 @@ exit 0
   Canal enviar retirar 0.3.9 $base; Para 'Release trocada depois de assinar' 'NAO e'' o do manifesto'
   Intacto 'Release trocada' $antes
   Release 21 '0.3.9'
+  Canal enviar retirar 0.3.9 $base; Para 'Release retirada ainda existe no GitHub' 'passo R0'
+  Intacto 'Release retirada ainda existe' $antes
+  SemRelease '0.4.0'
   Canal enviar retirar 0.3.9 $base; Passa 'enviar retirada'
   Confere 'o canal voltou a 0.3.9 (21)' ((NoAr).versionCode -eq 21) (NoAr)
   Release 23 '0.4.1'; $antes = Cabeca
-  Canal assinar retirar 0.4.1 $base; Canal enviar retirar 0.4.1 $base; Para 'retirada para versao maior' 'retirada pede versionCode menor'
+  Canal assinar retirar 0.4.1 $base; Para 'retirada para versao maior ja para ao assinar' 'retirada pede versionCode menor'
+  Confere 'e o manifesto de retirada maior nao ficou salvo' (-not (Test-Path "$base\retirada\manifest.json")) 'sobrou'
   Intacto 'retirada para versao maior' $antes
 
   '=== reassinar'
@@ -298,7 +302,29 @@ exit 0
   $antes = Cabeca
   Canal enviar reassinar 0.3.9 $r; Para 'canal sem issuedAt' 'nao tem o campo issuedAt'
   Intacto 'canal sem issuedAt' $antes
-  git -C "$T\semente" revert --no-edit HEAD | Out-Null
+  $semExp = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":1000,"sha256":"a","downloadUrl":"https://x"}'))
+  Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$semExp`",`"signature`":`"AAAA`"}"
+  git -C "$T\semente" commit --quiet -am 'sem expiresAt'
+  git -C "$T\semente" push --quiet $remoto canal-atualizacao
+  $antes = Cabeca
+  Canal enviar reassinar 0.3.9 $r; Para 'canal sem expiresAt' 'nao tem o campo expiresAt'
+  Intacto 'canal sem expiresAt' $antes
+  $expRuim = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":2000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}'))
+  Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$expRuim`",`"signature`":`"AAAA`"}"
+  git -C "$T\semente" commit --quiet -am 'expiresAt invalido'
+  git -C "$T\semente" push --quiet $remoto canal-atualizacao
+  $antes = Cabeca
+  Canal enviar reassinar 0.3.9 $r; Para 'canal com expiresAt nao maior que issuedAt' 'expiresAt invalido'
+  Intacto 'canal com expiresAt invalido' $antes
+  $pkgRuim = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"packageName":"com.outro.app","versionCode":21,"versionName":"0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}'))
+  Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$pkgRuim`",`"signature`":`"AAAA`"}"
+  git -C "$T\semente" commit --quiet -am 'packageName errado'
+  git -C "$T\semente" push --quiet $remoto canal-atualizacao
+  $antes = Cabeca
+  Canal enviar reassinar 0.3.9 $r; Para 'canal com outro packageName' 'com.outro.app'
+  Intacto 'canal com outro packageName' $antes
+  git -C "$T\semente" checkout --quiet HEAD~4 -- manifest.json
+  git -C "$T\semente" commit --quiet -m 'restaura manifesto valido'
   git -C "$T\semente" push --quiet $remoto canal-atualizacao
 
   '=== parametros vazios ou ruins nao chegam a rodar'
@@ -324,7 +350,7 @@ exit 0
   Set-Location $repo
   $v = '0.4.0'; $out = "$T\doc-out"; Build $out 22 '0.4.0'
   Doc assinar publicar; Doc enviar publicar
-  $ant = '0.3.9'; $base = "$T\doc-base"; Release 21 '0.3.9'
+  $ant = '0.3.9'; $base = "$T\doc-base"; Release 21 '0.3.9'; SemRelease '0.4.0'
   Doc assinar retirar; Doc enviar retirar
   $v = '0.3.9'; $pasta = "$T\doc-reas"
   Doc assinar reassinar; Doc enviar reassinar
