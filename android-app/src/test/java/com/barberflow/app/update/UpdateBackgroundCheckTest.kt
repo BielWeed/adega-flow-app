@@ -887,6 +887,32 @@ class UpdateBackgroundCheckTest {
         assertEquals("falhou: a próxima abertura ainda pode tentar", 0L, store.readLastCheckMs())
     }
 
+    @Test(timeout = 30_000)
+    fun `third background check still succeeds after two DNS-like timeouts`() {
+        val block = CountDownLatch(1)
+        try {
+            UpdateBackgroundCheck.fetchTimeoutMs = 100L
+            UpdateBackgroundCheck.connectionOpener = {
+                block.await(5, TimeUnit.SECONDS)
+                throw IOException("late")
+            }
+
+            assertFalse(UpdateBackgroundCheck.runIfDue(context))
+            clock += UpdateBackgroundCheck.INTERVAL_MS + 1L
+            assertFalse(UpdateBackgroundCheck.runIfDue(context))
+
+            val body = signedManifest(versionCode = installedVersion + 1)
+            UpdateBackgroundCheck.fetchTimeoutMs = UpdateBackgroundCheck.HARD_TIMEOUT_MS
+            UpdateBackgroundCheck.connectionOpener = { FakeConnection(200, body, body.length.toLong()) }
+            clock += UpdateBackgroundCheck.INTERVAL_MS + 1L
+
+            assertTrue("a 3a chamada nao pode ficar travada apos 2 timeouts", UpdateBackgroundCheck.runIfDue(context))
+            assertNotNull(updateNotification())
+        } finally {
+            block.countDown()
+        }
+    }
+
     private class FakeConnection(
         private val code: Int,
         private val body: String,

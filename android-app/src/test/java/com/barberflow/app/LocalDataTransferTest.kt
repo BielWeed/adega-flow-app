@@ -16,7 +16,9 @@ import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.clientesconversas.ConversaEstado
 import com.barberflow.app.clientesconversas.estadoDaConversa
 import com.barberflow.app.clientesconversas.seloComVoce
+import com.barberflow.app.contatos.devolvidaEventKey
 import com.barberflow.app.contatos.ehConversaDaDonaSemCliente
+import com.barberflow.app.contatos.ehConversaReconhecivel
 import com.barberflow.app.conversas.waitingForStore
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.adega.data.ErasedClientEntity
@@ -3290,6 +3292,62 @@ class LocalDataTransferTest {
         } finally {
             first.close()
             second.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `restore keeps returned owner-only conversation with devolvida mark and drops one without mark`() = runBlocking<Unit> {
+        val src = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val dst = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val tGen = 1_800_000_000_000L
+            val tRestore = tGen + 60_000L
+            val chatComMarca = "wa:" + "1".repeat(64)
+            val chatSemMarca = "wa:" + "2".repeat(64)
+            src.dao().saveSettings(BotSettingsEntity())
+            src.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatComMarca,
+                    displayLabel = "Ana Devolvida",
+                    clientId = null,
+                    paused = false,
+                    lastSeenAt = tGen,
+                    automationSince = tGen,
+                    lastProcessedAt = 0L,
+                    blocked = false,
+                    pausedAt = 0L,
+                ),
+            )
+            src.dao().insertEvent(InboundEventEntity(devolvidaEventKey(chatComMarca, tGen), tGen))
+            src.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatSemMarca,
+                    displayLabel = "Sem Marca",
+                    clientId = null,
+                    paused = false,
+                    lastSeenAt = tGen,
+                    automationSince = tGen,
+                    lastProcessedAt = 0L,
+                    blocked = false,
+                    pausedAt = 0L,
+                ),
+            )
+
+            val bytes = LocalDataTransfer(src, context = context, now = { tGen }).exportJson().toByteArray(Charsets.UTF_8)
+            val validated = LocalDataTransfer(dst, context = context, now = { tRestore })
+                .validateBackupStream(ByteArrayInputStream(bytes))
+            LocalDataTransfer(dst, context = context, now = { tRestore }).restoreValidated(validated, context)
+
+            val restored = dst.dao().messagingBinding(chatComMarca)
+            assertNotNull("conversa devolvida com marca devolvida: deve ser restaurada", restored)
+            assertFalse(restored!!.paused)
+            assertEquals(tRestore, restored.automationSince)
+            assertTrue("deve seguir reconhecivel na proxima mensagem", ehConversaReconhecivel(dst, restored))
+            assertEquals(1, dst.dao().inboundEventCount(devolvidaEventKey(chatComMarca, tRestore)))
+            assertNull("conversa sem cliente e sem marca devolvida: continua descartada", dst.dao().messagingBinding(chatSemMarca))
+        } finally {
+            src.close()
+            dst.close()
         }
     }
 
