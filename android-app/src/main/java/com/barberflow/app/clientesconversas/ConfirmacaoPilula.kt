@@ -3,6 +3,7 @@ package com.barberflow.app.clientesconversas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +36,8 @@ import com.barberflow.app.ui.RapidTapGuard
 
 /** A partir daqui os dois botões vão um embaixo do outro (o desenho empilha quando o texto não cabe lado a lado). */
 private const val ESCALA_BOTOES_EMPILHADOS = 1.3f
+private val VAO_ENTRE_BOTOES = 12.dp
+private val RESPIRO_DA_PILULA = 16.dp
 
 /**
  * A confirmação das folhas da tela Clientes, como no desenho (05, 04h): título, explicação e dois botões em pílula,
@@ -54,7 +58,9 @@ internal fun ConfirmacaoPilula(
     onCancelar: () -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    val empilha = LocalDensity.current.fontScale >= ESCALA_BOTOES_EMPILHADOS
+    val densidade = LocalDensity.current
+    val medidor = rememberTextMeasurer()
+    val estiloDoBotao = estiloDaPilula()
     // Já nasce marcado: impede que o segundo toque de quem abriu o diálogo confirme sem a dona ler.
     val tapGuard = remember { RapidTapGuard().apply { screenChanged() } }
     // Largura nossa (24 dp de cada lado, como no desenho) em vez da do sistema, que varia de aparelho para aparelho.
@@ -96,21 +102,34 @@ internal fun ConfirmacaoPilula(
                         borda = null,
                     )
                 }
-                if (empilha) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        cancelar(Modifier.fillMaxWidth())
-                        acao(Modifier.fillMaxWidth())
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    // A maior palavra de cada botão tem de caber na metade da largura, senão "Desbloquear" parte no meio.
+                    val espacoDoTexto = with(densidade) { ((maxWidth - VAO_ENTRE_BOTOES) / 2 - RESPIRO_DA_PILULA * 2).toPx() }
+                    val maiorPalavra = remember(confirmar, estiloDoBotao, densidade) {
+                        (ClientesTextos.CANCELAR.split(' ') + confirmar.split(' ')).maxOf { medidor.measure(it, estiloDoBotao).size.width }
                     }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        cancelar(Modifier.weight(1f))
-                        acao(Modifier.weight(1f))
+                    if (densidade.fontScale >= ESCALA_BOTOES_EMPILHADOS || maiorPalavra > espacoDoTexto) {
+                        Column(verticalArrangement = Arrangement.spacedBy(VAO_ENTRE_BOTOES)) {
+                            cancelar(Modifier.fillMaxWidth())
+                            acao(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(VAO_ENTRE_BOTOES),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            cancelar(Modifier.weight(1f))
+                            acao(Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun estiloDaPilula() = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium)
 
 @Composable
 private fun Pilula(
@@ -132,12 +151,12 @@ private fun Pilula(
         border = borda,
     ) {
         Box(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = RESPIRO_DA_PILULA, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = rotulo,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                style = estiloDaPilula(),
                 color = tom,
                 textAlign = TextAlign.Center,
             )

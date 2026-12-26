@@ -20,7 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** As quatro abas da barra inferior. [HOME] é a aba inicial: voltar de outra aba traz para ela e voltar dela fecha o app. */
@@ -75,6 +78,9 @@ fun AppShell(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (destination is Destination.Tab) {
+                // Teto pela largura da tela: com a letra do celular grande, "Cardápio" não pode partir dentro da aba.
+                val teto = (LocalConfiguration.current.screenWidthDp / 22f).dp
+                val tamanhoDoRotulo = with(LocalDensity.current) { minOf(12.sp.toDp(), teto).toSp() }
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     MainTab.entries.forEach { tab ->
                         val selected = destination.tab == tab
@@ -84,8 +90,9 @@ fun AppShell(
                             icon = { Icon(tab.icon(), contentDescription = null) },
                             label = {
                                 Text(tab.label, style = MaterialTheme.typography.labelMedium.copy(
-                                    letterSpacing = 0.sp, fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium))
+                                    letterSpacing = 0.sp, fontSize = tamanhoDoRotulo, lineHeight = tamanhoDoRotulo * 4 / 3,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                                    maxLines = 1, softWrap = false)
                             },
                         )
                     }

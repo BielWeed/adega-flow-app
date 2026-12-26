@@ -95,6 +95,7 @@ import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.safeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
@@ -761,30 +762,41 @@ internal fun PedidosActionBanner(
             // Cor sozinha não basta para quem não a enxerga: o leitor de tela também diz que está em destaque.
             .semantics { if (highlighted) stateDescription = "Em destaque" },
     ) {
-        Row(
+        // Com letra grande a ação desce para baixo do texto; ao lado, ela deixava o texto tão estreito que partia palavra.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (highlighted) BarberColors.WaitingDot else MaterialTheme.colorScheme.primary),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onPrimaryContainer,
+            AoLadoOuEmbaixo(
+                principal = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (highlighted) BarberColors.WaitingDot else MaterialTheme.colorScheme.primary),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                },
+                lateral = {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (highlighted) BarberColors.WaitingTitle else MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                vao = 12.dp,
+                vaoEmbaixo = 8.dp,
             )
         }
     }
