@@ -3297,6 +3297,7 @@ class LocalDataTransferTest {
 
     @Test(timeout = 30_000)
     fun `restore keeps returned owner-only conversation with devolvida mark and drops one without mark`() = runBlocking<Unit> {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val src = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         val dst = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
