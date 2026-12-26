@@ -184,32 +184,21 @@ internal data class CardapioStockBadge(
     val tone: StockBadgeTone,
 )
 
-/**
- * O que a dona marcou em falta nesta embalagem, com as mesmas palavras da folha do produto; `null` = nada. Temperatura sem
- * preço não é falta: o robô nunca a vendeu.
- */
-private fun variantMissingText(product: Product, variant: ProductVariant): String? {
-    if (!product.temperatureApplies) return if (variant.naturalInStock) null else MISSING_ALL
-    val naturalSold = variant.naturalPriceCents != null
-    val coldSold = variant.coldPriceCents != null
-    val naturalAvailable = naturalSold && variant.naturalInStock
-    val coldAvailable = coldSold && variant.coldInStock
-    return when {
-        !naturalAvailable && !coldAvailable -> MISSING_ALL
-        coldSold && !coldAvailable -> "Gelada em falta"
-        naturalSold && !naturalAvailable -> "Natural em falta"
-        else -> null
+private fun isVariantManuallyOutOfStock(product: Product, variant: ProductVariant): Boolean {
+    if (!product.temperatureApplies) {
+        return !variant.naturalInStock
     }
+    val naturalAvailable = variant.naturalPriceCents != null && variant.naturalInStock
+    val coldAvailable = variant.coldPriceCents != null && variant.coldInStock
+    return !naturalAvailable && !coldAvailable
 }
 
-private const val MISSING_ALL = "Em falta"
-
 /**
- * Selos de estoque na linha do produto do Cardápio:
- * - "Em falta" do produto inteiro vence e não mostra selos;
- * - embalagem marcada em falta mostra o selo com ou sem contagem, e vence a contagem;
- * - só a gelada (ou só a natural) em falta: mostra o que falta e, se há contagem, quantas restam;
- * - `0` (esgotado) mostra só "Esgotado" em vermelho; `1` mostra "Resta 1"; `N > 1` mostra "Restam N".
+ * Selos de contagem de estoque na linha do produto do Cardápio:
+ * - "Em falta" do produto inteiro vence e não mostra selos de contagem;
+ * - embalagem sem contagem (`stockCount == null`) não mostra selo;
+ * - embalagem marcada manualmente em falta vence a contagem na exibição;
+ * - `0` (esgotado) mostra "Esgotado" em vermelho; `1` mostra "Resta 1"; `N > 1` mostra "Restam N".
  * Quando o produto tem mais de uma embalagem ativa, inclui o nome da embalagem no selo.
  */
 internal fun productStockBadges(
@@ -221,18 +210,25 @@ internal fun productStockBadges(
         .filter { it.productId == product.id && it.active }
         .sortedBy { it.sortOrder }
     val includeVariantLabel = active.size > 1
-    return active.flatMap { variant ->
-        val count = variant.stockCount
+    return active.mapNotNull { variant ->
+        val count = variant.stockCount ?: return@mapNotNull null
         val prefix = if (includeVariantLabel) "${variant.label.trim()} · " else ""
-        val missing = variantMissingText(product, variant)
         when {
-            missing == MISSING_ALL -> listOf(CardapioStockBadge("$prefix$missing", StockBadgeTone.SOLD_OUT))
-            variant.isSoldOut -> listOf(CardapioStockBadge("${prefix}Esgotado", StockBadgeTone.SOLD_OUT))
-            else -> listOfNotNull(
-                missing?.let { CardapioStockBadge("$prefix$it", StockBadgeTone.SOLD_OUT) },
-                count?.let {
-                    CardapioStockBadge(if (it == 1) "${prefix}Resta 1" else "${prefix}Restam $it", StockBadgeTone.LOW)
-                },
+            isVariantManuallyOutOfStock(product, variant) -> CardapioStockBadge(
+                text = "${prefix}Em falta",
+                tone = StockBadgeTone.SOLD_OUT,
+            )
+            variant.isSoldOut || count <= 0 -> CardapioStockBadge(
+                text = "${prefix}Esgotado",
+                tone = StockBadgeTone.SOLD_OUT,
+            )
+            count == 1 -> CardapioStockBadge(
+                text = "${prefix}Resta 1",
+                tone = StockBadgeTone.LOW,
+            )
+            else -> CardapioStockBadge(
+                text = "${prefix}Restam $count",
+                tone = StockBadgeTone.LOW,
             )
         }
     }
@@ -944,7 +940,8 @@ private fun CardapioStockBadgePill(badge: CardapioStockBadge) {
             } else {
                 BarberColors.WaitingTitle
             },
-            // Sem limite de linhas: o que falta vem no fim, depois do nome da embalagem, e um corte esconderia justamente isso.
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
