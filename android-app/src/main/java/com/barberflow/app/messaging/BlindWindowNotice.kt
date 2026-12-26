@@ -104,6 +104,8 @@ internal class BlindWindowNotice(
     fun clear() = synchronized(LOCK) {
         cancelScheduledPostLocked()
         deliveryGeneration += 1L
+        clearGeneration += 1L
+        lastClearDeliveryGeneration = deliveryGeneration
         cancelNotification()
         try {
             preferences.edit().clear().apply()
@@ -146,14 +148,14 @@ internal class BlindWindowNotice(
     private fun postPending(self: Runnable) {
         // Fase 1 (sob LOCK): apenas valida o agendamento e tira um retrato leve das preferências.
         // Mantido no MainLooper por causa do contrato de consolidação do Handler; parse JSON e IPCs saem do LOCK.
-        val snapshot: Pair<String?, Long> = synchronized(LOCK) {
+        val snapshot: Triple<String?, Long, Long> = synchronized(LOCK) {
             if (scheduledPost !== self) return
             scheduledPost = null
             scheduledHandler = null
             if (!preferences.getBoolean(KEY_POST_PENDING, false)) return
-            preferences.getString(KEY_ENTRIES, null) to deliveryGeneration
+            Triple(preferences.getString(KEY_ENTRIES, null), deliveryGeneration, clearGeneration)
         }
-        val (rawEntries, expectedGeneration) = snapshot
+        val (rawEntries, expectedGeneration, expectedClearGeneration) = snapshot
         try {
             // Fase 2 (fora de LOCK): parse JSON, checagens de canal/permissão, montagem e entrega.
             val entries = parseEntries(rawEntries)
@@ -171,9 +173,16 @@ internal class BlindWindowNotice(
             val notification = build(entries.map { it.second })
             if (synchronized(LOCK) { deliveryGeneration != expectedGeneration }) return
             deliver(notification)
-            // Fase 3 (sob LOCK): só limpa depois de entregar e se nenhum record()/clear() entrou no meio.
+            // Fase 3 (sob LOCK): se um clear() (LGPD/restauração) ocorreu entre a checagem e deliver(), cancela
+            // imediatamente para não deixar nomes apagados reaparecerem na bandeja; só limpa post_pending se intacto.
             synchronized(LOCK) {
-                if (deliveryGeneration == expectedGeneration) {
+                if (clearGeneration != expectedClearGeneration &&
+                    deliveryGeneration == lastClearDeliveryGeneration
+                ) {
+                    cancelNotification()
+                } else if (clearGeneration == expectedClearGeneration &&
+                    deliveryGeneration == expectedGeneration
+                ) {
                     preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
                 }
             }
@@ -292,6 +301,8 @@ internal class BlindWindowNotice(
         private const val TAG = "BlindWindowNotice"
         private val LOCK = Any()
         private var deliveryGeneration: Long = 0L
+        private var clearGeneration: Long = 0L
+        private var lastClearDeliveryGeneration: Long = -1L
         private var scheduledHandler: Handler? = null
         private var scheduledPost: Runnable? = null
         const val CHANNEL_ID = "clientes_sem_resposta"

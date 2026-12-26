@@ -20,6 +20,7 @@ import com.barberflow.app.update.UpdateNotification
 import java.time.ZoneId
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
@@ -63,7 +64,11 @@ internal object RobotWatchdog {
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "robo-vigia").apply { isDaemon = true } }
     // Fila própria para boot/atualização/mudança de hora não ficarem presos atrás de uma consulta de rede de 6 s no TICK.
     private val eventWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "robo-vigia-eventos").apply { isDaemon = true } }
-    private val goAsyncTimer = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "robo-vigia-teto").apply { isDaemon = true } }
+    private val goAsyncTimer = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "robo-vigia-teto").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+    }
     private val defaultBackground: (Runnable) -> Unit = { task -> worker.execute(task) }
 
     /** Costura de teste: roda na hora. Por padrão, thread própria (lê a licença do disco e fala com o sistema). */

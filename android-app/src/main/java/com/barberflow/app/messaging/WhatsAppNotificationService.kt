@@ -1171,7 +1171,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (serviceDestroyed || fatalPauseFailed) return null
         val current = operationalDispatcher ?: return null
         if (!current.isClosed) return current
-        if (!current.isFatalHandled || settings.paused) return current
+        val isPaused = try {
+            settings.paused
+        } catch (_: RuntimeException) {
+            return null
+        }
+        if (!current.isFatalHandled || isPaused) return current
         createOperationalDispatcher().also { operationalDispatcher = it }
     }
 
@@ -1179,11 +1184,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
         super.onCreate()
         synchronized(dispatcherLock) {
             serviceDestroyed = false
-            fatalPauseFailed = false
-            fatalPauseWasRunning = false
-            fatalPauseRetryInFlight.set(false)
             operationalDispatcher = createOperationalDispatcher()
         }
+        synchronized(fatalPauseLock) {
+            fatalPauseFailed = false
+            fatalPauseWasRunning = false
+        }
+        fatalPauseRetryInFlight.set(false)
         DataMaintenanceLock.addMaintenanceHook(maintenanceResetHook)
         scope.launch {
             for ((message, notification) in events) {

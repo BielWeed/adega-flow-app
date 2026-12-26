@@ -241,11 +241,8 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
     }
 
     internal fun clearActiveInstallSession() {
-        if (!prefs.contains(KEY_ACTIVE_INSTALL_SESSION_ID) &&
-            !prefs.contains(KEY_ACTIVE_INSTALL_VERSION_CODE)
-        ) {
-            return
-        }
+        // Sem retorno antecipado parcial e com commit() síncrono para remover inclusive chaves órfãs
+        // antes de o processo poder ser morto ou um evento atrasado ser reidratado.
         prefs.edit()
             .remove(KEY_ACTIVE_INSTALL_SESSION_ID)
             .remove(KEY_ACTIVE_INSTALL_VERSION_CODE)
@@ -253,7 +250,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
             .remove(KEY_ACTIVE_INSTALL_DOWNLOAD_URL)
             .remove(KEY_ACTIVE_INSTALL_SHA256)
             .remove(KEY_ACTIVE_INSTALL_EXPIRES_AT)
-            .apply()
+            .commit()
     }
 
     companion object {

@@ -47,6 +47,7 @@ internal object BancoDanificado {
 
     private val trava = Any()
     private val estado = MutableStateFlow<DanoNoBanco?>(null)
+    private val reinicioPendenteState = MutableStateFlow(false)
     // Conexões já guardadas: um segundo aviso atrasado da mesma conexão não pode levar embora o arquivo novo.
     private val tratadas = Collections.newSetFromMap(WeakHashMap<SupportSQLiteDatabase, Boolean>())
 
@@ -55,8 +56,16 @@ internal object BancoDanificado {
 
     private val renomearPadrao: (File, File) -> Boolean = { de, para -> de.renameTo(para) }
     private val sairDoProcessoPadrao: () -> Unit = { Runtime.getRuntime().exit(0) }
-    internal val reabrirAppPadrao: (Context) -> Unit = { context ->
-        runCatching { Thread.sleep(300) } // O que foi gravado com apply() ainda pode estar a caminho do disco.
+    internal val reabrirAppPadrao: (Context) -> Unit = { context -> tentarReabrirApp(context) }
+
+    /**
+     * Tenta reiniciar o app em processo novo e só encerra o atual se `startActivity` foi aceito
+     * (evita deixar o app morto quando o Android bloqueia abertura em segundo plano por BAL).
+     */
+    internal fun tentarReabrirApp(context: Context, aguardarApply: Boolean = true): Boolean {
+        if (aguardarApply) {
+            runCatching { Thread.sleep(300) } // O que foi gravado com apply() ainda pode estar a caminho do disco.
+        }
         val abriu = runCatching {
             val tela = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component
                 ?: return@runCatching false
@@ -66,10 +75,19 @@ internal object BancoDanificado {
             Log.w("BancoDanificado", "não deu para reabrir o app (${error.javaClass.simpleName}); mantendo processo vivo")
             false
         }
-        // Só encerra o processo se a reabertura foi aceita: bloqueio por BAL em segundo plano não pode deixar o app morto.
         if (abriu) {
             sairDoProcesso()
         }
+        return abriu
+    }
+
+    /** Ação do botão em primeiro plano quando a reabertura automática foi bloqueada (ex.: BAL). */
+    internal fun reabrirAgora(context: Context): Boolean {
+        val abriu = tentarReabrirApp(context, aguardarApply = false)
+        if (!abriu) {
+            synchronized(trava) { reinicioPendenteState.value = true }
+        }
+        return abriu
     }
 
     /** Costura de teste: a troca de nome que pode falhar. */
@@ -127,6 +145,7 @@ internal object BancoDanificado {
     /** Só para teste: devolve o singleton ao estado inicial para não vazar entre classes na mesma JVM. */
     internal fun resetForTest() = synchronized(trava) {
         estado.value = null
+        reinicioPendenteState.value = false
         trocadoEmUso = false
         tratadas.clear()
         renomear = renomearPadrao
@@ -135,6 +154,9 @@ internal object BancoDanificado {
         relogio = System::currentTimeMillis
         modificadoEm = File::lastModified
     }
+
+    /** Verdadeiro quando a marca já saiu após troca em uso, mas o reinício do processo falhou (ex.: BAL). */
+    internal fun observarReinicioPendente(): StateFlow<Boolean> = reinicioPendenteState
 
     /** A marca para a tela: acende também se o dano aparecer com o app aberto. */
     fun observar(context: Context): StateFlow<DanoNoBanco?> {
@@ -198,15 +220,28 @@ internal object BancoDanificado {
             val emUso = trocadoEmUso
             if (!emUso) {
                 estado.value = null
+                reinicioPendenteState.value = false
             }
             emUso
         }
         if (!precisaReabrir) return SaidaDoDano.LIBERADO
-        reabrirApp(app)
+        val abriu = if (reabrirApp === reabrirAppPadrao) {
+            tentarReabrirApp(context)
+        } else {
+            reabrirApp(app)
+            true
+        }
         synchronized(trava) {
-            if (ler(app) == null) {
-                trocadoEmUso = false
-                estado.value = null
+            if (abriu) {
+                if (ler(app) == null) {
+                    trocadoEmUso = false
+                    reinicioPendenteState.value = false
+                    estado.value = null
+                }
+            } else {
+                // Não zera trocadoEmUso nem estado.value quando o reinício não aconteceu: evita montar a UI
+                // sobre um AppDatabase com Flows Room mortos; mantém a tela exibindo "Reabrir o app".
+                reinicioPendenteState.value = true
             }
         }
         return SaidaDoDano.LIBERADO
@@ -330,6 +365,7 @@ internal object BancoDanificado {
             mover(principal, destino)
         } catch (falha: Throwable) {
             // Não volta atrás na marca nem deixa o robô desligado sem explicação; o original não foi apagado.
+            reinicioPendenteState.value = false
             estado.value = danoPendente
             RobotAlerts(app).raiseDataDamaged()
             throw falha
@@ -337,6 +373,7 @@ internal object BancoDanificado {
 
         if (aberta) tratadas.add(db)
         val marcaFinal = if (gravar(app, danoGuardado)) danoGuardado else danoPendente
+        reinicioPendenteState.value = false
         estado.value = marcaFinal
         RobotAlerts(app).raiseDataDamaged()
         val prefixo = principal.name + SUFIXO

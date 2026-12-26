@@ -273,4 +273,68 @@ class UpdateRuntimeLifecycleTest {
         store.clearActiveInstallSession()
         assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SESSION_ID))
     }
+
+    @Test(timeout = 30_000)
+    fun `late event during Preparing does not rehydrate stale persisted session`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val downloadEntered = CountDownLatch(1)
+        val releaseDownload = CountDownLatch(1)
+        val installDir = UpdateCleanup.updatesDir(app)
+        val v7File = File(installDir, "7.apk").apply { delete() }
+
+        UpdateRuntime.apkDownloader = { dir, target, _, _ ->
+            downloadEntered.countDown()
+            assertTrue(releaseDownload.await(5, TimeUnit.SECONDS))
+            dir.mkdirs()
+            writeApk(target.versionCode)
+            File(dir, "${target.versionCode}.apk")
+        }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated ->
+            onCreated(77)
+            77
+        }
+
+        UpdateRuntime.startUpdate(app, v7)
+        assertTrue(downloadEntered.await(5, TimeUnit.SECONDS))
+        assertTrue(
+            "esperava estado ocupado (Preparing/Downloading), veio ${UpdateRuntime.state.value}",
+            UpdateRuntime.state.value is UpdateCheckState.Preparing ||
+                UpdateRuntime.state.value is UpdateCheckState.Downloading,
+        )
+
+        // Simula sessão antiga 10 (v6) ainda presente em disco durante a operação de v7.
+        assertTrue(store.writeActiveInstallSession(10, v6))
+
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(10, UpdateFailureReason.INSTALL_CANCELLED))
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Succeeded(10))
+        assertTrue(
+            "evento atrasado não pode reidratar sessão antiga durante operação em curso",
+            UpdateRuntime.state.value is UpdateCheckState.Preparing ||
+                UpdateRuntime.state.value is UpdateCheckState.Downloading,
+        )
+
+        releaseDownload.countDown()
+        assertEquals(UpdateCheckState.AwaitingConfirmation(v7), awaitState { it is UpdateCheckState.AwaitingConfirmation })
+        assertFalse(v7File.length() == 0L)
+    }
+
+    @Test(timeout = 30_000)
+    fun `clearActiveInstallSession removes orphan keys even without session id or version code`() {
+        val prefs = app.getSharedPreferences(SharedPrefsUpdateCheckStore.PREFS_NAME, Context.MODE_PRIVATE)
+        assertTrue(
+            prefs.edit()
+                .clear()
+                .putString(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_DOWNLOAD_URL, "https://updates.example.test/v6.apk")
+                .putString(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SHA256, "a".repeat(64))
+                .commit(),
+        )
+        assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SESSION_ID))
+        assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_VERSION_CODE))
+
+        store.clearActiveInstallSession()
+
+        assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_DOWNLOAD_URL))
+        assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SHA256))
+    }
 }

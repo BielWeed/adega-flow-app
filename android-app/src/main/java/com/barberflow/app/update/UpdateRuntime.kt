@@ -1348,6 +1348,8 @@ object UpdateRuntime {
                         if (activeJob === self && activeInstallToken == installToken) {
                             activeSessionId = sessionId
                             activeInstallUpdate = update
+                            // commit() síncrono em thread IO antes de session.commit(): SharedPrefsUpdateCheckStore
+                            // não adquire travas de UpdateRuntime, então não há inversão de lock.
                             runCatching {
                                 storeFor(appContext)?.writeActiveInstallSession(sessionId, update)
                             }
@@ -1440,8 +1442,9 @@ object UpdateRuntime {
         var update = activeInstallUpdate
             ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
 
-        // Reidrata sessão persistida caso o processo tenha morrido durante o diálogo do PackageInstaller.
-        if (expectedSession == -1) {
+        // Reidrata sessão persistida apenas quando nenhuma operação está em curso
+        // (ex.: após Process Death durante o diálogo do PackageInstaller).
+        if (expectedSession == -1 && !isOperationRunningLocked()) {
             val persisted = runCatching { storeFor(lastAppContext)?.readActiveInstallSession() }.getOrNull()
             if (persisted != null && persisted.sessionId == event.sessionId) {
                 expectedSession = persisted.sessionId

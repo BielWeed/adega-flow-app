@@ -1,9 +1,12 @@
 package com.barberflow.app.data
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
@@ -33,17 +36,22 @@ class BancoDanificadoLifecycleTest {
 
     @After
     fun tearDown() {
+        AppDatabase.closeForTest()
         BancoDanificado.resetForTest()
         marca.edit().clear().commit()
+        val principal = context.getDatabasePath(AppDatabase.DATABASE_NAME)
+        principal.parentFile?.listFiles { f -> f.name.startsWith("${AppDatabase.DATABASE_NAME}.danificado-") }
+            .orEmpty().forEach { it.deleteRecursively() }
+        context.deleteDatabase(AppDatabase.DATABASE_NAME)
     }
 
     private fun registerLauncher() {
         val pm = shadowOf(context.packageManager)
-        val component = android.content.ComponentName(context.packageName, "com.barberflow.app.MainActivity")
+        val component = ComponentName(context.packageName, "com.barberflow.app.MainActivity")
         pm.addActivityIfNotPresent(component)
         pm.addIntentFilterForActivity(
             component,
-            android.content.IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+            IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
         )
     }
 
@@ -132,5 +140,43 @@ class BancoDanificadoLifecycleTest {
         assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(context, reidratada))
         assertNull(BancoDanificado.observar(context).value)
         assertTrue(marca.all.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun `tirar after in-use swap keeps guard and sets reinicioPendente when startActivity fails with BAL`() {
+        registerLauncher()
+        val exits = AtomicInteger(0)
+        val started = AtomicInteger(0)
+        BancoDanificado.sairDoProcesso = { exits.incrementAndGet() }
+
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
+            .addMigrations(*AppMigrations.ALL)
+            .build()
+        val sqlite = db.openHelper.writableDatabase
+        assertTrue(sqlite.isOpen)
+        BancoDanificado.guardar(context, sqlite)
+        val dano = requireNotNull(BancoDanificado.observar(context).value)
+
+        val balBlocked = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                throw SecurityException("BAL blocked")
+            }
+        }
+        assertEquals(SaidaDoDano.LIBERADO, BancoDanificado.tirar(balBlocked, dano))
+        assertEquals("não pode matar o processo quando startActivity falha", 0, exits.get())
+        assertTrue("marca saiu do disco", marca.all.isEmpty())
+        assertNotNull("não pode desmontar a tela sobre AppDatabase com Flows mortos", BancoDanificado.observar(context).value)
+        assertTrue("precisa ativar reinicioPendente para o botão em foreground", BancoDanificado.observarReinicioPendente().value)
+
+        // Quando a dona toca em "Reabrir o app" em foreground, startActivity passa e o processo reinicia.
+        val okForeground = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                started.incrementAndGet()
+            }
+        }
+        assertTrue(BancoDanificado.reabrirAgora(okForeground))
+        assertEquals(1, started.get())
+        assertEquals(1, exits.get())
+        runCatching { db.close() }
     }
 }

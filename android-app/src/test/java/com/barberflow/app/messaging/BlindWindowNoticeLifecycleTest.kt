@@ -3,6 +3,7 @@ package com.barberflow.app.messaging
 import android.Manifest
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -10,9 +11,11 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -115,5 +118,30 @@ class BlindWindowNoticeLifecycleTest {
         assertEquals("segundo aviso consolidado deve sair com ambos os clientes", 2, posted.size)
         assertEquals("2 clientes ficaram sem resposta", posted.last().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertFalse(prefs.getBoolean("post_pending", true))
+    }
+
+    @Test(timeout = 30_000)
+    fun `clear concurrent between check and deliver cancels resurrected notification`() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val delivered = AtomicBoolean(false)
+        val noticeRef = AtomicReference<BlindWindowNotice>()
+
+        val notice = BlindWindowNotice(context) { id, notification ->
+            // Simula clear() (LGPD/restauração) entrando logo antes do notify() efetivo chegar ao sistema:
+            // o cancelNotification() de clear() roda com a bandeja ainda vazia e depois notify() posta.
+            noticeRef.get().clear()
+            manager.notify(id, notification)
+            delivered.set(true)
+        }
+        noticeRef.set(notice)
+
+        assertTrue(notice.record(now, "wa:lgpd", "Cliente Apagado"))
+        flushNotice()
+
+        assertTrue("deliver() chegou a executar", delivered.get())
+        assertNull(
+            "Fase 3 deve cancelar imediatamente a notificação postada após clear()",
+            shadowOf(manager).getNotification(BlindWindowNotice.NOTIFICATION_ID),
+        )
     }
 }
