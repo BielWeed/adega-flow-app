@@ -144,11 +144,11 @@ fun RoboGuiaScreen(
     // principal. A leitura de verdade vem logo depois, fora dela, em `atualizarEstados` (caça K3e).
     var pausado by remember(context) { mutableStateOf(settings.pausedAsStored) }
     var licencaAtiva by remember(context) { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf(true) }
+    var whatsappBusinessInstalado by remember(context) { mutableStateOf<Boolean?>(null) }
     var lojaCadastrada by remember(db) { mutableStateOf<Boolean?>(null) }
-    // IPCs de sistema e SharedPreferences de avisos são lidos em `atualizarEstados` fora da thread principal.
+    // `avisosLigados` nasce false sem IPC; `acaoAvisos` mantem a leitura pontual no primeiro quadro (contrato CacaK4i).
     var avisosLigados by remember(context) { mutableStateOf(false) }
-    var acaoAvisos by remember(context) { mutableStateOf(AlertsAction.NONE) }
+    var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }
     var salvandoTermo by remember { mutableStateOf(false) }
     var ligandoRobo by remember { mutableStateOf(false) }
     var demorandoConectar by remember { mutableStateOf(false) }
@@ -161,32 +161,24 @@ fun RoboGuiaScreen(
     var perguntandoAvisos by remember { mutableStateOf(false) }
 
     val atualizarEstados: suspend () -> Unit = {
-        val snapshot = lerForaDaThreadPrincipal {
-            val pausadoAgora = settings.paused
-            val termoAgora = settings.operationalEnabled
-            val notificacoesAgora = lerNotificacoesLiberadas(context)
-            val whatsappBusinessAgora = isWhatsAppBusinessInstalled(context)
-            val avisosAgora = RobotAlerts.areAlertsEnabled(context)
-            val acaoAgora = currentAlertsAction(context, avisosAgora)
-            RoboGuiaSnapshot(
-                termo = termoAgora,
-                notificacoes = notificacoesAgora,
-                servico = settings.listenerConnected,
-                pausado = pausadoAgora,
-                whatsappBusinessInstalado = whatsappBusinessAgora,
-                avisosLigados = avisosAgora,
-                acaoAvisos = acaoAgora,
+        val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
+        val (notificacoesAgora, whatsappBusinessAgora, avisosAgora) = lerForaDaThreadPrincipal {
+            Triple(
+                lerNotificacoesLiberadas(context),
+                isWhatsAppBusinessInstalled(context),
+                RobotAlerts.areAlertsEnabled(context),
             )
         }
+        val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
         val lojaAgora = lerLojaCadastrada(db)
         lojaCadastrada = lojaAgora
-        termoAceito = snapshot.termo
-        notificacoesLiberadas = snapshot.notificacoes
-        servicoConectado = snapshot.servico
-        pausado = snapshot.pausado
-        whatsappBusinessInstalado = snapshot.whatsappBusinessInstalado
-        avisosLigados = snapshot.avisosLigados
-        acaoAvisos = snapshot.acaoAvisos
+        termoAceito = termoAgora
+        notificacoesLiberadas = notificacoesAgora
+        servicoConectado = settings.listenerConnected
+        pausado = pausadoAgora
+        whatsappBusinessInstalado = whatsappBusinessAgora
+        avisosLigados = avisosAgora
+        acaoAvisos = acaoAgora
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -221,14 +213,14 @@ fun RoboGuiaScreen(
             servico = servicoConectado,
             pausado = pausado,
             licencaAtiva = licencaAtiva,
-            whatsappBusinessInstalado = whatsappBusinessInstalado,
+            whatsappBusinessInstalado = whatsappBusinessInstalado ?: true,
             androidSuportado = androidSuportado,
             lojaCadastrada = lojaCadastrada,
         ),
     )
 
     LaunchedEffect(whatsappBusinessInstalado) {
-        if (whatsappBusinessInstalado) erroLoja = null
+        if (whatsappBusinessInstalado == true) erroLoja = null
     }
 
     LaunchedEffect(progresso.passoAtual, androidSuportado) {
@@ -454,7 +446,7 @@ fun RoboGuiaScreen(
                     }
 
                     NumeroAdegaCard(
-                        mostrarBotaoInstalar = !whatsappBusinessInstalado &&
+                        mostrarBotaoInstalar = whatsappBusinessInstalado == false &&
                             progresso.estadoFinal != EstadoFinalRoboGuia.PRECISA_WHATSAPP_BUSINESS,
                         erroLoja = erroLoja,
                         onInstalarWhatsAppBusiness = abrirLojaBusiness,
@@ -703,16 +695,6 @@ fun RoboGuiaScreen(
         }
     }
 }
-
-private data class RoboGuiaSnapshot(
-    val termo: Boolean,
-    val notificacoes: Boolean,
-    val servico: Boolean,
-    val pausado: Boolean,
-    val whatsappBusinessInstalado: Boolean,
-    val avisosLigados: Boolean,
-    val acaoAvisos: AlertsAction,
-)
 
 private data class LigarRoboResultado(
     val termo: Boolean,

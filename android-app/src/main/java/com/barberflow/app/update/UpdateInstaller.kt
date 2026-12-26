@@ -1,7 +1,6 @@
 package com.barberflow.app.update
 
 import android.app.Activity
-import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -11,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
 import java.io.File
 import java.io.FileInputStream
@@ -54,13 +52,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 }
                 val storedIntent = Intent(confirmIntent)
                 val launchIntent = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val options = UpdateInstaller.confirmationLaunchOptions()
                 try {
-                    if (options != null) {
-                        context.startActivity(launchIntent, options)
-                    } else {
-                        context.startActivity(launchIntent)
-                    }
+                    // setPendingIntentBackgroundActivityStartMode governa PendingIntent.send/IntentSender,
+                    // nao startActivity direto; bloqueio BAL em segundo plano e coberto por
+                    // pendingConfirmForResume no ON_RESUME do painel.
+                    context.startActivity(launchIntent)
                     UpdateInstaller.dispatchInstallEvent(
                         InstallCallbackEvent.PendingUserAction(
                             sessionId = sessionId,
@@ -209,21 +205,6 @@ object UpdateInstaller {
             appContext.packageManager.packageInstaller.abandonSession(sessionId)
         }
     }
-
-    internal fun confirmationLaunchOptions(): Bundle? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
-            } else {
-                @Suppress("DEPRECATION")
-                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-            }
-            ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityStartMode(mode)
-                .toBundle()
-        } else {
-            null
-        }
 
     internal fun launchConfirmationIntent(context: Context, confirmIntent: Intent): UpdateFailureReason? {
         val intent = Intent(confirmIntent)

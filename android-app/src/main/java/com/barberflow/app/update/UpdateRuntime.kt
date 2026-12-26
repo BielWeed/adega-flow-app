@@ -1030,16 +1030,29 @@ object UpdateRuntime {
         expectedSessionId: Int,
         expectedUpdate: VerifiedUpdate?,
     ) {
+        val currentUpdate = activeInstallUpdate
+            ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+        if (expectedUpdate != null && isUpdateExpired(expectedUpdate, clockMillis())) {
+            if (activeSessionId == expectedSessionId && currentUpdate == expectedUpdate) {
+                abandonActiveSession(context)
+                if (_availableBannerUpdate.value == expectedUpdate) {
+                    _availableBannerUpdate.value = null
+                }
+                clearCachedUpdateIfVersion(context, expectedUpdate.versionCode)
+                _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+            }
+            return
+        }
         val failure = UpdateInstaller.launchConfirmationIntent(context, confirmIntent)
         if (failure != null) {
-            val currentUpdate = activeInstallUpdate
+            val afterUpdate = activeInstallUpdate
                 ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
-            if (activeSessionId != expectedSessionId || currentUpdate != expectedUpdate) {
+            if (activeSessionId != expectedSessionId || afterUpdate != expectedUpdate) {
                 return
             }
             abandonActiveSession(context)
-            if (currentUpdate != null) {
-                enterInstallFailed(context, failure, currentUpdate)
+            if (afterUpdate != null) {
+                enterInstallFailed(context, failure, afterUpdate)
             }
         }
     }
@@ -1133,14 +1146,22 @@ object UpdateRuntime {
                 _state.value = UpdateCheckState.Verifying(update)
                 if (!verifyFileSha256(apkFile, update.sha256)) {
                     apkFile.delete()
-                    enterInstallFailed(appContext, UpdateFailureReason.INTEGRITY_FAILED, update)
+                    synchronized(scopeLock) {
+                        if (activeJob === coroutineContext[Job]) {
+                            enterInstallFailed(appContext, UpdateFailureReason.INTEGRITY_FAILED, update)
+                        }
+                    }
                     return@launch
                 }
 
                 val validation = apkValidator(appContext, apkFile, update.versionCode)
                 coroutineContext.ensureActive()
                 if (validation is ApkValidationResult.Invalid) {
-                    enterInstallFailed(appContext, classifyApkValidationFailure(validation.reason), update)
+                    synchronized(scopeLock) {
+                        if (activeJob === coroutineContext[Job]) {
+                            enterInstallFailed(appContext, classifyApkValidationFailure(validation.reason), update)
+                        }
+                    }
                     return@launch
                 }
 
@@ -1154,6 +1175,20 @@ object UpdateRuntime {
                 }
 
                 coroutineContext.ensureActive()
+                if (isUpdateExpired(update, clockMillis())) {
+                    synchronized(scopeLock) {
+                        if (activeJob === coroutineContext[Job]) {
+                            abandonActiveSession(appContext)
+                            if (_availableBannerUpdate.value == update) {
+                                _availableBannerUpdate.value = null
+                            }
+                            clearCachedUpdateIfVersion(appContext, update.versionCode)
+                            _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                        }
+                    }
+                    return@launch
+                }
+
                 activeInstallUpdate = update
                 apkInstaller(
                     appContext,
@@ -1163,8 +1198,10 @@ object UpdateRuntime {
                 ) { sessionId ->
                     activeSessionId = sessionId
                 }
-                if (_state.value is UpdateCheckState.Verifying) {
-                    _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                synchronized(scopeLock) {
+                    if (_state.value is UpdateCheckState.Verifying) {
+                        _state.value = UpdateCheckState.AwaitingConfirmation(update)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 if (synchronized(scopeLock) { activeJob === coroutineContext[Job] }) {
@@ -1172,22 +1209,31 @@ object UpdateRuntime {
                 }
                 throw cancelled
             } catch (downloadError: UpdateDownloadException) {
-                val isCurrent = synchronized(scopeLock) { activeJob === coroutineContext[Job] }
-                if (downloadError.failure == UpdateDownloadFailure.CANCELLED || !coroutineContext.isActive) {
-                    if (isCurrent) abandonActiveSession(appContext)
+                val cancelled = downloadError.failure == UpdateDownloadFailure.CANCELLED || !coroutineContext.isActive
+                synchronized(scopeLock) {
+                    if (activeJob === coroutineContext[Job]) {
+                        if (cancelled) {
+                            abandonActiveSession(appContext)
+                        } else {
+                            enterInstallFailed(appContext, classifyDownloadFailure(downloadError), update)
+                        }
+                    }
+                }
+                if (cancelled) {
                     throw CancellationException("Download cancelled").apply { initCause(downloadError) }
                 }
-                if (isCurrent) {
-                    enterInstallFailed(appContext, classifyDownloadFailure(downloadError), update)
-                }
             } catch (error: Exception) {
-                val isCurrent = synchronized(scopeLock) { activeJob === coroutineContext[Job] }
-                if (isCurrent) abandonActiveSession(appContext)
-                if (!coroutineContext.isActive) {
-                    throw CancellationException("Update cancelled").apply { initCause(error) }
+                val cancelled = !coroutineContext.isActive
+                synchronized(scopeLock) {
+                    if (activeJob === coroutineContext[Job]) {
+                        abandonActiveSession(appContext)
+                        if (!cancelled) {
+                            enterInstallFailed(appContext, UpdateFailureReason.INSTALL_FAILED, update)
+                        }
+                    }
                 }
-                if (isCurrent) {
-                    enterInstallFailed(appContext, UpdateFailureReason.INSTALL_FAILED, update)
+                if (cancelled) {
+                    throw CancellationException("Update cancelled").apply { initCause(error) }
                 }
             } finally {
                 downloadActive.set(false)
@@ -1222,7 +1268,7 @@ object UpdateRuntime {
         if (expectedSession == -1) {
             return
         }
-        if (event.sessionId != -1 && event.sessionId != expectedSession) {
+        if (event.sessionId != expectedSession) {
             return
         }
         val update = activeInstallUpdate

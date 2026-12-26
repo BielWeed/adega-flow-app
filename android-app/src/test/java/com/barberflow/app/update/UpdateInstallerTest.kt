@@ -10,7 +10,6 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.net.Uri
-import android.os.Bundle
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
@@ -325,47 +324,10 @@ class UpdateInstallerTest {
     }
 
     @Test(timeout = 30_000)
-    @Config(sdk = [33])
-    fun `confirmationLaunchOptions returns null below API 34 and receiver calls startActivity without options`() {
-        assertNull(UpdateInstaller.confirmationLaunchOptions())
-        var singleArgCalls = 0
-        var twoArgCalls = 0
+    fun `receiver SecurityException keeps confirmIntent stored and opens it once on resume`() {
         val wrapper = object : ContextWrapper(app) {
             override fun startActivity(intent: Intent) {
-                singleArgCalls++
-            }
-
-            override fun startActivity(intent: Intent, options: Bundle?) {
-                twoArgCalls++
-            }
-        }
-        val events = mutableListOf<InstallCallbackEvent>()
-        UpdateInstaller.setEventListener { events.add(it) }
-        val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
-            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
-            putExtra(PackageInstaller.EXTRA_SESSION_ID, 90)
-            putExtra(Intent.EXTRA_INTENT, Intent("android.content.pm.action.CONFIRM_INSTALL"))
-        }
-
-        UpdateInstallReceiver().onReceive(wrapper, broadcast)
-
-        assertEquals(1, singleArgCalls)
-        assertEquals(0, twoArgCalls)
-        assertTrue((events.single() as InstallCallbackEvent.PendingUserAction).launchedFromReceiver)
-    }
-
-    @Test(timeout = 30_000)
-    fun `receiver passes ActivityOptions bundle on API 34 and keeps pendingConfirmForResume safe when backgrounded`() {
-        val options = UpdateInstaller.confirmationLaunchOptions()
-        assertNotNull(options)
-        assertFalse(options!!.isEmpty)
-
-        var capturedOptions: Bundle? = null
-        var twoArgCalls = 0
-        val wrapper = object : ContextWrapper(app) {
-            override fun startActivity(intent: Intent, options: Bundle?) {
-                twoArgCalls++
-                capturedOptions = options
+                throw SecurityException("BAL blocked")
             }
         }
         val sampleUpdate = VerifiedUpdate(
@@ -383,25 +345,14 @@ class UpdateInstallerTest {
         }
 
         UpdateInstallReceiver().onReceive(wrapper, broadcast)
+        assertEquals(UpdateCheckState.AwaitingConfirmation(sampleUpdate), UpdateRuntime.state.value)
 
-        assertEquals(1, twoArgCalls)
-        assertNotNull(capturedOptions)
-        assertFalse(capturedOptions!!.isEmpty)
-
-        // Painel não estava em primeiro plano: ON_RESUME ainda abre a confirmação uma única vez.
+        // Bloqueio em segundo plano: ON_RESUME abre a confirmação uma única vez.
         UpdateRuntime.onResumeInUpdatePanel(app)
         val resumed = shadowOf(app).nextStartedActivity
         assertNotNull(resumed)
         assertEquals("android.content.pm.action.CONFIRM_INSTALL", resumed.action)
         UpdateRuntime.onResumeInUpdatePanel(app)
         assertNull(shadowOf(app).nextStartedActivity)
-    }
-
-    @Test(timeout = 30_000)
-    @Config(sdk = [35])
-    fun `confirmationLaunchOptions returns non-empty Bundle on API 35`() {
-        val options = UpdateInstaller.confirmationLaunchOptions()
-        assertNotNull(options)
-        assertFalse(options!!.isEmpty)
     }
 }

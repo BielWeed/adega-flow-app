@@ -895,4 +895,71 @@ class UpdateRuntimeTest {
         assertFalse(partFile.exists())
         assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
     }
+
+    @Test(timeout = 30_000)
+    fun `handleInstallEvent ignores events with sessionId minus one or different session`() {
+        UpdateRuntime.selfUpdateEnabled = { true }
+        val v6 = sampleUpdate(versionCode = 6, versionName = "0.6.0")
+        UpdateRuntime.setAwaitingInstallForTest(v6, sessionId = 60)
+
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(-1, UpdateFailureReason.INSTALL_CANCELLED))
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Succeeded(-1))
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(61, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(UpdateCheckState.AwaitingConfirmation(v6), UpdateRuntime.state.value)
+
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(60, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_CANCELLED, v6), UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel abandons session and fails expired instead of opening dialog after expiration`() {
+        UpdateRuntime.selfUpdateEnabled = { true }
+        var currentNow = nowMs
+        UpdateRuntime.clockMillis = { currentNow }
+        val abandoned = mutableListOf<Int>()
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+        val v6 = sampleUpdate(versionCode = 6, versionName = "0.6.0").copy(expiresAt = nowMs + 1_000L)
+        SharedPrefsUpdateCheckStore(app).writeCachedUpdate(v6, 2_000L)
+        UpdateRuntime.setAwaitingInstallForTest(v6, sessionId = 62)
+        UpdateInstaller.dispatchInstallEvent(
+            InstallCallbackEvent.PendingUserAction(
+                sessionId = 62,
+                confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL"),
+                launchedFromReceiver = false,
+            ),
+        )
+
+        currentNow = nowMs + 2_000L
+        UpdateRuntime.onResumeInUpdatePanel(app)
+
+        assertNull("confirmIntent vencido não pode ser aberto", shadowOf(app).nextStartedActivity)
+        assertEquals(listOf(62), abandoned)
+        assertEquals(UpdateCheckState.Failed(UpdateErrorKind.EXPIRED), UpdateRuntime.state.value)
+        assertNull(SharedPrefsUpdateCheckStore(app).readCachedUpdate())
+    }
+
+    @Test(timeout = 30_000)
+    fun `startUpdate rechecks expiration right before apkInstaller and skips install`() {
+        UpdateRuntime.selfUpdateEnabled = { true }
+        var currentNow = nowMs
+        UpdateRuntime.clockMillis = { currentNow }
+        val (_, sha) = writeCachedApk(versionCode = 6)
+        val v6 = sampleUpdate(versionCode = 6, versionName = "0.6.0", sha256 = sha).copy(expiresAt = nowMs + 5_000L)
+        SharedPrefsUpdateCheckStore(app).writeCachedUpdate(v6, 2_000L)
+        val installCalls = AtomicInteger(0)
+        UpdateRuntime.apkValidator = { _, _, _ ->
+            currentNow = nowMs + 10_000L
+            ApkValidationResult.Valid
+        }
+        UpdateRuntime.apkInstaller = { _, _, _, _, _ ->
+            installCalls.incrementAndGet()
+            63
+        }
+
+        UpdateRuntime.startUpdate(app, v6)
+
+        assertEquals(UpdateCheckState.Failed(UpdateErrorKind.EXPIRED), awaitState { it is UpdateCheckState.Failed })
+        assertEquals(0, installCalls.get())
+        assertNull(SharedPrefsUpdateCheckStore(app).readCachedUpdate())
+    }
 }
