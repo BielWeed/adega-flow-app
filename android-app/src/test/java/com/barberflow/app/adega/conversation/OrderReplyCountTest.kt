@@ -188,6 +188,14 @@ class OrderReplyCountTest {
 
     @Test
     fun `measure replies per order for 1, 3 and 6 items with new and known customers`() = runBlocking {
+        val expectedReplies = mapOf(
+            (false to 1) to 13,
+            (false to 3) to 22,
+            (false to 6) to 33,
+            (true to 1) to 11,
+            (true to 3) to 20,
+            (true to 6) to 31,
+        )
         for (knownCustomer in listOf(false, true)) {
             for (itemCount in listOf(1, 3, 6)) {
                 val label = if (knownCustomer) "conhecido" else "novo"
@@ -206,7 +214,11 @@ class OrderReplyCountTest {
                 val saved = run.adega.order(requireNotNull(last.orderId))
                 assertNotNull(saved)
                 assertEquals(itemCount, saved!!.items.size)
-                println("RESPOSTAS-POR-PEDIDO cliente=$label itens=$itemCount respostas=${run.replies}")
+                assertEquals(
+                    "RESPOSTAS-POR-PEDIDO cliente=$label itens=$itemCount",
+                    expectedReplies.getValue(knownCustomer to itemCount),
+                    run.replies,
+                )
             }
         }
     }

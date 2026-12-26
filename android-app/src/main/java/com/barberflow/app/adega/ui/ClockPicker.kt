@@ -75,11 +75,12 @@ internal fun ClockTilePair(
     val measurer = rememberTextMeasurer()
     val labelStyle = clockTileLabelStyle()
     val timeStyle = clockTileTimeStyle()
-    val maxNeededPx = remember(firstLabel, secondLabel, labelStyle, timeStyle, density) {
+    val maxNeededPx = remember(firstLabel, secondLabel, labelStyle, timeStyle, density, measurer) {
         maxOf(
             measurer.measure(firstLabel, labelStyle).size.width,
             measurer.measure(secondLabel, labelStyle).size.width,
             measurer.measure("00:00", timeStyle).size.width,
+            measurer.measure(EMPTY_CLOCK_TEXT, timeStyle).size.width,
         )
     }
     val firstTile: @Composable (Modifier) -> Unit = { tileModifier ->

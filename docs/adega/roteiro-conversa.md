@@ -3,9 +3,9 @@ Roteiro completo da conversa do robô **Adega Flow** (versão 1), obedecendo ao 
 
 ---
 
-## Decisões de arquitetura de conversa (para bater a meta de 8–10 envios)
+## Decisões de arquitetura de conversa (meta inicial de 8–10 envios; medidos 11–33 em `OrderReplyCountTest`)
 
-Para manter um pedido típico de 2–3 itens dentro do teto de **8–10 envios** (freio de 120/h por conversa, 20/min por conversa e 600/h global; antes eram 30/h e 12/min, depois 90/h por conversa, e o pedido grande de adega ainda estourava o freio por conversa; veja [MessagingSettings.kt:770-777](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L770-L777)):
+Para manter um pedido típico enxuto dentro do freio de **120/h por conversa**, **20/min por conversa** e **600/h global** (antes eram 30/h e 12/min, depois 90/h por conversa e 300/h global; o pedido grande de adega ainda estourava o freio anterior; veja [MessagingSettings.kt:770-777](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L770-L777)), a meta inicial era **8–10 envios**; com 2 embalagens e 2 temperaturas, `OrderReplyCountTest` mede **11/20/31** (conhecido) e **13/22/33** (novo) para **1/3/6 itens**:
 
 1. **Escolher um produto já adiciona 1 unidade e abre o carrinho (`CART`)**: quem quer 1 fardo ou 1 gelo economiza 1 envio por item; quem quer mais escolhe `2️⃣ *Mudar quantidade*` (`QUANTITY`), onde o número digitado **é** a própria quantidade (`1`..`99`).
 2. **`CART` fundido com a lista de categorias**: em vez de perguntar *"Mais alguma coisa? 1 Sim / 2 Fechar"* e gastar +1 envio para abrir categorias, a tela `CART` traz `1️⃣ *Fechar pedido*`, `2️⃣ *Mudar quantidade*`, `3️⃣ *Tirar último item*` e logo abaixo `4️⃣`..`🔟` com as categorias (usando a paginação 1️⃣…🔟 de [MenuCopy.kt:56-73](android-app/src/main/java/com/barberflow/app/conversation/MenuCopy.kt#L56-L73)). Economia: **-1 envio por item**.
@@ -1805,7 +1805,7 @@ Linhas opcionais:
 
 ## 6. Contagem de envios e onde dá para economizar mais
 
-| Cenário | Envios do robô | Dentro da meta (8–10)? | Detalhamento |
+| Cenário | Envios do robô | Dentro da meta inicial (8–10)? | Detalhamento |
 |---|---:|---|---|
 | **Pedido típico (cliente recorrente, 2 itens, mesmo endereço, Pix/Cartão/Dinheiro s/ troco)** | **10** | **Sim** | `MAIN_MENU` (1) → `CATEGORY` (2) → `PRODUCT` (3) → `CART` (4) → `PRODUCT` (5) → `CART` (6) → `ADDRESS_CHOICE` (7) → `PAYMENT` (8) → `REVIEW` (9) → `CONFIRMED` (10) |
 | **Exemplo (a)** — Cliente **novo**, 2 itens, endereço novo, dinheiro c/ troco | **13** | 4 envios são cadastro único (9 do pedido) | Cadastro único: `ASK_NAME` (#1), `ASK_AGE_18` (#2), `NEIGHBORHOOD` (#8), `ADDRESS_TEXT` (#9). Na 2ª compra do Lucas, cai para **10** (ou **11** com troco). |

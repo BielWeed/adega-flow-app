@@ -737,8 +737,11 @@ internal fun OrderDetailSheet(
                 val density = LocalDensity.current
                 val measurer = rememberTextMeasurer()
                 val labelStyle = MaterialTheme.typography.labelLarge
-                val courierWordPx = remember(labelStyle, density) {
-                    measurer.measure("entregador", labelStyle).size.width
+                val courierWordPx = remember(labelStyle, density, measurer) {
+                    maxOf(
+                        measurer.measure("entregador", labelStyle).size.width,
+                        measurer.measure("Mandar ao", labelStyle).size.width,
+                    )
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     // 10 dp do vão entre os botões e 20 dp do padding horizontal de cada botão; se "entregador" não couber, empilha.
