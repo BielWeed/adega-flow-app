@@ -74,7 +74,7 @@ for t,nome in (('Cardápio','60-cardapio'),('Clientes','61-clientes'),('Adega','
     if q: tap(q[-1]); foto(nome)
 sh(f'am force-stop {P}'); abre(); q=achar(nos(),'Instalação',False); diz(bool(q),'achou Instalação')
 if q:
-    tap(q[-1]); q=rola('Ativação'); diz(q is not None,'achou Ativação')
+    tap(q[-1]); q=rola('Ativar o aparelho'); diz(q is not None,'achou Ativar o aparelho')
     if q is not None:
         tap(q); time.sleep(2); foto('70-ativacao')
         for t in ('Copiar','Enviar pelo WhatsApp','Colar','Ativar'):
