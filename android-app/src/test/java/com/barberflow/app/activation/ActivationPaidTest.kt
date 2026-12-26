@@ -826,9 +826,11 @@ class ActivationPaidTest {
         val clockStore = PaidFakeClockStore(value = t0.plus(Duration.ofDays(90))).apply { readFails = true }
         val c = controller(store, clockStore)
 
-        // 1ª inicialização: disco do relógio falha temporariamente -> não pode marcar clockLoaded = true.
+        // 1ª inicialização: disco do relógio falha temporariamente -> não pode marcar clockLoaded = true
+        // nem sobrescrever o valor salvo com now (t0).
         c.initialize()
         assertTrue("sem leitura válida do relógio, ainda usa now", c.view().automationAllowed)
+        assertEquals("falha de leitura não sobrescreve o relógio salvo", t0.plus(Duration.ofDays(90)), clockStore.value)
 
         // Quando o disco volta, nova initialize() relê activation-clock.v1 e trava o plano vencido.
         clockStore.readFails = false

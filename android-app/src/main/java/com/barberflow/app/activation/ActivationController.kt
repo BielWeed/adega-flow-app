@@ -232,6 +232,10 @@ class ActivationController internal constructor(
             if (current.initialized && !current.storageProblem) {
                 if (!clockLoaded) {
                     withContext(Dispatchers.IO) { loadClock() }
+                    if (clockLoaded) {
+                        view()
+                        withContext(Dispatchers.IO) { persistClockIfChanged() }
+                    }
                 }
                 return@withLock
             }
@@ -526,6 +530,8 @@ class ActivationController internal constructor(
 
     private fun persistClockIfChanged() {
         refreshBootCount()
+        // Nunca sobrescreve activation-clock.v1 nem .jump antes de uma leitura concluída sem erro.
+        if (!clockLoaded) return
         val current = seen.get()
         if (current > persistedSeen) {
             try {
