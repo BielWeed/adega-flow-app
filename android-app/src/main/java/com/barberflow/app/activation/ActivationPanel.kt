@@ -199,7 +199,7 @@ fun ActivationPanel(
             Text(ACTIVATION_NO_DEVICE_CODE_HINT)
         } else {
             Text(deviceCode, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     clipboard.setText(AnnotatedString(deviceCode))
                     feedback = "Código do aparelho copiado."
@@ -233,7 +233,7 @@ fun ActivationPanel(
                     keyboardType = KeyboardType.Ascii,
                 ),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = {
                     val pasted = clipboard.getText()?.text.orEmpty()
                     if (pasted.isBlank()) {
