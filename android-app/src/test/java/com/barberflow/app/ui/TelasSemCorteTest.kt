@@ -168,7 +168,8 @@ class TelasSemCorteTest : ShellHarness() {
             leTela()
             val rolavel = janela().walk().filter {
                 it.config.contains(SemanticsActions.ScrollBy) && it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
-            }.maxByOrNull { it.size.height } ?: run {
+            }.maxByOrNull { it.size.height }
+            if (rolavel == null) {
                 chegouAoFim = true
                 break
             }
