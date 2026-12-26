@@ -566,7 +566,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
         }
 
-        if (!readFailed) {
+        if (catalogLoaded && !host.busy) {
             FloatingActionButton(
                 onClick = {
                     editingProductId = null
@@ -869,8 +869,6 @@ private fun CardapioProductRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (!product.inStock) {

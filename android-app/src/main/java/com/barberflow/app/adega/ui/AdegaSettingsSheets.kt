@@ -1346,7 +1346,7 @@ internal fun AdegaStoreHoursSheet(
                 val measurer = rememberTextMeasurer()
                 val dayBaseStyle = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
                 val dayMeasureStyle = dayBaseStyle.copy(fontWeight = FontWeight.SemiBold)
-                val widestDayPx = remember(dayMeasureStyle, density) {
+                val widestDayPx = remember(dayMeasureStyle, density, measurer) {
                     WEEKDAY_OPTIONS.maxOf { measurer.measure(it.shortLabel, dayMeasureStyle).size.width }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
