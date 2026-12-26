@@ -132,5 +132,21 @@ class UpdateVerifierTest {
             .put("signature", Base64.getEncoder().encodeToString(trailingPayloadSig))
             .toString()
         rejectsSecurity { UpdateVerifier(config).verify(trailingPayloadEnvelope, "com.barberflow.app", 1, 1500) }
+
+        val badJsonPayloads = listOf(
+            payload().toString().replace(""""versionName":"0.2.0"""", """"versionName":"0.\u+070""""),
+            payload().toString().replace(""""versionName":"0.2.0"""", """"versionName":"0.\u-001""""),
+            payload().toString().replace(""""versionCode":2""", """"versionCode":2.0"""),
+            payload().toString().replace(""""versionCode":2""", """"versionCode":02"""),
+        )
+        for (raw in badJsonPayloads) {
+            val rawBytes = raw.toByteArray(Charsets.UTF_8)
+            val rawSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(rawBytes) }.sign()
+            val env = JSONObject()
+                .put("payload", Base64.getEncoder().encodeToString(rawBytes))
+                .put("signature", Base64.getEncoder().encodeToString(rawSig))
+                .toString()
+            rejectsSecurity { UpdateVerifier(config).verify(env, "com.barberflow.app", 1, 1500) }
+        }
     }
 }

@@ -406,10 +406,15 @@ class KeyVaultTest {
             "-2+3" to "'-2+3",
             "@CMD|' /C calc'!A0" to "'@CMD|' /C calc'!A0",
             "\u200B=1+1" to "'\u200B=1+1",
-            "\u00A0+5511999999999" to "'\u00A0+5511999999999",
+            // kotlin.text.trim() remove NBSP (\u00A0) e espaço ASCII na ponta antes de csvCell.
+            "\u00A0+5511999999999" to "'+5511999999999",
+            "\u200B\u00A0+5511999999999" to "'\u200B\u00A0+5511999999999",
             " \uFEFF@SUM(A1)" to "'\uFEFF@SUM(A1)",
             "\u200B\t=1+1" to "'\u200B\t=1+1",
             "\u200B\r=1+1" to "'\u200B =1+1",
+            "\u200B\u000B=1+1" to "'\u200B\u000B=1+1",
+            "\u200B\u000C=1+1" to "'\u200B\u000C=1+1",
+            "\u200B\u001C=1+1" to "'\u200B\u001C=1+1",
             "=a,\"b\"" to "'=a,\"b\"",
         )
         cases.forEachIndexed { idx, (rawClient, _) ->

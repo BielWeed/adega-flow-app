@@ -165,9 +165,9 @@ class ActivationController internal constructor(
     private val acceptReviewCode: Boolean = false,
     /** Milissegundos desde que o celular ligou (não muda com o ajuste da hora). Sem ele, todo instante é aceito na hora. */
     private val uptime: (() -> Long)? = null,
-    private val clock: () -> Instant = Instant::now,
     /** Identificador de boot do aparelho (ex.: `Settings.Global.BOOT_COUNT`), lido fora da thread principal. */
     private val bootCount: (() -> Int?)? = null,
+    private val clock: () -> Instant = Instant::now,
 ) {
     constructor(store: ActivationStore, verifier: LicenseVerifier, deviceId: () -> UUID?) :
         this(store, verifier, deviceId, MemoryActivationClockStore(), acceptReviewCode = false, clock = Instant::now)
@@ -232,10 +232,10 @@ class ActivationController internal constructor(
             if (current.initialized && !current.storageProblem) {
                 if (!clockLoaded) {
                     withContext(Dispatchers.IO) { loadClock() }
-                    clockLoaded = true
                 }
                 return@withLock
             }
+            val recoveringStorage = current.storageProblem
             state = withContext(Dispatchers.IO) {
                 try {
                     State(initialized = true, token = store.read())
@@ -243,9 +243,8 @@ class ActivationController internal constructor(
                     State(initialized = true, storageProblem = true)
                 }
             }
-            if (!clockLoaded) {
+            if (!clockLoaded || recoveringStorage) {
                 withContext(Dispatchers.IO) { loadClock() }
-                clockLoaded = true
             }
             view() // já conta o instante de agora para o teste guardado
             withContext(Dispatchers.IO) { persistClockIfChanged() }
@@ -291,6 +290,9 @@ class ActivationController internal constructor(
      */
     suspend fun checkpointClock() {
         mutex.withLock {
+            if (!bootCountRead) {
+                withContext(Dispatchers.IO) { refreshBootCount() }
+            }
             view()
             withContext(NonCancellable + Dispatchers.IO) { persistClockIfChanged() }
         }
@@ -309,7 +311,6 @@ class ActivationController internal constructor(
         if (token.isEmpty()) return@withLock ActivationResult.INVALID_CODE
         if (!clockLoaded) {
             withContext(Dispatchers.IO) { loadClock() }
-            clockLoaded = true
         }
         when (val found = classifySafely(token, id)) {
             Classified.Invalid -> ActivationResult.INVALID_CODE
@@ -484,10 +485,12 @@ class ActivationController internal constructor(
 
     private fun loadClock() {
         refreshBootCount()
+        var readFailed = false
         val loaded = try {
             clockStore.read()
         } catch (_: Exception) {
-            null // ilegível = ausente
+            readFailed = true
+            null // ilegível = ausente por enquanto; tenta reler numa próxima chamada
         }
         if (loaded != null) {
             val millis = loaded.toEpochMilli()
@@ -497,9 +500,10 @@ class ActivationController internal constructor(
         val loadedJump = try {
             clockStore.readPendingJump()
         } catch (_: Exception) {
+            readFailed = true
             null
         }
-        if (loadedJump != null && loadedJump.wallMs > 0L && loadedJump.uptimeMs >= 0L) {
+        if (jump == null && loadedJump != null && loadedJump.wallMs > 0L && loadedJump.uptimeMs >= 0L) {
             val up = try {
                 uptime?.invoke()
             } catch (_: Exception) {
@@ -514,6 +518,9 @@ class ActivationController internal constructor(
                 jump = saved
                 persistedJump = saved
             }
+        }
+        if (!readFailed) {
+            clockLoaded = true
         }
     }
 

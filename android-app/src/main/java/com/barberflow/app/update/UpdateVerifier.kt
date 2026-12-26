@@ -160,8 +160,9 @@ private fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
                         't' -> sb.append('\t')
                         'u' -> {
                             require(pos + 4 <= input.length)
-                            val codePoint = input.substring(pos, pos + 4).toIntOrNull(16)
-                                ?: throw IllegalArgumentException("Invalid unicode escape")
+                            val hex = input.substring(pos, pos + 4)
+                            require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid unicode escape" }
+                            val codePoint = hex.toInt(16)
                             pos += 4
                             sb.append(codePoint.toChar())
                         }

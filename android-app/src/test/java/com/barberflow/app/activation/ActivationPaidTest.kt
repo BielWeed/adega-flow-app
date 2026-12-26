@@ -819,4 +819,57 @@ class ActivationPaidTest {
             c.classifyCallsForTest.get(),
         )
     }
+
+    @Test fun transientClockReadFailure_retriesOnNextInitializeAndRecovery_neverStuckLoaded() = runBlocking {
+        val token = paid(issuedAt = t0, days = 30)
+        val store = PaidSharedStore(token)
+        val clockStore = PaidFakeClockStore(value = t0.plus(Duration.ofDays(90))).apply { readFails = true }
+        val c = controller(store, clockStore)
+
+        // 1ª inicialização: disco do relógio falha temporariamente -> não pode marcar clockLoaded = true.
+        c.initialize()
+        assertTrue("sem leitura válida do relógio, ainda usa now", c.view().automationAllowed)
+
+        // Quando o disco volta, nova initialize() relê activation-clock.v1 e trava o plano vencido.
+        clockStore.readFails = false
+        c.initialize()
+        assertFalse("releitura do relógio detecta vencimento gravado", c.view().automationAllowed)
+        assertEquals(ActivationProblem.PAID_EXPIRED, c.view().problem)
+
+        // Recuperação de storageProblem também relê o relógio quando o armazenamento volta.
+        val recoveringStore = PaidSharedStore(token).apply { readFails = true }
+        val recoveringClock = PaidFakeClockStore(value = t0.plus(Duration.ofDays(90))).apply { readFails = true }
+        val recovered = controller(recoveringStore, recoveringClock)
+        recovered.initialize()
+        assertEquals(ActivationProblem.STORAGE, recovered.view().problem)
+        recoveringStore.readFails = false
+        recoveringClock.readFails = false
+        recovered.initialize()
+        assertFalse("recuperação de storageProblem deve reler relógio", recovered.view().automationAllowed)
+        assertEquals(ActivationProblem.PAID_EXPIRED, recovered.view().problem)
+    }
+
+    @Test fun checkpointClock_retriesBootCountReadWhenInitiallyNull() = runBlocking {
+        val store = PaidSharedStore()
+        val clockStore = PaidFakeClockStore()
+        var boot: Int? = null
+        uptimeMs = 1_000L
+        val c = ActivationController(
+            store,
+            keys.verifier,
+            { device },
+            clockStore,
+            uptime = { uptimeMs },
+            bootCount = { boot },
+            clock = { now },
+        )
+        c.initialize()
+        assertEquals(ActivationResult.ACTIVATED, c.activate(paid(days = 30)))
+
+        // bootCount ficou disponível depois da 1ª leitura nula: checkpointClock() deve reler antes de view().
+        boot = 9
+        now = t0.plus(Duration.ofDays(40))
+        c.checkpointClock()
+        assertEquals(9, clockStore.pendingJump?.bootCount)
+    }
 }

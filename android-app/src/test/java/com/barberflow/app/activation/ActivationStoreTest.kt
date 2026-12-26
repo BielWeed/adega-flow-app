@@ -242,6 +242,11 @@ class ActivationStoreTest {
         clock.writePendingJump(null)
         assertNull(clock.readPendingJump())
         assertFalse(jumpFile.exists())
+        // Sobrou .jump.new de queda em API 30+: writePendingJump(null) também remove.
+        val jumpNewFile = File(temporary.root, "activation-clock.v1.jump.new")
+        jumpNewFile.writeText("123:456:1", Charsets.US_ASCII)
+        clock.writePendingJump(null)
+        assertFalse(jumpNewFile.exists())
         // Idempotente quando o arquivo já não existe.
         clock.writePendingJump(null)
 

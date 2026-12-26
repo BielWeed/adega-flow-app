@@ -81,9 +81,14 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
     override fun writePendingJump(jump: PendingClockJump?): Unit = synchronized(lock) {
         if (jump == null) {
             try {
-                val backup = File(jumpFile.path + BACKUP)
-                if (jumpFile.exists() && !jumpFile.delete()) throw ActivationStorageException()
-                if (backup.exists() && !backup.delete()) throw ActivationStorageException()
+                val newFile = File(jumpFile.path + NEW_SUFFIX)
+                AtomicFile(jumpFile).delete()
+                if (newFile.exists() && !newFile.delete()) throw ActivationStorageException()
+                if (jumpFile.exists() || File(jumpFile.path + BACKUP).exists() || newFile.exists()) {
+                    throw ActivationStorageException()
+                }
+            } catch (e: ActivationStorageException) {
+                throw e
             } catch (_: Exception) {
                 throw ActivationStorageException()
             }
@@ -138,6 +143,7 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
         private const val MAX_MILLIS = 253_402_300_799_999L
         private const val JUMP_SUFFIX = ".jump"
         private const val BACKUP = ".bak"
+        private const val NEW_SUFFIX = ".new"
         private val lock = Any()
     }
 }

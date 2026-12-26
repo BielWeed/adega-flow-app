@@ -245,7 +245,7 @@ class KeyVault internal constructor(
     private fun needsFormulaNeutralization(value: String): Boolean {
         for (ch in value) {
             if (ch in FORMULA_PREFIXES) return true
-            if (ch == ' ' || ch == '\n' || Character.isSpaceChar(ch) || ch.category == CharCategory.FORMAT) continue
+            if (ch.isWhitespace() || ch.category == CharCategory.FORMAT) continue
             return false
         }
         return false
