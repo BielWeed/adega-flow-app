@@ -60,6 +60,12 @@ internal object RobotWatchdog {
     /** Costura de teste: relógio usado pelo vigia (sinal de vida e expiração da janela de cegueira). */
     @Volatile internal var clock: () -> Long = System::currentTimeMillis
 
+    /**
+     * Alarme e carimbo mudam juntos: sem isto, [ensureArmed] poderia gravar uma hora depois de um [cancel] simultâneo e
+     * acreditar num alarme que já não existe. Ninguém pega outra trava com esta na mão.
+     */
+    private val alarmLock = Any()
+
     /** Hora (relógio do alarme) do que foi armado neste processo; 0 = nada. Só na memória: fechar o app à força apaga o alarme. */
     @Volatile private var armedFor = 0L
 
@@ -74,8 +80,9 @@ internal object RobotWatchdog {
     /** Marca o próximo alarme para daqui a ~10 minutos, substituindo qualquer um que já existisse (nunca ficam dois). */
     fun arm(context: Context) = armAt(context, SystemClock.elapsedRealtime() + INTERVAL_MS)
 
-    private fun armAt(context: Context, at: Long) {
-        val app = context.applicationContext
+    private fun armAt(context: Context, at: Long) = synchronized(alarmLock) { armLocked(context.applicationContext, at) }
+
+    private fun armLocked(app: Context, at: Long) {
         try {
             val alarms = app.getSystemService(AlarmManager::class.java) ?: return
             val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
@@ -92,8 +99,9 @@ internal object RobotWatchdog {
      * o que troca o alarme por ele mesmo ou repõe o que sumiu. Não pergunta ao Android se ele existe: até o 14, "forçar
      * parada" apaga o alarme e deixa o PendingIntent. Só recomeça a contagem se a hora esperada não vale mais.
      */
-    fun ensureArmed(context: Context) {
-        val app = context.applicationContext
+    fun ensureArmed(context: Context) = synchronized(alarmLock) { ensureArmedLocked(context.applicationContext) }
+
+    private fun ensureArmedLocked(app: Context) {
         try {
             if (!MessagingSettings(app).operationalEnabled) return
             val now = System.currentTimeMillis()
@@ -115,8 +123,9 @@ internal object RobotWatchdog {
         }
     }
 
-    fun cancel(context: Context) {
-        val app = context.applicationContext
+    fun cancel(context: Context) = synchronized(alarmLock) { cancelLocked(context.applicationContext) }
+
+    private fun cancelLocked(app: Context) {
         try {
             val pending = pendingIntent(app, PendingIntent.FLAG_NO_CREATE)
             if (pending != null) {

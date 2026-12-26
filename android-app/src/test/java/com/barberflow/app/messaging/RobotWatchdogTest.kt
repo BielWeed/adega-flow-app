@@ -51,6 +51,9 @@ class RobotWatchdogTest {
         Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", if (granted) listener else "")
     private fun alarms() = shadowOf(alarmManager).scheduledAlarms
 
+    /** Apaga de verdade: `scheduledAlarms` devolve uma cópia, e limpar a cópia não mexe no alarme. */
+    private fun eraseAlarms() = alarms().forEach { alarm -> alarm.operation?.let(alarmManager::cancel) }
+
     @Before fun configuredAndDisconnected() {
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
@@ -116,7 +119,7 @@ class RobotWatchdogTest {
     @Test fun `ensureArmed re-arms when the recorded tick time has long passed`() {
         RobotWatchdog.arm(context)
         RobotWatchState(context).nextTickAt = System.currentTimeMillis() - 60 * 60_000L
-        shadowOf(alarmManager).scheduledAlarms.clear()
+        eraseAlarms()
         RobotWatchdog.ensureArmed(context)
         assertEquals(1, alarms().size)
     }
@@ -218,7 +221,7 @@ class RobotWatchdogTest {
 
     @Test fun `run arms the next alarm before reading the license and keeps it if the license check throws`() {
         RobotWatchdog.arm(context)
-        shadowOf(alarmManager).scheduledAlarms.clear()
+        eraseAlarms()
         var alarmsDuringLicenseCheck = -1
         robotLicenseProvider = {
             alarmsDuringLicenseCheck = alarms().size
@@ -596,7 +599,7 @@ class RobotWatchdogTest {
 
     @Test fun `boot and package replaced arm the watchdog and start the keep-alive when the robot is configured`() {
         for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
-            shadowOf(alarmManager).scheduledAlarms.clear()
+            eraseAlarms()
             starts.clear()
             RobotWatchdogReceiver().onReceive(context, Intent(action))
             assertEquals("$action arma o vigia", 1, alarms().size)
