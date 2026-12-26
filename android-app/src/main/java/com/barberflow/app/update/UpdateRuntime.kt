@@ -1441,6 +1441,7 @@ object UpdateRuntime {
         var expectedSession = activeSessionId
         var update = activeInstallUpdate
             ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
+        var rehydrated = false
 
         // Reidrata sessão persistida apenas quando nenhuma operação está em curso
         // (ex.: após Process Death durante o diálogo do PackageInstaller).
@@ -1451,6 +1452,7 @@ object UpdateRuntime {
                 update = persisted.update
                 activeSessionId = persisted.sessionId
                 activeInstallUpdate = persisted.update
+                rehydrated = true
             }
         }
         if (expectedSession == -1 || event.sessionId != expectedSession) {
@@ -1485,7 +1487,9 @@ object UpdateRuntime {
             }
             is InstallCallbackEvent.Failed -> {
                 detachActiveSessionLocked(lastAppContext)
-                if (resolvedUpdate.versionCode <= installedVersionCodeProvider()) {
+                // Só suprime erro de versão já instalada quando veio de reidratação pós-Process Death;
+                // com sessão ativa em memória, sempre sai de AwaitingConfirmation para InstallFailed.
+                if (rehydrated && resolvedUpdate.versionCode <= installedVersionCodeProvider()) {
                     return -1
                 }
                 enterInstallFailed(lastAppContext, event.reason, resolvedUpdate)

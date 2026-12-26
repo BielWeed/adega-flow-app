@@ -337,4 +337,28 @@ class UpdateRuntimeLifecycleTest {
         assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_DOWNLOAD_URL))
         assertFalse(prefs.contains(SharedPrefsUpdateCheckStore.KEY_ACTIVE_INSTALL_SHA256))
     }
+
+    @Test(timeout = 30_000)
+    fun `already installed version skips Failed only when rehydrated after process death`() {
+        val v6 = writeApk(6)
+        UpdateRuntime.installedVersionCodeProvider = { 64 }
+
+        // 1) Reidratado após Process Death: limpa a sessão persistida e não exibe erro de versão já instalada.
+        assertTrue(store.writeActiveInstallSession(81, v6))
+        val rehydratedFailure = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
+            putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+            putExtra(PackageInstaller.EXTRA_SESSION_ID, 81)
+        }
+        UpdateInstallReceiver().onReceive(app, rehydratedFailure)
+        assertNull(store.readActiveInstallSession())
+        assertFalse(UpdateRuntime.state.value is UpdateCheckState.InstallFailed)
+
+        // 2) Sessão ativa em memória (sem reidratação): sempre transiciona de AwaitingConfirmation para InstallFailed.
+        UpdateRuntime.setAwaitingInstallForTest(v6, sessionId = 82)
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(82, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(
+            UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_CANCELLED, v6),
+            UpdateRuntime.state.value,
+        )
+    }
 }
