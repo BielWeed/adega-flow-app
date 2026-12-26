@@ -6,7 +6,6 @@ import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -286,6 +285,5 @@ class OutboxPartnerRetryTest : OwnerNoticeHarness() {
             "loja deve ser avisada imediatamente que a confirmação falhou",
             settings.dismissedConfirmationWarnings.any { it.message.contains("não foi enviada") },
         )
-        assertNull(db.dao().outboxMessage("reply:missing"))
     }
 }

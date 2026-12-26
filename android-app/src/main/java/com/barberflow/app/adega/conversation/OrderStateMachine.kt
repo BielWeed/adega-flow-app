@@ -1611,8 +1611,12 @@ class OrderStateMachine(
             }
 
             val remaining = remainingStockForVariant(state.cart, offer.variant.id, offer.variant.stockCount, excludeLastLine = false)
+            val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
             if (qtyOverflow) {
                 if (remaining == 0) return noStockLeft(state, ctx, offer)
+                if (remaining != null && remaining <= maxAllowed) {
+                    return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
+                }
                 return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
             }
             val qty = requireNotNull(rawQty)
@@ -1626,7 +1630,6 @@ class OrderStateMachine(
                     it.variantId == offer.variant.id &&
                     it.temperature == offer.temperature
             }
-            val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
             val existingQty = if (existingIdx >= 0) state.cart[existingIdx].quantity else 0
             if (qty > maxAllowed || qty > maxAllowed - existingQty) {
                 return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
@@ -1696,9 +1699,13 @@ class OrderStateMachine(
         }
         val stockCount = ctx.catalog.offer(last.productId, last.variantId, last.temperature)?.variant?.stockCount
         val remaining = remainingStockForVariant(state.cart, last.variantId, stockCount, excludeLastLine = true)
+        val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
         if (qtyOverflow) {
             if (remaining == 0) {
                 return OrderCheckout.removeUnavailableLine(state, last, ctx)
+            }
+            if (remaining != null && remaining <= maxAllowed) {
+                return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
             }
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
@@ -1709,7 +1716,6 @@ class OrderStateMachine(
             }
             return softQuantityError(state, OrderReply.QuantityAboveStock(remaining), ctx)
         }
-        val maxAllowed = minOf(ctx.settings.maxUnitsPerItem, CartLine.MAX_QUANTITY)
         if (qty > maxAllowed) {
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }

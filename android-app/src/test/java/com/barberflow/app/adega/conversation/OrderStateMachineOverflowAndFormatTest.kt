@@ -32,7 +32,7 @@ class OrderStateMachineOverflowAndFormatTest {
             selectedTemperature = offer.temperature,
         )
 
-        for (raw in listOf("2147483647", "2147483640", "9999999999", "*9999999999*", "9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣")) {
+        for (raw in listOf("2147483647", "2147483640", "9999999999", "*9999999999*", "9️⃣".repeat(10))) {
             val decision = machine.handle(state, OrderInput(raw), ctx) as OrderDecision.Reply
             assertEquals("entrada '$raw' deve devolver QuantityTooHigh", OrderReply.QuantityTooHigh(50), decision.reply)
             assertEquals(OrderStep.QUANTITY, decision.next.step)
@@ -61,7 +61,7 @@ class OrderStateMachineOverflowAndFormatTest {
         assertNull(parseQuantity("9999999999"))
         assertTrue(isQuantityOverflow("9999999999"))
         assertTrue(isQuantityOverflow("*9999999999*"))
-        assertTrue(isQuantityOverflow("9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣9️⃣"))
+        assertTrue(isQuantityOverflow("9️⃣".repeat(10)))
         assertFalse(isQuantityOverflow("000000000000"))
         assertFalse(isQuantityOverflow("2147483647"))
         assertFalse(isQuantityOverflow("9999999999 unidades"))
@@ -91,6 +91,32 @@ class OrderStateMachineOverflowAndFormatTest {
             "sem estoque restante não deve sugerir limite de 50 unidades",
             noStockDecision.reply is OrderReply.QuantityTooHigh,
         )
+
+        val partialCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == offer.variant.id) it.copy(stockCount = 7) else it
+            },
+        )
+        val partialCtx = AdegaTestFixture.context(catalog = partialCatalog)
+        val partialAdd = machine.handle(baseState, OrderInput("9999999999"), partialCtx) as OrderDecision.Reply
+        assertEquals(OrderReply.QuantityAboveStock(5), partialAdd.reply)
+
+        val editState = baseState.copy(
+            selectedProductId = null,
+            selectedVariantId = null,
+            selectedTemperature = null,
+        )
+        val partialEdit = machine.handle(editState, OrderInput("9999999999"), partialCtx) as OrderDecision.Reply
+        assertEquals(OrderReply.QuantityAboveStock(7), partialEdit.reply)
+
+        val ampleCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == offer.variant.id) it.copy(stockCount = 100) else it
+            },
+        )
+        val ampleCtx = AdegaTestFixture.context(catalog = ampleCatalog)
+        val ampleAdd = machine.handle(baseState, OrderInput("9999999999"), ampleCtx) as OrderDecision.Reply
+        assertEquals(OrderReply.QuantityTooHigh(50), ampleAdd.reply)
     }
 
     @Test
