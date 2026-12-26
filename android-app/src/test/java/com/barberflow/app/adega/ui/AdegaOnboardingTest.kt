@@ -93,8 +93,13 @@ class AdegaOnboardingTest : ShellHarness() {
         )
         assertEquals(5, empty.totalCount)
         assertEquals(0, empty.completedCount)
+        assertEquals(3, empty.pendingCount)
+        assertTrue(empty.hasChecking)
         assertFalse(empty.allDone)
         assertTrue(empty.steps.none { it.done })
+        assertTrue(empty.steps.take(2).all { it.checking })
+        assertEquals(listOf("Conferindo…", "Conferindo…"), empty.steps.take(2).map { it.subtitle })
+        assertTrue(empty.steps.drop(2).none { it.checking })
 
         // Produto inativo, bairro inativo, loja sem nome e Pix sem chave NÃO marcam nada.
         val inactiveAndUnregistered = evaluateAdegaOnboarding(
@@ -110,6 +115,8 @@ class AdegaOnboardingTest : ShellHarness() {
             storeSettings = StoreSettingsEntity(storeName = "   ", acceptPix = true, pixKey = "", acceptCardOnDelivery = true, acceptCash = true),
         )
         assertEquals(0, inactiveAndUnregistered.completedCount)
+        assertEquals(5, inactiveAndUnregistered.pendingCount)
+        assertFalse(inactiveAndUnregistered.hasChecking)
 
         // Loja cadastrada, mas só Pix ligado e sem chave -> não conta.
         assertFalse(

@@ -330,6 +330,25 @@ class RoboGuiaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `android 8 Instalacao shows Configurar tudo and 2 passos simples when activation and battery are pending`() {
+        val previousSdkProvider = robotSdkIntProvider
+        try {
+            robotSdkIntProvider = { 27 }
+            ActivationRuntime.resetForTest()
+
+            val instalacao = launch(AppNavigationState().navigate(Destination.Instalacao))
+            instalacao.shows("Configurar tudo", "2 passos simples: ativar e liberar a bateria.")
+            instalacao.doesNotShow(
+                "Continuar configuração · faltam 2",
+                "3 passos simples: ativar, ligar o robô e liberar a bateria.",
+            )
+        } finally {
+            robotSdkIntProvider = previousSdkProvider
+            ActivationRuntime.resetForTest()
+        }
+    }
+
+    @Test
     fun `step shortcut guidance survives resume and rotation and clears when shortcut opens or step advances`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = MessagingSettings(context)

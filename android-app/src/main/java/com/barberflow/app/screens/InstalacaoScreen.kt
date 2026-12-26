@@ -191,6 +191,8 @@ internal fun InstalacaoScreen(
             )
         }
     }
+    val androidSuportado = robot?.androidSupported != false
+    val totalEtapas = if (androidSuportado) 3 else 2
     val switchState = remember(robot) { evaluateRobotSwitch(robot) }
     val timezoneMismatch = remember(data.botSettingsLoaded, data.zone, deviceZone, timezoneCheckAt) {
         data.botSettingsLoaded && hasBrazilianTimezoneMismatch(
@@ -268,7 +270,7 @@ internal fun InstalacaoScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     GuiaPrimaryStepButton(
-                        label = rotuloBotao(pendentes),
+                        label = rotuloBotao(pendentes, total = totalEtapas),
                         onClick = {
                             when (pendentes.first()) {
                                 EtapaInstalacao.ATIVACAO -> onOpen(InstallItem.ATIVACAO)
@@ -278,7 +280,11 @@ internal fun InstalacaoScreen(
                         },
                     )
                     Text(
-                        text = "3 passos simples: ativar, ligar o robô e liberar a bateria.",
+                        text = if (androidSuportado) {
+                            "3 passos simples: ativar, ligar o robô e liberar a bateria."
+                        } else {
+                            "2 passos simples: ativar e liberar a bateria."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

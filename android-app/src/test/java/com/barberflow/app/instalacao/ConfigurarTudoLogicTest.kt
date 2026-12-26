@@ -139,6 +139,14 @@ class ConfigurarTudoLogicTest {
             "Continuar configuração · falta 1",
             rotuloBotao(listOf(EtapaInstalacao.BATERIA)),
         )
+        assertEquals(
+            "Configurar tudo",
+            rotuloBotao(listOf(EtapaInstalacao.ATIVACAO, EtapaInstalacao.BATERIA), total = 2),
+        )
+        assertEquals(
+            "Continuar configuração · falta 1",
+            rotuloBotao(listOf(EtapaInstalacao.BATERIA), total = 2),
+        )
         assertEquals("", rotuloBotao(emptyList()))
     }
 

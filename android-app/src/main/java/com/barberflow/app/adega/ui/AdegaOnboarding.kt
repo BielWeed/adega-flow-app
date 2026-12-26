@@ -76,12 +76,15 @@ internal data class AdegaOnboardingStep(
     val subtitle: String,
     val done: Boolean,
     val target: Destination,
+    val checking: Boolean = false,
 )
 
 internal data class AdegaOnboardingState(
     val steps: List<AdegaOnboardingStep>,
 ) {
     val completedCount: Int get() = steps.count { it.done }
+    val pendingCount: Int get() = steps.count { !it.done && !it.checking }
+    val hasChecking: Boolean get() = steps.any { it.checking }
     val totalCount: Int get() = steps.size
     val allDone: Boolean get() = steps.isNotEmpty() && completedCount == totalCount
 }
@@ -110,6 +113,7 @@ internal fun evaluateAdegaOnboarding(
     neighborhoods: List<NeighborhoodEntity>,
     storeSettings: StoreSettingsEntity?,
 ): AdegaOnboardingState {
+    val checkingRobot = robot == null
     val activated = robot?.licensed == true
     val robotOn = robot?.isActive == true
     // Tudo do aparelho pronto e só o nome da loja em branco: o passo diz isso e leva aonde se escreve o nome.
@@ -126,25 +130,28 @@ internal fun evaluateAdegaOnboarding(
             id = AdegaOnboardingStepId.ACTIVATE_DEVICE,
             number = 1,
             title = "Ativar o aparelho",
-            subtitle = if (activated) {
-                "Aparelho ativado"
-            } else {
-                "Coloque o código de ativação deste celular"
+            subtitle = when {
+                checkingRobot -> "Conferindo…"
+                activated -> "Aparelho ativado"
+                else -> "Coloque o código de ativação deste celular"
             },
             done = activated,
             target = Destination.InstalacaoItem(InstallItem.ATIVACAO),
+            checking = checkingRobot,
         ),
         AdegaOnboardingStep(
             id = AdegaOnboardingStepId.ENABLE_ROBOT,
             number = 2,
             title = "Ligar o robô",
             subtitle = when {
+                checkingRobot -> "Conferindo…"
                 robotOn -> "Robô atendendo no WhatsApp"
                 faltaSoALoja -> UNREGISTERED_STORE_WARNING
                 else -> "Libere o acesso e ligue o robô do WhatsApp"
             },
             done = robotOn,
             target = if (faltaSoALoja) Destination.Tab(MainTab.ADEGA) else Destination.RoboGuia,
+            checking = checkingRobot,
         ),
         AdegaOnboardingStep(
             id = AdegaOnboardingStepId.REGISTER_CATALOG,
@@ -284,7 +291,11 @@ internal fun AdegaOnboarding(
                 }
             } else {
                 Text(
-                    text = "${state.completedCount} de ${state.totalCount} passos concluídos. Toque em um passo para abrir a tela.",
+                    text = if (state.hasChecking) {
+                        "${state.completedCount} de ${state.totalCount} passos concluídos. Conferindo o estado do aparelho…"
+                    } else {
+                        "${state.completedCount} de ${state.totalCount} passos concluídos. Toque em um passo para abrir a tela."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -311,7 +322,11 @@ private fun OnboardingStepRow(
     step: AdegaOnboardingStep,
     onClick: () -> Unit,
 ) {
-    val stateLabel = if (step.done) "Concluído" else "Pendente"
+    val stateLabel = when {
+        step.done -> "Concluído"
+        step.checking -> "Conferindo…"
+        else -> "Pendente"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
