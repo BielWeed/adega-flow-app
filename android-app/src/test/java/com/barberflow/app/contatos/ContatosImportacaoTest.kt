@@ -5914,12 +5914,14 @@ class ContatosImportacaoTest {
         val mMarcos = preBlockId(marcos.chave)
         val mOutro = preBlockId(outro.chave)
         fonte.leitura = lidos(listOf(marcos))
+        val escolhasA = daTela(listOf(marcos, outro), cliqueBloquear(marcos), cliqueBloquear(outro))
         recibo(runBlocking { imp.gravar(daTela(listOf(marcos), cliqueBloquear(marcos))) })
         assertEquals(1_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mMarcos)) })
 
         relogio = 2_000_000L
         fonte.leitura = lidos(listOf(marcos, outro))
-        val reciboA = recibo(runBlocking { imp.gravar(daTela(listOf(marcos, outro), cliqueBloquear(marcos), cliqueBloquear(outro))) })
+        val reciboA = recibo(runBlocking { imp.gravar(escolhasA) })
+        assertTrue(reciboA.linhas.contains(LinhaImportacao.Pulado("Marcos", MotivoPulo.TEM_MARCADOR)))
         assertEquals(2_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mMarcos)) })
         assertNotNull(runBlocking { dao.messagingBinding(mOutro) })
         val previsaoA = runBlocking { imp.preverDesfazer(reciboA) }
@@ -5935,14 +5937,17 @@ class ContatosImportacaoTest {
         val mJoao = preBlockId(joao.chave)
         runBlocking {
             dao.saveClient(cliente("c-joao-outro", "Outro Cliente", "(34) 99620-9999"))
-            dao.saveMessagingBinding(marcador(mJoao, "João"))
-            gravarMarcaComHora(dao, marcadoEventKey(mJoao), 1_000_000L)
             dao.saveMessagingBinding(conversa(chatJ1, "+55 34 99620-1001"))
             gravarMarcaComHora(dao, soltaEventKey("wa:" + "b2".repeat(32)), 1_500_000L)
         }
+        val escolhasB = daTela(listOf(joao), cliqueBloquear(joao))
+        runBlocking {
+            dao.saveMessagingBinding(marcador(mJoao, "João"))
+            gravarMarcaComHora(dao, marcadoEventKey(mJoao), 1_000_000L)
+        }
         relogio = 3_000_000L
         fonte.leitura = lidos(listOf(joao))
-        val reciboB = recibo(runBlocking { imp.gravar(daTela(listOf(joao), cliqueBloquear(joao))) })
+        val reciboB = recibo(runBlocking { imp.gravar(escolhasB) })
         assertEquals(3_000_000L, runBlocking { dao.inboundEventAt(marcadoEventKey(mJoao)) })
         runBlocking {
             val alterada = requireNotNull(dao.messagingBinding(chatJ1)).copy(clientId = "c-joao-outro")

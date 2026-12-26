@@ -3462,12 +3462,12 @@ class LocalDataTransferTest {
         assertNotNull(db.orders().order("ord-closed"))
         assertTrue(db.store().settings()!!.nextOrderNumber in 1 until Int.MAX_VALUE)
 
-        // Limite imediatamente válido (Int.MAX_VALUE - 2) continua sendo aceito.
+        // Limite imediatamente válido (Int.MAX_VALUE - 1) continua sendo aceito.
         val validLimit = JSONObject(exported)
         validLimit.getJSONObject("tables").getJSONArray("store_settings").getJSONObject(0)
-            .put("nextOrderNumber", Int.MAX_VALUE - 2)
+            .put("nextOrderNumber", Int.MAX_VALUE - 1)
         transfer.restoreJson(validLimit.toString())
-        assertEquals(Int.MAX_VALUE - 2, db.store().settings()!!.nextOrderNumber)
+        assertEquals(Int.MAX_VALUE - 1, db.store().settings()!!.nextOrderNumber)
     }
 
     @Test

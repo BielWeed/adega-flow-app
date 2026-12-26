@@ -214,9 +214,19 @@ class LocalDataTransfer internal constructor(
 
         private fun skipSingleLeadingBom(reader: Reader): Reader {
             val buffered = if (reader.markSupported()) reader else BufferedReader(reader, STREAM_BUFFER_BYTES)
-            buffered.mark(1)
+            buffered.mark(2)
             val first = buffered.read()
-            if (first != -1 && first != '\uFEFF'.code) {
+            if (first == '\uFEFF'.code) {
+                val second = buffered.read()
+                // android.util.JsonReader também ignora um BOM no início do próprio buffer; barra BOM duplo explicitamente.
+                if (second == '\uFEFF'.code) {
+                    throw BackupValidationException(BackupValidationError.NOT_ADEGA_FLOW)
+                }
+                if (second != -1) {
+                    buffered.reset()
+                    buffered.read()
+                }
+            } else if (first != -1) {
                 buffered.reset()
             }
             return buffered

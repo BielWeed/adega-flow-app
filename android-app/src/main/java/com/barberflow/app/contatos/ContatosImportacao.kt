@@ -106,7 +106,7 @@ internal class TelefoneGravado(val clientId: String, val telefone: String)
 internal class MarcadorGravado(val id: String, val nomeContato: String, val umNumeroSo: Boolean)
 internal class BloqueioGravado(val nomeContato: String, val foto: FotoBloqueio)
 /** Marcador já existente cuja hora `marcado:` esta importação renovou: o Desfazer devolve [antesEm] (ou apaga) se ainda for [gravadoEm]. */
-internal class MarcadorRenovado(val id: String, val antesEm: Long?, val gravadoEm: Long, val nomeContato: String)
+internal class MarcadorRenovado(val id: String, val antesEm: Long?, val gravadoEm: Long, val nomesContato: Set<String>)
 /** Marca `junto:` criada por esta importação: o Desfazer só a apaga se continuar com [gravadoEm], preservando as anteriores. */
 internal class JuntoGravado(val marcadorId: String, val conversaId: String, val gravadoEm: Long)
 
@@ -822,11 +822,13 @@ internal class ContatosImportacao(
                 val marcador = dao.messagingBinding(id) ?: continue
                 if (!isContactPreBlock(marcador)) continue
                 val chave = marcadoEventKey(id)
-                // Se renovado mais de uma vez na mesma importação, preserva a hora original de antes dela.
-                val antesEm = if (id in marcadoresRenovados) marcadoresRenovados.getValue(id).antesEm else dao.inboundEventAt(chave)
+                val existente = marcadoresRenovados[id]
+                // Se renovado mais de uma vez na mesma importação, preserva a hora original e acumula os nomes que o renovaram.
+                val antesEm = if (existente != null) existente.antesEm else dao.inboundEventAt(chave)
+                val nomes = if (existente != null) existente.nomesContato + nome else setOf(nome)
                 gravarEscolhaDoDono(dao, chave, agoraMs)
                 val gravadoEm = dao.inboundEventAt(chave) ?: continue
-                marcadoresRenovados[id] = MarcadorRenovado(id, antesEm, gravadoEm, nome)
+                marcadoresRenovados[id] = MarcadorRenovado(id, antesEm, gravadoEm, nomes)
             }
         }
 
@@ -1100,7 +1102,7 @@ internal class ContatosImportacao(
         private suspend fun desfazerMarcadoresRenovados() {
             val nomesDesbloqueados = desbloqueados.toHashSet()
             for (renovado in recibo.marcadoresRenovados) {
-                if (renovado.nomeContato !in nomesDesbloqueados) continue
+                if (renovado.nomesContato.isEmpty() || !renovado.nomesContato.all { it in nomesDesbloqueados }) continue
                 val atual = dao.messagingBinding(renovado.id) ?: continue
                 if (!isContactPreBlock(atual)) continue
                 val chave = marcadoEventKey(renovado.id)
