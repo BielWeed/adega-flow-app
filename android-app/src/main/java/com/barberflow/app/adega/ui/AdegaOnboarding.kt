@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.adega.data.NeighborhoodEntity
@@ -353,6 +352,7 @@ private fun OnboardingStepRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            // Sem limite de linhas: em tela estreita ou letra grande o título e o subtítulo do passo precisam aparecer inteiros.
             Text(
                 text = step.title,
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -361,15 +361,11 @@ private fun OnboardingStepRow(
                     fontWeight = if (step.done) FontWeight.Medium else FontWeight.Bold,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = step.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (step.done) BarberColors.OkText else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))

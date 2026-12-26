@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -37,13 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
@@ -668,23 +670,46 @@ private fun SettingsValueRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 175.dp),
-        )
+        // Se o valor não deixar espaço para a maior palavra do título, ele desce e usa a largura toda.
+        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+            val density = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
+            val valueStyle = MaterialTheme.typography.bodyMedium
+            val wordPx = remember(title, titleStyle, density) {
+                title.split(' ').maxOf { measurer.measure(it, titleStyle).size.width }
+            }
+            val valuePx = remember(value, valueStyle, density) { measurer.measure(value, valueStyle).size.width }
+            val sidePx = with(density) { minOf(valuePx, 175.dp.roundToPx()) + 8.dp.roundToPx() }
+            val below = wordPx + sidePx > constraints.maxWidth
+            val titleText: @Composable (Modifier) -> Unit = { textModifier ->
+                Text(text = title, style = titleStyle, color = MaterialTheme.colorScheme.onSurface, modifier = textModifier)
+            }
+            val valueText: @Composable (Modifier, TextAlign) -> Unit = { textModifier, align ->
+                Text(
+                    text = value,
+                    style = valueStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = align,
+                    modifier = textModifier,
+                )
+            }
+            if (below) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    titleText(Modifier.fillMaxWidth())
+                    valueText(Modifier.fillMaxWidth(), TextAlign.Start)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    titleText(Modifier.weight(1f))
+                    valueText(Modifier.widthIn(max = 175.dp), TextAlign.End)
+                }
+            }
+        }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -720,8 +745,6 @@ private fun PixRow(
                     text = "Pix com a chave da loja",
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
                 if (keyWarning != null) {
@@ -771,13 +794,12 @@ private fun SettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Sem limite de linhas: em 320 dp com letra 2x "Cliente novo paga Pix antes" precisa quebrar inteiro.
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
         Switch(
             checked = checked,

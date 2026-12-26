@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,8 +66,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.domain.Neighborhood
@@ -77,6 +81,7 @@ import com.barberflow.app.mensagens.isLandlinePixKey
 import com.barberflow.app.mensagens.isUnpayableSavedPhone
 import com.barberflow.app.mensagens.mayBeMissing55
 import com.barberflow.app.mensagens.normalizePixKey
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
@@ -495,7 +500,8 @@ internal fun AdegaNeighborhoodsSheet(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        maxLines = 1,
+                                        // Em 320 dp com letra 2x nomes de bairro compridos precisam de segunda linha.
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
@@ -1248,63 +1254,66 @@ internal fun AdegaStoreHoursSheet(
                             }
                             val rangeText = "${formatClockMinute(shift.openMinute)} às ${formatClockMinute(shift.closeMinute)}" +
                                 if (shift.crossesMidnight) " · vira a meia-noite" else ""
-                            Row(
+                            // Se o botão "Remover" não deixar espaço para o dia da semana inteiro, ele desce para baixo.
+                            AoLadoOuEmbaixo(
+                                principal = {
+                                    Column(
+                                        modifier = Modifier
+                                            .clickable(enabled = !busy, role = Role.Button) {
+                                                editingId = shift.id
+                                                selectedDay = shift.dayOfWeek
+                                                openMinute = shift.openMinute
+                                                closeMinute = shift.closeMinute
+                                                activeTile = 0
+                                                sheetError = null
+                                                sheetNotice = null
+                                                editingOpen = true
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = weekdayLabel(shift.dayOfWeek),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = rangeText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                lateral = {
+                                    TextButton(
+                                        enabled = !busy,
+                                        onClick = {
+                                            shiftTapGuard.tap {
+                                                sheetError = null
+                                                sheetNotice = null
+                                                tracker.arm("delete")
+                                                onDeleteShift(shift.id) {
+                                                    tracker.clear()
+                                                    sheetError = it
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = "Remover",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 56.dp)
                                     .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(enabled = !busy, role = Role.Button) {
-                                            editingId = shift.id
-                                            selectedDay = shift.dayOfWeek
-                                            openMinute = shift.openMinute
-                                            closeMinute = shift.closeMinute
-                                            activeTile = 0
-                                            sheetError = null
-                                            sheetNotice = null
-                                            editingOpen = true
-                                        }
-                                        .padding(vertical = 4.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = weekdayLabel(shift.dayOfWeek),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = rangeText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    enabled = !busy,
-                                    onClick = {
-                                        shiftTapGuard.tap {
-                                            sheetError = null
-                                            sheetNotice = null
-                                            tracker.arm("delete")
-                                            onDeleteShift(shift.id) {
-                                                tracker.clear()
-                                                sheetError = it
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(
-                                        text = "Remover",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
+                                vao = 8.dp,
+                                recuoEmbaixo = (-12).dp,
+                            )
                         }
                     }
                 }
@@ -1332,55 +1341,75 @@ internal fun AdegaStoreHoursSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .selectableGroup(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WEEKDAY_OPTIONS.forEach { option ->
-                        val selected = selectedDay == option.dayOfWeek
-                        // A célula inteira (>= 44dp em celular de 360dp) é o alvo de toque; o círculo visível fica 4dp menor.
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1f)
-                                .clip(CircleShape)
-                                .semantics { contentDescription = option.fullName }
-                                .selectable(
-                                    selected = selected,
-                                    enabled = !busy,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        selectedDay = option.dayOfWeek
-                                        sheetError = null
-                                    },
-                                ),
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
-                                ),
+                // Calcula uma vez pelo dia mais largo em SemiBold para as 7 bolinhas ficarem do mesmo tamanho sem cortar em 2x.
+                val density = LocalDensity.current
+                val measurer = rememberTextMeasurer()
+                val dayBaseStyle = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+                val dayMeasureStyle = dayBaseStyle.copy(fontWeight = FontWeight.SemiBold)
+                val widestDayPx = remember(dayMeasureStyle, density) {
+                    WEEKDAY_OPTIONS.maxOf { measurer.measure(it.shortLabel, dayMeasureStyle).size.width }
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    // 4 dp do padding(2.dp) + 2 dp da borda + 4 dp de folga para a sigla não encostar na curva da bolinha.
+                    val availablePx = with(density) { (maxWidth / WEEKDAY_OPTIONS.size - 10.dp).coerceAtLeast(1.dp).toPx() }
+                    val dayScale = if (widestDayPx > availablePx) (availablePx / widestDayPx.toFloat()) * 0.99f else 1f
+                    val dayFontSize = dayBaseStyle.fontSize * dayScale
+                    val dayLineHeight = if (dayBaseStyle.lineHeight.isSpecified) {
+                        dayBaseStyle.lineHeight * dayScale
+                    } else {
+                        dayBaseStyle.lineHeight
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .selectableGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        WEEKDAY_OPTIONS.forEach { option ->
+                            val selected = selectedDay == option.dayOfWeek
+                            // A célula inteira (>= 44dp em celular de 360dp) é o alvo de toque; o círculo visível fica 4dp menor.
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(2.dp),
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = option.fullName }
+                                    .selectable(
+                                        selected = selected,
+                                        enabled = !busy,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            selectedDay = option.dayOfWeek
+                                            sheetError = null
+                                        },
+                                    ),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = option.shortLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            letterSpacing = 0.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        ),
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(2.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = option.shortLabel,
+                                            style = dayBaseStyle.copy(
+                                                fontSize = dayFontSize,
+                                                lineHeight = dayLineHeight,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            ),
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }

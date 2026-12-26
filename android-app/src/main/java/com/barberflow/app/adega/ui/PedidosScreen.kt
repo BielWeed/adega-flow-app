@@ -822,10 +822,71 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 
 @Composable
 private fun CashierDarkCard(model: CashierCardModel) {
+    val labelStyle = MaterialTheme.typography.labelSmall
+    val countStyle = MaterialTheme.typography.displayMedium.copy(
+        fontSize = 38.sp,
+        lineHeight = 42.sp,
+    )
     val totalStyle = if (model.totalText.length >= 10) {
         MaterialTheme.typography.headlineSmall
     } else {
         MaterialTheme.typography.displayMedium
+    }
+    val countText = model.orderCount.toString()
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val leftNeededPx = remember(countText, labelStyle, countStyle, density) {
+        maxOf(
+            measurer.measure("PEDIDOS", labelStyle).size.width,
+            measurer.measure(countText, countStyle).size.width,
+        )
+    }
+    val rightNeededPx = remember(model.totalText, labelStyle, totalStyle, density) {
+        val totalMaxPiecePx = model.totalText.split(' ')
+            .filter { it.isNotEmpty() }
+            .maxOfOrNull { measurer.measure(it, totalStyle).size.width } ?: 0
+        maxOf(
+            measurer.measure("VENDIDO", labelStyle).size.width,
+            totalMaxPiecePx,
+        )
+    }
+
+    val countColumn: @Composable (Modifier) -> Unit = { columnModifier ->
+        Column(
+            modifier = columnModifier.semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "PEDIDOS HOJE",
+                style = labelStyle,
+                color = BarberColors.DarkCardLabel,
+            )
+            Text(
+                text = countText,
+                style = countStyle,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+    val totalColumn: @Composable (Modifier, Int) -> Unit = { columnModifier, maxLines ->
+        Column(
+            modifier = columnModifier.semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "VENDIDO",
+                style = labelStyle,
+                color = BarberColors.DarkCardLabel,
+            )
+            Text(
+                text = model.totalText,
+                style = totalStyle,
+                color = Color.White,
+                maxLines = maxLines,
+            )
+        }
     }
 
     Surface(
@@ -839,61 +900,40 @@ private fun CashierDarkCard(model: CashierCardModel) {
                 .padding(horizontal = 22.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // A linha entre as colunas é desenhada, e não uma caixa com a altura mínima da fileira: com letra grande o rótulo
-            // quebra em duas linhas, a altura mínima não contava a segunda e o número de pedidos saía cortado.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        val gap = 29.dp.toPx()
-                        val x = (size.width - gap) * CASHIER_COUNT_WEIGHT / (CASHIER_COUNT_WEIGHT + CASHIER_TOTAL_WEIGHT) + gap / 2f
-                        val inset = 4.dp.toPx()
-                        drawLine(DarkCardDivider, Offset(x, inset), Offset(x, size.height - inset), strokeWidth = 1.dp.toPx())
-                    },
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(CASHIER_COUNT_WEIGHT)
-                        .semantics(mergeDescendants = true) {},
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "PEDIDOS HOJE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BarberColors.DarkCardLabel,
-                    )
-                    Text(
-                        text = model.orderCount.toString(),
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            fontSize = 38.sp,
-                            lineHeight = 42.sp,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(29.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(CASHIER_TOTAL_WEIGHT)
-                        .semantics(mergeDescendants = true) {},
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "VENDIDO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BarberColors.DarkCardLabel,
-                    )
-                    Text(
-                        text = model.totalText,
-                        style = totalStyle,
-                        color = Color.White,
-                        maxLines = 2,
-                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gapPx = with(density) { 29.dp.toPx() }
+                val contentWidthPx = (constraints.maxWidth - gapPx).coerceAtLeast(0f)
+                val totalWeight = CASHIER_COUNT_WEIGHT + CASHIER_TOTAL_WEIGHT
+                val leftWidthPx = contentWidthPx * CASHIER_COUNT_WEIGHT / totalWeight
+                val rightWidthPx = contentWidthPx * CASHIER_TOTAL_WEIGHT / totalWeight
+                val stack = leftNeededPx > leftWidthPx || rightNeededPx > rightWidthPx
+                if (stack) {
+                    // Com letra grande ou valor comprido, empilha na largura toda para o total nunca perder dígito.
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        countColumn(Modifier.fillMaxWidth())
+                        totalColumn(Modifier.fillMaxWidth(), Int.MAX_VALUE)
+                    }
+                } else {
+                    // A linha entre as colunas é desenhada, e não uma caixa com a altura mínima da fileira: com letra grande o rótulo
+                    // quebra em duas linhas, a altura mínima não contava a segunda e o número de pedidos saía cortado.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val gap = 29.dp.toPx()
+                                val x = (size.width - gap) * CASHIER_COUNT_WEIGHT / (CASHIER_COUNT_WEIGHT + CASHIER_TOTAL_WEIGHT) + gap / 2f
+                                val inset = 4.dp.toPx()
+                                drawLine(DarkCardDivider, Offset(x, inset), Offset(x, size.height - inset), strokeWidth = 1.dp.toPx())
+                            },
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        countColumn(Modifier.weight(CASHIER_COUNT_WEIGHT))
+                        Spacer(modifier = Modifier.width(29.dp))
+                        totalColumn(Modifier.weight(CASHIER_TOTAL_WEIGHT), 2)
+                    }
                 }
             }
 
@@ -1130,28 +1170,38 @@ private fun NewOrderCard(
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = card.header,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (isNewCustomer) {
-                        SmallPillChip(
-                            text = OrderBadge.NEW_CUSTOMER.text,
-                            containerColor = SoftPinkBg,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val density = LocalDensity.current
+                    val measurer = rememberTextMeasurer()
+                    val headerStyle = MaterialTheme.typography.bodySmall
+                    val headerWidthPx = remember(card.header, headerStyle, density) {
+                        measurer.measure(card.header, headerStyle).size.width
                     }
+                    // Se o cabeçalho inteiro não couber ao lado de "CLIENTE NOVO", a etiqueta desce em vez de cortar o horário.
+                    AoLadoOuEmbaixo(
+                        principal = {
+                            Text(
+                                text = card.header,
+                                style = headerStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        lateral = {
+                            if (isNewCustomer) {
+                                SmallPillChip(
+                                    text = OrderBadge.NEW_CUSTOMER.text,
+                                    containerColor = SoftPinkBg,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        larguraMinima = minOf(headerWidthPx, constraints.maxWidth),
+                        vao = 8.dp,
+                        vaoEmbaixo = 6.dp,
+                    )
                 }
 
                 Text(
@@ -1401,7 +1451,8 @@ private fun CompactOrderCard(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 8.dp),
-                        maxLines = 1,
+                        // Permite quebrar o nome do cliente em 2 linhas em tela estreita ou letra grande.
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -1466,7 +1517,8 @@ private fun SmallPillChip(
                 fontWeight = FontWeight.SemiBold,
             ),
             color = contentColor,
-            maxLines = 1,
+            // Etiquetas compridas ("PIX — CONFERIR NO BANCO", "CONFERIR DOCUMENTO") precisam de 2 linhas em 2x.
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )

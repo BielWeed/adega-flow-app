@@ -66,6 +66,7 @@ import com.barberflow.app.diagnostics.DiagnosticReport
 import com.barberflow.app.diagnostics.DiagnosticSafetySnapshot
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.isAndroidSupportedForRobot
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -315,7 +316,7 @@ internal fun InstalacaoDivider(modifier: Modifier = Modifier) {
     )
 }
 
-/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + detalhe em até 2 linhas + seta opcional. */
+/** Linha do checklist "Para o robô funcionar": ícone circular de status + título + detalhe inteiro + seta opcional. */
 @Composable
 internal fun ChecklistItemRow(
     item: ChecklistItem,
@@ -384,15 +385,14 @@ internal fun ChecklistItemRow(
                     fontWeight = titleWeight,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Lista do que falta pode passar de duas linhas já em tela estreita: nunca cortar o final.
             Text(
                 text = item.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (onClick != null) {
@@ -581,33 +581,37 @@ internal fun InstalacaoActionRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Column(
+        // Se o rótulo lateral não deixar espaço para a maior palavra do título (ex.: "Funcionamento"), ele desce.
+        AoLadoOuEmbaixo(
+            principal = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            lateral = {
+                if (!trailingLabel.isNullOrBlank()) {
+                    Text(
+                        text = trailingLabel,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = trailingColor,
+                    )
+                }
+            },
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (!trailingLabel.isNullOrBlank()) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = trailingLabel,
-                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                color = trailingColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+            vao = 8.dp,
+            vaoEmbaixo = 2.dp,
+        )
         Spacer(Modifier.width(4.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

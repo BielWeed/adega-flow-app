@@ -2,6 +2,7 @@ package com.barberflow.app.adega.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -632,10 +634,7 @@ internal fun OrderDetailSheet(
                 order.status == OrderStatus.ACCEPTED || order.status == OrderStatus.OUT_FOR_DELIVERY
             if (showSecondaryActions) {
                 val canNotifyCustomer = !host.busy && order.status == OrderStatus.OUT_FOR_DELIVERY
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                val sendToCourierButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     OutlinedButton(
                         onClick = {
                             clearNotice()
@@ -664,9 +663,7 @@ internal fun OrderDetailSheet(
                             }
                         },
                         enabled = !host.busy,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                        modifier = buttonModifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -682,7 +679,8 @@ internal fun OrderDetailSheet(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-
+                }
+                val notifyCustomerButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     Button(
                         onClick = {
                             clearNotice()
@@ -717,9 +715,7 @@ internal fun OrderDetailSheet(
                             }
                         },
                         enabled = canNotifyCustomer,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                        modifier = buttonModifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SheetSoftPinkBg,
@@ -736,6 +732,33 @@ internal fun OrderDetailSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+                val density = LocalDensity.current
+                val measurer = rememberTextMeasurer()
+                val labelStyle = MaterialTheme.typography.labelLarge
+                val courierWordPx = remember(labelStyle, density) {
+                    measurer.measure("entregador", labelStyle).size.width
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    // 10 dp do vão entre os botões e 20 dp do padding horizontal de cada botão; se "entregador" não couber, empilha.
+                    val halfTextWidthPx = with(density) { ((maxWidth - 10.dp) / 2 - 20.dp).toPx() }
+                    if (courierWordPx > halfTextWidthPx) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            sendToCourierButton(Modifier.fillMaxWidth())
+                            notifyCustomerButton(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            sendToCourierButton(Modifier.weight(1f))
+                            notifyCustomerButton(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -903,28 +926,44 @@ internal fun OrderDetailSheet(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OrderStepsStrip(steps: List<Pair<String, StepState>>) {
-    val largeFont = LocalDensity.current.fontScale > 1.3f
-    if (largeFont) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            steps.forEach { (label, state) ->
-                OrderStepPill(label = label, state = state)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val pillMeasureStyle = MaterialTheme.typography.labelMedium.copy(
+        letterSpacing = 0.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    val widestPillPx = remember(steps, pillMeasureStyle, density) {
+        val horizontalPaddingPx = with(density) { 20.dp.toPx() }
+        steps.maxOfOrNull { (label, state) ->
+            val text = if (state == StepState.DONE) "✓ $label" else label
+            measurer.measure(text, pillMeasureStyle).size.width + horizontalPaddingPx
+        } ?: 0f
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // 4 pílulas iguais em linha têm 3 vãos de 6 dp; se a mais larga não couber na fatia, passa para FlowRow.
+        val slotWidthPx = with(density) { ((maxWidth - 6.dp * 3) / 4).toPx() }
+        if (density.fontScale > 1.3f || widestPillPx > slotWidthPx) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                steps.forEach { (label, state) ->
+                    OrderStepPill(label = label, state = state)
+                }
             }
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            steps.forEach { (label, state) ->
-                OrderStepPill(
-                    label = label,
-                    state = state,
-                    modifier = Modifier.weight(1f),
-                )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                steps.forEach { (label, state) ->
+                    OrderStepPill(
+                        label = label,
+                        state = state,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

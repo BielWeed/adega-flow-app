@@ -3,6 +3,7 @@ package com.barberflow.app.adega.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -18,12 +19,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -43,6 +48,19 @@ internal fun formatClockMinute(minute: Int): String {
 }
 
 @Composable
+private fun clockTileLabelStyle(): TextStyle = MaterialTheme.typography.labelSmall.copy(
+    fontWeight = FontWeight.SemiBold,
+)
+
+@Composable
+private fun clockTileTimeStyle(): TextStyle = MaterialTheme.typography.displayMedium.copy(
+    fontSize = 34.sp,
+    lineHeight = 40.sp,
+    fontWeight = FontWeight.SemiBold,
+    fontFeatureSettings = "tnum",
+)
+
+@Composable
 internal fun ClockTilePair(
     firstLabel: String,
     firstMinute: Int?,
@@ -53,13 +71,18 @@ internal fun ClockTilePair(
     enabled: Boolean,
     onSelectTile: (Int) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val labelStyle = clockTileLabelStyle()
+    val timeStyle = clockTileTimeStyle()
+    val maxNeededPx = remember(firstLabel, secondLabel, labelStyle, timeStyle, density) {
+        maxOf(
+            measurer.measure(firstLabel, labelStyle).size.width,
+            measurer.measure(secondLabel, labelStyle).size.width,
+            measurer.measure("00:00", timeStyle).size.width,
+        )
+    }
+    val firstTile: @Composable (Modifier) -> Unit = { tileModifier ->
         ClockTile(
             label = firstLabel,
             minute = firstMinute,
@@ -68,10 +91,10 @@ internal fun ClockTilePair(
             selected = activeIndex == 0,
             enabled = enabled,
             onClick = { onSelectTile(0) },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
+            modifier = tileModifier,
         )
+    }
+    val secondTile: @Composable (Modifier) -> Unit = { tileModifier ->
         ClockTile(
             label = secondLabel,
             minute = secondMinute,
@@ -80,10 +103,36 @@ internal fun ClockTilePair(
             selected = activeIndex == 1,
             enabled = enabled,
             onClick = { onSelectTile(1) },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
+            modifier = tileModifier,
         )
+    }
+
+    // BoxWithConstraints fica por fora da Row porque ela pede height(IntrinsicSize.Min).
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // Metade disponível (descontando o vão de 12 dp entre quadros) menos 28 dp de padding horizontal do ClockTile.
+        val halfTextWidthPx = with(density) { ((maxWidth - 12.dp) / 2 - 28.dp).toPx() }
+        if (maxNeededPx > halfTextWidthPx) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                firstTile(Modifier.fillMaxWidth())
+                secondTile(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                firstTile(Modifier.weight(1f).fillMaxHeight())
+                secondTile(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
     }
 }
 
@@ -147,21 +196,14 @@ private fun ClockTile(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style = clockTileLabelStyle(),
                 color = labelColor,
                 maxLines = 1,
                 softWrap = false,
             )
             Text(
                 text = minute?.let(::formatClockMinute) ?: EMPTY_CLOCK_TEXT,
-                style = MaterialTheme.typography.displayMedium.copy(
-                    fontSize = 34.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
+                style = clockTileTimeStyle(),
                 color = timeColor,
                 maxLines = 1,
                 softWrap = false,

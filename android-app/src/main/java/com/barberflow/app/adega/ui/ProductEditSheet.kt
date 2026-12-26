@@ -75,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1529,6 +1530,7 @@ private fun draftPriceText(cents: String): String {
 }
 
 /** Tabela da tela do produto: UMA linha por embalagem (nome | Natural | Gelada | ›). Tocar abre a folha dela. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VariantSummaryTable(
     variants: List<ProductVariantDraft>,
@@ -1538,6 +1540,32 @@ private fun VariantSummaryTable(
     enabled: Boolean,
     onOpen: (ProductVariantDraft) -> Unit,
 ) {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val headerStyle = MaterialTheme.typography.labelMedium
+    val priceStyle = MaterialTheme.typography.bodyMedium
+    // Quando título ou preço não cabe em 76 dp (ex.: letra 2x), nome/avisos sobem e os preços dividem a largura.
+    val stacked = remember(variants, temperatureApplies, headerStyle, priceStyle, density) {
+        val columnWidthPx = with(density) { PRICE_COLUMN_WIDTH.toPx() }
+        val headers = if (temperatureApplies) listOf("Natural", "Gelada") else listOf("Preço")
+        val maxHeaderPx = headers
+            .flatMap { it.split(' ') }
+            .filter { it.isNotEmpty() }
+            .maxOfOrNull { measurer.measure(it, headerStyle).size.width } ?: 0
+        val maxPricePx = variants.asSequence()
+            .flatMap { draft ->
+                if (temperatureApplies) {
+                    sequenceOf(draftPriceText(draft.naturalPrice), draftPriceText(draft.coldPrice))
+                } else {
+                    sequenceOf(draftPriceText(draft.naturalPrice))
+                }
+            }
+            .flatMap { it.split(' ').asSequence() }
+            .filter { it.isNotEmpty() }
+            .maxOfOrNull { measurer.measure(it, priceStyle).size.width } ?: 0
+        maxOf(maxHeaderPx, maxPricePx) > columnWidthPx
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -1549,22 +1577,47 @@ private fun VariantSummaryTable(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (temperatureApplies) "Natural" else "Preço",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(PRICE_COLUMN_WIDTH),
-                )
-                if (temperatureApplies) {
+                if (stacked) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (temperatureApplies) "Natural" else "Preço",
+                            style = headerStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (temperatureApplies) {
+                            Text(
+                                text = "Gelada",
+                                style = headerStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
                     Text(
-                        text = "Gelada",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (temperatureApplies) "Natural" else "Preço",
+                        style = headerStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(PRICE_COLUMN_WIDTH),
                     )
+                    if (temperatureApplies) {
+                        Text(
+                            text = "Gelada",
+                            style = headerStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(CHEVRON_WIDTH))
             }
@@ -1574,6 +1627,33 @@ private fun VariantSummaryTable(
                 val errorSummary = errors?.takeIf { it.hasAny }?.let(::variantErrorSummary)
                 val rowDescription = variantRowDescription(draft, temperatureApplies, warnings.map { it.first }, errorSummary)
                 val dim = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                val nameAndWarnings: @Composable () -> Unit = {
+                    Text(
+                        text = draft.label.trim().ifEmpty { "Nova embalagem" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (errorSummary != null) {
+                        Text(
+                            text = errorSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else if (warnings.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            warnings.forEach { (text, red) ->
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (red) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1583,45 +1663,55 @@ private fun VariantSummaryTable(
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = draft.label.trim().ifEmpty { "Nova embalagem" },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (errorSummary != null) {
-                            Text(
-                                text = errorSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        } else if (warnings.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                warnings.forEach { (text, red) ->
+                    if (stacked) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            nameAndWarnings()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = draftPriceText(draft.naturalPrice),
+                                    style = priceStyle,
+                                    color = if (draft.naturalInStock) MaterialTheme.colorScheme.onSurface else dim,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (temperatureApplies) {
                                     Text(
-                                        text = text,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (red) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        text = draftPriceText(draft.coldPrice),
+                                        style = priceStyle,
+                                        color = if (draft.coldInStock) MaterialTheme.colorScheme.onSurface else dim,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
                         }
-                    }
-                    Text(
-                        text = draftPriceText(draft.naturalPrice),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (draft.naturalInStock) MaterialTheme.colorScheme.onSurface else dim,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(PRICE_COLUMN_WIDTH),
-                    )
-                    if (temperatureApplies) {
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            nameAndWarnings()
+                        }
                         Text(
-                            text = draftPriceText(draft.coldPrice),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (draft.coldInStock) MaterialTheme.colorScheme.onSurface else dim,
+                            text = draftPriceText(draft.naturalPrice),
+                            style = priceStyle,
+                            color = if (draft.naturalInStock) MaterialTheme.colorScheme.onSurface else dim,
                             textAlign = TextAlign.End,
                             modifier = Modifier.width(PRICE_COLUMN_WIDTH),
                         )
+                        if (temperatureApplies) {
+                            Text(
+                                text = draftPriceText(draft.coldPrice),
+                                style = priceStyle,
+                                color = if (draft.coldInStock) MaterialTheme.colorScheme.onSurface else dim,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(PRICE_COLUMN_WIDTH),
+                            )
+                        }
                     }
                     Text(
                         text = "›",
@@ -1654,59 +1744,76 @@ private fun PriceAvailabilityRow(
     available: Boolean,
     enabled: Boolean,
     imeAction: ImeAction,
+    stackLabel: Boolean,
     onPriceChange: (String) -> Unit,
     onAvailableChange: (Boolean) -> Unit,
 ) {
-    Row(
+    // Mantém o OutlinedTextField sempre na mesma posição da Row (stackLabel só depende da fonte, nunca do texto digitado).
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.width(72.dp).heightIn(min = 56.dp).wrapContentHeight(Alignment.CenterVertically),
-        )
-        OutlinedTextField(
-            value = price,
-            onValueChange = onPriceChange,
-            prefix = { Text("R$ ") },
-            placeholder = { Text("0,00") },
-            singleLine = true,
-            enabled = enabled,
-            isError = error != null,
-            supportingText = error?.let { message ->
-                {
-                    Text(
-                        text = message,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = imeAction),
-            modifier = Modifier
-                .weight(1f)
-                .semantics { contentDescription = priceDescription },
-        )
-        Box(
-            modifier = Modifier
-                .sizeIn(minWidth = 56.dp, minHeight = 56.dp)
-                .toggleable(
-                    value = available,
-                    enabled = enabled,
-                    role = Role.Switch,
-                    onValueChange = onAvailableChange,
-                )
-                .semantics { contentDescription = availableDescription },
-            contentAlignment = Alignment.Center,
-        ) {
-            Switch(
-                checked = available,
-                enabled = enabled,
-                onCheckedChange = null,
-                colors = cardapioSwitchColors(),
+        if (stackLabel) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
             )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!stackLabel) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.width(72.dp).heightIn(min = 56.dp).wrapContentHeight(Alignment.CenterVertically),
+                )
+            }
+            OutlinedTextField(
+                value = price,
+                onValueChange = onPriceChange,
+                prefix = { Text("R$ ") },
+                placeholder = { Text("0,00") },
+                singleLine = true,
+                enabled = enabled,
+                isError = error != null,
+                supportingText = error?.let { message ->
+                    {
+                        Text(
+                            text = message,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = imeAction),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = priceDescription },
+            )
+            Box(
+                modifier = Modifier
+                    .sizeIn(minWidth = 56.dp, minHeight = 56.dp)
+                    .toggleable(
+                        value = available,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        onValueChange = onAvailableChange,
+                    )
+                    .semantics { contentDescription = availableDescription },
+                contentAlignment = Alignment.Center,
+            ) {
+                Switch(
+                    checked = available,
+                    enabled = enabled,
+                    onCheckedChange = null,
+                    colors = cardapioSwitchColors(),
+                )
+            }
         }
     }
 }
@@ -1817,8 +1924,16 @@ private fun VariantSheet(
                 )
             }
 
+            // Decisão única para o cabeçalho e as linhas de preço ficarem alinhados; independe do preço digitado.
+            val density = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val priceLabelStyle = MaterialTheme.typography.titleMedium
+            val stackPriceLabel = remember(priceLabelStyle, density) {
+                val limitPx = with(density) { 72.dp.toPx() }
+                listOf("Natural", "Gelada", "Preço").maxOf { measurer.measure(it, priceLabelStyle).size.width } > limitPx
+            }
             Row(modifier = Modifier.fillMaxWidth()) {
-                Spacer(Modifier.width(82.dp))
+                if (!stackPriceLabel) Spacer(Modifier.width(82.dp))
                 Text(
                     text = "Preço",
                     style = MaterialTheme.typography.labelMedium,
@@ -1841,6 +1956,7 @@ private fun VariantSheet(
                     available = draft.naturalInStock,
                     enabled = enabled,
                     imeAction = ImeAction.Next,
+                    stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
                         onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
                     },
@@ -1855,6 +1971,7 @@ private fun VariantSheet(
                     available = draft.coldInStock,
                     enabled = enabled,
                     imeAction = ImeAction.Done,
+                    stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
                         onChange(draft.copy(coldPrice = value)) { it.copy(coldPriceError = null, rowError = null) }
                     },
@@ -1875,6 +1992,7 @@ private fun VariantSheet(
                     available = draft.naturalInStock,
                     enabled = enabled,
                     imeAction = ImeAction.Done,
+                    stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
                         onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
                     },

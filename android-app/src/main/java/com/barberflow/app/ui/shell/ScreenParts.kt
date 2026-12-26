@@ -3,6 +3,7 @@ package com.barberflow.app.ui.shell
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -23,11 +24,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 
 /** Margem lateral das telas do desenho. */
@@ -89,11 +94,32 @@ fun SubHeader(
         IconButton(onClick = { if (backEnabled) onBack() }, enabled = backEnabled) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
         }
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
-        )
+        // Reduz o título só quando a maior palavra não cabe ao lado da ação, para não partir "Instalação" em 2x.
+        BoxWithConstraints(Modifier.weight(1f).padding(end = 8.dp)) {
+            val density = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val baseStyle = MaterialTheme.typography.headlineSmall
+            val largestWordPx = remember(title, baseStyle, density) {
+                title.split(' ')
+                    .filter { it.isNotEmpty() }
+                    .maxOfOrNull { measurer.measure(it, baseStyle).size.width } ?: 0
+            }
+            val availablePx = constraints.maxWidth
+            val style = if (availablePx > 0 && largestWordPx > availablePx) {
+                val scale = (availablePx.toFloat() / largestWordPx.toFloat()) * 0.99f
+                baseStyle.copy(
+                    fontSize = baseStyle.fontSize * scale,
+                    lineHeight = if (baseStyle.lineHeight.isSpecified) baseStyle.lineHeight * scale else baseStyle.lineHeight,
+                )
+            } else {
+                baseStyle
+            }
+            Text(
+                title,
+                style = style,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
         trailing()
     }
 }
