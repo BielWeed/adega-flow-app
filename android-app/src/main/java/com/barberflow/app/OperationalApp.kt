@@ -48,6 +48,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
 import com.barberflow.app.ui.feedbackAutoDismissMs
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
 import com.barberflow.app.ui.shell.AppNavigationState
@@ -604,6 +605,7 @@ private fun DatabaseReadErrorScreen(onRetry: () -> Unit) {
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .ladosLivres()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

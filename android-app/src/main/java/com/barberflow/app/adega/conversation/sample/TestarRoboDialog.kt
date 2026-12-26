@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -61,11 +62,11 @@ import com.barberflow.app.instalacao.GuiaButtonShape
 import com.barberflow.app.mensagens.parseWhatsAppMarkdown
 import com.barberflow.app.ui.TelaCheiaDialog
 import com.barberflow.app.ui.ladosLivres
-import com.barberflow.app.ui.safeBottomBarPadding
+import com.barberflow.app.ui.safeBottomBarOrImePadding
 import kotlinx.coroutines.launch
 
 private val SimulatorHeaderGreen = Color(0xFF075E54)
-private val SimulatorAvatarBackground = Color(0xFF128C7E)
+private val SimulatorAvatarBackground = Color(0xFF0E7A6E)
 private val SimulatorHeaderSubtitle = Color(0xFFD7EBE8)
 private val SimulatorChatWallpaper = Color(0xFFECE5DD)
 private val SimulatorClientBubbleColor = Color(0xFFDCF8C6)
@@ -153,7 +154,8 @@ fun TestarRoboDialog(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(SimulatorAvatarBackground),
+                                .background(SimulatorAvatarBackground)
+                                .clearAndSetSemantics {},
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -281,8 +283,7 @@ fun TestarRoboDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .ladosLivres()
-                            .safeBottomBarPadding()
-                            .imePadding(),
+                            .safeBottomBarOrImePadding(),
                     ) {
                         HorizontalDivider(
                             thickness = 1.dp,
@@ -381,7 +382,8 @@ fun TestarRoboDialog(
                                     onValueChange = { inputText = it },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 48.dp),
+                                        .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = "Mensagem de teste" },
                                     placeholder = {
                                         Text(
                                             text = "Digite sua mensagem",
