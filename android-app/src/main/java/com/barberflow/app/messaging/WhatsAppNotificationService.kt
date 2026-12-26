@@ -583,6 +583,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     // acabou de chegar, seria descartado por não bater com a bandeja, e o cliente ficaria sem resposta.
     private val trayOrderLock = Any()
     @Volatile private var reconnectSweepJob: Job? = null
+    @Volatile private var orphanConfirmationsJob: Job? = null
     // Bandeja que oscila: a releitura seguinte parte da próxima espera, senão o robô releria tudo a cada poucos segundos.
     private var nextSweepStep = 0
     private var lastGoodSweepAt = 0L
@@ -594,6 +595,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
             nextSweepStep = 0
             sweepCloseOrphans = false
             reconnectSweepJob.also { reconnectSweepJob = null }
+        }
+        job?.cancel()
+    }
+
+    private fun cancelOrphanConfirmations() {
+        val job = synchronized(sweepLock) {
+            orphanConfirmationsJob.also { orphanConfirmationsJob = null }
         }
         job?.cancel()
     }
@@ -717,7 +725,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         try {
             processOperationalAttemptCore(work)
         } finally {
-            // A 3ª falha ou a 301ª resposta da hora acabaram de pausar o robô dentro da trava: agora, fora dela, avisa.
+            // A 3ª falha ou a 601ª resposta da hora acabaram de pausar o robô dentro da trava: agora, fora dela, avisa.
             deliverPendingAlert()
         }
 
@@ -778,27 +786,44 @@ class WhatsAppNotificationService : NotificationListenerService() {
      * Bandeja ilegível não encerra nada.
      */
     private fun closeOrphanConfirmations(atReconnect: Array<StatusBarNotification>) {
-        scope.launch {
-            try {
-                val pending = DataMaintenanceLock.withProcessingIfIdle { db.dao().conversationsWithPendingConfirmations() }
-                    .orEmpty()
-                if (pending.isEmpty()) return@launch
-                val seen = atReconnect.mapNotNullTo(HashSet()) { conversationOf(it) }
-                delay(TRAY_UNREADABLE_RETRY_MS)
-                val processor = offlineProcessor()
-                for (conversationId in pending.filter { it !in seen }) {
-                    processor.closeUnsentConfirmations(conversationId) {
-                        val active = readActiveNotificationsOrNull()
-                        settings.listenerConnected && operationalDispatcher?.holds(conversationId) != true &&
-                            active != null && active.none { conversationOf(it) == conversationId }
+        val previous: Job?
+        val jobToStart = synchronized(sweepLock) {
+            if (serviceDestroyed || !isCurrentConnectedInstance()) return
+            val created = scope.launch(start = CoroutineStart.LAZY) {
+                val self = coroutineContext[Job]
+                try {
+                    val pending = DataMaintenanceLock.withProcessingIfIdle { db.dao().conversationsWithPendingConfirmations() }
+                        .orEmpty()
+                    if (pending.isEmpty()) return@launch
+                    val seen = atReconnect.mapNotNullTo(HashSet()) { conversationOf(it) }
+                    delay(TRAY_UNREADABLE_RETRY_MS)
+                    if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
+                    val processor = offlineProcessor()
+                    for (conversationId in pending.filter { it !in seen }) {
+                        if (serviceDestroyed || !isCurrentConnectedInstance()) return@launch
+                        processor.closeUnsentConfirmations(conversationId) {
+                            val active = readActiveNotificationsOrNull()
+                            !serviceDestroyed && isCurrentConnectedInstance() &&
+                                operationalDispatcher?.holds(conversationId) != true &&
+                                active != null && active.none { conversationOf(it) == conversationId }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: RuntimeException) {
+                    Log.w("BarberFlow", "Não consegui conferir confirmações paradas: ${error.javaClass.simpleName}")
+                } finally {
+                    synchronized(sweepLock) {
+                        if (orphanConfirmationsJob === self) orphanConfirmationsJob = null
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: RuntimeException) {
-                Log.w("BarberFlow", "Não consegui conferir confirmações paradas: ${error.javaClass.simpleName}")
             }
+            previous = orphanConfirmationsJob
+            orphanConfirmationsJob = created
+            created
         }
+        previous?.cancel()
+        jobToStart.start()
     }
 
     private suspend fun processOperationalAttemptCore(work: QueuedOperationalWork): RetryDirective? {
@@ -1082,6 +1107,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         cancelTraySweep()
+        cancelOrphanConfirmations()
         markListenerConnected()
         try {
             val state = watchState()
@@ -1109,6 +1135,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         val cleared = clearListenerConnectedIfCurrent()
         cancelTraySweep()
+        cancelOrphanConfirmations()
         if (!cleared) return
         recordAliveSignal(force = true)
         RobotDiary(applicationContext, now = { clock() }).recordDisconnected()
@@ -1256,6 +1283,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             operationalDispatcher
         }
         cancelTraySweep()
+        cancelOrphanConfirmations()
         events.close()
         dispatcher?.close()
         scope.cancel()

@@ -505,7 +505,7 @@ internal fun ClienteEditarSheet(
                             if (atual.anonymizedAt != null) {
                                 null
                             } else {
-                                val conversas = db.dao().bindingsForClient(cliente.id)
+                                val conversas = db.clientesDao().bindingsOfClientAll(cliente.id)
                                 val apagado = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
                                 // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
                                 if (apagado is EraseResult.Erased) {

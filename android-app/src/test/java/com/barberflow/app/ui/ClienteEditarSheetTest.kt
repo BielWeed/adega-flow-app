@@ -15,6 +15,7 @@ import com.barberflow.app.clientesconversas.podeRemoverDe
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.StoreRequestAlerts
+import com.barberflow.app.messaging.StoreRequestThrottle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -365,6 +366,40 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         esperar("a folha fechou") { !aberta }
         assertNull(bandeja.getNotification(chatBruno.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
         assertNotNull(bandeja.getNotification(chatGustavo.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun `apagar dados also takes the notice off the phone for a blocked conversation`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val bandeja = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        semear(listOf(bruno, gustavo))
+        val chatBrunoBloqueada = conversa("b-blk", "Bruno Lima", bruno).copy(blocked = true, paused = true)
+        val chatGustavoBloqueada = conversa("g-blk", "Gustavo Reis", gustavo).copy(blocked = true, paused = true)
+        semear(conversas = listOf(chatBrunoBloqueada, chatGustavoBloqueada))
+        val throttle = StoreRequestThrottle(app)
+        throttle.record(chatBrunoBloqueada.conversationId, 1_000L)
+        throttle.record(chatGustavoBloqueada.conversationId, 1_000L)
+        assertFalse(throttle.allows(chatBrunoBloqueada.conversationId, 1_000L))
+        assertFalse(throttle.allows(chatGustavoBloqueada.conversationId, 1_000L))
+        abrir(bruno)
+        assertTrue(StoreRequestAlerts(app).raise(chatBrunoBloqueada.conversationId, "Bruno Lima", notUnderstoodReturnsAt = "10:10"))
+        assertTrue(StoreRequestAlerts(app).raise(chatGustavoBloqueada.conversationId, "Gustavo Reis"))
+        clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
+        clicar("Confirmar exclusão")
+        esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
+        esperar("a folha fechou") { !aberta }
+        assertNull(bandeja.getNotification(chatBrunoBloqueada.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
+        assertTrue(
+            "ownerReturned tambem zera o throttle da conversa bloqueada",
+            throttle.allows(chatBrunoBloqueada.conversationId, 1_000L),
+        )
+        assertNotNull(bandeja.getNotification(chatGustavoBloqueada.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
+        assertFalse(
+            "throttle de outro cliente continua intacto",
+            throttle.allows(chatGustavoBloqueada.conversationId, 1_000L),
+        )
     }
 
     @Test

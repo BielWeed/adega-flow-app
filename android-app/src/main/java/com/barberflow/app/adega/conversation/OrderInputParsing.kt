@@ -110,9 +110,9 @@ private val WISH_REGEX = Regex(
 /** Bebidas e o que se vende junto, sem acento. Marca que também é nome de gente (Stella, Petra, Jack) fica de fora. */
 private const val PRODUCT_WORDS =
     "skol|brahma|heineken|antarctica|antartica|itaipava|budweiser|corona|original|spaten|amstel|eisenbahn|bohemia|devassa|smirnoff|" +
-        "absolut|jack daniels|red ?bull|red label|black label|white horse|old parr|ballantines|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
+        "absolut|jack daniels|stella artois|red ?bull|red label|black label|white horse|old parr|ballantines|montilla|coca|guarana|gelo|carvao|vinhos?|whisky|whiskey|uisque|vodka|gin|cachaca|energeticos?|" +
         "refrigerantes?|refri|agua|chopp|chope|fardos?|caixas?|caixinhas?|latas?|latinhas?|latao|litrao|garrafas?|espumante|champanhe|" +
-        "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|geladas?|corote|copao|" +
+        "cigarros?|salgadinhos?|destilados?|drinks?|breja|cerva|cervejinha|geladas?|corote|copao|" +
         "combos?|kit \\S+|tequila|campari|conhaque|catuaba|suco|tonica|narguile|essencia|isqueiro|promocao|promocoes|catalogo|lista|tabela"
 
 /**
@@ -120,14 +120,17 @@ private const val PRODUCT_WORDS =
  * COMEÇO e só a palavra inteira: "João Garrafa" e "Maria Beleza" são nomes. Conferido com os nomes do Censo (IBGE).
  */
 private val NOT_A_NAME_START = Regex(
-    "^(?:$PRODUCT_WORDS|eu|ja|cliente|tem|pode|da (?:pra|para)|(?:pra|pro|para) \\S+|hoje|amanha|agora|mais tarde|" +
+    "^(?:$PRODUCT_WORDS|eu|ja|cliente|tem|tenho|quer|sera|pode|da (?:pra|para)|(?:pra|pro|para) \\S+|hoje|amanha|agora|mais tarde|" +
         "um|uma|dois|duas|tres|quatro|cinco|seis|dez|meia|so (?:um|uma|o|a|quero|queria|olhando)|me (?:ve|da|manda|traz|ajuda)|" +
         "manda (?:um|uma|dois|duas|o|a|ai|pra|cardapio)|mandar|vou|traz|trazer|comprar|pegar|buscar|retirar|posso|" +
         "estou|estao|entregam|entregar|faz|fazem|vende|vendem|passa|passam|fica|ficam|ainda|ate|deixa|espera|voces?|vcs?|" +
         "quanto|qual|quando|onde|que|como|aceitam?|precos?|valor|valores|endereco|localizacao|atendimento|cartao|debito|credito|chave pix|dinheiro|troco|frete|taxa|delivery|avenida|bairro|" +
         "abre|abrem|funciona|desculpa|esqueci|eae|fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|(?:amigo|amiga|chefe|patrao|moco) \\S+|alguem|alo|" +
-        "salve|tudo|beleza|blz|vlw|oi{2,}|k{3,}|ta)\\b",
+        "salve|tudo|beleza|blz|vlw|oi{2,}|opa{2,}|k{3,}|ta)\\b",
 )
+
+/** Pergunta no meio do texto com "tem" seguido de produto ("Carlos tem gelo"); não alcança nomes como "Carlos" ou "Temer". */
+private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:$PRODUCT_WORDS)\\b")
 
 /**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.
@@ -275,6 +278,11 @@ internal fun parseOrderClientName(text: String): String? {
     ) {
         return null
     }
-    if (WISH_REGEX.containsMatchIn(normalized) || NOT_A_NAME_START.containsMatchIn(normalized)) return null
+    if (WISH_REGEX.containsMatchIn(normalized) ||
+        NOT_A_NAME_START.containsMatchIn(normalized) ||
+        HAS_PRODUCT_REGEX.containsMatchIn(normalized)
+    ) {
+        return null
+    }
     return parsed
 }

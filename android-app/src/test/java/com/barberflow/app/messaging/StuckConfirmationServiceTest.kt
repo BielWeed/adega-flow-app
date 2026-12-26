@@ -440,6 +440,89 @@ class StuckConfirmationServiceTest {
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
     }
 
+    @Test(timeout = 30_000)
+    fun `disconnecting cancels pending orphan confirmation check even if another instance reconnects`() = runBlocking<Unit> {
+        queuedConfirmation("reply:orfa-desc")
+        val reads = AtomicInteger(0)
+        service.activeNotificationsProvider = {
+            reads.incrementAndGet()
+            emptyArray()
+        }
+        service.listenerAccessReader = { true }
+        service.rebindRequester = { }
+
+        service.onListenerConnected()
+        delay(150)
+        assertEquals(1, reads.get())
+
+        val otherController = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            service.onListenerDisconnected()
+            // Simula outra instância do ouvinte já conectada: settings.listenerConnected volta a true,
+            // mas a instância antiga não é mais activeInstance e seu Job já foi cancelado.
+            WhatsAppNotificationService.activeInstance = otherController.get()
+            settings.setListenerConnected(true)
+            delay(1_400)
+
+            assertEquals("Job cancelado ao desconectar não relê a bandeja", 1, reads.get())
+            assertEquals("confirmação segue PENDING na instância antiga", "PENDING", state("reply:orfa-desc"))
+            assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            otherController.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `stale instance whose activeInstance was replaced does not close orphan confirmations`() = runBlocking<Unit> {
+        queuedConfirmation("reply:orfa-trocada")
+        val reads = AtomicInteger(0)
+        val firstReadDone = CountDownLatch(1)
+        service.activeNotificationsProvider = {
+            reads.incrementAndGet()
+            firstReadDone.countDown()
+            emptyArray()
+        }
+
+        val otherController = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            service.onListenerConnected()
+            assertTrue(firstReadDone.await(5, TimeUnit.SECONDS))
+            delay(150)
+            // Substitui activeInstance sem chamar onListenerDisconnected na instância antiga.
+            WhatsAppNotificationService.activeInstance = otherController.get()
+            settings.setListenerConnected(true)
+            delay(1_400)
+
+            assertEquals("instância substituída não encerra confirmações", "PENDING", state("reply:orfa-trocada"))
+            assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        } finally {
+            otherController.destroy()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `reconnecting a second time cancels the previous orphan check so only one check runs`() = runBlocking<Unit> {
+        queuedConfirmation("reply:orfa-recon")
+        val reads = AtomicInteger(0)
+        service.activeNotificationsProvider = {
+            reads.incrementAndGet()
+            emptyArray()
+        }
+
+        service.onListenerConnected()
+        delay(400)
+        assertEquals(1, reads.get())
+
+        service.onListenerConnected()
+        assertEquals(2, reads.get())
+        // Espera o fim da primeira janela (600 ms restantes) sem chegar à segunda (1000 ms).
+        delay(750)
+        assertEquals("o primeiro check foi cancelado e ainda não leu de novo", 2, reads.get())
+        assertEquals("PENDING", state("reply:orfa-recon"))
+
+        assertClosedAndWarned("reply:orfa-recon")
+    }
+
     @Test(timeout = 60_000)
     fun `an unreadable tray on all tries closes an older confirmation not in the new batch only on the last try and warns once`() = runBlocking<Unit> {
         val oldId = "reply:lote-anterior"

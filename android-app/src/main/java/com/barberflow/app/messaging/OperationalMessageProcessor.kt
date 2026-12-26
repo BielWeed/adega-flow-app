@@ -1401,9 +1401,13 @@ class OperationalMessageProcessor(
             ) {
                 return false
             }
+            // Marca adiantada além da tolerância: aqui vira 0L em vez de effectiveClockMark (now - 5 min),
+            // senão todo aviso cego (> 60 min) ficaria escondido atrás do corte recente.
+            fun blindOverdueClockMark(mark: Long): Long =
+                if (mark - currentTime > FUTURE_GENERATION_TOLERANCE_MS) 0L else mark
             val minRelevantTimestamp = maxOf(
-                effectiveClockMark(binding.automationSince, currentTime),
-                effectiveClockMark(binding.lastProcessedAt, currentTime),
+                blindOverdueClockMark(binding.automationSince),
+                blindOverdueClockMark(binding.lastProcessedAt),
             )
             if (blindOverdueEvents.none { it.timestamp > minRelevantTimestamp }) return false
         }
