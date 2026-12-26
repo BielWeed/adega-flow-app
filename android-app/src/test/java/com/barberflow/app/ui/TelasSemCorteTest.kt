@@ -65,15 +65,24 @@ class TelasSemCorteTest : ShellHarness() {
         catalogo.saveProduct(Product(id = "p1", categoryId = "c1", name = "Heineken 350 ml", isAlcoholic = true, temperatureApplies = true))
         catalogo.saveVariant(ProductVariant(id = "v1", productId = "p1", label = "Unidade", naturalPriceCents = 650L, coldPriceCents = 750L))
         catalogo.saveVariant(ProductVariant(id = "v2", productId = "p1", label = "fardo c/ 12", naturalPriceCents = 12000L, coldPriceCents = 6990L))
+        catalogo.saveVariant(ProductVariant(id = "v3", productId = "p1", label = "Caixa refrigerada 24", naturalPriceCents = 24000L, coldPriceCents = 25000L))
+        catalogo.saveVariant(ProductVariant(id = "v4", productId = "p1", label = "Long neck 330 ml", naturalPriceCents = 850L, coldPriceCents = 950L))
+        catalogo.saveVariant(ProductVariant(id = "v5", productId = "p1", label = "Garrafa retornável", naturalPriceCents = 1100L, coldPriceCents = 1200L))
         loja.saveNeighborhood(Neighborhood(id = "b1", name = "Jardim América", deliveryFeeCents = 600L, sortOrder = 1))
+        loja.saveNeighborhood(Neighborhood(id = "b2", name = "Jardim Independência", deliveryFeeCents = 900L, sortOrder = 2))
         val ajustes = StoreSettings(
             storeName = "Adega do Marcos", isOpen = true, minOrderCents = 2000L,
             pixKey = "adega@teste.com", pixHolderName = "Marcos Silva", cityDeliveryFeeCents = 1500L,
         )
         // Sem horário nem corte de álcool até os pedidos nascerem: senão a hora em que o teste roda recusa a venda.
         loja.saveSettings(ajustes)
-        for (dia in 1..7) loja.saveHours(StoreHours("h$dia", dayOfWeek = dia, openMinute = 600, closeMinute = 1380))
-        for ((id, nome, fone) in listOf(Triple("ana", "Ana Paula", "34999990000"), Triple("marcos", "Marcos Silva", "34999990001"))) {
+        for (dia in 1..6) loja.saveHours(StoreHours("h$dia", dayOfWeek = dia, openMinute = 600, closeMinute = 1380))
+        loja.saveHours(StoreHours("h7", dayOfWeek = 7, openMinute = 1080, closeMinute = 120))
+        for ((id, nome, fone) in listOf(
+            Triple("ana", "Ana Paula", "34999990000"),
+            Triple("marcos", "Marcos Silva", "34999990001"),
+            Triple("carlos", "Carlos Albuquerque", "34999990002"),
+        )) {
             db.dao().saveClient(
                 ClientEntity(
                     id = id, name = nome, phone = fone, nameConfirmed = true, age18ConfirmedAt = agora, lgpdNoticeShownAt = agora, createdAt = agora,
@@ -81,19 +90,30 @@ class TelasSemCorteTest : ShellHarness() {
             )
         }
         pedido("o1", "ana", 20, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
+        pedido("o1b", "ana", 50, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
+        pedido("o1c", "ana", 50, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
+        pedido("o1d", "ana", 50, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
         pedido("o2", "ana", 1, OrderStatus.ACCEPTED)
         pedido("o3", "marcos", 1)
+        pedido("o4", "carlos", 40, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, variantId = "v3", unitPriceCents = 25000L)
         loja.saveSettings(ajustes.copy(useSchedule = true, alcoholCutoffEnabled = true))
     }
 
-    private suspend fun pedido(chave: String, cliente: String, quantidade: Int, vararg passos: OrderStatus) {
+    private suspend fun pedido(
+        chave: String,
+        cliente: String,
+        quantidade: Int,
+        vararg passos: OrderStatus,
+        variantId: String = "v2",
+        unitPriceCents: Long = 6990L,
+    ) {
         val feito = OrderStore(db).createOrder(
             OrderDraft(
                 orderKey = chave, clientId = cliente, conversationId = "wa:" + cliente.take(1).repeat(64),
-                items = listOf(OrderDraftItem("p1", "v2", Temperature.COLD, quantidade, 6990L)),
+                items = listOf(OrderDraftItem("p1", variantId, Temperature.COLD, quantidade, unitPriceCents)),
                 customerBringsDeposit = null, neighborhoodId = "b1", deliveryAddress = "Rua das Flores, 120",
                 deliveryReference = "portão azul", hasLocationPin = false, paymentMethod = PaymentMethod.PIX,
-                cashChangeForCents = null, expectedTotalCents = 6990L * quantidade + 600L,
+                cashChangeForCents = null, expectedTotalCents = unitPriceCents * quantidade + 600L,
             ),
             agora - 300_000L,
         )
@@ -133,7 +153,7 @@ class TelasSemCorteTest : ShellHarness() {
                 }
             }
             // Número dentro de bolinha e inicial de nome cabem na caixa desenhada, mas a fonte pede uma linha mais alta que ela.
-            if (texto.length <= 2 && motivos == listOf("ALTURA")) continue
+            if (texto.length <= 2 && texto.all { it.isLetterOrDigit() } && motivos == listOf("ALTURA")) continue
             if (motivos.isNotEmpty()) cortes += "$onde: '$texto' ${motivos.distinct()} caixa=${l.size} linhas=${l.lineCount}"
         }
     }
@@ -142,17 +162,25 @@ class TelasSemCorteTest : ShellHarness() {
         val base = onde
         onde = "$base $tela"
         var passos = 0
+        var chegouAoFim = false
         repeat(2) { settle() }
-        while (passos++ < 25) {
+        while (passos++ < 35) {
             leTela()
             val rolavel = janela().walk().filter {
                 it.config.contains(SemanticsActions.ScrollBy) && it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
-            }.maxByOrNull { it.size.height } ?: break
+            }.maxByOrNull { it.size.height } ?: run {
+                chegouAoFim = true
+                break
+            }
             val eixo = rolavel.config[SemanticsProperties.VerticalScrollAxisRange]
-            if (eixo.maxValue() - eixo.value() <= 0.5f) break
+            if (eixo.maxValue() - eixo.value() <= 0.5f) {
+                chegouAoFim = true
+                break
+            }
             rolavel.config[SemanticsActions.ScrollBy].action?.invoke(0f, rolavel.size.height * 0.6f)
             settle()
         }
+        assertTrue("rolagem não chegou ao fim em $onde", chegouAoFim)
         telasLidas++
         onde = base
     }
@@ -191,17 +219,25 @@ class TelasSemCorteTest : ShellHarness() {
         passo("pedidos", null)
         passo("pedido novo", null) { it.vai("Marcos Silva") }
         passo("pedido aceito", null) { it.vai("Ana Paula") }
+        passo("pedido saiu", null) { it.vai("Carlos Albuquerque") }
+        passo("clientes", aba(MainTab.CLIENTES))
+        passo("cardapio", aba(MainTab.CARDAPIO))
+        passo("categoria", aba(MainTab.CARDAPIO)) { it.vai("Editar categoria") }
         passo("produto", aba(MainTab.CARDAPIO)) { it.vai("Heineken 350 ml") }
         passo("embalagem", aba(MainTab.CARDAPIO)) { it.vai("Heineken 350 ml"); it.vai("fardo c/ 12") }
         passo("adega", aba(MainTab.ADEGA))
+        passo("Pix", aba(MainTab.ADEGA)) { it.vai("Pix com a chave da loja") }
         for (linha in listOf("Bairros e taxas", "Pedido mínimo", "Tempo de entrega", "Horário de funcionamento", "Parar álcool a partir de", "Nome da adega")) {
             passo(linha, aba(MainTab.ADEGA)) { it.vai(linha) }
         }
         passo("turno", aba(MainTab.ADEGA)) { it.vai("Horário de funcionamento"); it.vai("10:00 às 23:00") }
+        passo("turno madrugada", aba(MainTab.ADEGA)) { it.vai("Horário de funcionamento"); it.vai("18:00 às 02:00 · vira a meia-noite") }
         passo("instalacao", AppNavigationState(destination = Destination.Instalacao))
+        passo("copia", AppNavigationState(destination = Destination.InstalacaoItem(InstallItem.COPIA)))
+        passo("funcionamento", AppNavigationState(destination = Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
         passo("Ajuda", AppNavigationState(destination = Destination.InstalacaoItem(InstallItem.AJUDA)))
         assertEquals("telas que não abriram", emptyList<String>(), falhas)
-        assertTrue("poucas telas lidas: $telasLidas", telasLidas >= 14)
+        assertTrue("poucas telas lidas: $telasLidas", telasLidas >= 21)
         assertEquals("textos cortados", emptyList<String>(), cortes.toList())
     }
 

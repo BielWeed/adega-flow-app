@@ -206,7 +206,10 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
             onDismissRequest = { if (!busy) eraseDialog = false },
             title = { Text("Apagar dados deste aparelho?") },
             text = {
-                Text("Clientes, cardápio, bairros, pedidos e configurações da adega serão apagados deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.")
+                Text(
+                    text = "Clientes, cardápio, bairros, pedidos e configurações da adega serão apagados deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.",
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
             },
             confirmButton = {
                 TextButton(

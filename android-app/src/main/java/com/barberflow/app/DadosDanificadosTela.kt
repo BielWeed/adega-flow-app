@@ -285,7 +285,12 @@ internal fun DadosDanificadosTela(
         AlertDialog(
             onDismissRequest = { if (!ocupado) confirmar = false },
             title = { Text("Começar do zero?") },
-            text = { Text(textoConfirmacao) },
+            text = {
+                Text(
+                    text = textoConfirmacao,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !ocupado,
