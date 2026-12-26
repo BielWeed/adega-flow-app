@@ -101,6 +101,49 @@ class MainActivityProcessDeathTest {
         }
     }
 
+    @Test
+    fun `re-delivering a previously consumed notification intent after process death ignores the stale extra`() {
+        val original = MainActivity.openTabIntent(context, MainTab.CLIENTES, Uri.parse("adegaflow://pedido-loja/stale1"))
+        val staleCopy = Intent(original)
+        val savedState = Bundle()
+
+        val first = Robolectric.buildActivity(MainActivity::class.java, original).setup()
+        try {
+            fun chegouClientes(textos: List<String>) =
+                "Nenhum cliente ainda" in textos && "Trazer dos contatos" in textos && ClientesTextos.ROBO_CONFERINDO !in textos
+            val emClientes = screenTexts(first.get(), ::chegouClientes)
+            assertTrue("esperava aba Clientes no cold start; tem: $emClientes", chegouClientes(emClientes))
+
+            first.get().onBackPressedDispatcher.onBackPressed()
+            fun voltouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
+            val emPedidos = screenTexts(first.get(), ::voltouPedidos)
+            assertTrue("esperava voltar para Pedidos; tem: $emPedidos", voltouPedidos(emPedidos))
+
+            first.saveInstanceState(savedState)
+            first.pause().stop().destroy()
+        } catch (error: Throwable) {
+            runCatching { first.destroy() }
+            throw error
+        }
+
+        // Mesmo sem FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY, o nonce salvo impede reabrir a notificação antiga.
+        val second = Robolectric.buildActivity(MainActivity::class.java, staleCopy)
+            .create(savedState)
+            .start()
+            .resume()
+            .visible()
+        try {
+            fun carregouPedidos(textos: List<String>) = "Nenhum pedido em andamento" in textos
+            val aposRecriar = screenTexts(second.get(), ::carregouPedidos)
+            assertTrue("esperava permanecer em Pedidos; tem: $aposRecriar", carregouPedidos(aposRecriar))
+            assertFalse("Nenhum cliente ainda" in aposRecriar)
+            assertFalse("extra de aba deve ser removido", second.get().intent.hasExtra(MainActivity.EXTRA_OPEN_TAB))
+            assertFalse("nonce deve ser removido", second.get().intent.hasExtra(MainActivity.EXTRA_DELIVERY_NONCE))
+        } finally {
+            second.destroy()
+        }
+    }
+
     @OptIn(InternalComposeUiApi::class, ExperimentalComposeUiApi::class)
     private fun screenTexts(activity: MainActivity, ate: (List<String>) -> Boolean): List<String> {
         fun walk(node: SemanticsNode): Sequence<SemanticsNode> = sequence {

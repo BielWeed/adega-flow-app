@@ -353,11 +353,17 @@ internal fun OperationalApp(
                         try {
                             val summary = exportBackupToUri(appContext, db, uri)
                             executionState.markCommitted()
-                            val exportZone = try {
-                                withContext(Dispatchers.IO) { resolveStoreTimeZone(db) }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
+                            val exportZone = if (summary.ordersFromEpochMs != null) {
+                                try {
+                                    finishDespiteRotation {
+                                        withContext(Dispatchers.IO) { resolveStoreTimeZone(db) }
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    zone
+                                }
+                            } else {
                                 zone
                             }
                             val (message, kind) = exportBackupFeedback(summary, exportZone)

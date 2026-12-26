@@ -18,6 +18,7 @@ import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.UUID
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var openBateriaRequest by mutableIntStateOf(0)
     private var openTabRequest by mutableIntStateOf(0)
     private var openTabName by mutableStateOf<String?>(null)
+    private val consumedNonces = ArrayList<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,8 +42,12 @@ class MainActivity : ComponentActivity() {
             openBateriaRequest = savedInstanceState.getInt(STATE_OPEN_BATERIA_REQUEST, 0)
             openTabRequest = savedInstanceState.getInt(STATE_OPEN_TAB_REQUEST, 0)
             openTabName = savedInstanceState.getString(STATE_OPEN_TAB_NAME)
-            // Após Process Death, o toque na notificação chega em onCreate(savedInstanceState != null); só ignora
-            // quando veio do histórico (Recentes).
+            consumedNonces.clear()
+            savedInstanceState.getStringArrayList(STATE_CONSUMED_NONCES)?.let { saved ->
+                consumedNonces.addAll(saved.takeLast(MAX_CONSUMED_NONCES))
+            }
+            // Após Process Death, o toque na notificação chega em onCreate(savedInstanceState != null); ignora
+            // histórico (Recentes) e nonces já consumidos (ex.: base intent antiga reentregue pelo sistema).
             consumeIntentExtras(intent, asInitial = false)
             initialDestination = null
         } else {
@@ -78,15 +84,26 @@ class MainActivity : ComponentActivity() {
         outState.putInt(STATE_OPEN_BATERIA_REQUEST, openBateriaRequest)
         outState.putInt(STATE_OPEN_TAB_REQUEST, openTabRequest)
         outState.putString(STATE_OPEN_TAB_NAME, openTabName)
+        if (consumedNonces.isNotEmpty()) {
+            outState.putStringArrayList(STATE_CONSUMED_NONCES, ArrayList(consumedNonces))
+        }
     }
 
     private fun consumeIntentExtras(target: Intent?, asInitial: Boolean): Destination? {
         if (target == null) return null
         val fromHistory = (target.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val nonce = target.getStringExtra(EXTRA_DELIVERY_NONCE)?.takeIf { it.isNotBlank() }
+        val alreadyConsumed = nonce != null && nonce in consumedNonces
+        if (nonce != null) {
+            target.removeExtra(EXTRA_DELIVERY_NONCE)
+        }
+        val shouldConsume = !fromHistory && !alreadyConsumed
+        var consumedAnyExtra = false
         var initial: Destination? = null
         if (wantsOpenUpdates(target)) {
             target.removeExtra(EXTRA_OPEN_UPDATES)
-            if (!fromHistory) {
+            if (shouldConsume) {
+                consumedAnyExtra = true
                 if (asInitial && initial == null) {
                     initial = Destination.InstalacaoItem(InstallItem.ATUALIZACOES)
                 } else if (!asInitial) {
@@ -96,7 +113,8 @@ class MainActivity : ComponentActivity() {
         }
         if (wantsOpenActivation(target)) {
             target.removeExtra(EXTRA_OPEN_ACTIVATION)
-            if (!fromHistory) {
+            if (shouldConsume) {
+                consumedAnyExtra = true
                 if (asInitial && initial == null) {
                     initial = Destination.InstalacaoItem(InstallItem.ATIVACAO)
                 } else if (!asInitial) {
@@ -106,7 +124,8 @@ class MainActivity : ComponentActivity() {
         }
         if (wantsOpenRoboGuia(target)) {
             target.removeExtra(EXTRA_OPEN_ROBO_GUIA)
-            if (!fromHistory) {
+            if (shouldConsume) {
+                consumedAnyExtra = true
                 if (asInitial && initial == null) {
                     initial = Destination.RoboGuia
                 } else if (!asInitial) {
@@ -116,7 +135,8 @@ class MainActivity : ComponentActivity() {
         }
         if (wantsOpenBateria(target)) {
             target.removeExtra(EXTRA_OPEN_BATERIA)
-            if (!fromHistory) {
+            if (shouldConsume) {
+                consumedAnyExtra = true
                 if (asInitial && initial == null) {
                     initial = Destination.Bateria
                 } else if (!asInitial) {
@@ -127,7 +147,8 @@ class MainActivity : ComponentActivity() {
         val tab = requestedTab(target)
         if (tab != null) {
             target.removeExtra(EXTRA_OPEN_TAB)
-            if (!fromHistory) {
+            if (shouldConsume) {
+                consumedAnyExtra = true
                 if (asInitial && initial == null) {
                     initial = Destination.Tab(tab)
                 } else if (!asInitial) {
@@ -136,16 +157,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (consumedAnyExtra && nonce != null) {
+            consumedNonces.add(nonce)
+            while (consumedNonces.size > MAX_CONSUMED_NONCES) {
+                consumedNonces.removeAt(0)
+            }
+        }
         return initial
     }
 
     companion object {
+        private const val MAX_CONSUMED_NONCES = 8
         private const val STATE_OPEN_UPDATES_REQUEST = "state_open_updates_request"
         private const val STATE_OPEN_ACTIVATION_REQUEST = "state_open_activation_request"
         private const val STATE_OPEN_ROBO_GUIA_REQUEST = "state_open_robo_guia_request"
         private const val STATE_OPEN_BATERIA_REQUEST = "state_open_bateria_request"
         private const val STATE_OPEN_TAB_REQUEST = "state_open_tab_request"
         private const val STATE_OPEN_TAB_NAME = "state_open_tab_name"
+        private const val STATE_CONSUMED_NONCES = "state_consumed_nonces"
+        internal const val EXTRA_DELIVERY_NONCE: String = "com.adegaflow.app.EXTRA_DELIVERY_NONCE"
         const val EXTRA_OPEN_UPDATES: String = "com.adegaflow.app.EXTRA_OPEN_UPDATES"
         const val EXTRA_OPEN_ACTIVATION: String = "com.adegaflow.app.EXTRA_OPEN_ACTIVATION"
         const val EXTRA_OPEN_ROBO_GUIA: String = "com.adegaflow.app.EXTRA_OPEN_ROBO_GUIA"
@@ -158,6 +188,7 @@ class MainActivity : ComponentActivity() {
         fun openTabIntent(context: Context, tab: MainTab, data: Uri? = null): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_TAB, tab.name)
+                .putExtra(EXTRA_DELIVERY_NONCE, UUID.randomUUID().toString())
                 .setData(data)
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -173,6 +204,7 @@ class MainActivity : ComponentActivity() {
         fun openUpdatesIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_UPDATES, true)
+                .putExtra(EXTRA_DELIVERY_NONCE, UUID.randomUUID().toString())
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -185,6 +217,7 @@ class MainActivity : ComponentActivity() {
         fun openActivationIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_ACTIVATION, true)
+                .putExtra(EXTRA_DELIVERY_NONCE, UUID.randomUUID().toString())
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -197,6 +230,7 @@ class MainActivity : ComponentActivity() {
         fun openRoboGuiaIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_ROBO_GUIA, true)
+                .putExtra(EXTRA_DELIVERY_NONCE, UUID.randomUUID().toString())
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -209,6 +243,7 @@ class MainActivity : ComponentActivity() {
         fun openBateriaIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_BATERIA, true)
+                .putExtra(EXTRA_DELIVERY_NONCE, UUID.randomUUID().toString())
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or

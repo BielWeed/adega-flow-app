@@ -4,12 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlin.math.roundToInt
@@ -67,9 +66,17 @@ fun Modifier.safeBottomBarOrImePadding(): Modifier = composed {
     var overlap by remember { mutableIntStateOf(0) }
     val navInsets = WindowInsets.navigationBars
     val imeInsets = WindowInsets.ime
-    val overlapInsets = remember(overlap) { WindowInsets(bottom = overlap) }
-    val bottomInsets = remember(navInsets, imeInsets, overlapInsets) {
-        navInsets.union(imeInsets).union(overlapInsets).only(WindowInsetsSides.Bottom)
+    val bottomInsets = remember(navInsets, imeInsets, overlap) {
+        object : WindowInsets {
+            override fun getLeft(density: Density, layoutDirection: LayoutDirection): Int = 0
+            override fun getTop(density: Density): Int = 0
+            override fun getRight(density: Density, layoutDirection: LayoutDirection): Int = 0
+            override fun getBottom(density: Density): Int = effectiveBottomInsetPx(
+                ownNavInset = navInsets.getBottom(density),
+                hostNavOverlap = overlap,
+                imeInset = imeInsets.getBottom(density),
+            )
+        }
     }
     this
         .onGloballyPositioned { coordinates ->

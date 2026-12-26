@@ -226,6 +226,8 @@ internal fun rememberContatosListaEstado(): ContatosListaEstado {
         if (activity != null) ViewModelProvider(activity)[ContatosMarcasHolder::class.java] else null
     }
     if (holder != null) {
+        // Precisa ser síncrono antes da 1ª composição da lista: se adiado via Effect, totalEscolhido leria 0 no
+        // 1º quadro pós-rotação e fecharia o diálogo "Sair sem salvar?" via LaunchedEffect. Idempotente por identidade.
         estado.vincular(holder)
         DisposableEffect(holder, estado.chaveSessao) {
             onDispose {
@@ -318,13 +320,16 @@ internal fun ContatosListaTela(
     // Lambda, nunca `::aoVoltar`: duas referências a função local são IGUAIS, e o Compose guardaria a primeira (com as escolhas de antes).
     BackHandler { aoVoltar() }
 
+    // Com soBusca (paisagem + teclado aberto) o Rodape some; usar ime inteiro para não descontar a barra de gestos sem devolução.
+    val bottomInsets = if (soBusca) WindowInsets.ime else WindowInsets.ime.exclude(WindowInsets.navigationBars)
+
     Column(
         modifier
             .fillMaxSize()
             .background(cores.background)
             .statusBarsPadding()
             // Evita duplo padding acima do teclado quando o Rodape também aplica navigationBarsPadding().
-            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .windowInsetsPadding(bottomInsets.only(WindowInsetsSides.Bottom))
             .semantics { if (telaBaixa) paneTitle = ContatosTextos.LISTA_TITULO },
     ) {
         Column(Modifier.weight(1f).fillMaxWidth().ladosLivres()) {

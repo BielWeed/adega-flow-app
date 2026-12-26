@@ -33,10 +33,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.ui.AoLadoOuEmbaixo
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import java.util.Locale
 
 private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
-import com.barberflow.app.ui.estiloSemPartirPalavra
 
 /** Margem lateral das telas do desenho. */
 private val ScreenMargin = 24.dp
