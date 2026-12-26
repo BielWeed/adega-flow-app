@@ -120,7 +120,7 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
         pedidosNowEpochMs = System::currentTimeMillis
     }
 
-    private suspend fun createAnaOrder(): OrderWithItems {
+    private suspend fun createAnaOrder(quantity: Int): OrderWithItems {
         val draft = OrderDraft(
             orderKey = "ord-ana-1",
             clientId = "cli-ana",
@@ -130,7 +130,7 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
                     productId = heineken.id,
                     variantId = fardo.id,
                     temperature = Temperature.COLD,
-                    quantity = 1,
+                    quantity = quantity,
                     expectedUnitPriceCents = 6990L,
                 ),
             ),
@@ -140,8 +140,8 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
             deliveryReference = "portão azul",
             hasLocationPin = false,
             paymentMethod = PaymentMethod.CASH,
-            cashChangeForCents = 10_000L,
-            expectedTotalCents = 7590L,
+            cashChangeForCents = 200_000L,
+            expectedTotalCents = 6990L * quantity + 600L,
         )
         val result = OrderStore(db).createOrder(draft, twoMinutesBeforeNow)
         assertTrue("esperava pedido criado, veio $result", result is CreateOrderResult.Created)
@@ -243,13 +243,17 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
         )
     }
 
-    private fun openAtScale(scale: Float): Pair<OrderWithItems, ShellTestActivity> {
-        val created = runBlocking { createAnaOrder() }
+    private fun openAtScale(
+        scale: Float,
+        quantity: Int = 1,
+        total: String = "R$ 75,90",
+    ): Pair<OrderWithItems, ShellTestActivity> {
+        val created = runBlocking { createAnaOrder(quantity) }
         ShellTestActivity.fontScale = scale
         val activity = launch(null)
         activity.scrollUntilButtonsWhole("Aceitar", "Recusar")
         // Espera os itens do pedido (carregados em IO) para medir o cartão já completo.
-        activity.shows("1× Heineken 350 ml", "R$ 75,90")
+        activity.shows("$quantity× Heineken 350 ml", total)
         activity.scrollUntilButtonsWhole("Aceitar", "Recusar")
         return created to activity
     }
@@ -334,5 +338,47 @@ class NewOrderCardLetraGrandeTest : ShellHarness() {
             aceitar.boundsInRoot.left >= recusar.boundsInRoot.right - 1f,
         )
         assertEquals("botões dividem a largura igualmente", recusar.boundsInRoot.width, aceitar.boundsInRoot.width, 2f)
+    }
+
+    /** Na letra comum o total de quatro dígitos empurrava "Aceitar" para fora: em 320 dp o botão mostrava só "Ac". */
+    @Test
+    fun `on 320dp at the common font a total above one thousand goes on top and both buttons are whole`() =
+        assertTotalOnTopWithWholeButtons(1f)
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h740dp-xhdpi")
+    fun `on 360dp just below the large font a total above one thousand goes on top and both buttons are whole`() =
+        assertTotalOnTopWithWholeButtons(1.29f)
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h740dp-xhdpi")
+    fun `on 360dp at the common font a usual total stays on the same line as the buttons`() {
+        val (_, activity) = openAtScale(1f)
+
+        val total = activity.unmergedText("R$ 75,90")
+        val aceitar = requireNotNull(activity.clickableOrNull("Aceitar")) { "botão Aceitar ausente" }
+        activity.assertButtonWholeInRoot(aceitar, "Aceitar")
+        assertTextNotClipped(activity.unmergedTextInside("Aceitar", aceitar.boundsInRoot), "Aceitar na mesma linha")
+        assertTrue(
+            "total e botões na mesma linha: total=${total.boundsInRoot}, aceitar=${aceitar.boundsInRoot}",
+            total.boundsInRoot.center.y in aceitar.boundsInRoot.top..aceitar.boundsInRoot.bottom,
+        )
+    }
+
+    private fun assertTotalOnTopWithWholeButtons(scale: Float) {
+        val (_, activity) = openAtScale(scale, quantity = 20, total = "R$ 1.404,00")
+
+        val total = activity.unmergedText("R$ 1.404,00")
+        val recusar = requireNotNull(activity.clickableOrNull("Recusar")) { "botão Recusar ausente" }
+        val aceitar = requireNotNull(activity.clickableOrNull("Aceitar")) { "botão Aceitar ausente" }
+        assertTextNotClipped(total, "total")
+        assertTextNotClipped(activity.unmergedTextInside("Recusar", recusar.boundsInRoot), "Recusar")
+        assertTextNotClipped(activity.unmergedTextInside("Aceitar", aceitar.boundsInRoot), "Aceitar")
+        activity.assertButtonWholeInRoot(recusar, "Recusar")
+        activity.assertButtonWholeInRoot(aceitar, "Aceitar")
+        assertTrue(
+            "total acima dos botões: total=${total.boundsInRoot}, aceitar=${aceitar.boundsInRoot}",
+            aceitar.boundsInRoot.top >= total.boundsInRoot.bottom - 1f,
+        )
     }
 }
