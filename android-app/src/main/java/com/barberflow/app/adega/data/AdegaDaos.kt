@@ -190,7 +190,9 @@ interface OrderDao {
     suspend fun deliveredCountForClient(clientId: String): Int
 
     @Query(
-        "UPDATE outbox SET state='CANCELLED' " +
+        "UPDATE outbox SET state='CANCELLED', " +
+            "body = CASE WHEN body != '' AND EXISTS (SELECT 1 FROM clients WHERE id = :clientId AND anonymizedAt IS NOT NULL) " +
+            "THEN '' ELSE body END " +
             "WHERE state IN ('PENDING', 'UNCERTAIN') " +
             "AND deduplicationKey LIKE 'confirm:%' " +
             "AND ((instr(deduplicationKey, '|o:') = 0 AND instr(deduplicationKey, '|a:') = 0) " +
@@ -200,6 +202,32 @@ interface OrderDao {
     )
     suspend fun cancelConfirmationsForOrder(clientId: String, orderId: String): Int
 
+    /**
+     * Ao cancelar pedido de cliente já anonimizado (inclusive após relink da conversa a outro cliente),
+     * cancela e limpa confirmações `confirm:...|o:<orderId>` ainda pendentes ou em envio.
+     */
+    @Query(
+        "UPDATE outbox SET state = 'CANCELLED', body = '' " +
+            "WHERE state IN ('PENDING', 'UNCERTAIN') " +
+            "AND :orderId != '' " +
+            "AND deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(deduplicationKey, -length('|o:' || :orderId)) = ('|o:' || :orderId)",
+    )
+    suspend fun cancelConfirmationsByOrderId(orderId: String): Int
+
+    /**
+     * Ao fechar (entregar ou cancelar) pedido de cliente já anonimizado, limpa o corpo das confirmações
+     * `confirm:...|o:<orderId>` já em estado terminal, mesmo após relink da conversa.
+     */
+    @Query(
+        "UPDATE outbox SET body = '' " +
+            "WHERE state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
+            "AND :orderId != '' " +
+            "AND deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(deduplicationKey, -length('|o:' || :orderId)) = ('|o:' || :orderId)",
+    )
+    suspend fun clearFinishedOrderConfirmationBodies(orderId: String): Int
+
     @Query("SELECT * FROM order_events WHERE orderId = :orderId ORDER BY occurredAt, id")
     suspend fun eventsForOrder(orderId: String): List<OrderEventEntity>
 
@@ -208,6 +236,9 @@ interface OrderDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertEventIgnore(value: OrderEventEntity): Long
+
+    @Query("SELECT id FROM orders WHERE clientId = :clientId AND status IN ('DELIVERED', 'CANCELLED')")
+    suspend fun closedOrderIdsForClient(clientId: String): List<String>
 
     @Query(
         "UPDATE orders SET " +
@@ -227,9 +258,12 @@ interface AdegaCustomerDao {
     @Query("SELECT * FROM clients WHERE id = :id")
     suspend fun client(id: String): ClientEntity?
 
+    @Query("UPDATE clients SET name = :name, nameConfirmed = 1 WHERE id = :id AND anonymizedAt IS NULL")
+    suspend fun confirmName(id: String, name: String): Int
+
     @Query(
         "UPDATE clients SET savedAddress = :address, savedReference = :reference, " +
-            "savedNeighborhoodId = :neighborhoodId, lastOrderAt = :at WHERE id = :clientId",
+            "savedNeighborhoodId = :neighborhoodId, lastOrderAt = :at WHERE id = :clientId AND anonymizedAt IS NULL",
     )
     suspend fun rememberDelivery(
         clientId: String,
@@ -243,10 +277,10 @@ interface AdegaCustomerDao {
     @Query("UPDATE clients SET savedNeighborhoodId = NULL WHERE savedNeighborhoodId = :neighborhoodId")
     suspend fun forgetSavedNeighborhood(neighborhoodId: String): Int
 
-    @Query("UPDATE clients SET age18ConfirmedAt = :at WHERE id = :id AND age18ConfirmedAt IS NULL")
+    @Query("UPDATE clients SET age18ConfirmedAt = :at WHERE id = :id AND age18ConfirmedAt IS NULL AND anonymizedAt IS NULL")
     suspend fun confirmAge18(id: String, at: Long): Int
 
-    @Query("UPDATE clients SET lgpdNoticeShownAt = :at WHERE id = :id")
+    @Query("UPDATE clients SET lgpdNoticeShownAt = :at WHERE id = :id AND anonymizedAt IS NULL")
     suspend fun markLgpdNotice(id: String, at: Long): Int
 
     @Query("UPDATE messaging_bindings SET detectedPhone = :phone WHERE conversationId = :conversationId")

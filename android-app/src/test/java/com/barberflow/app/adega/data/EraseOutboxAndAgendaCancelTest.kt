@@ -86,4 +86,137 @@ class EraseOutboxAndAgendaCancelTest {
         assertEquals("o aviso de outro cliente nao some", "HUMAN", joao.attentionReason)
         assertEquals(4_500L, joao.attentionAt)
     }
+
+    @Test
+    fun `outbox bodies for anonymized client are cleared on terminal transitions while keeping erase confirmation and other clients`() = runBlocking {
+        seed()
+        put("erase-reply", chatMaria, "PENDING", body = "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui.")
+        put("unc-sent", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste, Rua das Flores 123")
+        put("unc-fail", chatMaria, "UNCERTAIN", body = "Resumo de Maria Teste, Rua das Flores 123")
+        put("pend-cancel", chatMaria, "PENDING", body = "Confirmação de Maria Teste, Rua das Flores 123")
+        put("joao-unc", chatJoao, "UNCERTAIN", body = "Pedido de Joao Teste")
+        put("joao-pend", chatJoao, "PENDING", body = "Confirmação de Joao Teste")
+
+        assertTrue(RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L) is EraseResult.Erased)
+
+        // Enquanto em voo ou pendentes, seguem com texto até transitar.
+        assertEquals("Pedido de Maria Teste, Rua das Flores 123", outbox("unc-sent").body)
+        assertEquals("Confirmação de Maria Teste, Rua das Flores 123", outbox("pend-cancel").body)
+
+        // Ao transitar para SENT, FAILED ou CANCELLED, o corpo do cliente anonimizado é zerado.
+        db.dao().finishOutbox("unc-sent", "SENT")
+        db.dao().finishOutbox("unc-fail", "FAILED")
+        assertEquals(1, db.dao().cancelOutboxById("pend-cancel"))
+        assertEquals("", outbox("unc-sent").body)
+        assertEquals("SENT", outbox("unc-sent").state)
+        assertEquals("", outbox("unc-fail").body)
+        assertEquals("FAILED", outbox("unc-fail").state)
+        assertEquals("", outbox("pend-cancel").body)
+        assertEquals("CANCELLED", outbox("pend-cancel").state)
+
+        // A confirmação fixa do próprio APAGAR permanece para reconhecimento de eco.
+        assertEquals(1, db.dao().claimOutbox("erase-reply", 6_000L))
+        db.dao().finishOutbox("erase-reply", "SENT")
+        assertTrue(outbox("erase-reply").body.startsWith("Seus dados foram apagados deste atendimento."))
+
+        // Cliente não anonimizado permanece intacto.
+        db.dao().finishOutbox("joao-unc", "SENT")
+        assertEquals(1, db.dao().cancelOutboxById("joao-pend"))
+        assertEquals("Pedido de Joao Teste", outbox("joao-unc").body)
+        assertEquals("Confirmação de Joao Teste", outbox("joao-pend").body)
+    }
+
+    @Test
+    fun `acknowledgeUncertainOutbox and cancelAllPendingOutbox clear body only for anonymized clients`() = runBlocking {
+        seed()
+        put("maria-unc", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste, Rua A")
+        put("maria-pend", chatMaria, "PENDING", body = "Resumo de Maria Teste, Rua A")
+        put("joao-unc", chatJoao, "UNCERTAIN", body = "Pedido de Joao Teste")
+        put("joao-pend", chatJoao, "PENDING", body = "Resumo de Joao Teste")
+
+        assertTrue(RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L) is EraseResult.Erased)
+
+        assertEquals(2, db.dao().acknowledgeUncertainOutbox())
+        db.dao().cancelAllPendingOutbox()
+
+        assertEquals("", outbox("maria-unc").body)
+        assertEquals("", outbox("maria-pend").body)
+        assertEquals("Pedido de Joao Teste", outbox("joao-unc").body)
+        assertEquals("Resumo de Joao Teste", outbox("joao-pend").body)
+    }
+
+    private fun orderRow(id: String, number: Int, clientId: String, conversationId: String?, status: String) = OrderEntity(
+        id = id,
+        orderNumber = number,
+        clientId = clientId,
+        conversationId = conversationId,
+        status = status,
+        subtotalCents = 1000L,
+        depositTotalCents = 0L,
+        deliveryFeeCents = 500L,
+        totalCents = 1500L,
+        paymentMethod = "PIX",
+        cashChangeForCents = null,
+        pixPrepayRequired = false,
+        neighborhoodId = null,
+        neighborhoodName = "Centro",
+        deliveryAddress = "Rua das Flores 123",
+        deliveryReference = "",
+        hasLocationPin = false,
+        customerNameSnapshot = "Maria Teste",
+        customerPhoneSnapshot = "11900000001",
+        isNewCustomer = false,
+        containsAlcohol = false,
+        age18ConfirmedAt = null,
+        needsBottleExchange = false,
+        estimatedDeliveryLabel = "30 min",
+        createdAt = 1_000L,
+    )
+
+    @Test
+    fun `setClaimedOutboxBody never restores text once body was cleared`() = runBlocking {
+        seed()
+        put("u1", chatMaria, "UNCERTAIN", body = "Pedido de Maria Teste")
+        assertEquals(1, db.dao().clearAnonymizedOutboxBodiesForConversation(chatMaria))
+        assertEquals("", outbox("u1").body)
+        assertEquals(0, db.dao().setClaimedOutboxBody("u1", "Pedido de Maria Teste"))
+        assertEquals("", outbox("u1").body)
+    }
+
+    @Test
+    fun `eraseClient clears finished confirmation bodies of closed orders on already detached conversations`() = runBlocking {
+        seed()
+        val detachedChat = "wa:" + "c".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(detachedChat, "Outro", "cli-joao", paused = false, lastSeenAt = 2L))
+        db.orders().insertOrder(orderRow("ord-closed", 1, "cli-maria", detachedChat, "DELIVERED"))
+        put("conf-closed-sent", detachedChat, "SENT", key = "confirm:k1|o:ord-closed", body = "Pedido #1 Maria Teste, Rua das Flores 123")
+        put("conf-closed-other", detachedChat, "SENT", key = "confirm:k2|o:ord-joao", body = "Pedido #2 Joao Teste")
+
+        val result = RoomCustomerRepository(db).eraseClient("cli-maria", 5_000L)
+        assertTrue(result is EraseResult.Erased)
+        assertEquals("", outbox("conf-closed-sent").body)
+        assertEquals("Pedido #2 Joao Teste", outbox("conf-closed-other").body)
+    }
+
+    @Test
+    fun `eraseClientByOwner cancels and clears confirmation bodies of open orders on already detached conversations`() = runBlocking {
+        seed()
+        val detachedChat = "wa:" + "d".repeat(64)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(detachedChat, "Outro", "cli-joao", paused = false, lastSeenAt = 2L))
+        db.orders().insertOrder(orderRow("ord-open", 2, "cli-maria", detachedChat, "NEW"))
+        put("conf-open-pend", detachedChat, "PENDING", key = "confirm:k1|o:ord-open", body = "Pedido #2 Maria Teste")
+        put("conf-open-unc", detachedChat, "UNCERTAIN", key = "confirm:k2|o:ord-open", body = "Pedido #2 Maria Teste em envio")
+        put("conf-open-sent", detachedChat, "SENT", key = "confirm:k3|o:ord-open", body = "Pedido #2 Maria Teste enviado")
+        put("conf-open-other", detachedChat, "PENDING", key = "confirm:k4|o:ord-joao", body = "Pedido #9 Joao Teste")
+
+        val result = RoomCustomerRepository(db).eraseClientByOwner("cli-maria", 5_000L)
+        assertTrue(result is EraseResult.Erased)
+        assertEquals("CANCELLED", outbox("conf-open-pend").state)
+        assertEquals("", outbox("conf-open-pend").body)
+        assertEquals("CANCELLED", outbox("conf-open-unc").state)
+        assertEquals("", outbox("conf-open-unc").body)
+        assertEquals("", outbox("conf-open-sent").body)
+        assertEquals("PENDING", outbox("conf-open-other").state)
+        assertEquals("Pedido #9 Joao Teste", outbox("conf-open-other").body)
+    }
 }

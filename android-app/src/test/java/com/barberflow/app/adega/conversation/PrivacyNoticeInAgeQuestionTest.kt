@@ -54,11 +54,16 @@ class PrivacyNoticeInAgeQuestionTest {
     }
 
     /** Uma mensagem do cliente; [sent]: a resposta chegou a sair pelo WhatsApp antes da próxima. */
-    private suspend fun say(body: String, kind: MediaKind = MediaKind.TEXT, sent: Boolean = true): String {
+    private suspend fun say(
+        body: String,
+        kind: MediaKind = MediaKind.TEXT,
+        sent: Boolean = true,
+        clientId: String = "c-1",
+    ): String {
         now += 5_000L
         val result = robot.process(
             InboundTurn(
-                eventId = "ev-${++seq}", conversationId = chat, clientId = "c-1", body = body,
+                eventId = "ev-${++seq}", conversationId = chat, clientId = clientId, body = body,
                 mediaKind = kind, now = now, detectedPhone = null,
             ),
             preservePendingPrompt = false,
@@ -142,11 +147,21 @@ class PrivacyNoticeInAgeQuestionTest {
         assertNotNull(db.dao().client("c-1")!!.anonymizedAt)
         assertNull("o apagar zera a marca", noticeAt())
 
-        // Quem apagou e volta é tratado como novo: vê o aviso com a pergunta do nome, e não outra vez na da idade.
-        assertTrue(say("Oi").contains(notice))
-        val age = say("Maria")
+        // Quem apagou e volta recebe um novo clientId em produção (OperationalMessageProcessor):
+        // vê o aviso com a pergunta do nome no cadastro novo, não o repete na idade, e o apagado segue intacto.
+        db.dao().saveClient(
+            ClientEntity(
+                id = "c-2", name = "Cliente", phone = "", nameConfirmed = false,
+                createdAt = now,
+            ),
+        )
+        assertTrue(say("Oi", clientId = "c-2").contains(notice))
+        val age = say("Maria", clientId = "c-2")
         assertTrue(age, age.contains(ageQuestion))
         assertFalse(age, age.contains(notice))
+        assertNotNull("o apagar segue registrado em c-1", db.dao().client("c-1")!!.anonymizedAt)
+        assertNull("cliente apagado não recebe nova marca de aviso LGPD", noticeAt())
+        assertNotNull("o aviso foi gravado no novo cliente c-2", db.dao().client("c-2")!!.lgpdNoticeShownAt)
     }
 
     @Test fun `a notice that never left is shown again and one that left is not`() = runBlocking<Unit> {

@@ -1,6 +1,6 @@
 # Adega Flow
 
-**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Agenda, catálogo, expediente, bloqueios, backup e simulador usam Room. A integração operacional conecta o motor às notificações por vínculo explícito, consentimento e ativação offline válida; seu funcionamento no WhatsApp continua **PENDING_PHYSICAL_VALIDATION**. O produto opera em modelo de venda única sem servidor, com ativação vitalícia por código gerado localmente pelo dono. Consulte `docs/RESUMPTION_PLAN.md`, `docs/VALIDATION_2026-09-16.md` e `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`.
+**Retomada local:** esta cópia foi isolada do projeto Agente ZCode, preservando a origem. Pedidos, cardápio, estoque, backup e simulador usam Room. A integração operacional conecta o motor às notificações por vínculo explícito, consentimento e ativação offline válida; seu funcionamento no WhatsApp continua **PENDING_PHYSICAL_VALIDATION**. O produto opera sem servidor, com códigos de ativação offline gerados localmente pelo dono (permanente, teste grátis e planos de 1, 3 ou 6 meses). Consulte `docs/RESUMPTION_PLAN.md`, `docs/VALIDATION_2026-09-16.md` e `docs/superpowers/specs/2026-12-15-ativacao-offline-design.md`.
 
 Adega Flow is an offline-first Android application built on the Barber Flow codebase and being transformed into an order bot for liquor stores and drink delivery (adega/disque bebida) through WhatsApp Business notification replies (Phase 0 establishes its own identity; internally it still runs the scheduling flow until Phase 5). All business data remains local, and licensing uses one-time offline activation codes bound to the device—no backend server is required.
 
@@ -52,7 +52,7 @@ On Windows PowerShell:
 ./scripts/clean.sh                 # remove generated build/report outputs only
 ```
 
-PowerShell `.\scripts\barber-flow.ps1 check` and Bash `./scripts/check.sh` run Android unit tests, lint, and debug build. CI runs the JVM licensing tests (`:licensing-core:test` and `:license-tool:test`), Android checks (`./scripts/check.sh`), and secret scanning, uploading reports and debug APKs; remote CI execution has not been demonstrated in this local checkout.
+PowerShell `.\scripts\barber-flow.ps1 check` and Bash `./scripts/check.sh` run JVM licensing tests, Python contract tests (`contracts/tests`), Android unit tests, lint, and debug build. CI runs the sharded Android unit tests, JVM licensing tests (`:licensing-core:test` and `:license-tool:test`), contract tests, lint, debug APK, Play distribution check, and secret scanning.
 
 ## Install and physically validate
 
@@ -64,17 +64,17 @@ With exactly one authorized device visible in `adb devices`:
 
 Then follow [`docs/PHYSICAL_TEST_PLAN.md`](docs/PHYSICAL_TEST_PLAN.md). Grant notification access explicitly in Android settings. Do not enable hidden permissions or infer that WhatsApp Business behavior passed from emulator/unit results.
 
-## One-time offline licensing (no server)
+## Offline licensing (no server)
 
-Adega Flow is distributed as a **one-time purchase with offline activation**. There is no backend server, user login/account, trial period, or payment gateway integration.
+Adega Flow is distributed without a backend server, user login/account, or payment gateway integration. It supports **lifetime** activation codes, **trial** codes (default 7 days; `--dias 1..30` in `license-tool`), and **timed paid plans** (1, 3, or 6 months via `--meses 1|3|6`, which extend the latest valid paid expiry when renewing).
 
-1. The barbershop installs the app and opens the **Ativação** tab to copy its **device code** (derived from `ANDROID_ID` and `packageName` in Crockford Base32 plus a check character).
-2. After payment outside the app (for example, via Pix), the owner runs `Gerar-Codigo-Adega-Flow.bat` on Windows, pastes the customer's device code, and gets a signed ES256 lifetime **activation code** (copied automatically to the clipboard and logged in `%USERPROFILE%\Documents\AdegaFlow-Licencas\registro.csv`).
-3. The barbershop pastes the activation code in the **Ativação** tab and taps **Ativar**. The app verifies the signature offline against the public key committed in `android-app/licensing-keys.json` and unlocks WhatsApp automation permanently for that device. Reinstalling on the same device keeps the same device code, so the same activation code remains valid.
+1. The store (adega/disque bebida) installs the app and opens **Instalação › Ativação** to copy its **device code** (derived from `ANDROID_ID` and `packageName` in Crockford Base32: 28 characters = 26 data + 2 check characters mod 1021, displayed in 7 groups of 4).
+2. After confirmation outside the app (for example, via Pix), the owner runs `Gerar-Codigo-Adega-Flow.bat` on Windows, chooses the code type (permanent, trial, 1, 3, or 6 months), pastes the customer's device code, and gets a signed ES256 **activation code** (copied automatically to the clipboard and logged in `%USERPROFILE%\Documents\AdegaFlow-Licencas\registro.csv`).
+3. The store pastes the activation code in **Instalação › Ativação** and taps **Ativar**. The app verifies the signature offline against the public key committed in `android-app/licensing-keys.json` and unlocks WhatsApp automation for that device according to the token plan (`lifetime`, `trial`, or `monthly`). Reinstalling on the same device keeps the same device code, so the same activation code remains valid until expiration (or permanently for `lifetime`).
 
-Without a valid `lifetime` activation code for the current device, WhatsApp automation remains locked (fail-closed) while local scheduling, catalog, simulator, and backup/export remain usable. The **Conversas** tab connects notification events to the scheduling engine only with explicit client binding, consent, and a valid activation. The technical notification test remains separate; neither mode has physical WhatsApp validation yet.
+Without a valid activation code (`lifetime`, `trial`, or `monthly`) for the current device, WhatsApp automation remains locked (fail-closed) while local orders, catalog, simulator, and backup/export remain usable. The **Conversas** tab connects notification events to the engine only with explicit client binding, consent, and a valid activation. The technical notification test remains separate; neither mode has physical WhatsApp validation yet.
 
-The owner's private signing key (`chave-venda.pk8`) and release keystore live exclusively outside the repository in `%USERPROFILE%\Documents\AdegaFlow-Licencas\` (backed up offline by the owner) and must never enter the repository, Gradle resources, logs, or an APK.
+The owner's private licensing key (`chave-venda.pk8`, `chave-venda.kid`, and `registro.csv`) lives exclusively outside the repository in `%USERPROFILE%\Documents\AdegaFlow-Licencas\`, while the release keystore and update-channel keys (`release.keystore`, `keystore.properties`, `chave-atualizacao.pk8`, and `chave-atualizacao.pub`) live separately in `%USERPROFILE%\Documents\AdegaFlow-Release\`. Both folders are backed up offline by the owner and must never enter the repository, Gradle resources, logs, or an APK.
 
 ## Environment variables
 

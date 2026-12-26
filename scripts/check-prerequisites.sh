@@ -3,7 +3,7 @@ set -Eeuo pipefail
 source "$(dirname "$0")/_common.sh"
 
 missing=0
-for tool in java git; do
+for tool in java git python3; do
   if command -v "$tool" >/dev/null 2>&1; then
     note "$tool: $($tool --version 2>&1 | head -n 1)"
   else

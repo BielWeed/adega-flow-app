@@ -328,4 +328,55 @@ class OutboxDispatcherTest {
         dispatchJob.join()
         assertEquals("SENT", db.dao().outboxMessage("cancel-sent")?.state)
     }
+
+    @Test fun `echoCandidatesForConversation filters only real echo states newest first`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("sent", "chat", "Enviada", "reply:sent", state = "SENT", attempts = 1))
+        db.dao().enqueue(OutboxEntity("unc", "chat", "Incerta", "reply:unc", state = "UNCERTAIN", attempts = 1))
+        db.dao().enqueue(OutboxEntity("manual", "chat", "Manual", "manual:1", state = "MANUAL_NOTIFY", attempts = 0))
+        db.dao().enqueue(OutboxEntity("fail1", "chat", "Falhou tentada", "reply:fail1", state = "FAILED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-confirm", "chat", "Confirm cancelada", "confirm:c1|o:o1", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-handoff", "chat", "Handoff cancelado", "handoff:chat:1:e1", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("canc-wait", "chat", "Wait cancelado", "wait:chat:1:e2", state = "CANCELLED", attempts = 1))
+        // Não elegíveis (não devem consumir vagas do LIMIT).
+        db.dao().enqueue(OutboxEntity("pend", "chat", "Pendente", "reply:pend", state = "PENDING", attempts = 0))
+        db.dao().enqueue(OutboxEntity("fail0", "chat", "Falhou sem tentativa", "reply:fail0", state = "FAILED", attempts = 0))
+        db.dao().enqueue(OutboxEntity("canc0", "chat", "Cancelada sem tentativa", "confirm:c2|o:o2", state = "CANCELLED", attempts = 0))
+        db.dao().enqueue(OutboxEntity("canc-reply", "chat", "Reply cancelada", "reply:canc", state = "CANCELLED", attempts = 1))
+        db.dao().enqueue(OutboxEntity("other", "other-chat", "Outra", "reply:other", state = "SENT", attempts = 1))
+
+        assertEquals(
+            listOf("canc-wait", "canc-handoff", "canc-confirm", "fail1", "manual", "unc", "sent"),
+            db.dao().echoCandidatesForConversation("chat", 30).map { it.id },
+        )
+        assertEquals(
+            listOf("canc-wait", "canc-handoff"),
+            db.dao().echoCandidatesForConversation("chat", 2).map { it.id },
+        )
+        assertTrue(db.dao().echoCandidatesForConversation("chat", 0).isEmpty())
+    }
+
+    @Test fun `early abort on combined group unclaims or cancels both main and partner atomically`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("main-1", "chat", "Resposta 1", "reply:main-1"))
+        db.dao().enqueue(OutboxEntity("conf-1", "chat", "Pedido #1", "confirm:k1|o:o1"))
+        var pauseChecks = 0
+        val fake = FakeMessagingAdapter()
+        val pauseAfterClaim = OutboxDispatcher(db, fake, pauseGate = { ++pauseChecks > 1 })
+        assertNull(pauseAfterClaim.dispatch("main-1", withConfirmations = listOf("conf-1")))
+        assertEquals(2, pauseChecks)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("CANCELLED", db.dao().outboxMessage("main-1")?.state)
+        assertEquals("CANCELLED", db.dao().outboxMessage("conf-1")?.state)
+
+        db.dao().enqueue(OutboxEntity("main-2", "chat", "Resposta 2", "reply:main-2"))
+        db.dao().enqueue(OutboxEntity("conf-2", "chat", "Pedido #2", "confirm:k2|o:o2"))
+        var deferChecks = 0
+        val deferAfterClaim = OutboxDispatcher(db, fake, pauseGate = { false }, deferGate = { ++deferChecks > 1 })
+        assertNull(deferAfterClaim.dispatch("main-2", withConfirmations = listOf("conf-2")))
+        assertEquals(2, deferChecks)
+        assertTrue(fake.sent.isEmpty())
+        assertEquals("PENDING", db.dao().outboxMessage("main-2")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("conf-2")?.state)
+        assertEquals(0, db.dao().outboxMessage("main-2")?.attempts)
+        assertEquals(0, db.dao().outboxMessage("conf-2")?.attempts)
+    }
 }

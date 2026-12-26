@@ -990,7 +990,7 @@ class OperationalMessageProcessorTest {
                     return SendResult.Unavailable("Notificação indisponível")
                 }
             }
-            val result = OperationalMessageProcessor(
+            val proc = OperationalMessageProcessor(
                 db = db,
                 adapter = dismissedBetweenGateAndSend,
                 enabled = { true },
@@ -999,7 +999,8 @@ class OperationalMessageProcessorTest {
                 snapshotCurrent = { snapshotValid },
                 notificationDismissed = { dismissed },
                 conversationEngine = adegaRoomEngine(),
-            ).process(batch(event("b1-confirm", "1", time = clock)))
+            )
+            val result = proc.process(batch(event("b1-confirm", "1", time = clock)))
 
             assertEquals(SendResult.Unavailable("Notificação indisponível"), result)
             assertEquals(1, OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).size)
@@ -1007,6 +1008,11 @@ class OperationalMessageProcessorTest {
             assertEquals("regra de nova tentativa preservada: linha volta a PENDING", "PENDING", row.state)
             assertEquals(1, row.attempts)
             assertEquals(clock + 1_000L, row.nextAttemptAt)
+            assertTrue("sem aviso falso enquanto a linha segue PENDING para o retry extra", settings.dismissedConfirmationWarnings.isEmpty())
+
+            // O aviso só sai quando closeUnsentConfirmations cancela a linha de verdade.
+            proc.closeUnsentConfirmations(chat)
+            assertEquals("CANCELLED", db.dao().outboxMessage("reply:b1-confirm")?.state)
             val expectedWarning =
                 "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
             assertEquals(
@@ -1065,6 +1071,40 @@ class OperationalMessageProcessorTest {
             ),
         )
         assertTrue(bindings.get(chat)!!.paused)
+    }
+
+    @Test fun `isRobotEcho finds SENT reply even behind 35 newer PENDING or cancelled non-echo rows`() = runBlocking {
+        seedAdegaCatalog(db)
+        assertNotEquals(
+            -1L,
+            db.dao().enqueue(
+                OutboxEntity("sent-old", chat, "Olá, seu pedido saiu!", "reply:sent-old", state = "SENT", attempts = 1),
+            ),
+        )
+        repeat(15) { i ->
+            db.dao().enqueue(
+                OutboxEntity("pend-$i", chat, "Pendente $i", "reply:pend-$i", state = "PENDING", attempts = 0),
+            )
+        }
+        repeat(10) { i ->
+            db.dao().enqueue(
+                OutboxEntity("canc0-$i", chat, "Cancelada $i", "confirm:canc0-$i", state = "CANCELLED", attempts = 0),
+            )
+        }
+        repeat(10) { i ->
+            db.dao().enqueue(
+                OutboxEntity("cancreply-$i", chat, "Reply cancelada $i", "reply:cancreply-$i", state = "CANCELLED", attempts = 1),
+            )
+        }
+
+        val afterEcho = processor().process(
+            batch(
+                event("echo-old", "Olá, seu pedido saiu!", own = true, time = clock - 1),
+                event("next-after-echo", "oi", time = clock),
+            ),
+        )
+        assertEquals(SendResult.Sent, afterEcho)
+        assertFalse("eco real atrás de 35 linhas não-eco não pode pausar a conversa", bindings.get(chat)!!.paused)
     }
 
     // ---------- a pausa da conversa volta sozinha 1 hora depois da última fala do dono ----------

@@ -457,9 +457,11 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         )
         assertNull(dismissedProc.process(batch(chatDismissed, dismissedConfirm)))
         assertEquals("PENDING", db.dao().outboxMessage("reply:b2-d-confirm")?.state)
-        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+        assertTrue("sem aviso falso enquanto a confirmação ainda está PENDING", settings.dismissedConfirmationWarnings.isEmpty())
 
-        // Dono tocou "Ja conferi": quando o lote novo sem o "1" cancela a linha, nao reabre o aviso.
+        // Simula aviso já gravado antes (ex.: caminho de encerramento) e o dono tocou "Ja conferi":
+        // quando o lote novo sem o "1" cancela a linha, nao reabre o aviso.
+        assertTrue(settings.recordUnsentConfirmationWarningIfNew("Carlos Lima", listOf("reply:b2-d-confirm"), t))
         assertEquals(1, settings.clearDismissedConfirmationWarnings())
         t += 1_000L
         assertEquals(SendResult.Sent, proc().process(batch(chatDismissed, event("b2-d-valeu", "valeu", t))))

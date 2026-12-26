@@ -205,7 +205,8 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
 
     override suspend fun confirmAge18(clientId: String, at: Long): Boolean = db.withTransaction {
         val dao = db.adegaCustomers()
-        if (dao.client(clientId) == null) return@withTransaction false
+        val client = dao.client(clientId) ?: return@withTransaction false
+        if (client.anonymizedAt != null) return@withTransaction false
         dao.confirmAge18(clientId, at)
         true
     }
@@ -240,7 +241,13 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
                 openOrdersKept = db.orders().openOrdersForClient(clientId).size,
             )
         }
+        val ordersDao = db.orders()
         db.adegaCustomers().cancelUnsentOutboxForClient(clientId)
+        // Limpa/cancela confirmações `confirm:...|o:<orderId>` dos pedidos abertos mesmo em conversas já desligadas.
+        for (openOrder in ordersDao.openOrdersForClient(clientId)) {
+            ordersDao.cancelConfirmationsByOrderId(openOrder.id)
+            ordersDao.clearFinishedOrderConfirmationBodies(openOrder.id)
+        }
         eraseClient(clientId, now)
     }
 
@@ -248,8 +255,14 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
         val customers = db.adegaCustomers()
         if (customers.client(clientId) == null) return@withTransaction EraseResult.NotFound
 
-        val anonymizedOrders = applyErasureCore(db, clientId, now)
         val ordersDao = db.orders()
+        // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL`, limpa confirmações
+        // `confirm:...|o:<orderId>` já encerradas em conversas previamente desligadas do cliente.
+        for (orderId in ordersDao.closedOrderIdsForClient(clientId)) {
+            ordersDao.clearFinishedOrderConfirmationBodies(orderId)
+        }
+
+        val anonymizedOrders = applyErasureCore(db, clientId, now)
         val openOrdersKept = ordersDao.openOrdersForClient(clientId).size
 
         // Limpa outbox e remove menus ANTES de apagar conversation_sessions para preservar a união de conversas.

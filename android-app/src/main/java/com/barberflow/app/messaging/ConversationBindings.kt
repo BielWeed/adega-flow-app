@@ -299,9 +299,16 @@ class ConversationBindings(
         // Lê confirmações PENDING e o cliente anterior na mesma transação, antes de cancelar a fila e trocar o vínculo.
         val pendingConfirmations = dao.pendingConfirmations(id)
         val previousClientId = current.clientId ?: session?.clientId
+        val prevClientAnonymized = isAnyClientAnonymized(dao, current.clientId, session?.clientId)
         dao.cancelPendingOutbox(id)
+        if (prevClientAnonymized) {
+            dao.clearAnonymizedOutboxBodiesForConversation(id)
+        }
         dao.deleteConversation(id)
         db.menus().delete(id)
+        // A sessão do cliente anterior foi apagada: só preserva o aviso de anti-laço recente; `HUMAN` é limpo
+        // para a cópia restaurada não ressuscitar `HANDOFF` fantasma no cliente novo.
+        val keepAttention = recentLoop
         dao.saveMessagingBinding(
             current.copy(
                 clientId = clientId,
@@ -315,10 +322,8 @@ class ConversationBindings(
                 },
                 automationSince = nextGeneration(current.automationSince, now),
                 lastProcessedAt = current.lastProcessedAt.coerceAtMost(now),
-                // A sessão acabou de ser apagada: o aviso de "pediu uma pessoa"/"laço" só faz sentido enquanto a conversa
-                // segue parada. Se ela volta ao robô, o aviso que sobrasse faria a cópia restaurada trazê-la pausada sem prazo.
-                attentionReason = if (keepPaused) current.attentionReason else null,
-                attentionAt = if (keepPaused) current.attentionAt else null,
+                attentionReason = if (keepAttention) current.attentionReason else null,
+                attentionAt = if (keepAttention) current.attentionAt else null,
             ),
         )
         dao.deleteInboundEvent(separadaEventKey(id))
@@ -589,13 +594,36 @@ class ConversationBindings(
             SendResult.Unavailable("Vínculo ou autorização alterados")
         } else effect()
     }
+    private suspend fun isAnyClientAnonymized(
+        dao: com.barberflow.app.data.AppDao,
+        bindingClientId: String?,
+        sessionClientId: String?,
+    ): Boolean = listOfNotNull(bindingClientId, sessionClientId)
+        .distinct()
+        .any { dao.client(it)?.anonymizedAt != null }
+
     suspend fun unlink(id: String): Boolean = unlinkInTransaction(id).also { if (it) onLeftWaiting(id) }
     private suspend fun unlinkInTransaction(id: String): Boolean = db.withTransaction {
         val current = get(id) ?: return@withTransaction false
-        db.dao().saveMessagingBinding(current.copy(clientId = null, paused = true, invalidStreak = 0, pausedAt = 0L))
-        db.dao().cancelPendingOutbox(id)
-        db.dao().deleteConversation(id)
+        val dao = db.dao()
+        val session = dao.conversation(id)
+        val prevClientAnonymized = isAnyClientAnonymized(dao, current.clientId, session?.clientId)
+        dao.cancelPendingOutbox(id)
+        if (prevClientAnonymized) {
+            dao.clearAnonymizedOutboxBodiesForConversation(id)
+        }
+        dao.deleteConversation(id)
         db.menus().delete(id)
+        dao.saveMessagingBinding(
+            current.copy(
+                clientId = null,
+                paused = true,
+                invalidStreak = 0,
+                pausedAt = 0L,
+                attentionReason = null,
+                attentionAt = null,
+            ),
+        )
         true
     }
     /** Unlinks this conversation and leaves it active so the next message creates a fresh customer record. */
@@ -610,9 +638,14 @@ class ConversationBindings(
         val current = get(id) ?: return@withTransaction null
         if (current.blocked) return@withTransaction null
         val dao = db.dao()
+        val session = dao.conversation(id)
         val pendingConfirmations = dao.pendingConfirmations(id)
-        val clientId = current.clientId ?: dao.conversation(id)?.clientId
+        val clientId = current.clientId ?: session?.clientId
+        val prevClientAnonymized = isAnyClientAnonymized(dao, current.clientId, session?.clientId)
         dao.cancelPendingOutbox(id)
+        if (prevClientAnonymized) {
+            dao.clearAnonymizedOutboxBodiesForConversation(id)
+        }
         dao.deleteConversation(id)
         db.menus().delete(id)
         dao.saveMessagingBinding(

@@ -110,7 +110,11 @@ class UpdateKeyVault internal constructor(
             )
         }
 
-        val privateBytes = Files.readAllBytes(privateKeyFile.toPath())
+        val privateBytes = try {
+            readBytesLimited(privateKeyFile.toPath(), KeyVault.MAX_PRIVATE_KEY_FILE_BYTES, PRIVATE_KEY_FILE)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.", e)
+        }
         val privateKey = try {
             val generated = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privateBytes))
             generated as? ECPrivateKey
@@ -146,14 +150,15 @@ class UpdateKeyVault internal constructor(
                     "os aparelhos instalados recusam chave nova.",
             )
         }
-        if (publicKeyFile.length() > MAX_PUBLIC_KEY_FILE_BYTES) {
+        val raw = try {
+            String(readBytesLimited(publicKeyFile.toPath(), MAX_PUBLIC_KEY_FILE_BYTES, PUBLIC_KEY_FILE), Charsets.UTF_8)
+                .trimStart('\uFEFF')
+                .trim()
+        } catch (e: IllegalArgumentException) {
             throw IllegalStateException(
                 "O arquivo $PUBLIC_KEY_FILE não contém uma chave pública EC P-256 válida (esperado X.509 SPKI em base64).",
+                e,
             )
-        }
-
-        val raw = try {
-            Files.readString(publicKeyFile.toPath(), Charsets.UTF_8).trimStart('\uFEFF').trim()
         } catch (_: Exception) {
             throw IllegalStateException("Não foi possível ler a chave pública de atualização em ${dir.absolutePath}.")
         }

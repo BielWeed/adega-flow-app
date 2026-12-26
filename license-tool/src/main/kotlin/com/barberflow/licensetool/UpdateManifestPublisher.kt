@@ -161,7 +161,7 @@ object UpdateManifestValidator {
         val issuedAt = data.strictLong("issuedAt")
         val expiresAt = data.strictLong("expiresAt")
         require(
-            issuedAt >= 0L &&
+            issuedAt > 0L &&
                 expiresAt > issuedAt &&
                 expiresAt - issuedAt <= MAX_VALIDITY_MS,
         ) { "Janela de validade do manifesto inválida (máximo $MAX_VALIDITY_DAYS dias)." }
@@ -192,15 +192,23 @@ object UpdateManifestValidator {
         return readStrictVersionCode(data, "manifesto anterior")
     }
 
-    /** Lê `versionCode` e `issuedAt` de um manifesto anterior já publicado. */
-    internal fun readPreviousManifest(envelope: String, expectedPackageName: String? = null): Pair<Int, Long> {
-        val data = readPayloadFromManifest(envelope, expectedPackageName, "Manifesto anterior", "manifesto anterior")
+    /** Lê `versionCode` e `issuedAt` de um manifesto anterior já publicado (conferindo assinatura quando [publicKeyBase64] é informada). */
+    internal fun readPreviousManifest(
+        envelope: String,
+        expectedPackageName: String? = null,
+        publicKeyBase64: String? = null,
+    ): Pair<Int, Long> {
+        val data = readPayloadFromManifest(envelope, expectedPackageName, "Manifesto anterior", "manifesto anterior", publicKeyBase64)
         return readStrictVersionCode(data, "manifesto anterior") to readStrictIssuedAt(data, "manifesto anterior")
     }
 
-    /** Lê o `issuedAt` do manifesto que está no canal (confere pacote e não compara `versionCode`). */
-    fun readIssuedAtFromManifest(envelope: String, expectedPackageName: String? = null): Long {
-        val data = readPayloadFromManifest(envelope, expectedPackageName, "Manifesto do canal", "manifesto do canal")
+    /** Lê o `issuedAt` do manifesto que está no canal (confere assinatura quando [publicKeyBase64] é informada e não compara `versionCode`). */
+    fun readIssuedAtFromManifest(
+        envelope: String,
+        expectedPackageName: String? = null,
+        publicKeyBase64: String? = null,
+    ): Long {
+        val data = readPayloadFromManifest(envelope, expectedPackageName, "Manifesto do canal", "manifesto do canal", publicKeyBase64)
         return readStrictIssuedAt(data, "manifesto do canal")
     }
 
@@ -209,6 +217,7 @@ object UpdateManifestValidator {
         expectedPackageName: String?,
         titleLabel: String,
         lowerLabel: String,
+        publicKeyBase64: String? = null,
     ): Map<String, Any?> {
         val clean = envelope.trimStart('\uFEFF')
         require(clean.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES) {
@@ -221,6 +230,25 @@ object UpdateManifestValidator {
         val payloadBytes = Base64.getDecoder().decode(outer.strictString("payload"))
         require(payloadBytes.size in 1..MAX_PAYLOAD_BYTES) {
             "Payload do $lowerLabel inválido."
+        }
+        if (publicKeyBase64 != null) {
+            val publicKey = parsePublicKey(publicKeyBase64)
+            val signatureBytes = Base64.getDecoder().decode(outer.strictString("signature"))
+            require(signatureBytes.size in MIN_SIGNATURE_BYTES..MAX_SIGNATURE_BYTES) {
+                "Tamanho de assinatura inválido no $lowerLabel."
+            }
+            val signatureValid = try {
+                Signature.getInstance("SHA256withECDSA").run {
+                    initVerify(publicKey)
+                    update(payloadBytes)
+                    verify(signatureBytes)
+                }
+            } catch (_: java.security.SignatureException) {
+                false
+            }
+            require(signatureValid) {
+                "Assinatura ECDSA do $lowerLabel não confere com a chave pública."
+            }
         }
         val data = SimpleJson.parseObject(payloadBytes.toString(Charsets.UTF_8))
         if (expectedPackageName != null) {
@@ -268,7 +296,10 @@ class UpdateManifestPublisher(
             "O arquivo output-metadata.json (${metadataFile.path}) precisa estar na mesma pasta do APK (${apkFile.path})."
         }
 
-        val raw = Files.readString(metadataFile.toPath(), Charsets.UTF_8).trimStart('\uFEFF')
+        val raw = String(
+            readBytesLimited(metadataFile.toPath(), MAX_METADATA_BYTES, "output-metadata.json"),
+            Charsets.UTF_8,
+        ).trimStart('\uFEFF')
         val root = try {
             SimpleJson.parseObject(raw)
         } catch (e: Exception) {
@@ -365,18 +396,35 @@ class UpdateManifestPublisher(
         val metadata = readOutputMetadata(request.metadataFile, request.apkFile)
 
         val nowMs = clock().toEpochMilli()
-        require(nowMs >= UpdateManifestValidator.DAY_MS) { "Relógio do sistema inválido." }
+        require(nowMs > UpdateManifestValidator.DAY_MS) { "Relógio do sistema inválido." }
         val issuedAt = nowMs - UpdateManifestValidator.DAY_MS
         val expiresAt = issuedAt + request.validityDays.toLong() * UpdateManifestValidator.DAY_MS
+
+        // Carrega o par de chaves antes de confiar em --anterior/--canal para conferir a assinatura ECDSA
+        // (sem exigir validade temporal, pois o manifesto anterior pode já estar vencido).
+        val privateKey = vault.loadPrivateKey()
+        val publicKey = vault.loadPublicKey(privateKey)
+        val publicKeyBase64 = Base64.getEncoder().encodeToString(publicKey.encoded)
+
+        val expectedPublicKey = request.expectedPublicKeyBase64?.trim()
+        if (expectedPublicKey != null) {
+            require(expectedPublicKey == publicKeyBase64) {
+                "A chave pública informada em --chave-publica é diferente da chave pública desta pasta (${UpdateKeyVault.PUBLIC_KEY_FILE})."
+            }
+        }
 
         if (previousFile != null) {
             require(previousFile.isFile) {
                 "Manifesto anterior não encontrado: ${previousFile.path}"
             }
-            val previousText = Files.readString(previousFile.toPath(), Charsets.UTF_8)
+            val previousText = String(
+                readBytesLimited(previousFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto anterior"),
+                Charsets.UTF_8,
+            )
             val (previousVersionCode, previousIssuedAt) = UpdateManifestValidator.readPreviousManifest(
                 envelope = previousText,
                 expectedPackageName = metadata.applicationId,
+                publicKeyBase64 = publicKeyBase64,
             )
             require(metadata.versionCode > previousVersionCode) {
                 "A versão nova (${metadata.versionCode}) precisa ser maior que a do manifesto anterior ($previousVersionCode)."
@@ -388,10 +436,14 @@ class UpdateManifestPublisher(
             require(channelFile.isFile) {
                 "Manifesto do canal não encontrado: ${channelFile.path}"
             }
-            val channelText = Files.readString(channelFile.toPath(), Charsets.UTF_8)
+            val channelText = String(
+                readBytesLimited(channelFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto do canal"),
+                Charsets.UTF_8,
+            )
             val channelIssuedAt = UpdateManifestValidator.readIssuedAtFromManifest(
                 envelope = channelText,
                 expectedPackageName = metadata.applicationId,
+                publicKeyBase64 = publicKeyBase64,
             )
             requireNewerIssuedAt(issuedAt, channelIssuedAt, "manifesto do canal")
         }
@@ -407,17 +459,6 @@ class UpdateManifestPublisher(
             downloadUrl = request.downloadUrl,
             sha256 = sha256,
         )
-
-        val privateKey = vault.loadPrivateKey()
-        val publicKey = vault.loadPublicKey(privateKey)
-        val publicKeyBase64 = Base64.getEncoder().encodeToString(publicKey.encoded)
-
-        val expectedPublicKey = request.expectedPublicKeyBase64?.trim()
-        if (expectedPublicKey != null) {
-            require(expectedPublicKey == publicKeyBase64) {
-                "A chave pública informada em --chave-publica é diferente da chave pública desta pasta (${UpdateKeyVault.PUBLIC_KEY_FILE})."
-            }
-        }
 
         val payloadJson = serializePayload(expectedPayload)
         val payloadBytes = payloadJson.toByteArray(Charsets.UTF_8)
@@ -527,6 +568,8 @@ class UpdateManifestPublisher(
         const val DEFAULT_VALIDITY_DAYS = 120
         const val MIN_VALIDITY_DAYS = 2
         const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        const val MAX_METADATA_BYTES = 1L * 1024L * 1024L
+        const val MAX_MANIFEST_FILE_BYTES = 1L * 1024L * 1024L
         private val BR_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.ROOT)
     }
 }

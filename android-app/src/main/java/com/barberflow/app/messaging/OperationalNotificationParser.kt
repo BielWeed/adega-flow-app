@@ -116,8 +116,8 @@ object OperationalNotificationParser {
         "^(?:reagiu\\s+com\\s+\\S+\\s+[aà]|reacted\\s+\\S+\\s+to|reaccion[oó]\\s+con\\s+\\S+\\s+a)(?::|\\s+[\"\u201C\u00AB])",
     )
 
-    /** O emoji da reação: nem letra, nem número, nem pontuação de quem digita ("Reagiu com ... a cerveja" é o cliente falando). */
-    private const val REACTION_EMOJI = "[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026]+"
+    /** O emoji da reação: keycaps (`0️⃣`..`9️⃣`, `#️⃣`, `*️⃣`) ou nem letra, nem número, nem pontuação de quem digita. */
+    private const val REACTION_EMOJI = "(?:[0-9#*]\u20E3|[^\\p{L}\\p{N}\\s!-/:-@\\[-`\\{-~\u2013\u2014\u2026])+"
 
     /** Reação a foto, vídeo ou áudio vem sem aspas: "Reagiu com 👍 a uma foto". */
     private val MEDIA_REACTION_PREFIX = Regex(
@@ -195,10 +195,11 @@ object OperationalNotificationParser {
                     peers += identity
                 }
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
-                label = person?.name?.toString()?.take(160)?.takeIf { it.isNotBlank() } ?: "Conversa"
+                val candidateLabel = person?.name?.toString()?.let { takeSafe(it, 160) }?.takeIf { it.isNotBlank() }
+                if (candidateLabel != null) label = candidateLabel
                 hasPeerMessage = true
-                peerUri = person?.uri
-                peerName = person?.name?.toString()
+                person?.uri?.takeIf { it.isNotBlank() }?.let { peerUri = it }
+                person?.name?.toString()?.takeIf { it.isNotBlank() }?.let { peerName = it }
             }
             val fullBody = message.text?.toString()
             // Mensagem do cliente acima de MAX_BODY é ignorada sozinha, sem derrubar o lote nem as mensagens curtas dele.
@@ -225,8 +226,10 @@ object OperationalNotificationParser {
         val source = if (shortcut != null) OperationalIdentitySource.SHORTCUT else peers.singleOrNull()?.first ?: return null
         val value = shortcut ?: peers.single().second
         val conversation = "wa:" + digest(packageName, profileSerial.toString(), source.name, value)
-        val events = parsed.sortedBy { it.timestamp }.map { (body, timestamp, own, media, mediaKind, mediaFromBodyOnly) ->
-            OperationalEvent(
+        val ordered = parsed.sortedBy { it.timestamp }
+        val byKey = LinkedHashMap<String, OperationalEvent>(ordered.size)
+        for ((body, timestamp, own, media, mediaKind, mediaFromBodyOnly) in ordered) {
+            val event = OperationalEvent(
                 digest(conversation, timestamp.toString(), own.toString(), body),
                 body,
                 timestamp,
@@ -235,7 +238,12 @@ object OperationalNotificationParser {
                 mediaKind,
                 mediaFromBodyOnly,
             )
-        }.distinctBy { it.eventKey }
+            val existing = byKey[event.eventKey]
+            if (existing == null || eventPreference(event) > eventPreference(existing)) {
+                byKey[event.eventKey] = event
+            }
+        }
+        val events = byKey.values.toList()
         val phone = if (hasPeerMessage) detectedPhone(shortcut, peerUri, peerName) else null
         return OperationalBatch(conversation, source, label, events, phone)
     }
@@ -269,45 +277,69 @@ object OperationalNotificationParser {
     private fun isReaction(normalized: String): Boolean =
         REACTION_PREFIX.containsMatchIn(normalized) || MEDIA_REACTION_PREFIX.containsMatchIn(normalized)
 
+    private fun eventPreference(event: OperationalEvent): Int = when {
+        event.media && !event.mediaFromBodyOnly -> 2
+        event.media -> 1
+        else -> 0
+    }
+
+    private fun takeSafe(text: String, maxChars: Int): String {
+        if (maxChars <= 0) return ""
+        if (text.length <= maxChars) return text
+        var end = maxChars
+        if (end > 0 && text[end - 1].isHighSurrogate()) {
+            end -= 1
+        }
+        return text.substring(0, end)
+    }
+
     private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean, own: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
         val trimmed = trimNonText(body)
         val normalizedExact = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
-        if ((trimmed.startsWith(PREFIX_DELETED) && (own || !isTypedForbiddenSign(body))) || normalizedExact in DELETED_EXACT_BODIES) {
+        if (!hasMediaData &&
+            ((trimmed.startsWith(PREFIX_DELETED) && (own || !isTypedForbiddenSign(body))) || normalizedExact in DELETED_EXACT_BODIES)
+        ) {
             return MediaKind.DELETED
         }
         if (!hasMediaData && isReaction(normalizedExact)) {
             return MediaKind.REACTION
         }
-        if (trimmed.startsWith(PREFIX_LOCATION)) {
-            return MediaKind.LOCATION
-        }
-        val normalizedMime = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-        if (trimmed.startsWith(PREFIX_VOICE) || trimmed.startsWith(PREFIX_AUDIO) || trimmed.startsWith(PREFIX_HEADPHONE) ||
-            normalizedMime?.startsWith("audio/") == true
-        ) {
-            return MediaKind.AUDIO
-        }
-        if (trimmed.startsWith(PREFIX_STICKER) || normalizedMime == "image/webp") {
-            return MediaKind.STICKER
-        }
-        if (trimmed.startsWith(PREFIX_PHOTO) || normalizedMime?.startsWith("image/") == true) {
-            if (rawText.isNullOrBlank()) return MediaKind.IMAGE
-            val caption = trimNonText(trimmed.removePrefix(PREFIX_PHOTO))
-                .replace("\uFE0F", "")
-                .trim()
-                .lowercase(Locale.ROOT)
-            val isSyntheticBody = (mime != null && trimmed.equals(mime.trim(), ignoreCase = true)) || trimmed == "media"
-            return if (isSyntheticBody || caption.isEmpty() || caption in IMAGE_DEFAULT_CAPTIONS) {
-                MediaKind.IMAGE
-            } else {
-                MediaKind.IMAGE_WITH_CAPTION
+        val normalizedMime = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (normalizedMime != null) {
+            when {
+                normalizedMime.startsWith("audio/") -> return MediaKind.AUDIO
+                normalizedMime == "image/webp" -> return MediaKind.STICKER
+                normalizedMime.startsWith("image/") -> {
+                    if (trimmed.startsWith(PREFIX_LOCATION) && !isTypedAddress(body)) return MediaKind.LOCATION
+                    return imageKindOf(trimmed, mime, rawText)
+                }
+                normalizedMime.startsWith("application/") -> return MediaKind.DOCUMENT
+                normalizedMime.startsWith("video/") -> return MediaKind.OTHER
             }
         }
-        if (trimmed.startsWith(PREFIX_DOCUMENT) || normalizedMime?.startsWith("application/") == true) {
-            return MediaKind.DOCUMENT
+        return when {
+            trimmed.startsWith(PREFIX_LOCATION) -> MediaKind.LOCATION
+            trimmed.startsWith(PREFIX_VOICE) || trimmed.startsWith(PREFIX_AUDIO) || trimmed.startsWith(PREFIX_HEADPHONE) -> MediaKind.AUDIO
+            trimmed.startsWith(PREFIX_STICKER) -> MediaKind.STICKER
+            trimmed.startsWith(PREFIX_PHOTO) -> imageKindOf(trimmed, mime, rawText)
+            trimmed.startsWith(PREFIX_DOCUMENT) -> MediaKind.DOCUMENT
+            else -> MediaKind.OTHER
         }
-        return MediaKind.OTHER
+    }
+
+    private fun imageKindOf(trimmed: String, mime: String?, rawText: String?): MediaKind {
+        if (rawText.isNullOrBlank()) return MediaKind.IMAGE
+        val caption = trimNonText(trimmed.removePrefix(PREFIX_PHOTO))
+            .replace("\uFE0F", "")
+            .trim()
+            .lowercase(Locale.ROOT)
+        val isSyntheticBody = (mime != null && trimmed.equals(mime.trim(), ignoreCase = true)) || trimmed == "media"
+        return if (isSyntheticBody || caption.isEmpty() || caption in IMAGE_DEFAULT_CAPTIONS) {
+            MediaKind.IMAGE
+        } else {
+            MediaKind.IMAGE_WITH_CAPTION
+        }
     }
 
     // Best-effort wa.me phone extraction from notification metadata; never enters identityHash or eventKey.
@@ -330,7 +362,12 @@ object OperationalNotificationParser {
 
     private fun normalizeContactNamePhone(raw: String): String? {
         val cleaned = raw
-            .filterNot { it == '\u200E' || it == '\u200F' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            .filterNot {
+                it == '\u200E' || it == '\u200F' || it == '\uFEFF' ||
+                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+            }
+            .replace('\u2010', '-')
+            .replace('\u2011', '-')
             .trim { it.isWhitespace() || Character.isSpaceChar(it) }
         if (!cleaned.startsWith('+') || cleaned.indexOf('+', startIndex = 1) != -1) return null
         val remainder = cleaned.filterNot {
@@ -343,7 +380,12 @@ object OperationalNotificationParser {
 
     private fun normalizePhone(raw: String): String? {
         val cleaned = raw
-            .filterNot { it == '\u200E' || it == '\u200F' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            .filterNot {
+                it == '\u200E' || it == '\u200F' || it == '\uFEFF' ||
+                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+            }
+            .replace('\u2010', '-')
+            .replace('\u2011', '-')
             .trim { it.isWhitespace() || Character.isSpaceChar(it) }
         if (cleaned.isEmpty()) return null
         if (!cleaned.all {
@@ -355,7 +397,11 @@ object OperationalNotificationParser {
         if (cleaned.indexOf('+', startIndex = 1) != -1) return null
         val digits = cleaned.filter { it in '0'..'9' }
         return when {
-            hasPlus -> digits.takeIf { it.length in 10..15 }
+            hasPlus -> {
+                // "+55 99999-0000": Brasil sem DDD não é número válido.
+                if (digits.startsWith("55") && digits.length < 12) null
+                else digits.takeIf { it.length in 10..15 }
+            }
             digits.length in 10..11 -> "55$digits"
             digits.length in 12..13 && digits.startsWith("55") -> digits
             else -> null

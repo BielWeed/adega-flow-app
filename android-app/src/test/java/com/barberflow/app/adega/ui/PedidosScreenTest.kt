@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
@@ -742,6 +744,15 @@ class PedidosScreenTest : ShellHarness() {
 
     @Test
     fun `notify customer records echo and opens whatsapp business`() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(appContext.packageManager).installPackage(
+            PackageInfo().apply {
+                packageName = WHATSAPP_BUSINESS_PACKAGE
+                applicationInfo = ApplicationInfo().apply {
+                    packageName = WHATSAPP_BUSINESS_PACKAGE
+                }
+            },
+        )
         val created = runBlocking {
             val order = createAnaCashOrder()
             val store = OrderStore(db)
@@ -913,6 +924,49 @@ class PedidosScreenTest : ShellHarness() {
             notifyCustomer(missingWhatsAppContext, db, created, withEmojis = true)
         }
         assertEquals(NotifyOutcome.WHATSAPP_MISSING, missingOutcome)
+    }
+
+    @Test
+    fun `notify customer skips manual echo when whatsapp business is missing or disabled`() {
+        val created = runBlocking {
+            val order = createAnaCashOrder("ord-sem-w4b")
+            val store = OrderStore(db)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
+            assertTrue(store.moveStatus(order.order.id, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            requireNotNull(store.order(order.order.id))
+        }
+        val missingContext = object : ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
+            override fun startActivity(intent: Intent) {
+                throw ActivityNotFoundException("WhatsApp Business ausente")
+            }
+        }
+        val missingResult = runBlocking {
+            notifyCustomerDetailed(missingContext, db, created, withEmojis = true)
+        }
+        assertEquals(NotifyOutcome.WHATSAPP_MISSING, missingResult.outcome)
+        assertTrue(
+            "sem WhatsApp Business instalado não grava eco MANUAL_NOTIFY",
+            runBlocking { db.dao().outboxMessages().none { it.state == ManualNotifyEcho.STATE } },
+        )
+
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        shadowOf(appContext.packageManager).installPackage(
+            PackageInfo().apply {
+                packageName = WHATSAPP_BUSINESS_PACKAGE
+                applicationInfo = ApplicationInfo().apply {
+                    packageName = WHATSAPP_BUSINESS_PACKAGE
+                    enabled = false
+                }
+            },
+        )
+        val disabledResult = runBlocking {
+            notifyCustomerDetailed(missingContext, db, created, withEmojis = true)
+        }
+        assertEquals(NotifyOutcome.WHATSAPP_MISSING, disabledResult.outcome)
+        assertTrue(
+            "com WhatsApp Business desativado não grava eco MANUAL_NOTIFY",
+            runBlocking { db.dao().outboxMessages().none { it.state == ManualNotifyEcho.STATE } },
+        )
     }
 
     @Test

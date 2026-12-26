@@ -419,4 +419,42 @@ class OrderMessagesTest {
         assertEquals("5555999990000", OrderMessages.waMeDigits("+55 55 99999-0000"))
         assertEquals("12025550100", OrderMessages.waMeDigits("+1 202 555 0100"))
     }
+
+    @Test
+    fun `wa me digits refuses non-55 numbers of 12 to 15 digits without plus and accepts BOM and unicode hyphens`() {
+        assertNull(OrderMessages.waMeDigits("(34) 99999-00001"))
+        assertNull(OrderMessages.waMeDigits("120255501001"))
+        assertNull(OrderMessages.waMeDigits("55349999900001"))
+        assertEquals("553432110000", OrderMessages.waMeDigits("553432110000"))
+        assertEquals("5534999990000", OrderMessages.waMeDigits("5534999990000"))
+        assertEquals("5534999990000", OrderMessages.waMeDigits("\uFEFF+55 34 99999\u20110000"))
+        assertEquals("5534999990000", OrderMessages.waMeDigits("+55 34 99999\u20100000"))
+    }
+
+    @Test
+    fun `courier and customer messages strip whatsapp formatting markers without breaking address urls`() {
+        val base = lucasOrder14()
+        val dirtyItem = base.items.first().copy(
+            productNameSnapshot = "Heineken *Special*",
+            variantLabelSnapshot = "*fardo c/ 12*",
+        )
+        val dirty = base.copy(
+            order = base.order.copy(
+                customerNameSnapshot = "*_Ana~* Paulo",
+                deliveryAddress = "Rua *A*, 10 https://maps.example/a_b~c",
+                deliveryReference = "*portão*",
+                neighborhoodName = "*Centro*",
+            ),
+            items = listOf(dirtyItem),
+        )
+
+        val courier = OrderMessages.courierText(dirty, withEmojis = false, zone = zone)
+        assertTrue(courier.contains("*Cliente:* _Ana~ Paulo"))
+        assertTrue(courier.contains("*Endereço:* Rua A, 10 https://maps.example/a_b~c, portão"))
+        assertTrue(courier.contains("*Bairro:* Centro"))
+        assertTrue(courier.contains("• 1x Heineken Special (fardo c/ 12) · gelada"))
+
+        val customer = OrderMessages.customerDispatchText(dirty, withEmojis = false)
+        assertTrue(customer.startsWith("*Seu pedido #14 saiu para entrega, Ana!*"))
+    }
 }

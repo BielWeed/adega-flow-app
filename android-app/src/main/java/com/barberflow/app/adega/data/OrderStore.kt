@@ -123,10 +123,12 @@ class OrderStore(
 
         val profile = requireNotNull(customer)
         val detectedPhone = draft.conversationId?.let { db.dao().messagingBinding(it)?.detectedPhone }.orEmpty()
+        val detectedPhoneWithPlus = detectedPhone.takeIf { it.isNotBlank() }?.let { "+${it.trimStart('+')}" }.orEmpty()
         val phoneSnapshot = when {
             profile.phone.isBlank() -> detectedPhone.ifBlank { "" }
             // Cadastro sem DDD não abre a conversa no "Avisar cliente": vale o detectado, se for o MESMO número completo.
-            OrderMessages.waMeDigits(profile.phone) == null && OrderMessages.waMeDigits(detectedPhone) != null &&
+            OrderMessages.waMeDigits(profile.phone) == null &&
+                OrderMessages.waMeDigits(detectedPhoneWithPlus) != null &&
                 phonesMatchForComparison(profile.phone, detectedPhone) -> detectedPhone
             else -> profile.phone
         }
@@ -249,9 +251,14 @@ class OrderStore(
         }
 
         val originalClientId = current.clientId
+        val clientAnonymized = originalClientId != null &&
+            db.adegaCustomers().client(originalClientId)?.anonymizedAt != null
         if (to == OrderStatus.CANCELLED) {
             if (originalClientId != null) {
                 ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
+            }
+            if (clientAnonymized) {
+                ordersDao.cancelConfirmationsByOrderId(orderId)
             }
             val qtyByVariant = LinkedHashMap<String, Int>()
             for (item in ordersDao.items(orderId)) {
@@ -271,9 +278,10 @@ class OrderStore(
             }
         }
 
-        val shouldAnonymize = !to.isOpen &&
-            originalClientId != null &&
-            db.adegaCustomers().client(originalClientId)?.anonymizedAt != null
+        val shouldAnonymize = !to.isOpen && clientAnonymized
+        if (shouldAnonymize) {
+            ordersDao.clearFinishedOrderConfirmationBodies(orderId)
+        }
         val updated = if (shouldAnonymize) {
             stamped.copy(
                 clientId = null,

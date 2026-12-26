@@ -54,11 +54,12 @@ internal object OrderMessages {
             }
         }
 
-        val customerName = o.customerNameSnapshot.trim().ifEmpty { "Cliente" }
+        val customerName = o.customerNameSnapshot.replace("*", "").trim().ifEmpty { "Cliente" }
         val addressText = listOf(o.deliveryAddress.trim(), o.deliveryReference.trim())
             .filter { it.isNotEmpty() }
             .joinToString(", ")
-        val neighborhood = o.neighborhoodName.trim()
+            .replace("*", "")
+        val neighborhood = o.neighborhoodName.replace("*", "").trim()
 
         val deliveryBlock = buildList {
             add("*Cliente:* $customerName")
@@ -157,7 +158,12 @@ internal object OrderMessages {
      */
     fun waMeDigits(phone: String): String? {
         val cleaned = phone
-            .filterNot { it == '\u200E' || it == '\u200F' || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }
+            .filterNot {
+                it == '\u200E' || it == '\u200F' || it == '\uFEFF' ||
+                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
+            }
+            .replace('\u2010', '-')
+            .replace('\u2011', '-')
             .trim { it.isWhitespace() || Character.isSpaceChar(it) }
         if (cleaned.isEmpty()) return null
         if (!cleaned.all {
@@ -181,7 +187,7 @@ internal object OrderMessages {
         if (cleaned.startsWith('+') && digits.startsWith("55") && digits.length < 12) return null
         return when (digits.length) {
             in 10..11 -> if (cleaned.startsWith('+')) digits else "55$digits"
-            in 12..15 -> digits
+            in 12..15 -> if (cleaned.startsWith('+') || (digits.length in 12..13 && digits.startsWith("55"))) digits else null
             else -> null
         }
     }
@@ -191,7 +197,7 @@ internal object OrderMessages {
             .sumOf { it.quantity }
 
     private fun firstNameOf(raw: String): String =
-        raw.replace("*", "").trim().split(WHITESPACE, limit = 2).firstOrNull().orEmpty()
+        raw.replace("*", "").replace("_", "").replace("~", "").trim().split(WHITESPACE, limit = 2).firstOrNull().orEmpty()
 
     private fun formatClockTime(epochMs: Long, zone: ZoneId): String {
         val zoned = Instant.ofEpochMilli(epochMs).atZone(zone)
@@ -201,8 +207,8 @@ internal object OrderMessages {
     }
 
     private fun formatCourierItemLine(item: OrderItem): String = buildString {
-        val product = item.productNameSnapshot.trim()
-        val variant = item.variantLabelSnapshot.trim()
+        val product = item.productNameSnapshot.replace("*", "").trim()
+        val variant = item.variantLabelSnapshot.replace("*", "").trim()
         append("• ")
         append(item.quantity)
         append("x ")

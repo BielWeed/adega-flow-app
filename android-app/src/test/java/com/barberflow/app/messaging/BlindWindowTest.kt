@@ -1384,4 +1384,59 @@ class BlindWindowTest {
         flushNotice()
         assertNull(notice())
     }
+
+    @Test
+    fun `blind overdue notice is still collected when automationSince or lastProcessedAt is beyond future tolerance`() = runBlocking {
+        val t0 = baseClock
+        val tReturn = t0 + 100 * minute
+        val futureBeyondTolerance = tReturn + FUTURE_GENERATION_TOLERANCE_MS + 1L
+        val sentAt = t0 + 10 * minute // 90 min atrás
+        reopenWindow(from = t0, until = tReturn)
+
+        // Ana: automationSince no futuro além da tolerância -> tratado como 0L -> entra na lista.
+        val anaBinding = requireNotNull(db.dao().messagingBinding(chatAna))
+        db.dao().saveMessagingBinding(anaBinding.copy(automationSince = futureBeyondTolerance, lastProcessedAt = 0L))
+        val mAna = event("future-auto-ana", "oi", time = sentAt)
+        assertNull(processor().process(batch(chatAna, "Ana Zap", mAna), receivedAt = mapOf(mAna.eventKey to tReturn)))
+
+        // João: lastProcessedAt no futuro além da tolerância, automationSince no passado -> entra na lista.
+        val joaoBinding = requireNotNull(db.dao().messagingBinding(chatJoao))
+        db.dao().saveMessagingBinding(joaoBinding.copy(automationSince = t0, lastProcessedAt = futureBeyondTolerance))
+        val mJoao = event("future-last-joao", "bom dia", time = sentAt)
+        assertNull(processor().process(batch(chatJoao, "João", mJoao), receivedAt = mapOf(mJoao.eventKey to tReturn)))
+
+        // Controle 1: automationSince real (após o evento) + lastProcessedAt no futuro -> continua respeitando automationSince.
+        val chatRealSince = "wa:" + "2".repeat(64)
+        db.dao().saveClient(ClientEntity("c-real-since", "Marcos", "", nameConfirmed = true))
+        bindings.observe(chatRealSince, "Marcos", t0)
+        assertTrue(bindings.link(chatRealSince, "c-real-since"))
+        assertTrue(bindings.resume(chatRealSince, 0L))
+        db.dao().saveMessagingBinding(
+            requireNotNull(db.dao().messagingBinding(chatRealSince))
+                .copy(automationSince = sentAt + 5 * minute, lastProcessedAt = futureBeyondTolerance),
+        )
+        val mRealSince = event("future-real-since", "oi", time = sentAt)
+        assertNull(processor().process(batch(chatRealSince, "Marcos", mRealSince), receivedAt = mapOf(mRealSince.eventKey to tReturn)))
+
+        // Controle 2: marca exatamente no limite da tolerância (10 min no futuro) ainda não é tratada como 0L.
+        val chatAtTolerance = "wa:" + "3".repeat(64)
+        db.dao().saveClient(ClientEntity("c-tol", "Paula", "", nameConfirmed = true))
+        bindings.observe(chatAtTolerance, "Paula", t0)
+        assertTrue(bindings.link(chatAtTolerance, "c-tol"))
+        assertTrue(bindings.resume(chatAtTolerance, 0L))
+        db.dao().saveMessagingBinding(
+            requireNotNull(db.dao().messagingBinding(chatAtTolerance))
+                .copy(automationSince = tReturn + FUTURE_GENERATION_TOLERANCE_MS, lastProcessedAt = 0L),
+        )
+        val mAtTolerance = event("future-at-tol", "oi", time = sentAt)
+        assertNull(processor().process(batch(chatAtTolerance, "Paula", mAtTolerance), receivedAt = mapOf(mAtTolerance.eventKey to tReturn)))
+
+        flushNotice()
+        val consolidated = requireNotNull(notice())
+        assertEquals("2 clientes ficaram sem resposta", consolidated.title())
+        assertEquals(
+            "O robô ficou parado e não deu tempo de responder: Ana e João. Responda pelo WhatsApp.",
+            consolidated.bigText(),
+        )
+    }
 }

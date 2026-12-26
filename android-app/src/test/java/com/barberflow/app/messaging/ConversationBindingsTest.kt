@@ -740,13 +740,15 @@ class ConversationBindingsTest {
         assertNull(relinkedActive.attentionReason)
         assertNull(relinkedActive.attentionAt)
 
-        // Controle: pedido esperando a loja (HANDOFF/HUMAN, vínculo sem pausa) segue parado e mantém o aviso.
+        // Pedido que esperava a loja (HANDOFF/HUMAN, vínculo sem pausa): segue pausado sem prazo após trocar
+        // o cliente, mas o aviso HUMAN do cliente anterior é limpo para não ressuscitar HANDOFF fantasma na cópia.
         parkedInHandoff(waitingChat, "c5", "HUMAN", t0)
         assertTrue(bindings.relink(waitingChat, "c6", afterHour))
         val relinkedWaiting = requireNotNull(bindings.get(waitingChat))
         assertTrue(relinkedWaiting.paused)
-        assertEquals("HUMAN", relinkedWaiting.attentionReason)
-        assertEquals(t0, relinkedWaiting.attentionAt)
+        assertEquals(0L, relinkedWaiting.pausedAt)
+        assertNull(relinkedWaiting.attentionReason)
+        assertNull(relinkedWaiting.attentionAt)
 
         exportAndRestore(afterHour + 1_000L)
 
@@ -754,7 +756,9 @@ class ConversationBindingsTest {
         assertFalse("relink fora de HANDOFF volta respondendo após restaurar", requireNotNull(bindings.get(activeChat)).paused)
         val restoredWaiting = requireNotNull(bindings.get(waitingChat))
         assertTrue("relink de pedido esperando a loja segue pausado após restaurar", restoredWaiting.paused)
-        assertEquals("HUMAN", restoredWaiting.attentionReason)
+        assertNull("cópia restaurada não ressuscita HUMAN no novo cliente", restoredWaiting.attentionReason)
+        assertNull(restoredWaiting.attentionAt)
+        assertNull("sem sessão HANDOFF fantasma no novo cliente", db.dao().conversation(waitingChat))
     }
 
     @Test fun `unblock records solta marker in the same transaction, block clears it, undo helper omits it and restore keeps it`() = runBlocking {
@@ -1539,5 +1543,71 @@ class ConversationBindingsTest {
         db.dao().saveConversation(ConversationSessionEntity(other, "c-inexistente", "HANDOFF", t0, "ord-missing"))
         assertFalse(bindings.autoResumeIfExpired(other, t0 + PAUSE_AUTO_RESUME_MS))
         assertEquals("HANDOFF", db.dao().conversation(other)?.step)
+    }
+
+    @Test fun `relink separate and unlink clear uncertain outbox bodies of anonymized client while preserving erase reply`() = runBlocking {
+        val t0 = 1_700_000_000_000L
+        val chats = listOf(
+            "wa:" + "1".repeat(64) to "relink",
+            "wa:" + "2".repeat(64) to "separate",
+            "wa:" + "3".repeat(64) to "unlink",
+        )
+        db.dao().saveClient(ClientEntity("target", "Novo Cliente", ""))
+        for ((idx, pair) in chats.withIndex()) {
+            val (chatId, action) = pair
+            val erasedId = "erased-$action"
+            db.dao().saveClient(ClientEntity(erasedId, "Apagado $action", "1199999000$idx"))
+            bindings.observe(chatId, "Apagado $action", t0)
+            assertTrue(bindings.link(chatId, erasedId))
+            db.dao().enqueue(
+                OutboxEntity(
+                    id = "erase-$action",
+                    conversationId = chatId,
+                    body = "Seus dados foram apagados deste atendimento. Se quiser pedir de novo, escreva.",
+                    deduplicationKey = "erase:$action",
+                    state = "UNCERTAIN",
+                ),
+            )
+            db.dao().enqueue(
+                OutboxEntity(
+                    id = "pii-unc-$action",
+                    conversationId = chatId,
+                    body = "Resumo de Apagado $action, Rua Secreta 99",
+                    deduplicationKey = "reply:$action:unc",
+                    state = "UNCERTAIN",
+                ),
+            )
+            db.dao().enqueue(
+                OutboxEntity(
+                    id = "pii-pend-$action",
+                    conversationId = chatId,
+                    body = "Confirmação de Apagado $action",
+                    deduplicationKey = "reply:$action:pend",
+                    state = "PENDING",
+                ),
+            )
+            db.dao().saveMessagingBinding(
+                requireNotNull(bindings.get(chatId)).copy(attentionReason = "HUMAN", attentionAt = t0),
+            )
+            assertTrue(
+                com.barberflow.app.adega.data.RoomCustomerRepository(db).eraseClient(erasedId, t0 + 100L)
+                    is com.barberflow.app.adega.domain.EraseResult.Erased,
+            )
+            when (action) {
+                "relink" -> assertTrue(bindings.relink(chatId, "target", t0 + 200L))
+                "separate" -> assertTrue(bindings.separate(chatId, t0 + 200L))
+                "unlink" -> assertTrue(bindings.unlink(chatId))
+            }
+            assertEquals("pii-unc-$action zerada", "", db.dao().outboxMessage("pii-unc-$action")?.body)
+            assertEquals("pii-pend-$action cancelada e zerada", "CANCELLED", db.dao().outboxMessage("pii-pend-$action")?.state)
+            assertEquals("pii-pend-$action zerada", "", db.dao().outboxMessage("pii-pend-$action")?.body)
+            assertTrue(
+                "confirmação fixa do APAGAR preservada em $action",
+                db.dao().outboxMessage("erase-$action")!!.body.startsWith("Seus dados foram apagados deste atendimento."),
+            )
+            val after = requireNotNull(bindings.get(chatId))
+            assertNull("aviso limpo em $action", after.attentionReason)
+            assertNull("data do aviso limpa em $action", after.attentionAt)
+        }
     }
 }

@@ -13,15 +13,28 @@ import java.time.Instant
  * de verdade (ilegível = ausente = `null`); `write` lança [ActivationStorageException] se não conseguir gravar, e
  * quem chama trata como "não gravei desta vez".
  */
+/** Começo de um salto grande do relógio ainda aguardando confirmação. */
+data class PendingClockJump(
+    val wallMs: Long,
+    val uptimeMs: Long,
+    val bootCount: Int? = null,
+)
+
 interface ActivationClockStore {
     fun read(): Instant?
     fun write(value: Instant)
+    fun readPendingJump(): PendingClockJump? = null
+    fun writePendingJump(jump: PendingClockJump?) {}
 }
 
 /** Só em memória: o padrão de quem não passa um arquivo (testes antigos, controller travado). */
 class MemoryActivationClockStore(@Volatile private var value: Instant? = null) : ActivationClockStore {
+    @Volatile private var pendingJump: PendingClockJump? = null
+
     override fun read(): Instant? = value
     override fun write(value: Instant) { this.value = value }
+    override fun readPendingJump(): PendingClockJump? = pendingJump
+    override fun writePendingJump(jump: PendingClockJump?) { this.pendingJump = jump }
 }
 
 /**
@@ -29,23 +42,17 @@ class MemoryActivationClockStore(@Volatile private var value: Instant? = null) :
  * para backup de nuvem nem para outro aparelho; "apagar dados" do app apaga este arquivo junto com a ativação
  * (limite aceito de app offline: quem apaga os dados e atrasa o relógio pode reusar um código de teste).
  * "Sair" do app (`deactivate`) não mexe nele.
+ *
+ * Um salto grande do relógio ainda aguardando confirmação é gravado no arquivo irmão `.jump` para não
+ * quebrar a leitura de `activation-clock.v1` em caso de downgrade nem estragar `seen` se `.jump` corromper.
  */
 class FileActivationClockStore(private val file: File) : ActivationClockStore {
+    private val jumpFile = File(file.path + JUMP_SUFFIX)
+
     override fun read(): Instant? = synchronized(lock) {
         try {
-            if (!file.isFile && !sibling(BACKUP).isFile) return@synchronized null
-            val bytes = AtomicFile(file).openRead().use { input ->
-                val buffer = ByteArray(MAX_FILE_BYTES + 1)
-                var count = 0
-                while (count < buffer.size) {
-                    val read = input.read(buffer, count, buffer.size - count)
-                    if (read == -1) break
-                    count += read
-                }
-                if (count !in 1..MAX_FILE_BYTES) return@synchronized null
-                buffer.copyOf(count)
-            }
-            val millis = String(bytes, Charsets.US_ASCII).trim().toLong()
+            val raw = readAtomicAscii(file, MAX_FILE_BYTES) ?: return@synchronized null
+            val millis = raw.trim().toLong()
             if (millis !in 1..MAX_MILLIS) null else Instant.ofEpochMilli(millis)
         } catch (_: Exception) {
             null
@@ -54,30 +61,89 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
 
     override fun write(value: Instant): Unit = synchronized(lock) {
         val bytes = value.toEpochMilli().toString().toByteArray(Charsets.US_ASCII)
-        val atomic = AtomicFile(file)
+        writeAtomicAscii(file, bytes)
+    }
+
+    override fun readPendingJump(): PendingClockJump? = synchronized(lock) {
+        try {
+            val raw = readAtomicAscii(jumpFile, MAX_JUMP_FILE_BYTES) ?: return@synchronized null
+            val parts = raw.trim().split(':')
+            if (parts.size != 3) return@synchronized null
+            val wallMs = parts[0].toLong()
+            val uptimeMs = parts[1].toLong()
+            val bootCount = if (parts[2].isEmpty()) null else parts[2].toInt().takeIf { it >= 0 } ?: return@synchronized null
+            if (wallMs !in 1..MAX_MILLIS || uptimeMs < 0L) null else PendingClockJump(wallMs, uptimeMs, bootCount)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override fun writePendingJump(jump: PendingClockJump?): Unit = synchronized(lock) {
+        if (jump == null) {
+            try {
+                val newFile = File(jumpFile.path + NEW_SUFFIX)
+                AtomicFile(jumpFile).delete()
+                if (newFile.exists() && !newFile.delete()) throw ActivationStorageException()
+                if (jumpFile.exists() || File(jumpFile.path + BACKUP).exists() || newFile.exists()) {
+                    throw ActivationStorageException()
+                }
+            } catch (e: ActivationStorageException) {
+                throw e
+            } catch (_: Exception) {
+                throw ActivationStorageException()
+            }
+            return@synchronized
+        }
+        if (jump.wallMs !in 1..MAX_MILLIS || jump.uptimeMs < 0L || (jump.bootCount != null && jump.bootCount < 0)) {
+            throw ActivationStorageException()
+        }
+        val text = "${jump.wallMs}:${jump.uptimeMs}:${jump.bootCount?.toString().orEmpty()}"
+        writeAtomicAscii(jumpFile, text.toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun readAtomicAscii(target: File, maxBytes: Int): String? {
+        if (!target.isFile && !File(target.path + BACKUP).isFile) return null
+        val bytes = AtomicFile(target).openRead().use { input ->
+            val buffer = ByteArray(maxBytes + 1)
+            var count = 0
+            while (count < buffer.size) {
+                val read = input.read(buffer, count, buffer.size - count)
+                if (read == -1) break
+                count += read
+            }
+            if (count !in 1..maxBytes) return null
+            buffer.copyOf(count)
+        }
+        return String(bytes, Charsets.US_ASCII)
+    }
+
+    private fun writeAtomicAscii(target: File, bytes: ByteArray) {
+        val atomic = AtomicFile(target)
         var stream: FileOutputStream? = null
         try {
-            file.parentFile?.mkdirs()
+            target.parentFile?.mkdirs()
             stream = atomic.startWrite()
             stream.write(bytes)
             stream.fd.sync()
             atomic.finishWrite(stream)
             stream = null
-            if (!file.isFile || !file.readBytes().contentEquals(bytes)) throw ActivationStorageException()
+            if (!target.isFile || !target.readBytes().contentEquals(bytes)) throw ActivationStorageException()
         } catch (_: Exception) {
             stream?.let { pending -> runCatching { atomic.failWrite(pending) } }
             throw ActivationStorageException()
         }
     }
 
-    private fun sibling(suffix: String) = File(file.path + suffix)
-
     companion object {
         /** `Long.MAX_VALUE` em texto tem 19 caracteres; o limite folgado barra lixo grande sem ler tudo. */
         private const val MAX_FILE_BYTES = 32
+        /** `wallMs:uptimeMs:bootCount` em texto ASCII cabe com folga em 64 bytes. */
+        private const val MAX_JUMP_FILE_BYTES = 64
         /** Ano 9999: acima disso o número não é um instante que este app tenha gravado. */
         private const val MAX_MILLIS = 253_402_300_799_999L
+        private const val JUMP_SUFFIX = ".jump"
         private const val BACKUP = ".bak"
+        private const val NEW_SUFFIX = ".new"
         private val lock = Any()
     }
 }

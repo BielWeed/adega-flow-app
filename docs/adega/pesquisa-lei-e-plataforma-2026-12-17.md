@@ -69,7 +69,10 @@ Páginas oficiais lidas em 17/12/2026. O item 2 foi conferido pelo Claude, numa 
 - FATO: art. 7º V (execução do contrato), art. 9º (informar), art. 18 VI (eliminação). ANPD Res. 2/2022:
   empresa pequena dispensa encarregado, mas precisa de um canal de contato.
 - **O app deve:** avisar numa linha na primeira conversa, aceitar o comando APAGAR e apagar sozinho o
-  cliente parado há muito tempo.
+  cliente parado há muito tempo. *(Situação atual: a exclusão automática de inativo
+  — campo `inactiveClientRetentionDays = 180` em `Store.kt`, validado entre 30 e 3650 dias —
+  **ainda não está implementada**; hoje o valor é apenas gravado e levado no backup, dependendo de
+  implementação futura / decisão do dono.)*
 
 ## Riscos que podem matar o produto (ordem)
 1. Regra do WhatsApp contra adega vender álcool (app e API).

@@ -147,7 +147,7 @@ meio do caminho. (B) só encosta nelas por uma porta de uma linha. Fonte: `arqui
 | Fluxo | produto → embalagem → temperatura → quantidade → "mais alguma coisa? 1 sim / 2 não" | escolher o item já põe 1 unidade; o carrinho mostra "Fechar / Mudar quantidade / Tirar último" **e** as categorias na mesma mensagem |
 | Envios num pedido de 2 itens | ~17 | ~10 (cliente antigo), 13 (cliente novo, com cadastro), 5 ("repetir") |
 
-**Escolhido: carrinho fundido.** O freio de respostas por hora em cada conversa (90 desde 17/12 à noite; era 30) faz o número de
+**Escolhido: carrinho fundido.** O freio de respostas por hora em cada conversa (120 desde 23/12; era 90 desde 17/12 à noite e 30 antes) faz o número de
 mensagens ser o recurso escasso. Fonte: `roteiro-conversa.md` §6.
 
 ### 4.3 "Saiu para entrega"

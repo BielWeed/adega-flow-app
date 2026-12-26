@@ -344,12 +344,12 @@ class OrderTurnRunner(
             currentStep == OrderStep.START ||
             currentStep == OrderStep.ASK_NAME ||
             currentStep == OrderStep.COMPLETE
-        val safeName = if (beforeNameConfirmed || !raw.nameConfirmed) "" else raw.name
+        // Defesa em profundidade: registro com anonymizedAt != null nunca expõe nome nem nameConfirmed residuais.
         return CustomerProfile(
             clientId = raw.clientId,
-            name = safeName,
+            name = "",
             phone = "",
-            nameConfirmed = !beforeNameConfirmed && raw.nameConfirmed,
+            nameConfirmed = false,
             savedAddress = null,
             savedReference = null,
             savedNeighborhoodId = null,

@@ -94,8 +94,59 @@ class UpdateVerifierTest {
     @Test(timeout = 30_000) fun configurationRequiresHttpsAndPinnedP256PublicKey() {
         rejects { UpdateConfiguration("http://updates.example.test/a", config.publicKey) }
         rejects { UpdateConfiguration("https://user@updates.example.test/a", config.publicKey) }
+        rejects { UpdateConfiguration("https://user%40evil.test@updates.example.test/a", config.publicKey) }
+        rejects { UpdateConfiguration("https://updates.example.test/a#", config.publicKey) }
+        rejects { UpdateConfiguration("https://updates.example.test/a#frag", config.publicKey) }
         rejects { UpdateConfiguration(config.manifestUrl, "not a key") }
         val other = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
         rejects { UpdateConfiguration(config.manifestUrl, Base64.getEncoder().encodeToString(other.public.encoded)) }
+    }
+
+    @Test(timeout = 30_000) fun issuedAtZeroAndStrictJsonViolationsAreRejectedAsSecurity() {
+        rejectsSecurity { verify(payload().put("issuedAt", 0L).put("expiresAt", 2000L)) }
+
+        val validPayloadBytes = payload().toString().toByteArray(Charsets.UTF_8)
+        val validSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(validPayloadBytes) }.sign()
+        val payloadB64 = Base64.getEncoder().encodeToString(validPayloadBytes)
+        val sigB64 = Base64.getEncoder().encodeToString(validSig)
+
+        val dupOuter = """{"payload":"$payloadB64","payload":"$payloadB64","signature":"$sigB64"}"""
+        rejectsSecurity { UpdateVerifier(config).verify(dupOuter, "com.barberflow.app", 1, 1500) }
+
+        val trailingOuter = """{"payload":"$payloadB64","signature":"$sigB64"} trailing"""
+        rejectsSecurity { UpdateVerifier(config).verify(trailingOuter, "com.barberflow.app", 1, 1500) }
+
+        val dupPayloadJson = payload().toString().dropLast(1) + ""","versionCode":2}"""
+        val dupPayloadBytes = dupPayloadJson.toByteArray(Charsets.UTF_8)
+        val dupPayloadSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(dupPayloadBytes) }.sign()
+        val dupPayloadEnvelope = JSONObject()
+            .put("payload", Base64.getEncoder().encodeToString(dupPayloadBytes))
+            .put("signature", Base64.getEncoder().encodeToString(dupPayloadSig))
+            .toString()
+        rejectsSecurity { UpdateVerifier(config).verify(dupPayloadEnvelope, "com.barberflow.app", 1, 1500) }
+
+        val trailingPayloadBytes = (payload().toString() + " {}").toByteArray(Charsets.UTF_8)
+        val trailingPayloadSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(trailingPayloadBytes) }.sign()
+        val trailingPayloadEnvelope = JSONObject()
+            .put("payload", Base64.getEncoder().encodeToString(trailingPayloadBytes))
+            .put("signature", Base64.getEncoder().encodeToString(trailingPayloadSig))
+            .toString()
+        rejectsSecurity { UpdateVerifier(config).verify(trailingPayloadEnvelope, "com.barberflow.app", 1, 1500) }
+
+        val badJsonPayloads = listOf(
+            payload().toString().replace(""""versionName":"0.2.0"""", """"versionName":"0.\u+070""""),
+            payload().toString().replace(""""versionName":"0.2.0"""", """"versionName":"0.\u-001""""),
+            payload().toString().replace(""""versionCode":2""", """"versionCode":2.0"""),
+            payload().toString().replace(""""versionCode":2""", """"versionCode":02"""),
+        )
+        for (raw in badJsonPayloads) {
+            val rawBytes = raw.toByteArray(Charsets.UTF_8)
+            val rawSig = Signature.getInstance("SHA256withECDSA").apply { initSign(keys.private); update(rawBytes) }.sign()
+            val env = JSONObject()
+                .put("payload", Base64.getEncoder().encodeToString(rawBytes))
+                .put("signature", Base64.getEncoder().encodeToString(rawSig))
+                .toString()
+            rejectsSecurity { UpdateVerifier(config).verify(env, "com.barberflow.app", 1, 1500) }
+        }
     }
 }

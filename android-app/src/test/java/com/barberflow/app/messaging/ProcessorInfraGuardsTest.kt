@@ -1122,6 +1122,11 @@ class ProcessorInfraGuardsTest {
         assertNull(dismissedProc.process(batch(event("e2-confirm", "1", time = t))))
         assertEquals(1, orderCount())
         assertEquals(repliesBefore, fake.sent.size)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:e2-confirm")?.state)
+        assertTrue("sem aviso falso enquanto a confirmação segue PENDING", settings.dismissedConfirmationWarnings.isEmpty())
+
+        dismissedProc.closeUnsentConfirmations(chat)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:e2-confirm")?.state)
         val warning = settings.dismissedConfirmationWarnings.single()
         assertEquals(warning.message, settings.lastDiagnostic)
         assertTrue("o aviso nomeia o cliente salvo", warning.message.contains("Lucas"))
@@ -1172,6 +1177,8 @@ class ProcessorInfraGuardsTest {
             notificationDismissed = { dismissed },
         )
         assertNull(dismissedProc.process(batch(event("n2b-confirm", "1", time = t))))
+        assertTrue("sem aviso falso antes de encerrar a linha", settings.dismissedConfirmationWarnings.isEmpty())
+        dismissedProc.closeUnsentConfirmations(chat)
         val warning = settings.dismissedConfirmationWarnings.single()
 
         val otherChat = "wa:" + "d".repeat(64)
