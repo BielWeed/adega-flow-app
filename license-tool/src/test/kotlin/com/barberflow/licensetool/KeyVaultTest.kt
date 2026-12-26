@@ -3,8 +3,11 @@ package com.barberflow.licensetool
 import com.barberflow.licensing.DeviceCode
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
+import java.io.RandomAccessFile
 import com.sun.nio.file.ExtendedOpenOption
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
@@ -483,6 +486,156 @@ class KeyVaultTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun vault_recordRollbackTruncatesBackToOriginalSizeOnWriteOrForceFailure() {
+        // Caso 1: arquivo vazio -> erro no meio da escrita trunca de volta para 0 bytes.
+        val emptyDir = File(tempFolder.root, "cofre-rollback-vazio").apply { mkdirs() }
+        val emptyTarget = File(emptyDir, KeyVault.REGISTER_FILE)
+        FileChannel.open(
+            emptyTarget.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+        ).use { channel ->
+            val error = assertThrows(IOException::class.java) {
+                KeyVault.appendWithRollback(channel, originalSize = 0L, payload = "cabecalho\nlinha\n") { ch, _ ->
+                    ch.write(ByteBuffer.wrap("parcial-sem-quebra".toByteArray(Charsets.UTF_8)))
+                    throw IOException("disco cheio")
+                }
+            }
+            assertEquals("disco cheio", error.message)
+        }
+        assertEquals(0L, emptyTarget.length())
+
+        // Após rollback para 0 bytes, a próxima gravação escreve BOM + cabeçalho + linha íntegra.
+        KeyVault(emptyDir).record("COD-OK", "lic-ok", "tok.ok.sig", cliente = "Ana")
+        val recoveredRows = readCsv(emptyTarget)
+        assertEquals(2, recoveredRows.size)
+        assertEquals(KeyVault.CSV_HEADER.split(','), recoveredRows[0])
+        assertEquals("Ana", recoveredRows[1][1])
+
+        // Caso 2: arquivo já existente -> erro na escrita ou no force preserva os bytes anteriores.
+        val existing = File(tempFolder.root, "rollback-existing.csv")
+        val initialContent = "\uFEFF${KeyVault.CSV_HEADER}\n2026-12-01T00:00:00Z,Ana,COD,lic,tok,permanente,\n"
+        existing.writeText(initialContent, Charsets.UTF_8)
+        val initialBytes = existing.readBytes()
+
+        FileChannel.open(existing.toPath(), StandardOpenOption.WRITE).use { channel ->
+            val originalSize = channel.size()
+            assertEquals(initialBytes.size.toLong(), originalSize)
+            val writeError = assertThrows(IOException::class.java) {
+                KeyVault.appendWithRollback(channel, originalSize = originalSize, payload = "linha-nova\n") { ch, _ ->
+                    ch.write(ByteBuffer.wrap("linha-parcial".toByteArray(Charsets.UTF_8)))
+                    throw IOException("falha na escrita")
+                }
+            }
+            assertEquals("falha na escrita", writeError.message)
+        }
+        assertArrayEquals(initialBytes, existing.readBytes())
+
+        FileChannel.open(existing.toPath(), StandardOpenOption.WRITE).use { channel ->
+            val originalSize = channel.size()
+            val forceError = assertThrows(IOException::class.java) {
+                KeyVault.appendWithRollback(channel, originalSize = originalSize, payload = "linha-nova\n") { ch, buf ->
+                    while (buf.hasRemaining()) ch.write(buf)
+                    throw IOException("falha no force")
+                }
+            }
+            assertEquals("falha no force", forceError.message)
+        }
+        assertArrayEquals(initialBytes, existing.readBytes())
+
+        // Caso 3: se o próprio rollback falhar, a exceção original é preservada com suppressed.
+        val closedTarget = File(tempFolder.root, "rollback-closed.csv")
+        FileChannel.open(
+            closedTarget.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+        ).use { channel ->
+            val originalError = assertThrows(IOException::class.java) {
+                KeyVault.appendWithRollback(channel, originalSize = 0L, payload = "linha\n") { ch, _ ->
+                    ch.close()
+                    throw IOException("erro original")
+                }
+            }
+            assertEquals("erro original", originalError.message)
+            assertTrue("erro do rollback deve ir em suppressed", originalError.suppressed.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun vault_loadEnforcesSizeLimitsAndStripsBomFromKid() {
+        val dir = File(tempFolder.root, "cofre-limites")
+        val vault = KeyVault(dir)
+        vault.create("af-venda-limites")
+
+        val pkFile = File(dir, KeyVault.PRIVATE_KEY_FILE)
+        val kidFile = File(dir, KeyVault.KID_FILE)
+        val validPkBytes = pkFile.readBytes()
+
+        // BOM no início de chave-venda.kid não contamina o kid.
+        kidFile.writeText("\uFEFFaf-venda-limites\n", Charsets.UTF_8)
+        assertEquals("af-venda-limites", vault.load().first)
+
+        // .pk8 acima de 64 KiB é recusado antes de carregar inteiro em memória.
+        RandomAccessFile(pkFile, "rw").use { it.setLength(KeyVault.MAX_PRIVATE_KEY_FILE_BYTES + 1L) }
+        val pkError = assertThrows(IllegalStateException::class.java) { vault.load() }
+        assertTrue(pkError.message!!.contains("tamanho máximo", ignoreCase = true))
+
+        // Restaura .pk8 e testa .kid acima de 64 KiB.
+        pkFile.writeBytes(validPkBytes)
+        RandomAccessFile(kidFile, "rw").use { it.setLength(KeyVault.MAX_KID_FILE_BYTES + 1L) }
+        assertThrows(IllegalStateException::class.java) { vault.load() }
+    }
+
+    @Test
+    fun cli_parser_rejectsDuplicateFlagsAndPastaSwallowingNextFlag() {
+        val dir = File(tempFolder.root, "cofre-flags")
+        KeyVault(dir).create("af-venda-flags")
+        val otherDir = File(tempFolder.root, "cofre-flags-b")
+        val formatted = DeviceCode.format(UUID(1L, 2L))
+
+        val cases = listOf(
+            arrayOf("gerar", formatted, "--pasta", "--teste") to "--pasta",
+            arrayOf("gerar", formatted, "--pasta", "   ") to "--pasta",
+            arrayOf("gerar", formatted, "--pasta") to "--pasta",
+            arrayOf("gerar", formatted, "--pasta", dir.absolutePath, "--pasta", otherDir.absolutePath) to "mais de uma vez",
+            arrayOf("gerar", formatted, "--pasta", dir.absolutePath, "--pasta=${otherDir.absolutePath}") to "mais de uma vez",
+            arrayOf("gerar", formatted, "--meses", "1", "--meses", "6", "--pasta", dir.absolutePath) to "mais de uma vez",
+            arrayOf("gerar", formatted, "--meses", "1", "--meses=3", "--pasta", dir.absolutePath) to "mais de uma vez",
+            arrayOf("gerar", formatted, "--teste", "--dias", "7", "--dias", "30", "--pasta", dir.absolutePath) to "mais de uma vez",
+            arrayOf("gerar", formatted, "--cliente", "A", "--cliente", "B", "--pasta", dir.absolutePath) to "mais de uma vez",
+            arrayOf("gerar", formatted, "--teste", "--teste", "--pasta", dir.absolutePath) to "mais de uma vez",
+            arrayOf(
+                "atualizacao-manifesto",
+                "--apk", "a",
+                "--metadata", "b",
+                "--url", "https://a.example/x.apk",
+                "--url", "https://b.example/y.apk",
+                "--primeira",
+                "--saida", "s",
+                "--pasta", dir.absolutePath,
+            ) to "mais de uma vez",
+        )
+
+        for ((args, expectedHint) in cases) {
+            val out = ByteArrayOutputStream()
+            val err = ByteArrayOutputStream()
+            val code = runCli(
+                args = args,
+                out = PrintStream(out, true, Charsets.UTF_8),
+                err = PrintStream(err, true, Charsets.UTF_8),
+            )
+            assertEquals("args=${args.joinToString(" ")}", 1, code)
+            assertEquals("stdout deve ficar vazio para ${args.joinToString(" ")}", "", out.toString(Charsets.UTF_8))
+            assertTrue(
+                "esperava '$expectedHint' em stderr para ${args.joinToString(" ")}, veio: ${err.toString(Charsets.UTF_8)}",
+                err.toString(Charsets.UTF_8).contains(expectedHint, ignoreCase = true),
+            )
+        }
+        assertFalse("nenhum registro pode ser criado", File(dir, KeyVault.REGISTER_FILE).exists())
+        assertFalse("nenhuma pasta alternativa deve ser criada", otherDir.exists())
     }
 
     /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */

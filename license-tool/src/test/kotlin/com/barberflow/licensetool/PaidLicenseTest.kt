@@ -535,6 +535,20 @@ class PaidLicenseTest {
         assertFalse(other.err.contains("permanente"))
     }
 
+    @Test
+    fun cli_gerarMeses_consultarReportsPermanentTrueAndWarnsWithoutWriting() {
+        val dir = newVault("cofre-consultar-permanente")
+        assertEquals(0, cli(dir, "gerar", DeviceCode.format(deviceA), now = noon).code)
+        val register = File(dir, KeyVault.REGISTER_FILE)
+        val before = register.readBytes()
+
+        val consult = cli(dir, "gerar", "--meses", "1", "--consultar", DeviceCode.format(deviceA), now = noon)
+        assertEquals(consult.err, 0, consult.code)
+        assertEquals(listOf("ATE=", "NOVO=19/01/2027", "PERMANENTE=true"), consult.out.trim().lines())
+        assertEquals("Este aparelho ja e permanente; o app vai recusar este codigo.", consult.err.trim())
+        assertArrayEquals("--consultar não pode gravar no registro.csv", before, register.readBytes())
+    }
+
     // ---------------------------------------------------------------- registro ilegível / trancado
 
     @Test

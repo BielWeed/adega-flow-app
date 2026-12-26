@@ -296,7 +296,10 @@ class UpdateManifestPublisher(
             "O arquivo output-metadata.json (${metadataFile.path}) precisa estar na mesma pasta do APK (${apkFile.path})."
         }
 
-        val raw = Files.readString(metadataFile.toPath(), Charsets.UTF_8).trimStart('\uFEFF')
+        val raw = String(
+            readBytesLimited(metadataFile.toPath(), MAX_METADATA_BYTES, "output-metadata.json"),
+            Charsets.UTF_8,
+        ).trimStart('\uFEFF')
         val root = try {
             SimpleJson.parseObject(raw)
         } catch (e: Exception) {
@@ -414,7 +417,10 @@ class UpdateManifestPublisher(
             require(previousFile.isFile) {
                 "Manifesto anterior não encontrado: ${previousFile.path}"
             }
-            val previousText = Files.readString(previousFile.toPath(), Charsets.UTF_8)
+            val previousText = String(
+                readBytesLimited(previousFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto anterior"),
+                Charsets.UTF_8,
+            )
             val (previousVersionCode, previousIssuedAt) = UpdateManifestValidator.readPreviousManifest(
                 envelope = previousText,
                 expectedPackageName = metadata.applicationId,
@@ -430,7 +436,10 @@ class UpdateManifestPublisher(
             require(channelFile.isFile) {
                 "Manifesto do canal não encontrado: ${channelFile.path}"
             }
-            val channelText = Files.readString(channelFile.toPath(), Charsets.UTF_8)
+            val channelText = String(
+                readBytesLimited(channelFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto do canal"),
+                Charsets.UTF_8,
+            )
             val channelIssuedAt = UpdateManifestValidator.readIssuedAtFromManifest(
                 envelope = channelText,
                 expectedPackageName = metadata.applicationId,
@@ -559,6 +568,8 @@ class UpdateManifestPublisher(
         const val DEFAULT_VALIDITY_DAYS = 120
         const val MIN_VALIDITY_DAYS = 2
         const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        const val MAX_METADATA_BYTES = 1L * 1024L * 1024L
+        const val MAX_MANIFEST_FILE_BYTES = 1L * 1024L * 1024L
         private val BR_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.ROOT)
     }
 }

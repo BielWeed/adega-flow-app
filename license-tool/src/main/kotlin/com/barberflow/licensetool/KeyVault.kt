@@ -1,5 +1,6 @@
 package com.barberflow.licensetool
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -112,7 +113,7 @@ class KeyVault internal constructor(
 
     /** Carrega o identificador (`chave-venda.kid`) e a chave privada (`chave-venda.pk8`). */
     fun load(): Pair<String, ECPrivateKey> {
-        if (!privateKeyFile.exists() || !kidFile.exists()) {
+        if (!privateKeyFile.isFile || !kidFile.isFile) {
             throw IllegalStateException(
                 "A chave de venda não foi encontrada em ${dir.absolutePath}. " +
                     "Se este computador é novo, copie para essa pasta a cópia de segurança (pen drive) " +
@@ -120,12 +121,21 @@ class KeyVault internal constructor(
             )
         }
 
-        val kid = Files.readString(kidFile.toPath(), Charsets.UTF_8).trim()
+        val kidBytes = try {
+            readBytesLimited(kidFile.toPath(), MAX_KID_FILE_BYTES, KID_FILE)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido.", e)
+        }
+        val kid = String(kidBytes, Charsets.UTF_8).trimStart('\uFEFF').trim()
         if (kid.isBlank()) {
             throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido.")
         }
 
-        val privateBytes = Files.readAllBytes(privateKeyFile.toPath())
+        val privateBytes = try {
+            readBytesLimited(privateKeyFile.toPath(), MAX_PRIVATE_KEY_FILE_BYTES, PRIVATE_KEY_FILE)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.", e)
+        }
         val privateKey = try {
             val generated = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privateBytes))
             generated as? ECPrivateKey
@@ -181,8 +191,7 @@ class KeyVault internal constructor(
         }
 
         val path = registerFile.toPath().toAbsolutePath().normalize()
-        val processLock = registerLocks.computeIfAbsent(path) { Any() }
-        synchronized(processLock) {
+        synchronized(registerMonitor(path)) {
             FileChannel.open(
                 path,
                 StandardOpenOption.CREATE,
@@ -197,13 +206,9 @@ class KeyVault internal constructor(
                     )
                 }
                 fileLock.use {
-                    val size = channel.size()
-                    val payload = if (size == 0L) "$UTF8_BOM$CSV_HEADER\n$row" else row
-                    val buffer = ByteBuffer.wrap(payload.toByteArray(Charsets.UTF_8))
-                    channel.position(size)
-                    while (buffer.hasRemaining()) {
-                        channel.write(buffer)
-                    }
+                    val originalSize = channel.size()
+                    val payload = if (originalSize == 0L) "$UTF8_BOM$CSV_HEADER\n$row" else row
+                    appendWithRollback(channel, originalSize, payload)
                 }
             }
         }
@@ -264,6 +269,72 @@ class KeyVault internal constructor(
         private val VALID_TYPES = setOf(TYPE_PERMANENT, TYPE_TRIAL, TYPE_MONTHLY, TYPE_QUARTERLY, TYPE_SEMIANNUAL)
         private val FORMULA_PREFIXES = setOf('=', '+', '-', '@', '\t', '\r')
         private val registerLocks = ConcurrentHashMap<Path, Any>()
+        internal const val MAX_PRIVATE_KEY_FILE_BYTES = 64L * 1024L
+        internal const val MAX_KID_FILE_BYTES = 64L * 1024L
         private const val UTF8_BOM = "\uFEFF"
+
+        internal fun registerMonitor(path: Path): Any =
+            registerLocks.computeIfAbsent(path.toAbsolutePath().normalize()) { Any() }
+
+        /**
+         * Escreve [payload] no final de [channel] e força o flush em disco. Se a gravação ou o `force`
+         * falhar, trunca o arquivo de volta para [originalSize] (preservando a exceção original com
+         * `addSuppressed` se o próprio rollback falhar) para nunca deixar uma linha parcial sem `\n`.
+         */
+        internal fun appendWithRollback(
+            channel: FileChannel,
+            originalSize: Long,
+            payload: String,
+            writer: (FileChannel, ByteBuffer) -> Unit = { ch, buf ->
+                while (buf.hasRemaining()) {
+                    ch.write(buf)
+                }
+                ch.force(true)
+            },
+        ) {
+            val buffer = ByteBuffer.wrap(payload.toByteArray(Charsets.UTF_8))
+            channel.position(originalSize)
+            try {
+                writer(channel, buffer)
+            } catch (e: Throwable) {
+                try {
+                    channel.truncate(originalSize)
+                    channel.position(originalSize)
+                } catch (rollbackError: Throwable) {
+                    e.addSuppressed(rollbackError)
+                }
+                throw e
+            }
+        }
+    }
+}
+
+/**
+ * Lê [path] respeitando o teto [maxBytes] antes de alocar o array inteiro e também durante a leitura
+ * em streaming (protegendo contra arquivo grande demais ou que cresça no meio da leitura).
+ */
+internal fun readBytesLimited(path: Path, maxBytes: Long, label: String): ByteArray {
+    val size = Files.size(path)
+    if (size > maxBytes) {
+        throw IllegalArgumentException("$label excede o tamanho máximo permitido.")
+    }
+    val buffer = ByteArray(8 * 1024)
+    val out = ByteArrayOutputStream(size.coerceIn(0L, 8_192L).toInt())
+    var total = 0L
+    try {
+        Files.newInputStream(path).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("$label excede o tamanho máximo permitido.")
+                }
+                out.write(buffer, 0, read)
+            }
+        }
+        return out.toByteArray()
+    } finally {
+        buffer.fill(0.toByte())
     }
 }

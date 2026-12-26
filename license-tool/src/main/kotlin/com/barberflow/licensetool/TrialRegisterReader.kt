@@ -1,9 +1,13 @@
 package com.barberflow.licensetool
 
 import java.io.ByteArrayOutputStream
-import java.nio.file.Files
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -67,25 +71,36 @@ internal object TrialRegisterReader {
      * converte o arquivo "Unicode" (UTF-16) do Excel em ASCII para o código de ativação.
      */
     internal fun readLatin1WithoutZeros(file: Path, maxBytes: Long): String {
-        Files.newInputStream(file).use { input ->
-            val buffer = ByteArray(STREAM_CHUNK_BYTES)
-            val out = ByteArrayOutputStream()
-            var total = 0L
-            while (true) {
-                val read = input.read(buffer)
-                if (read == -1) break
-                total += read
-                if (total > maxBytes) throw IllegalStateException("Arquivo excede o limite máximo.")
-                var writeStart = 0
-                for (i in 0 until read) {
-                    if (buffer[i] == 0.toByte()) {
-                        if (i > writeStart) out.write(buffer, writeStart, i - writeStart)
-                        writeStart = i + 1
-                    }
+        synchronized(KeyVault.registerMonitor(file)) {
+            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+                val fileLock = try {
+                    channel.lock(0L, Long.MAX_VALUE, /* shared = */ true)
+                } catch (e: OverlappingFileLockException) {
+                    throw IOException("Não foi possível travar $file para leitura.", e)
                 }
-                if (writeStart < read) out.write(buffer, writeStart, read - writeStart)
+                fileLock.use {
+                    val buffer = ByteArray(STREAM_CHUNK_BYTES)
+                    val byteBuffer = ByteBuffer.wrap(buffer)
+                    val out = ByteArrayOutputStream()
+                    var total = 0L
+                    while (true) {
+                        byteBuffer.clear()
+                        val read = channel.read(byteBuffer)
+                        if (read == -1) break
+                        total += read
+                        if (total > maxBytes) throw IllegalStateException("Arquivo excede o limite máximo.")
+                        var writeStart = 0
+                        for (i in 0 until read) {
+                            if (buffer[i] == 0.toByte()) {
+                                if (i > writeStart) out.write(buffer, writeStart, i - writeStart)
+                                writeStart = i + 1
+                            }
+                        }
+                        if (writeStart < read) out.write(buffer, writeStart, read - writeStart)
+                    }
+                    return out.toString(Charsets.ISO_8859_1.name())
+                }
             }
-            return out.toString(Charsets.ISO_8859_1.name())
         }
     }
 

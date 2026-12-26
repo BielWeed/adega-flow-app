@@ -1,10 +1,16 @@
 package com.barberflow.licensetool
 
 import java.io.File
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,5 +86,61 @@ class RegisterReadersHardeningTest {
         TrialRegisterReader.forEachTokenInLine(line, 16_384) { found.add(it) }
         assertTrue("deve encontrar o token válido mesmo após prefixo inválido", found.contains(good))
         assertFalse(found.any { it.isBlank() })
+    }
+
+    @Test
+    fun readers_concurrentReadsAndExclusiveLockBehaveSafely() {
+        val issuedAt = Instant.parse("2026-12-01T12:00:00Z")
+        val expiresAt = Instant.parse("2026-12-31T12:00:00Z")
+        val trialTok = fakeToken("""{"plan":"trial","deviceId":"$device","issuedAt":"$issuedAt"}""")
+        val paidTok = fakeToken("""{"plan":"monthly","deviceId":"$device","expiresAt":"$expiresAt"}""")
+        val file = File(tempFolder.root, "lock-readers.csv")
+        file.writeText("x,$trialTok\nx,$paidTok\n", Charsets.UTF_8)
+
+        val threads = 6
+        val pool = Executors.newFixedThreadPool(threads)
+        val ready = CountDownLatch(threads)
+        val go = CountDownLatch(1)
+        val errors = CopyOnWriteArrayList<Throwable>()
+        try {
+            repeat(threads) { idx ->
+                pool.submit {
+                    ready.countDown()
+                    try {
+                        go.await(5, TimeUnit.SECONDS)
+                        repeat(10) {
+                            if (idx % 2 == 0) {
+                                assertEquals(
+                                    PaidHistory.Loaded(latestPaidExpiresAt = expiresAt, hasLifetime = false),
+                                    PaidRegisterReader.read(file.toPath(), device),
+                                )
+                            } else {
+                                assertEquals(
+                                    TrialHistory.Found(latestIssuedAt = issuedAt, count = 1),
+                                    TrialRegisterReader.read(file.toPath(), device),
+                                )
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        errors.add(e)
+                    }
+                }
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            go.countDown()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("erros em leituras concorrentes: $errors", errors.isEmpty())
+
+        // Lock exclusivo externo na mesma JVM deve resultar em Unreadable / Unknown (não exceção escapando).
+        FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { channel ->
+            channel.lock().use {
+                assertEquals(PaidHistory.Unreadable, PaidRegisterReader.read(file.toPath(), device))
+                assertEquals(TrialHistory.Unknown, TrialRegisterReader.read(file.toPath(), device))
+            }
+        }
     }
 }

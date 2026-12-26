@@ -93,6 +93,7 @@ internal fun runCli(
     var primeira = false
     var saidaPath: String? = null
     var chavePublica: String? = null
+    val seenFlags = HashSet<String>()
     val positional = mutableListOf<String>()
 
     var index = 0
@@ -100,7 +101,8 @@ internal fun runCli(
         val arg = args[index]
         when {
             arg == "--pasta" -> {
-                if (index + 1 >= args.size || args[index + 1].isBlank()) {
+                if (rejectDuplicateFlag(seenFlags, "--pasta", err)) return 1
+                if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar a pasta depois de --pasta.")
                     return 1
                 }
@@ -108,6 +110,7 @@ internal fun runCli(
                 index += 2
             }
             arg.startsWith("--pasta=") -> {
+                if (rejectDuplicateFlag(seenFlags, "--pasta", err)) return 1
                 val path = arg.removePrefix("--pasta=")
                 if (path.isBlank()) {
                     err.println("Faltou informar a pasta depois de --pasta=.")
@@ -117,6 +120,7 @@ internal fun runCli(
                 index += 1
             }
             arg == "--cliente" -> {
+                if (rejectDuplicateFlag(seenFlags, "--cliente", err)) return 1
                 if (index + 1 >= args.size || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar o nome do cliente depois de --cliente.")
                     return 1
@@ -125,30 +129,37 @@ internal fun runCli(
                 index += 2
             }
             arg.startsWith("--cliente=") -> {
+                if (rejectDuplicateFlag(seenFlags, "--cliente", err)) return 1
                 cliente = arg.removePrefix("--cliente=")
                 index += 1
             }
             arg == "--teste" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 teste = true
                 index += 1
             }
             arg == "--revisor" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 revisor = true
                 index += 1
             }
             arg == "--do-zero" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 doZero = true
                 index += 1
             }
             arg == "--consultar" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 consultar = true
                 index += 1
             }
             arg == "--primeira" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 primeira = true
                 index += 1
             }
             arg == "--meses" -> {
+                if (rejectDuplicateFlag(seenFlags, "--meses", err)) return 1
                 if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar o valor depois de --meses.")
                     return 1
@@ -157,6 +168,7 @@ internal fun runCli(
                 index += 2
             }
             arg.startsWith("--meses=") -> {
+                if (rejectDuplicateFlag(seenFlags, "--meses", err)) return 1
                 val value = arg.removePrefix("--meses=")
                 if (value.isBlank()) {
                     err.println("Faltou informar o valor depois de --meses=.")
@@ -168,6 +180,7 @@ internal fun runCli(
             arg == "--apk" || arg == "--metadata" || arg == "--url" ||
                 arg == "--dias" || arg == "--anterior" || arg == "--canal" || arg == "--saida" ||
                 arg == "--chave-publica" -> {
+                if (rejectDuplicateFlag(seenFlags, arg, err)) return 1
                 if (index + 1 >= args.size || args[index + 1].isBlank() || args[index + 1].startsWith("--")) {
                     err.println("Faltou informar o valor depois de $arg.")
                     return 1
@@ -190,6 +203,7 @@ internal fun runCli(
                 arg.startsWith("--chave-publica=") -> {
                 val eq = arg.indexOf('=')
                 val name = arg.substring(0, eq)
+                if (rejectDuplicateFlag(seenFlags, name, err)) return 1
                 val value = arg.substring(eq + 1)
                 if (value.isBlank()) {
                     err.println("Faltou informar o valor depois de $name=.")
@@ -474,11 +488,15 @@ private fun handleGenerate(
     }
 
     if (paidMonths != null && consultar) {
-        // Só olha: não carrega a chave, não emite e não grava. O .bat lê estas duas linhas para perguntar S/N.
+        // Só olha: não carrega a chave, não emite e não grava. O .bat lê estas linhas para perguntar S/N.
         val now = clock()
         val previous = paidHistory?.latestPaidExpiresAt?.takeIf { it.isAfter(now) }
         out.println("ATE=${previous?.let { BR_DATE.format(it.atZone(ActivationIssuer.BUSINESS_ZONE)) }.orEmpty()}")
         out.println("NOVO=${BR_DATE.format(paidExpiresAt(now, paidMonths, previous).atZone(ActivationIssuer.BUSINESS_ZONE))}")
+        if (paidHistory?.hasLifetime == true) {
+            out.println("PERMANENTE=true")
+            err.println(ALREADY_PERMANENT_WARNING_MESSAGE)
+        }
         return 0
     }
 
@@ -533,6 +551,11 @@ private fun handleGenerate(
         recordType = KeyVault.TYPE_TRIAL
     }
 
+    // Avisa antes de gravar no registro.csv (e em stderr, para manter o stdout limpo só com o token).
+    if (paidMonths != null && paidHistory?.hasLifetime == true) {
+        err.println(ALREADY_PERMANENT_WARNING_MESSAGE)
+    }
+
     // O registro é a memória do que foi vendido: sem gravá-lo, nenhum código sai (o token só existe
     // em memória até aqui). Excel aberto no registro.csv trava a gravação no Windows.
     try {
@@ -554,9 +577,6 @@ private fun handleGenerate(
     }
 
     // stderr, não stdout: o .bat copia o stdout inteiro para a área de transferência.
-    if (paidMonths != null && paidHistory?.hasLifetime == true) {
-        err.println(ALREADY_PERMANENT_WARNING_MESSAGE)
-    }
     if (expiresAt != null) {
         val expiryDate = BR_DATE.format(expiresAt.atZone(ActivationIssuer.BUSINESS_ZONE))
         if (paidMonths != null) {
@@ -693,6 +713,14 @@ private fun handleUpdateManifest(
     out.println("  Válido até: ${Instant.ofEpochMilli(published.payload.expiresAt)}")
     out.println("  Arquivo: ${published.outputFile.absolutePath}")
     return 0
+}
+
+private fun rejectDuplicateFlag(seenFlags: MutableSet<String>, flag: String, err: PrintStream): Boolean {
+    if (!seenFlags.add(flag)) {
+        err.println("A opção $flag foi informada mais de uma vez.")
+        return true
+    }
+    return false
 }
 
 private fun printUsage(err: PrintStream) {

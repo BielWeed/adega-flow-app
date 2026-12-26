@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -1522,6 +1523,63 @@ class UpdateManifestToolTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun updateVaultAndPublisher_rejectOversizedKeyMetadataAndManifestFiles() {
+        val dir = File(tempFolder.root, "cofre-teto-arquivos")
+        val vault = UpdateKeyVault(dir)
+        vault.create()
+        val pkFile = File(dir, UpdateKeyVault.PRIVATE_KEY_FILE)
+        val validPkBytes = pkFile.readBytes()
+
+        RandomAccessFile(pkFile, "rw").use { it.setLength(KeyVault.MAX_PRIVATE_KEY_FILE_BYTES + 1L) }
+        val pkErr = assertThrows(IllegalStateException::class.java) { vault.loadPrivateKey() }
+        assertTrue(pkErr.message!!.contains("tamanho máximo", ignoreCase = true))
+        pkFile.writeBytes(validPkBytes)
+
+        val workDir = File(tempFolder.root, "pasta-teto-manifesto").apply { mkdirs() }
+        val apk = writeFakeApk(File(workDir, "android-app-release.apk"))
+        val validMeta = writeAgpMetadata(File(workDir, "output-metadata.json"))
+        val hugeMetaDir = File(tempFolder.root, "pasta-teto-meta").apply { mkdirs() }
+        val hugeMetaApk = writeFakeApk(File(hugeMetaDir, "android-app-release.apk"))
+        val hugeMeta = File(hugeMetaDir, "output-metadata.json")
+        RandomAccessFile(hugeMeta, "rw").use { it.setLength(UpdateManifestPublisher.MAX_METADATA_BYTES + 1L) }
+        val publisher = UpdateManifestPublisher(vault, clock = { fixedNow })
+
+        val metaErr = assertThrows(IllegalArgumentException::class.java) {
+            publisher.readOutputMetadata(hugeMeta, hugeMetaApk)
+        }
+        assertTrue(metaErr.message!!.contains("tamanho máximo", ignoreCase = true))
+
+        val hugeManifest = File(tempFolder.root, "huge-manifest.json")
+        RandomAccessFile(hugeManifest, "rw").use { it.setLength(UpdateManifestPublisher.MAX_MANIFEST_FILE_BYTES + 1L) }
+
+        val prevErr = assertThrows(IllegalArgumentException::class.java) {
+            publisher.publish(
+                UpdateManifestRequest(
+                    apkFile = apk,
+                    metadataFile = validMeta,
+                    downloadUrl = releaseUrl,
+                    outputFile = File(tempFolder.root, "never-prev.json"),
+                    previousManifestFile = hugeManifest,
+                ),
+            )
+        }
+        assertTrue(prevErr.message!!.contains("tamanho máximo", ignoreCase = true))
+
+        val channelErr = assertThrows(IllegalArgumentException::class.java) {
+            publisher.publish(
+                UpdateManifestRequest(
+                    apkFile = apk,
+                    metadataFile = validMeta,
+                    downloadUrl = releaseUrl,
+                    outputFile = File(tempFolder.root, "never-chan.json"),
+                    channelManifestFile = hugeManifest,
+                ),
+            )
+        }
+        assertTrue(channelErr.message!!.contains("tamanho máximo", ignoreCase = true))
     }
 
     private fun writeRawManifest(
