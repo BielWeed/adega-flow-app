@@ -410,7 +410,7 @@ class UpdateRuntimeLifecycleTest {
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
         )
         val abandoned = mutableListOf<Int>()
-        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+        val heldScopeLockDuringAbandon = AtomicBoolean(false)
 
         store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
         assertTrue(store.writeActiveInstallSession(sessionId, v6))
@@ -421,7 +421,10 @@ class UpdateRuntimeLifecycleTest {
         UpdateRuntime.configProvider = { testConfig }
         UpdateRuntime.clockMillis = { nowMs }
         UpdateRuntime.installedVersionCodeProvider = { 5 }
-        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+        UpdateRuntime.sessionAbandoner = { _, id ->
+            heldScopeLockDuringAbandon.set(UpdateRuntime.holdsScopeLockForTest())
+            abandoned += id
+        }
 
         UpdateRuntime.ensureStartupCleanup(app)
         assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
@@ -434,7 +437,7 @@ class UpdateRuntimeLifecycleTest {
         assertEquals(sessionId, store.readActiveInstallSession()?.sessionId)
         assertTrue(abandoned.isEmpty())
 
-        // Retirada provada do canal: limpa cache, APK, sessão persistida e abandona a sessão no sistema.
+        // Retirada provada do canal: limpa cache, APK, sessão persistida e abandona a sessão fora de scopeLock.
         assertTrue(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 3_000L))
         assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
         assertNull(UpdateRuntime.availableBannerUpdate.value)
@@ -442,10 +445,73 @@ class UpdateRuntimeLifecycleTest {
         assertNull(store.readActiveInstallSession())
         assertFalse(apkFile.exists())
         assertEquals(listOf(sessionId), abandoned)
+        assertFalse("abandonSession não pode rodar segurando scopeLock", heldScopeLockDuringAbandon.get())
 
         // Evento atrasado da sessão retirada não reidrata nem sobrescreve UpToDate.
         UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_CANCELLED))
         assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `withdrawing non-refetch InstallFailed abandons rehydrated session outside scopeLock`() {
+        val v6 = writeApk(6)
+        val sessionFailed = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+        val heldScopeLockDuringAbandon = AtomicBoolean(false)
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionFailed, v6))
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id ->
+            heldScopeLockDuringAbandon.set(UpdateRuntime.holdsScopeLockForTest())
+            abandoned += id
+        }
+        UpdateRuntime.ensureStartupCleanup(app)
+        UpdateRuntime.setInstallFailedForTest(UpdateFailureReason.INSTALL_CANCELLED, v6)
+
+        assertTrue(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+        assertNull(store.readActiveInstallSession())
+        assertEquals(listOf(sessionFailed), abandoned)
+        assertFalse("abandonSession em InstallFailed não pode segurar scopeLock", heldScopeLockDuringAbandon.get())
+    }
+
+    @Test(timeout = 30_000)
+    fun `withdrawing Available v6 abandons rehydrated session for different version when proven withdrawn`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val sessionV7 = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+        val heldScopeLockDuringAbandon = AtomicBoolean(false)
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        store.writeLastNotifiedVersionCode(7, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionV7, v7))
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id ->
+            heldScopeLockDuringAbandon.set(UpdateRuntime.holdsScopeLockForTest())
+            abandoned += id
+        }
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+
+        assertTrue(UpdateRuntime.publishBackgroundNoUpdate(app, readingIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.UpToDate, UpdateRuntime.state.value)
+        assertNull(store.readActiveInstallSession())
+        assertEquals(listOf(sessionV7), abandoned)
+        assertFalse("abandonSession para v7 retirada não pode segurar scopeLock", heldScopeLockDuringAbandon.get())
     }
 
     @Test(timeout = 30_000)

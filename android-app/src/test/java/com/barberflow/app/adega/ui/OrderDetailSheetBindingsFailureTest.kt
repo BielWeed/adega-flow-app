@@ -232,4 +232,99 @@ class OrderDetailSheetBindingsFailureTest : ClientesSheetHarness() {
         assertEquals(1.dp, enabled.width)
         assertEquals(Color.Red, (enabled.brush as SolidColor).value)
     }
+
+    @Test
+    fun `bindings read failure closes open confirmBlock dialog and recovery does not reopen it`() {
+        semearPedidoSimples(conversationId = chatAna)
+        runBlocking {
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Ana Zap",
+                    clientId = "cli-ana",
+                    paused = false,
+                    lastSeenAt = agora,
+                ),
+            )
+        }
+
+        abrirFolhaPedido()
+        esperar("esperava botão Bloquear número habilitado") {
+            botaoHabilitadoOrNull("Bloquear número") == true
+        }
+        clicar("Bloquear número")
+        esperar("esperava diálogo de confirmação aberto") {
+            nodeWithTextOrNull("Bloquear Ana Paula?") != null
+        }
+
+        val writable = db.openHelper.writableDatabase
+        val createBindingsSql = readCreateBindingsSql()
+        writable.execSQL("DROP TABLE messaging_bindings")
+        db.invalidationTracker.notifyObserversByTableNames("messaging_bindings")
+
+        esperar("esperava aviso de erro fechando o diálogo de confirmação") {
+            nodeWithTextOrNull(ORDER_BINDINGS_READ_FAILED_MESSAGE) != null &&
+                nodeWithTextOrNull("Bloquear Ana Paula?") == null &&
+                botaoHabilitadoOrNull("Bloquear número") == false
+        }
+
+        writable.execSQL(createBindingsSql)
+        runBlocking {
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Ana Zap",
+                    clientId = "cli-ana",
+                    paused = false,
+                    lastSeenAt = agora,
+                ),
+            )
+        }
+        clicar("Tentar de novo")
+        esperar("esperava recuperação sem reabrir o diálogo") {
+            nodeWithTextOrNull(ORDER_BINDINGS_READ_FAILED_MESSAGE) == null &&
+                botaoHabilitadoOrNull("Bloquear número") == true
+        }
+        assertNull(nodeWithTextOrNull("Bloquear Ana Paula?"))
+    }
+
+    @Test
+    fun `retry after failure following first emission does not leak stale bindings before new seq emits`() {
+        val binding = MessagingBindingEntity(
+            conversationId = chatAna,
+            displayLabel = "Ana Zap",
+            clientId = "cli-ana",
+            paused = false,
+            lastSeenAt = agora,
+        )
+        val staleLoaded = LoadedBindings(seq = 0, items = listOf(binding))
+        assertNull(activeBindingsForRetry(staleLoaded, currentRetry = 0, readFailed = true))
+        assertNull(activeBindingsForRetry(staleLoaded, currentRetry = 1, readFailed = false))
+        assertEquals(listOf(binding), activeBindingsForRetry(LoadedBindings(seq = 1, items = listOf(binding)), currentRetry = 1, readFailed = false))
+
+        // Na tela real, após falha seguida de retry com a conversa já bloqueada, mostra "Número bloqueado" sem erro.
+        semearPedidoSimples(conversationId = chatAna)
+        runBlocking { db.dao().saveMessagingBinding(binding) }
+        abrirFolhaPedido()
+        esperar("esperava botão Bloquear número habilitado na 1ª emissão") {
+            botaoHabilitadoOrNull("Bloquear número") == true
+        }
+        val writable = db.openHelper.writableDatabase
+        val createBindingsSql = readCreateBindingsSql()
+        writable.execSQL("DROP TABLE messaging_bindings")
+        db.invalidationTracker.notifyObserversByTableNames("messaging_bindings")
+        esperar("esperava aviso de erro após falha posterior") {
+            nodeWithTextOrNull(ORDER_BINDINGS_READ_FAILED_MESSAGE) != null &&
+                botaoHabilitadoOrNull("Bloquear número") == false
+        }
+
+        writable.execSQL(createBindingsSql)
+        runBlocking { db.dao().saveMessagingBinding(binding.copy(blocked = true, paused = true)) }
+        clicar("Tentar de novo")
+        esperar("esperava estado Número bloqueado após retry bem-sucedido") {
+            nodeWithTextOrNull(ORDER_BINDINGS_READ_FAILED_MESSAGE) == null &&
+                nodeWithTextOrNull("Número bloqueado") != null &&
+                botaoHabilitadoOrNull("Bloquear número") == null
+        }
+    }
 }

@@ -87,6 +87,8 @@ import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
@@ -121,6 +123,18 @@ internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste p
 /** Aviso quando a leitura das conversas do aparelho falha na folha do pedido. */
 internal const val ORDER_BINDINGS_READ_FAILED_MESSAGE =
     "Não foi possível conferir se este número está bloqueado."
+
+internal data class LoadedBindings(
+    val seq: Int,
+    val items: List<MessagingBindingEntity>,
+)
+
+internal fun activeBindingsForRetry(
+    loaded: LoadedBindings?,
+    currentRetry: Int,
+    readFailed: Boolean,
+): List<MessagingBindingEntity>? =
+    if (readFailed) null else loaded?.takeIf { it.seq == currentRetry }?.items
 
 internal fun orderBlockButtonBorder(
     enabled: Boolean,
@@ -172,14 +186,31 @@ internal fun OrderDetailSheet(
     var acaoAlvoStatus by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var falhaSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable(orderId) { mutableIntStateOf(0) }
+    // Não zera no retry: o collectAsState guarda a última emissão até o novo fluxo responder, e o
+    // seq impede que um snapshot antigo pisque "Bloquear número" habilitado antes do novo envio.
     var bindingsRetry by remember(db) { mutableIntStateOf(0) }
-    var bindingsReadFailed by remember(db, bindingsRetry) { mutableStateOf(false) }
-    val allBindings: List<MessagingBindingEntity>? by remember(db, bindingsRetry) {
+    var bindingsReadFailed by remember(db) { mutableStateOf(false) }
+    val loadedBindings: LoadedBindings? by remember(db, bindingsRetry) {
+        val seq = bindingsRetry
         safeDatabaseFlow(
-            create = { db.dao().messagingBindings() },
-            onFailure = { bindingsReadFailed = true },
+            create = {
+                db.dao().messagingBindings()
+                    .map { LoadedBindings(seq, it) }
+                    .onEach {
+                        if (seq == bindingsRetry) {
+                            bindingsReadFailed = false
+                        }
+                    }
+            },
+            onFailure = {
+                if (seq == bindingsRetry) {
+                    bindingsReadFailed = true
+                }
+            },
         )
     }.collectAsState(initial = null)
+    val allBindings: List<MessagingBindingEntity>? =
+        activeBindingsForRetry(loadedBindings, bindingsRetry, bindingsReadFailed)
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
         val fetched = withContext(Dispatchers.IO) {
@@ -215,8 +246,8 @@ internal fun OrderDetailSheet(
             confirmCancel = false
         }
     }
-    LaunchedEffect(allBindings != null, orderBinding?.conversationId, orderBinding?.blocked) {
-        if (allBindings != null && (orderBinding == null || orderBinding.blocked)) {
+    LaunchedEffect(bindingsReadFailed, allBindings != null, orderBinding?.conversationId, orderBinding?.blocked) {
+        if (bindingsReadFailed || (allBindings != null && (orderBinding == null || orderBinding.blocked))) {
             confirmBlock = false
         }
     }
@@ -803,10 +834,7 @@ internal fun OrderDetailSheet(
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                             OutlinedButton(
-                                onClick = {
-                                    bindingsReadFailed = false
-                                    bindingsRetry += 1
-                                },
+                                onClick = { bindingsRetry += 1 },
                                 enabled = !host.busy,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -816,6 +844,7 @@ internal fun OrderDetailSheet(
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = MaterialTheme.colorScheme.surface,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surface,
                                 ),
                             ) {
                                 Text(
@@ -947,7 +976,7 @@ internal fun OrderDetailSheet(
         )
     }
 
-    if (confirmBlock && orderBinding != null && !orderBinding.blocked) {
+    if (confirmBlock && !bindingsReadFailed && orderBinding != null && !orderBinding.blocked) {
         val conversationIdToBlock = orderBinding.conversationId
         BlockConfirmationDialog(
             name = sheet.card.customerName,
