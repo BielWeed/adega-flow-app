@@ -188,30 +188,65 @@ internal object OrderCheckout {
         old.hasReturnableDeposit != updated.hasReturnableDeposit || old.depositUnitCents != updated.depositUnitCents
     }
 
+    private fun minOrderNotMetDecision(
+        state: OrderConversationState,
+        cart: List<CartLine>,
+        subtotalCents: Long,
+        minOrderCents: Long,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        val catPage = cartCategoryPage(state, ctx, page = 0)
+        return OrderDecision.Reply(
+            next = state.copy(
+                step = OrderStep.CART,
+                cart = cart,
+                reviewedTotalCents = null,
+                menu = catPage.tokens,
+                page = catPage.page,
+                invalidCount = 0,
+                mediaCount = 0,
+                softErrorCount = 0,
+            ),
+            reply = OrderReply.MinOrderNotMet(
+                minOrderCents = minOrderCents,
+                missingCents = (minOrderCents - subtotalCents).coerceAtLeast(0L),
+                cart = cart,
+                categoriesFrom4 = catPage.names,
+                hasMore = catPage.hasMore,
+                hasPrevious = catPage.hasPrevious,
+            ),
+        )
+    }
+
     private fun changeTooLowDecision(
         state: OrderConversationState,
         typedCents: Long,
         totalCents: Long,
-    ): OrderDecision.Reply = OrderDecision.Reply(
-        next = state.copy(
-            step = OrderStep.CHANGE,
-            paymentMethod = PaymentMethod.CASH,
-            cashChangeForCents = null,
-            reviewedTotalCents = null,
-            menu = emptyList(),
-            page = 0,
-            invalidCount = 0,
-            mediaCount = 0,
-            softErrorCount = 1,
-        ),
-        reply = OrderReply.ChangeTooLow(
-            typedCents = typedCents,
-            totalCents = totalCents,
-            suggestedCents = suggestBillCents(totalCents),
-        ),
-        isConfirmation = false,
-        orderId = null,
-    )
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply {
+        // Em Cents.MAX (ou acima) não existe nota válida maior que o total: encaminha à loja em vez de travar.
+        if (totalCents >= Cents.MAX) return handoffHuman(state, ctx)
+        return OrderDecision.Reply(
+            next = state.copy(
+                step = OrderStep.CHANGE,
+                paymentMethod = PaymentMethod.CASH,
+                cashChangeForCents = null,
+                reviewedTotalCents = null,
+                menu = emptyList(),
+                page = 0,
+                invalidCount = 0,
+                mediaCount = 0,
+                softErrorCount = 1,
+            ),
+            reply = OrderReply.ChangeTooLow(
+                typedCents = typedCents,
+                totalCents = totalCents,
+                suggestedCents = suggestBillCents(totalCents),
+            ),
+            isConfirmation = false,
+            orderId = null,
+        )
+    }
 
     /**
      * Sugere a menor nota padrão acima de [totalCents] (`20`, `50`, `100`, `200` reais),
@@ -297,6 +332,9 @@ internal object OrderCheckout {
         val subtotal = try {
             Cents.sum(rebuilt.map { it.lineTotalCents })
         } catch (_: ArithmeticException) {
+            return handoffHuman(cleanBase, ctx)
+        }
+        if (!Cents.isValid(subtotal)) {
             return handoffHuman(cleanBase, ctx)
         }
         val minOrder = ctx.settings.minOrderCents
@@ -451,16 +489,19 @@ internal object OrderCheckout {
     }
 
     fun askBottleReturn(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
-        val depositLines = state.cart.filter { it.hasReturnableDeposit }
-        if (depositLines.isEmpty()) {
+        val currentDeposits = currentDepositLines(state.cart, ctx)
+        if (currentDeposits.isEmpty()) {
             return proceedAfterBottle(state.copy(customerBringsDeposit = null, reviewedTotalCents = null, softErrorCount = 0), ctx)
         }
         val totalDeposit = try {
-            Cents.sum(depositLines.map { Cents.times(it.depositUnitCents, it.quantity) })
+            Cents.sum(currentDeposits.map { (line, depositUnitCents) -> Cents.times(depositUnitCents, line.quantity) })
         } catch (_: ArithmeticException) {
             return handoffHuman(state, ctx)
         }
-        val items = depositLines.map { it.labelWithoutTemperature }.distinct()
+        if (!Cents.isValid(totalDeposit)) {
+            return handoffHuman(state, ctx)
+        }
+        val items = currentDeposits.map { it.first.labelWithoutTemperature }.distinct()
         return OrderDecision.Reply(
             next = state.copy(
                 step = OrderStep.RETURNABLE_BOTTLE,
@@ -472,7 +513,7 @@ internal object OrderCheckout {
                 softErrorCount = 0,
             ),
             reply = OrderReply.AskBottleReturn(
-                quantity = state.bottleQuantity,
+                quantity = currentDeposits.sumOf { it.first.quantity },
                 items = items,
                 totalCents = totalDeposit,
             ),
@@ -931,6 +972,9 @@ internal object OrderCheckout {
                         CartQuote.Overflow -> return handoffHuman(state, ctx)
                         is CartQuote.Ok -> quoted.quote.totalCents
                     }
+                    if (totalCents >= Cents.MAX) {
+                        return handoffHuman(state, ctx)
+                    }
                     OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.CHANGE,
@@ -979,6 +1023,9 @@ internal object OrderCheckout {
 
             is CashAnswer.Amount -> {
                 if (answer.cents <= totalCents) {
+                    if (totalCents >= Cents.MAX) {
+                        return handoffHuman(state, ctx)
+                    }
                     if (state.softErrorCount >= 1) {
                         val nextInvalid = state.invalidCount + 1
                         if (nextInvalid >= 3) {
@@ -1063,12 +1110,23 @@ internal object OrderCheckout {
                 ctx,
             ).copy(menuRebuilt = true)
         }
+        val minOrder = ctx.settings.minOrderCents
+        if (minOrder > 0L && quote.subtotalCents < minOrder) {
+            return minOrderNotMetDecision(
+                state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                cart = refreshedCart,
+                subtotalCents = quote.subtotalCents,
+                minOrderCents = minOrder,
+                ctx = ctx,
+            ).asRebuiltMenu()
+        }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
                 state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
+                ctx = ctx,
             )
         }
         val changedItems = markedChangedPrices(refreshedCart)
@@ -1191,12 +1249,23 @@ internal object OrderCheckout {
                 ctx,
             ).copy(menuRebuilt = true)
         }
+        val minOrder = ctx.settings.minOrderCents
+        if (minOrder > 0L && quote.subtotalCents < minOrder) {
+            return minOrderNotMetDecision(
+                state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                cart = refreshedCart,
+                subtotalCents = quote.subtotalCents,
+                minOrderCents = minOrder,
+                ctx = ctx,
+            ).asRebuiltMenu()
+        }
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
             return changeTooLowDecision(
                 state = state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
+                ctx = ctx,
             )
         }
         val newlyChangedItems = detectChangedPrices(state.cart, refreshedCart)
@@ -1540,6 +1609,7 @@ internal object OrderCheckout {
             state = state,
             typedCents = reason.cashChangeForCents,
             totalCents = reason.totalCents,
+            ctx = ctx,
         )
 
         OrderRejection.UnknownClient,
@@ -1625,6 +1695,7 @@ internal object OrderCheckout {
                 state = state.copy(cart = markedCart),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
+                ctx = ctx,
             )
         }
 
@@ -1676,6 +1747,7 @@ internal object OrderCheckout {
                 state = state.copy(cart = refreshedCart, priceUpdatePending = true),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
+                ctx = ctx,
             )
         }
 
@@ -1748,6 +1820,16 @@ internal object OrderCheckout {
         }
         val refreshedCart = quoted.refreshedCart
         val quote = quoted.quote
+        val minOrder = ctx.settings.minOrderCents
+        if (minOrder > 0L && quote.subtotalCents < minOrder) {
+            return minOrderNotMetDecision(
+                state = state.copy(cart = refreshedCart),
+                cart = refreshedCart,
+                subtotalCents = quote.subtotalCents,
+                minOrderCents = minOrder,
+                ctx = ctx,
+            ).asRebuiltMenu()
+        }
 
         val changeFor = state.cashChangeForCents
         if (payment == PaymentMethod.CASH && changeFor != null && changeFor <= quote.totalCents) {
@@ -1755,6 +1837,7 @@ internal object OrderCheckout {
                 state = state.copy(cart = refreshedCart),
                 typedCents = changeFor,
                 totalCents = quote.totalCents,
+                ctx = ctx,
             )
         }
 

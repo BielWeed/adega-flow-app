@@ -1382,18 +1382,27 @@ class OrderStateMachine(
                 if (state.cart.isEmpty()) {
                     return openCategories(state, ctx, page = 0)
                 }
-                if (!ctx.storeStatus.alcoholAllowed && state.containsAlcohol) {
-                    val removed = state.cart.filter { it.isAlcoholic }.map { it.label }
-                    val remaining = state.cart.filterNot { it.isAlcoholic }
-                    return OrderCheckout.handleAlcoholCutoff(state, remaining, removed, ctx)
+                val refreshedCart = refreshCartLines(state.cart, ctx)
+                if (!ctx.storeStatus.alcoholAllowed && refreshedCart.any { it.isAlcoholic }) {
+                    val removed = refreshedCart.filter { it.isAlcoholic }.map { it.label }
+                    val remaining = refreshedCart.filterNot { it.isAlcoholic }
+                    return OrderCheckout.handleAlcoholCutoff(state.copy(cart = refreshedCart), remaining, removed, ctx)
                 }
-                val subtotal = state.subtotalCents
+                val subtotal = try {
+                    Cents.sum(refreshedCart.map { it.lineTotalCents })
+                } catch (_: ArithmeticException) {
+                    return handoffHuman(state, ctx)
+                }
+                if (!Cents.isValid(subtotal)) {
+                    return handoffHuman(state, ctx)
+                }
                 val minOrder = ctx.settings.minOrderCents
                 if (minOrder > 0L && subtotal < minOrder) {
                     val catPage = cartCategoryPage(state, ctx, page = 0)
                     return OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.CART,
+                            cart = refreshedCart,
                             reviewedTotalCents = null,
                             menu = catPage.tokens,
                             page = catPage.page,
@@ -1404,14 +1413,14 @@ class OrderStateMachine(
                         reply = OrderReply.MinOrderNotMet(
                             minOrderCents = minOrder,
                             missingCents = minOrder - subtotal,
-                            cart = state.cart,
+                            cart = refreshedCart,
                             categoriesFrom4 = catPage.names,
                             hasMore = catPage.hasMore,
                             hasPrevious = catPage.hasPrevious,
                         ),
                     )
                 }
-                OrderCheckout.proceedFromCartToCheckout(state, ctx)
+                OrderCheckout.proceedFromCartToCheckout(state.copy(cart = refreshedCart), ctx)
             }
 
             choice == 2 -> {
@@ -1565,8 +1574,7 @@ class OrderStateMachine(
             }
 
             val totalOk = try {
-                Cents.sum(updatedCart.map { it.lineTotalCents })
-                true
+                Cents.isValid(Cents.sum(updatedCart.map { it.lineTotalCents }))
             } catch (_: ArithmeticException) {
                 false
             }
@@ -1616,11 +1624,24 @@ class OrderStateMachine(
         if (qty > ctx.settings.maxUnitsPerItem || qty > CartLine.MAX_QUANTITY) {
             return softQuantityError(state, OrderReply.QuantityTooHigh(ctx.settings.maxUnitsPerItem), ctx)
         }
-        val updatedLast = last.copy(quantity = qty)
-        val updatedCart = state.cart.dropLast(1) + updatedLast
+        val refreshedLastOffer = ctx.catalog.offer(last.productId, last.variantId, last.temperature)
+        val updatedLast = if (refreshedLastOffer != null) {
+            last.copy(
+                quantity = qty,
+                unitPriceCents = refreshedLastOffer.unitPriceCents,
+                productName = refreshedLastOffer.product.name,
+                variantLabel = refreshedLastOffer.variant.label,
+                isAlcoholic = refreshedLastOffer.product.isAlcoholic,
+                hasReturnableDeposit = refreshedLastOffer.variant.hasReturnableDeposit,
+                depositUnitCents = refreshedLastOffer.depositUnitCents,
+                priceUpdated = last.priceUpdated || last.unitPriceCents != refreshedLastOffer.unitPriceCents,
+            )
+        } else {
+            last.copy(quantity = qty)
+        }
+        val updatedCart = refreshCartLines(state.cart.dropLast(1), ctx) + updatedLast
         val totalOk = try {
-            Cents.sum(updatedCart.map { it.lineTotalCents })
-            true
+            Cents.isValid(Cents.sum(updatedCart.map { it.lineTotalCents }))
         } catch (_: ArithmeticException) {
             false
         }
@@ -2300,6 +2321,41 @@ internal fun cartCategoryPage(
     )
 }
 
+/**
+ * Recota linhas do carrinho com o catálogo atual, preservando linhas ausentes (que serão tratadas
+ * como indisponíveis nos passos de fechamento) e mantendo `priceUpdated = true` se o preço mudou.
+ */
+internal fun refreshCartLines(cart: List<CartLine>, ctx: OrderTurnContext): List<CartLine> =
+    cart.map { line ->
+        val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
+            ?: return@map line
+        line.copy(
+            unitPriceCents = offer.unitPriceCents,
+            productName = offer.product.name,
+            variantLabel = offer.variant.label,
+            isAlcoholic = offer.product.isAlcoholic,
+            hasReturnableDeposit = offer.variant.hasReturnableDeposit,
+            depositUnitCents = offer.depositUnitCents,
+            priceUpdated = line.priceUpdated || line.unitPriceCents != offer.unitPriceCents,
+        )
+    }
+
+/**
+ * Cascos retornáveis vigentes apenas para exibição em `RETURNABLE_BOTTLE` (sem gravar em `state.cart`,
+ * para não mascarar mudança de casco na detecção posterior de `openReview`/`emitPlaceOrder`).
+ */
+internal fun currentDepositLines(cart: List<CartLine>, ctx: OrderTurnContext): List<Pair<CartLine, Long>> =
+    cart.mapNotNull { line ->
+        val offer = ctx.catalog.offer(line.productId, line.variantId, line.temperature)
+        if (offer != null) {
+            if (offer.variant.hasReturnableDeposit) line to offer.depositUnitCents else null
+        } else if (line.hasReturnableDeposit) {
+            line to line.depositUnitCents
+        } else {
+            null
+        }
+    }
+
 internal fun openCart(
     state: OrderConversationState,
     cart: List<CartLine>,
@@ -2310,14 +2366,22 @@ internal fun openCart(
     page: Int = 0,
     extraEffects: List<OrderEffect> = emptyList(),
 ): OrderDecision.Reply {
+    val refreshedCart = refreshCartLines(cart, ctx)
+    val subtotal = try {
+        Cents.sum(refreshedCart.map { it.lineTotalCents })
+    } catch (_: ArithmeticException) {
+        return handoffHuman(state, ctx)
+    }
+    if (!Cents.isValid(subtotal)) {
+        return handoffHuman(state, ctx)
+    }
     val catPage = cartCategoryPage(state, ctx, page = page)
-    val subtotal = Cents.sum(cart.map { it.lineTotalCents })
     val minOrder = ctx.settings.minOrderCents
     val missing = if (minOrder > 0L && subtotal < minOrder) minOrder - subtotal else 0L
     return OrderDecision.Reply(
         next = state.copy(
             step = OrderStep.CART,
-            cart = cart,
+            cart = refreshedCart,
             reviewedTotalCents = null,
             menu = catPage.tokens,
             page = catPage.page,
@@ -2332,7 +2396,7 @@ internal fun openCart(
         ),
         reply = OrderReply.CartSummary(
             feedback = feedback,
-            cart = cart,
+            cart = refreshedCart,
             minOrderMissingCents = missing,
             minOrderCents = minOrder,
             categoriesFrom4 = catPage.names,
@@ -2859,11 +2923,15 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     }
 
     OrderStep.RETURNABLE_BOTTLE -> {
-        val depositLines = state.cart.filter { it.hasReturnableDeposit }
-        val totalDeposit = Cents.sum(depositLines.map { Cents.times(it.depositUnitCents, it.quantity) })
+        val currentDeposits = currentDepositLines(state.cart, ctx)
+        val totalDeposit = try {
+            Cents.sum(currentDeposits.map { (line, depositUnitCents) -> Cents.times(depositUnitCents, line.quantity) })
+        } catch (_: ArithmeticException) {
+            0L
+        }
         OrderReply.AskBottleReturn(
-            quantity = state.bottleQuantity,
-            items = depositLines.map { it.labelWithoutTemperature }.distinct(),
+            quantity = currentDeposits.sumOf { it.first.quantity },
+            items = currentDeposits.map { it.first.labelWithoutTemperature }.distinct(),
             totalCents = totalDeposit,
         )
     }
