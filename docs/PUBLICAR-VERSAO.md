@@ -139,13 +139,17 @@ if (-not $v -or -not $out) {
   'PARE: rode o bloco do passo 0 antes.'
 } else {
   $global:LASTEXITCODE = 1
-  gh release view "v$v" --repo BielWeed/adega-flow *> $null
-  if ($LASTEXITCODE -eq 0) {
+  $saidaView = & gh release view "v$v" --repo BielWeed/adega-flow 2>&1
+  $codigoView = $LASTEXITCODE
+  if ($codigoView -eq 0) {
     "PARE: a Release v$v ja existe e NAO foi trocada. O passo 5b confere se o APK dela e o do manifesto."
-  } else {
+  } elseif (($saidaView -join "`n") -match 'release not found|\bHTTP 404\b') {
     $global:LASTEXITCODE = 1
     gh release create "v$v" "$out\android-app-release.apk" --repo BielWeed/adega-flow --title "Adega Flow $v" --notes "Versão $v"
     if ($LASTEXITCODE -ne 0) { 'PARE: a Release nao foi criada. Nao siga para o 5b.' }
+  } else {
+    "PARE: nao foi possivel consultar a Release v$v (erro diferente de 404). Nada foi criado."
+    $saidaView
   }
 }
 ```
