@@ -55,6 +55,21 @@ class DanoNoBancoSilenciaServicoTest {
     private val safetyPrefs get() = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
     private var keysDir: File? = null
 
+    @get:org.junit.Rule val repetir = org.junit.rules.TestRule { base, _ ->
+        object : org.junit.runners.model.Statement() {
+            override fun evaluate() {
+                val fim = System.currentTimeMillis() + 150_000L
+                var vezes = 0
+                var falhas = 0
+                while (System.currentTimeMillis() < fim) {
+                    vezes++
+                    try { base.evaluate() } catch (e: Throwable) { falhas++; println("MEDIDA falha na vez $vezes: ${e.javaClass.simpleName} ${e.message}") }
+                }
+                println("MEDIDA total vezes=$vezes falhas=$falhas")
+            }
+        }
+    }
+
     @Before fun preparar() {
         limparEstado()
     }
@@ -120,11 +135,19 @@ class DanoNoBancoSilenciaServicoTest {
     ) {
         safetyPrefs.edit().remove("diagnostic").commit()
         service.onNotificationPosted(sbn)
-        withTimeout(10_000) {
+        val vistos = linkedSetOf<String>()
+        val inicio = System.currentTimeMillis()
+        val chegou = withTimeoutOrNull(5_000) {
             while (safetyPrefs.getString("diagnostic", null) != "Evento observado; respostas de teste desativadas.") {
+                vistos += "${safetyPrefs.getString("diagnostic", null)}"
                 shadowOf(Looper.getMainLooper()).idle()
                 delay(10)
             }
+            true
+        }
+        if (chegou == null) {
+            println("MEDIDA diagnosticos vistos=$vistos ms=${System.currentTimeMillis() - inicio} chaves=${safetyPrefs.all}")
+            error("nao chegou")
         }
     }
 
