@@ -59,12 +59,12 @@ class VarreduraDeCortesTest : ShellHarness() {
         catalogo.saveVariant(ProductVariant(id = "v1", productId = "p1", label = "Unidade", naturalPriceCents = 650L, coldPriceCents = 750L))
         catalogo.saveVariant(ProductVariant(id = "v2", productId = "p1", label = "fardo c/ 12", naturalPriceCents = 12000L, coldPriceCents = 6990L))
         loja.saveNeighborhood(Neighborhood(id = "b1", name = "Jardim América", deliveryFeeCents = 600L, sortOrder = 1))
-        loja.saveSettings(
-            StoreSettings(
-                storeName = "Adega do Marcos", isOpen = true, useSchedule = true, alcoholCutoffEnabled = true, minOrderCents = 2000L,
-                pixKey = "adega@teste.com", pixHolderName = "Marcos Silva", cityDeliveryFeeCents = 1500L,
-            ),
+        val ajustes = StoreSettings(
+            storeName = "Adega do Marcos", isOpen = true, minOrderCents = 2000L,
+            pixKey = "adega@teste.com", pixHolderName = "Marcos Silva", cityDeliveryFeeCents = 1500L,
         )
+        // Sem horário nem corte de álcool até os pedidos nascerem: senão a hora em que o teste roda recusa a venda.
+        loja.saveSettings(ajustes)
         for (dia in 1..7) loja.saveHours(StoreHours("h$dia", dayOfWeek = dia, openMinute = 600, closeMinute = 1380))
         for ((id, nome, fone) in listOf(Triple("ana", "Ana Paula", "34999990000"), Triple("marcos", "Marcos Silva", "34999990001"))) {
             db.dao().saveClient(
@@ -76,6 +76,7 @@ class VarreduraDeCortesTest : ShellHarness() {
         pedido("o1", "ana", 20, OrderStatus.ACCEPTED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED)
         pedido("o2", "ana", 1, OrderStatus.ACCEPTED)
         pedido("o3", "marcos", 1)
+        loja.saveSettings(ajustes.copy(useSchedule = true, alcoholCutoffEnabled = true))
     }
 
     private suspend fun pedido(chave: String, cliente: String, quantidade: Int, vararg passos: OrderStatus) {
@@ -147,6 +148,7 @@ class VarreduraDeCortesTest : ShellHarness() {
             rolavel.config[SemanticsActions.ScrollBy].action?.invoke(0f, rolavel.size.height * 0.6f)
             settle()
         }
+        if (tela == "pedidos") println("VARRE|$onde|TEXTOS|${texts(checkNotNull(controller).get())}")
         println("VARRE|$onde|FIM DA TELA|passos=$passos|textos=${janela().walk().count { it.config.contains(SemanticsProperties.Text) }}")
         onde = base
     }
