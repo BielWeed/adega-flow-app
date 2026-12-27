@@ -216,6 +216,20 @@ interface OrderDao {
     suspend fun cancelConfirmationsByOrderId(orderId: String): Int
 
     /**
+     * Ao cancelar pedido de cliente ativo cuja conversa foi desvinculada ou religada a outro cliente,
+     * cancela confirmações `confirm:...|o:<orderId>` ainda pendentes ou em envio preservando o corpo
+     * (para reconhecimento de eco do robô e auditoria).
+     */
+    @Query(
+        "UPDATE outbox SET state = 'CANCELLED' " +
+            "WHERE state IN ('PENDING', 'UNCERTAIN') " +
+            "AND :orderId != '' " +
+            "AND deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(deduplicationKey, -length('|o:' || :orderId)) = ('|o:' || :orderId)",
+    )
+    suspend fun cancelPendingConfirmationsByOrderId(orderId: String): Int
+
+    /**
      * Ao fechar (entregar ou cancelar) pedido de cliente já anonimizado, limpa o corpo das confirmações
      * `confirm:...|o:<orderId>` já em estado terminal, mesmo após relink da conversa.
      */

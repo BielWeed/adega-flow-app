@@ -74,6 +74,9 @@ function Ler-Manifesto([string]$arquivo) {
   foreach ($campo in 'versionCode', 'versionName', 'issuedAt', 'expiresAt', 'packageName', 'sha256', 'downloadUrl') {
     if (-not $m.$campo) { Parar "o manifesto $arquivo nao tem o campo $campo. Nada foi enviado." }
   }
+  if (-not ($m.versionName -is [string]) -or $m.versionName -notmatch '\A[0-9][0-9A-Za-z.+_-]*\z') {
+    Parar "o manifesto $arquivo tem versionName invalido. Nada foi enviado."
+  }
   foreach ($campo in 'versionCode', 'issuedAt', 'expiresAt') {
     $valor = $m.$campo
     if (-not (($valor -is [int]) -or ($valor -is [long])) -or $valor -le 0) {
@@ -246,6 +249,9 @@ if ((Get-FileHash -LiteralPath $publicado -Algorithm SHA256).Hash -ne $novo.sha2
 
 Nativo 'nao consegui atualizar o canal (git pull). Nada foi enviado. Assine de novo' { git -C $canal pull --ff-only --quiet }
 $velho = Ler-Manifesto $noCanal
+if (-not (Assinatura-Confere $noCanal)) {
+  Parar "a assinatura do manifesto no canal nao confere com a chave dos aparelhos. Nada foi enviado."
+}
 Write-Host "canal: versao $($velho.versionName) ($($velho.versionCode)) issuedAt $($velho.issuedAt)"
 Write-Host "novo : versao $($novo.versionName) ($($novo.versionCode)) issuedAt $($novo.issuedAt)"
 

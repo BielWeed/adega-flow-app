@@ -120,14 +120,9 @@ object OrderRules {
             return PricingOutcome.Rejected(OrderRejection.NeighborhoodUnavailable(draft.neighborhoodId))
         }
 
-        // "Estoque acabando": gelada e natural da MESMA embalagem dividem a mesma contagem, então o pedido é somado por
-        // embalagem (Long: as quantidades ainda não foram validadas). Contagem desligada (null) nunca recusa nada.
+        // Valida a quantidade de cada linha antes de somar por embalagem: evita StockShortage com soma
+        // negativa/zerada/inflada quando outra linha da mesma embalagem tem quantidade inválida.
         val requestedByVariant = HashMap<String, Long>()
-        for (item in draft.items) {
-            requestedByVariant.merge(item.variantId, item.quantity.toLong(), Long::plus)
-        }
-
-        val resolved = ArrayList<ResolvedLine>(draft.items.size)
         for (item in draft.items) {
             if (item.quantity !in 1..settings.maxUnitsPerItem) {
                 return PricingOutcome.Rejected(
@@ -139,6 +134,11 @@ object OrderRules {
                     ),
                 )
             }
+            requestedByVariant.merge(item.variantId, item.quantity.toLong(), Long::plus)
+        }
+
+        val resolved = ArrayList<ResolvedLine>(draft.items.size)
+        for (item in draft.items) {
             val requested = requestedByVariant.getValue(item.variantId).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
             val offer = input.catalog.offer(item.productId, item.variantId, item.temperature)
                 ?: return PricingOutcome.Rejected(
