@@ -43,20 +43,26 @@ class CacaK4iTest {
     private fun readsOutsideTheMainThread(token: String): List<String> = lines.withIndex().filter { (_, line) ->
         line.contains(token) && !line.trimStart().startsWith("import ") && !line.trimStart().startsWith("//") && !line.trimStart().startsWith("*")
     }.filter { (index, line) ->
-        val inIo = (maxOf(0, index - 8)..index).any { lines[it].contains("withContext(Dispatchers.IO)") }
+        val inIo = (maxOf(0, index - 8)..index).any {
+            lines[it].contains("withContext(Dispatchers.IO)") || lines[it].contains("lerForaDaThreadPrincipal {")
+        }
         !(line.contains("remember(context)") || line.contains("lerForaDaThreadPrincipal") || inIo)
     }.map { it.value.trim() }
 
     @Test fun `caca K4i - every read of operationalEnabled and of the alerts action is the first frame, the IO reader or an IO block`() {
         assertEquals("leituras de operationalEnabled na thread principal", emptyList<String>(), readsOutsideTheMainThread("settings.operationalEnabled"))
         assertEquals("leituras do pedido de permissao na thread principal", emptyList<String>(), readsOutsideTheMainThread("currentAlertsAction("))
+        assertEquals("leituras cruas do pedido de permissao na thread principal", emptyList<String>(), readsOutsideTheMainThread("readAlertsActionOrThrow("))
         assertEquals("ninguem le o RobotWatchState direto na tela", 0, Regex("""RobotWatchState\(""").findAll(screen).count())
     }
 
     @Test fun `caca K4i - the polling and the resume still refresh the states through the IO reader`() {
+        val ioBlock = screen.substringAfter("val (termoAgora, acaoAgora) = try {").substringBefore("} catch (cancelled: CancellationException)")
         assertTrue(
             "as leituras repetidas passam pelo leitor fora da thread principal",
-            screen.contains("lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }"),
+            ioBlock.contains("lerForaDaThreadPrincipal {") &&
+                ioBlock.contains("settings.operationalEnabled") &&
+                ioBlock.contains("readAlertsActionOrThrow(context, avisosAgora)"),
         )
         // O primeiro quadro: so a leitura pontual, uma vez, dentro de `remember` (nao a cada recomposicao).
         assertTrue(screen.contains("var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }"))

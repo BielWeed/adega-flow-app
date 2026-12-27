@@ -355,4 +355,46 @@ class DataMaintenanceLockTest {
             assertFalse(DataMaintenanceLock.isMaintenanceActive)
         }
     }
+
+    @Test
+    fun `withProcessingIfIdleOrReentrant runs under held processing lock while maintenance waits and returns null inside maintenance`() = runBlocking {
+        withTimeout(10_000) {
+            val processingEntered = CompletableDeferred<Unit>()
+            val releaseProcessing = CompletableDeferred<Unit>()
+            val nestedRan = AtomicBoolean(false)
+
+            val processingJob = async(Dispatchers.IO) {
+                DataMaintenanceLock.withProcessingIfIdle {
+                    processingEntered.complete(Unit)
+                    releaseProcessing.await()
+                    DataMaintenanceLock.withProcessingIfIdleOrReentrant {
+                        nestedRan.set(true)
+                        "ran-under-held-lock"
+                    }
+                }
+            }
+
+            processingEntered.await()
+            val maintenanceJob = async(Dispatchers.IO) {
+                DataMaintenanceLock.withMaintenance {
+                    DataMaintenanceLock.withProcessingIfIdleOrReentrant {
+                        "should-skip-in-maintenance"
+                    }
+                }
+            }
+            var tries = 0
+            try {
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 200) {
+                    Thread.sleep(5)
+                }
+                assertTrue(DataMaintenanceLock.isMaintenanceActive)
+            } finally {
+                releaseProcessing.complete(Unit)
+            }
+            assertEquals("ran-under-held-lock", processingJob.await())
+            assertTrue("lote já comitado conclui entrega mesmo com manutenção aguardando", nestedRan.get())
+            assertNull("dentro de withMaintenance continua devolvendo null", maintenanceJob.await())
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
 }

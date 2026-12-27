@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.messaging.AlertsAction
 import com.barberflow.app.messaging.currentAlertsAction
+import com.barberflow.app.messaging.readAlertsActionOrThrow
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -55,6 +56,15 @@ class RoboGuiaAlertsResilienceTest {
         }
         assertThrows(CancellationException::class.java) {
             currentAlertsAction(cancelledContext, alertsEnabled = false)
+        }
+        assertThrows(SecurityException::class.java) {
+            readAlertsActionOrThrow(throwingPermission, alertsEnabled = false)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            readAlertsActionOrThrow(throwingPrefs, alertsEnabled = false)
+        }
+        assertThrows(CancellationException::class.java) {
+            readAlertsActionOrThrow(cancelledContext, alertsEnabled = false)
         }
     }
 }
