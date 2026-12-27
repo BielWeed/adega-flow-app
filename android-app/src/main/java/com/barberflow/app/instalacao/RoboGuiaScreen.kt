@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -79,9 +81,40 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 private const val POLL_INTERVAL_MS = 1_500L
+// Graça curta após ON_RESUME: se o callback de permissão ainda estiver chegando logo depois da retomada,
+// preserva `aguardandoAvisos` para não abrir o diálogo duas vezes; se morreu no processo, libera o botão.
+internal const val AGUARDANDO_AVISOS_RESUME_GRACE_MS = 500L
+
+internal fun shouldScheduleAwaitingAlertsRecovery(
+    aguardandoAvisos: Boolean,
+    perguntandoAvisos: Boolean,
+    resumed: Boolean,
+): Boolean = aguardandoAvisos && !perguntandoAvisos && resumed
+
+/**
+ * Espera [delayMs] no próprio [Looper.getMainLooper] em vez de `kotlinx.coroutines.delay`, porque
+ * `AndroidUiDispatcher` não implementa `Delay` e cairia no `DefaultExecutor` (relógio real),
+ * quebrando o avanço determinístico de `ShadowLooper` nos testes.
+ */
+private suspend fun awaitMainLooperDelay(delayMs: Long) {
+    val handler = Handler(Looper.getMainLooper())
+    suspendCancellableCoroutine { continuation ->
+        val runnable = Runnable {
+            if (continuation.isActive) {
+                continuation.resume(Unit)
+            }
+        }
+        handler.postDelayed(runnable, delayMs)
+        continuation.invokeOnCancellation {
+            handler.removeCallbacks(runnable)
+        }
+    }
+}
 
 /** Texto aprovado (spec A): vem logo acima de "Ligar o robô agora" quando o celular vai perguntar sobre notificações. */
 internal const val AVISO_PERGUNTA_NOTIFICACAO =
@@ -159,6 +192,11 @@ fun RoboGuiaScreen(
     var erroLoja by rememberSaveable { mutableStateOf<String?>(null) }
     // Janela de avisos aberta por este botão: segura o segundo toque. Não é gravado, para o botão nunca nascer preso.
     var perguntandoAvisos by remember { mutableStateOf(false) }
+    // Avisos no celular (spec A): na instalação nova a pergunta vem junto de "Ligar o robô agora", com a frase aprovada.
+    var aguardandoAvisos by rememberSaveable { mutableStateOf(false) }
+    var resumedForAvisos by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     val atualizarEstados: suspend () -> Unit = {
         val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
@@ -183,14 +221,33 @@ fun RoboGuiaScreen(
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { atualizarEstados() }
-                erroLigar = null
-                perguntandoAvisos = false
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    scope.launch { atualizarEstados() }
+                    erroLigar = null
+                    perguntandoAvisos = false
+                    resumedForAvisos = true
+                }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY,
+                -> {
+                    resumedForAvisos = false
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(aguardandoAvisos, perguntandoAvisos, resumedForAvisos) {
+        if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
+            awaitMainLooperDelay(AGUARDANDO_AVISOS_RESUME_GRACE_MS)
+            if (shouldScheduleAwaitingAlertsRecovery(aguardandoAvisos, perguntandoAvisos, resumedForAvisos)) {
+                aguardandoAvisos = false
+            }
+        }
     }
 
     LaunchedEffect(lifecycleOwner, context) {
@@ -254,8 +311,6 @@ fun RoboGuiaScreen(
         erroLoja = if (abriu) null else WHATSAPP_STORE_FALLBACK
     }
 
-    // Avisos no celular (spec A): na instalação nova a pergunta vem junto de "Ligar o robô agora", com a frase aprovada.
-    var aguardandoAvisos by rememberSaveable { mutableStateOf(false) }
     // Liga o robô (depois da pergunta de avisos, se houve). Roda a partir do botão ou da resposta da janela de permissão.
     val ligarRobo: () -> Unit = ligar@{
         if (ligandoRobo) return@ligar

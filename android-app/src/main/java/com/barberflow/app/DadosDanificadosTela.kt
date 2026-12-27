@@ -330,7 +330,18 @@ internal fun DadosDanificadosTela(
                 }
                 GuiaPrimaryStepButton(
                     label = "Restaurar uma cópia",
-                    onClick = { escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+                    onClick = {
+                        val abriu = launchDocumentPickerSafely(
+                            onUnavailable = {
+                                EstadoSaidaDoDano.falha = dano to RESTORE_PICKER_UNAVAILABLE_MESSAGE
+                            },
+                        ) {
+                            escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                        }
+                        if (abriu && EstadoSaidaDoDano.falha?.second == RESTORE_PICKER_UNAVAILABLE_MESSAGE) {
+                            EstadoSaidaDoDano.falha = null
+                        }
+                    },
                     enabled = !ocupado,
                 )
                 OutlinedButton(
