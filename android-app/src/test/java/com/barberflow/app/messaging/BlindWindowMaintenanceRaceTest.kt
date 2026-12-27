@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.AppStartup
@@ -258,6 +259,50 @@ class BlindWindowMaintenanceRaceTest {
             assertEquals(afterMaintenance, watchState().blindUntil)
         } finally {
             controller.destroy()
+        }
+    }
+
+    @Test
+    fun `watchdog run during maintenance never advances lastAliveAt or clears expired blind window`() = runBlocking {
+        val t0 = baseClock
+        val until = t0 + 5 * minute
+        watchState().apply {
+            blindFrom = t0
+            blindUntil = until
+            blindResumeAt = until
+            lastAliveAt = 0L
+        }
+
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        try {
+            val service = controller.get()
+            service.clock = { clock }
+            service.activeNotificationsProvider = { emptyArray() }
+            clock = until + 90 * minute
+            RobotWatchdog.clock = { clock }
+
+            DataMaintenanceLock.withMaintenance {
+                service.onListenerConnected()
+                assertTrue(WhatsAppNotificationService.isLiveListenerConnected())
+                RobotWatchdog.run(
+                    context = context,
+                    countsAsRound = false,
+                    deadlineElapsedMs = SystemClock.elapsedRealtime() - 1L,
+                )
+                assertEquals(t0, watchState().blindFrom)
+                assertEquals(until, watchState().blindUntil)
+                assertEquals(until, watchState().blindResumeAt)
+                assertEquals("watchdog não pode gravar sinal de vida durante manutenção", 0L, watchState().lastAliveAt)
+                DataMaintenanceLock.markDatabaseUntouched()
+            }
+
+            assertEquals(t0, watchState().blindFrom)
+            assertEquals(until, watchState().blindUntil)
+            assertEquals(until, watchState().blindResumeAt)
+            assertEquals(0L, watchState().lastAliveAt)
+        } finally {
+            controller.destroy()
+            RobotWatchdog.cancel(context)
         }
     }
 }

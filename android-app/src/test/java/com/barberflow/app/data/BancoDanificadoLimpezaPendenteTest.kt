@@ -206,7 +206,7 @@ class BancoDanificadoLimpezaPendenteTest {
             )
             assertNull("falha ao gravar em disco deve retornar null", retorno)
             assertEquals("estado em memória não pode fingir que gravou", danoInicial, BancoDanificado.observar(context).value)
-            assertFalse("disco não pode conter o aviso pendente", sharedPrefsDiskText(marca).contains("Falta confirmar a limpeza."))
+            assertFalse("disco não pode conter o aviso pendente", disco.diskText().contains("Falta confirmar a limpeza."))
         } finally {
             disco.heal()
         }
