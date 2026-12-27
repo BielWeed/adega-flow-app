@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.ZoneId
+import java.util.UUID
 
 internal const val DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE =
     "Não foi possível abrir o seletor de arquivos neste celular para salvar o diagnóstico."
@@ -159,6 +160,7 @@ internal suspend fun writeDiagnosticReportToUri(
 }
 
 internal data class HealthPanelActionResult(
+    val ownerId: String,
     val feedback: String,
     val isError: Boolean,
     val acknowledged: Boolean,
@@ -172,15 +174,33 @@ internal class HealthPanelActionState {
     var resultSeq: Int by mutableIntStateOf(0)
         private set
     private val lock = Any()
+    private var attachedOwnerId: String? = null
+    private var inFlightOwnerId: String? = null
+    private var inFlightDiscarded: Boolean = false
     private var pending: HealthPanelActionResult? = null
 
-    fun tryStart(): Boolean = synchronized(lock) {
+    fun attachPanel(ownerId: String) {
+        synchronized(lock) {
+            attachedOwnerId = ownerId
+            val currentPending = pending
+            if (currentPending != null && currentPending.ownerId != ownerId) {
+                pending = null
+            }
+        }
+    }
+
+    fun currentOwnerId(): String? = synchronized(lock) { attachedOwnerId }
+
+    fun tryStart(ownerId: String): Boolean = synchronized(lock) {
         if (inFlight) return false
         inFlight = true
+        inFlightOwnerId = ownerId
+        inFlightDiscarded = false
         true
     }
 
     fun finish(
+        ownerId: String,
         feedback: String,
         isError: Boolean,
         acknowledged: Boolean,
@@ -188,26 +208,55 @@ internal class HealthPanelActionState {
         snapshot: DiagnosticSnapshot? = null,
     ) {
         synchronized(lock) {
-            pending = HealthPanelActionResult(
-                feedback = feedback,
-                isError = isError,
-                acknowledged = acknowledged,
-                reload = reload,
-                snapshot = snapshot,
-            )
+            if (inFlightOwnerId != ownerId) return
+            val shouldDiscard = inFlightDiscarded
             inFlight = false
-            resultSeq += 1
+            inFlightOwnerId = null
+            inFlightDiscarded = false
+            if (!shouldDiscard) {
+                pending = HealthPanelActionResult(
+                    ownerId = ownerId,
+                    feedback = feedback,
+                    isError = isError,
+                    acknowledged = acknowledged,
+                    reload = reload,
+                    snapshot = snapshot,
+                )
+                resultSeq += 1
+            }
         }
     }
 
-    fun releaseIfStillRunning() {
+    fun releaseIfStillRunning(ownerId: String) {
         synchronized(lock) {
-            inFlight = false
+            if (inFlightOwnerId == ownerId) {
+                inFlight = false
+                inFlightOwnerId = null
+                inFlightDiscarded = false
+            }
         }
     }
 
-    fun consumeResult(): HealthPanelActionResult? = synchronized(lock) {
+    fun discardFor(ownerId: String) {
+        synchronized(lock) {
+            if (attachedOwnerId == ownerId) {
+                attachedOwnerId = null
+            }
+            if (pending?.ownerId == ownerId) {
+                pending = null
+            }
+            if (inFlight && inFlightOwnerId == ownerId) {
+                inFlightDiscarded = true
+            }
+        }
+    }
+
+    fun consumeResult(ownerId: String): HealthPanelActionResult? = synchronized(lock) {
         val current = pending ?: return null
+        if (current.ownerId != ownerId) {
+            pending = null
+            return null
+        }
         pending = null
         current
     }
@@ -239,17 +288,14 @@ private fun Context.findHealthActivity(): ComponentActivity? {
 }
 
 @Composable
-private fun rememberHealthPanelActionState(): HealthPanelActionState {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findHealthActivity() }
-    return remember(activity) {
+private fun rememberHealthPanelActionState(activity: ComponentActivity?): HealthPanelActionState =
+    remember(activity) {
         if (activity != null) {
             ViewModelProvider(activity, healthPanelActionViewModelFactory)[HealthPanelActionViewModel::class.java].state
         } else {
             HealthPanelActionState()
         }
     }
-}
 
 @Composable
 fun HealthPanel(
@@ -260,8 +306,12 @@ fun HealthPanel(
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
+    val activity = remember(context) { context.findHealthActivity() }
     val scope = rememberCoroutineScope()
-    val actionState = rememberHealthPanelActionState()
+    val actionState = rememberHealthPanelActionState(activity)
+    // Identifica a abertura lógica do painel: sobrevive à rotação (rememberSaveable),
+    // mas muda quando o usuário fecha "Ferramentas de suporte" ou troca de aba.
+    val panelInstanceId = rememberSaveable { UUID.randomUUID().toString() }
     var snapshot by remember { mutableStateOf<DiagnosticSnapshot?>(null) }
     var dismissedWarnings by remember { mutableStateOf<List<DismissedConfirmationWarning>>(emptyList()) }
     var diagnosticNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -277,6 +327,15 @@ fun HealthPanel(
     val isBusy = loading || actionState.inFlight
     val currentOnAcknowledged by rememberUpdatedState(onAcknowledged)
 
+    DisposableEffect(actionState, panelInstanceId, activity) {
+        actionState.attachPanel(panelInstanceId)
+        onDispose {
+            if (activity?.isChangingConfigurations != true) {
+                actionState.discardFor(panelInstanceId)
+            }
+        }
+    }
+
     suspend fun captureFor(targetContext: Context): DiagnosticSnapshot = withContext(Dispatchers.IO) {
         val settings = MessagingSettings(targetContext)
         val activation = ActivationRuntime.get(targetContext).also { it.initialize() }
@@ -286,8 +345,8 @@ fun HealthPanel(
             activation.view().automationAllowed, Build.VERSION.SDK_INT, BuildConfig.VERSION_CODE))
     }
 
-    LaunchedEffect(actionState.resultSeq) {
-        val result = actionState.consumeResult() ?: return@LaunchedEffect
+    LaunchedEffect(actionState.resultSeq, panelInstanceId) {
+        val result = actionState.consumeResult(panelInstanceId) ?: return@LaunchedEffect
         result.snapshot?.let { snapshot = it }
         feedback = result.feedback
         feedbackIsError = result.isError
@@ -328,7 +387,7 @@ fun HealthPanel(
         finally { loading = false }
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null && actionState.tryStart()) {
+        if (uri != null && actionState.tryStart(panelInstanceId)) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 var finished = false
                 var report: DiagnosticSnapshot? = null
@@ -357,6 +416,7 @@ fun HealthPanel(
                     withContext(NonCancellable + Dispatchers.Main.immediate) {
                         if (finished) {
                             actionState.finish(
+                                ownerId = panelInstanceId,
                                 feedback = message,
                                 isError = isError,
                                 acknowledged = false,
@@ -364,7 +424,7 @@ fun HealthPanel(
                                 snapshot = report,
                             )
                         } else {
-                            actionState.releaseIfStillRunning()
+                            actionState.releaseIfStillRunning(panelInstanceId)
                         }
                     }
                 }
@@ -439,7 +499,7 @@ fun HealthPanel(
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
                                 val shownWarnings = dismissedWarnings
-                                if (actionState.tryStart()) {
+                                if (actionState.tryStart(panelInstanceId)) {
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         var finished = false
                                         var message = ""
@@ -467,13 +527,14 @@ fun HealthPanel(
                                             withContext(NonCancellable + Dispatchers.Main.immediate) {
                                                 if (finished) {
                                                     actionState.finish(
+                                                        ownerId = panelInstanceId,
                                                         feedback = message,
                                                         isError = isError,
                                                         acknowledged = wasAcknowledged,
                                                         reload = wasAcknowledged,
                                                     )
                                                 } else {
-                                                    actionState.releaseIfStillRunning()
+                                                    actionState.releaseIfStillRunning(panelInstanceId)
                                                 }
                                             }
                                         }

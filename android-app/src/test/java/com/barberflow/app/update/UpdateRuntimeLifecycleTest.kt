@@ -541,4 +541,139 @@ class UpdateRuntimeLifecycleTest {
         assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
         assertTrue(abandoned.isEmpty())
     }
+
+    @Test(timeout = 30_000)
+    fun `hydrateActiveInstallSession discards persisted session withdrawn by watermark using cached offer stamp`() {
+        val v6 = writeApk(6)
+        val apkFile = File(UpdateCleanup.updatesDir(app), "6.apk")
+        val sessionId = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.admitManifestIssuedAt(3_000L))
+        assertTrue(store.writeActiveInstallSession(sessionId, v6))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+
+        val stateBeforeStartup = UpdateRuntime.state.value
+        UpdateRuntime.ensureStartupCleanup(app)
+
+        assertNull("sessão retirada por marca d'água deve ser limpa no boot", store.readActiveInstallSession())
+        assertNull("cache retirado por marca d'água deve ser limpo no boot", store.readCachedUpdate())
+        assertFalse("APK retirado deve sair no boot", apkFile.exists())
+        assertEquals(stateBeforeStartup, UpdateRuntime.state.value)
+
+        // Evento atrasado da sessão descartada não pode reidratar nem alterar o estado.
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(stateBeforeStartup, UpdateRuntime.state.value)
+        assertNull(store.readActiveInstallSession())
+    }
+
+    @Test(timeout = 30_000)
+    fun `hydrateActiveInstallSession discards persisted session withdrawn by watermark using notice stamp`() {
+        val v6 = writeApk(6)
+        val sessionId = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        store.writeLastNotifiedVersionCode(6, manifestIssuedAt = 2_000L)
+        assertTrue(store.admitManifestIssuedAt(3_000L))
+        assertTrue(store.writeActiveInstallSession(sessionId, v6))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+
+        val stateBeforeStartup = UpdateRuntime.state.value
+        UpdateRuntime.ensureStartupCleanup(app)
+
+        assertNull("sessão retirada por marca d'água via aviso deve ser limpa no boot", store.readActiveInstallSession())
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(stateBeforeStartup, UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `newer offer v7 detaches rehydrated session for v6 on Available state outside scopeLock`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val sessionV6 = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+        val heldScopeLockDuringAbandon = AtomicBoolean(false)
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionV6, v6))
+
+        // Simula Process Death: _state volta para Available(v6) com sessão ativa reidratada para v6.
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id ->
+            heldScopeLockDuringAbandon.set(UpdateRuntime.holdsScopeLockForTest())
+            abandoned += id
+        }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(sessionV6, store.readActiveInstallSession()?.sessionId)
+
+        // Chegada de v7 desanexa e abandona a sessão antiga de v6 fora de scopeLock.
+        assertTrue(UpdateRuntime.publishBackgroundUpdate(app, v7, manifestIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
+        assertEquals(v7, UpdateRuntime.availableBannerUpdate.value)
+        assertNull("sessão antiga de v6 deve ser removida do disco", store.readActiveInstallSession())
+        assertEquals(listOf(sessionV6), abandoned)
+        assertFalse("abandonSession não pode rodar segurando scopeLock", heldScopeLockDuringAbandon.get())
+
+        // Eventos atrasados de v6 não podem sequestrar Available(v7).
+        UpdateInstaller.dispatchInstallEvent(
+            InstallCallbackEvent.PendingUserAction(
+                sessionId = sessionV6,
+                confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL"),
+                launchedFromReceiver = false,
+            ),
+        )
+        assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Failed(sessionV6, UpdateFailureReason.INSTALL_CANCELLED))
+        assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
+        UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Succeeded(sessionV6))
+        assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
+    }
+
+    @Test(timeout = 30_000)
+    fun `rereading cached v6 does not detach unstamped rehydrated session for v7`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val sessionV7 = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionV7, v7))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
+
+        // Reler o mesmo v6 (stamp 2_000L) com sessão reidratada de v7 sem carimbo próprio (0L) não pode abandoná-la.
+        assertTrue(UpdateRuntime.publishBackgroundUpdate(app, v6, manifestIssuedAt = 2_000L))
+        assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
+        assertTrue("não deve abandonar sessão v7 sem prova contra ela", abandoned.isEmpty())
+    }
 }
