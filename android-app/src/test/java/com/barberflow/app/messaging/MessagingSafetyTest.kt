@@ -7,6 +7,8 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
+import org.json.JSONObject
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -730,6 +732,288 @@ class MessagingSafetyTest {
         // Limpar exatamente o aviso exibido remove a chave quando não resta mais nenhum.
         assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(mariaAtT3)))
         assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+        assertFalse(prefs.contains("op_dismissed_confirmations"))
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+    }
+
+    @Test fun `homonyms and multiple orders of the same client do not collide in warnings or diagnostic cleanup`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context) { 1_700_000_010_000L }
+        val warningJoao =
+            "A resposta do pedido de João já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+
+        // Homônimos sem orderId: cli-1 e cli-2 mantêm duas entradas distintas.
+        assertTrue(
+            settings.recordUnsentConfirmationWarningIfNew(
+                clientName = "João",
+                warnedOutboxIds = listOf("reply:h1"),
+                atEpochMs = 1_700_000_001_000L,
+                clientId = "cli-1",
+                conversationId = "conv-1",
+            ),
+        )
+        assertTrue(
+            settings.recordUnsentConfirmationWarningIfNew(
+                clientName = "João",
+                warnedOutboxIds = listOf("reply:h2"),
+                atEpochMs = 1_700_000_002_000L,
+                clientId = "cli-2",
+                conversationId = "conv-2",
+            ),
+        )
+        assertEquals("cli-2", prefs.getString("diagnostic_client_id", null))
+        assertEquals("conv-2", prefs.getString("diagnostic_conversation_id", null))
+        val w2 = DismissedConfirmationWarning(warningJoao, 1_700_000_002_000L, clientId = "cli-2", conversationId = "conv-2")
+        val w1 = DismissedConfirmationWarning(warningJoao, 1_700_000_001_000L, clientId = "cli-1", conversationId = "conv-1")
+        assertEquals(listOf(w2, w1), settings.dismissedConfirmationWarnings)
+
+        // Dispensar somente o aviso de cli-1 não apaga o diagnóstico de cli-2.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(w1)))
+        assertEquals(listOf(w2), settings.dismissedConfirmationWarnings)
+        assertEquals(warningJoao, settings.lastDiagnostic)
+        assertEquals("cli-2", prefs.getString("diagnostic_client_id", null))
+        assertEquals("conv-2", prefs.getString("diagnostic_conversation_id", null))
+
+        // Dispensar cli-2 limpa o diagnóstico e suas chaves de dono.
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(w2)))
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // Dois pedidos distintos do mesmo cliente não colidem; repetir o mesmo orderId substitui.
+        settings.recordDismissedConfirmationWarning(
+            message = warningJoao,
+            atEpochMs = 1_700_000_003_000L,
+            clientId = "cli-1",
+            orderId = "ord-1",
+            conversationId = "conv-1",
+            orderNumber = 10,
+        )
+        settings.recordDismissedConfirmationWarning(
+            message = warningJoao,
+            atEpochMs = 1_700_000_004_000L,
+            clientId = "cli-1",
+            orderId = "ord-2",
+            conversationId = "conv-1",
+            orderNumber = 11,
+        )
+        settings.recordDismissedConfirmationWarning(
+            message = warningJoao,
+            atEpochMs = 1_700_000_005_000L,
+            clientId = "cli-1",
+            orderId = "ord-1",
+            conversationId = "conv-1",
+            orderNumber = 10,
+        )
+        assertEquals(
+            listOf(
+                DismissedConfirmationWarning(warningJoao, 1_700_000_005_000L, "cli-1", "ord-1", "conv-1", 10),
+                DismissedConfirmationWarning(warningJoao, 1_700_000_004_000L, "cli-1", "ord-2", "conv-1", 11),
+            ),
+            settings.dismissedConfirmationWarnings,
+        )
+
+        // Diagnóstico de outro tipo para o mesmo clientId não é apagado ao conferir aviso de confirmação.
+        settings.diagnostic("Robô desligado; não respondeu (João)", clientId = "cli-1", conversationId = "conv-1")
+        assertEquals(2, settings.clearDismissedConfirmationWarnings())
+        assertEquals("Robô desligado; não respondeu (João)", settings.lastDiagnostic)
+        assertEquals("cli-1", prefs.getString("diagnostic_client_id", null))
+
+        // Sem clientId/orderId, conversas distintas não colidem e clearDismissedConfirmationWarnings compara por conversationId.
+        val convWarning1 = DismissedConfirmationWarning(warningJoao, 1_700_000_006_000L, conversationId = "conv-a")
+        val convWarning2 = DismissedConfirmationWarning(warningJoao, 1_700_000_007_000L, conversationId = "conv-b")
+        settings.recordDismissedConfirmationWarning(convWarning1.message, convWarning1.recordedAt, conversationId = "conv-a")
+        settings.recordDismissedConfirmationWarning(convWarning2.message, convWarning2.recordedAt, conversationId = "conv-b")
+        assertEquals(listOf(convWarning2, convWarning1), settings.dismissedConfirmationWarnings)
+        settings.diagnostic(warningJoao, conversationId = "conv-b")
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(convWarning2)))
+        assertEquals(listOf(convWarning1), settings.dismissedConfirmationWarnings)
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // diagnosticMatchesWarning não cruza dono ausente com dono presente (nem clientId vs conversationId).
+        settings.clearDismissedConfirmationWarnings()
+        val legacyWarning = DismissedConfirmationWarning(warningJoao, 1_700_000_008_000L)
+        val ownedWarning = DismissedConfirmationWarning(
+            warningJoao,
+            1_700_000_009_000L,
+            clientId = "cli-2",
+            orderId = "ord-2",
+            conversationId = "conv-2",
+            orderNumber = 2,
+        )
+        settings.recordDismissedConfirmationWarning(legacyWarning.message, legacyWarning.recordedAt)
+        settings.recordDismissedConfirmationWarning(
+            ownedWarning.message,
+            ownedWarning.recordedAt,
+            clientId = ownedWarning.clientId,
+            orderId = ownedWarning.orderId,
+            conversationId = ownedWarning.conversationId,
+            orderNumber = ownedWarning.orderNumber,
+        )
+        settings.diagnostic(warningJoao, clientId = "cli-2", conversationId = "conv-2")
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(ownedWarning)))
+        assertEquals(listOf(legacyWarning), settings.dismissedConfirmationWarnings)
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        settings.clearDismissedConfirmationWarnings()
+        val convOnlyWarning = DismissedConfirmationWarning(warningJoao, 1_700_000_010_000L, conversationId = "conv-1")
+        settings.recordDismissedConfirmationWarning(convOnlyWarning.message, convOnlyWarning.recordedAt, conversationId = "conv-1")
+        settings.diagnostic(warningJoao, clientId = "cli-2")
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(convOnlyWarning)))
+        assertEquals(warningJoao, settings.lastDiagnostic)
+        assertEquals("cli-2", prefs.getString("diagnostic_client_id", null))
+
+        settings.recordDismissedConfirmationWarning(
+            ownedWarning.message,
+            ownedWarning.recordedAt,
+            clientId = ownedWarning.clientId,
+            orderId = ownedWarning.orderId,
+            conversationId = ownedWarning.conversationId,
+            orderNumber = ownedWarning.orderNumber,
+        )
+        settings.diagnostic(warningJoao)
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(ownedWarning)))
+        assertEquals(warningJoao, settings.lastDiagnostic)
+    }
+
+    @Test fun `generic diagnostic writes always clear previous owner keys and legacy JSON stays readable`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context) { 10_000L }.apply {
+            operationalEnabled = true
+            paused = false
+        }
+
+        // 1. diagnostic() sem dono remove dono anterior.
+        settings.diagnostic("Aviso Ana", clientId = "cli-ana", conversationId = "conv-ana")
+        assertEquals("cli-ana", prefs.getString("diagnostic_client_id", null))
+        assertEquals("conv-ana", prefs.getString("diagnostic_conversation_id", null))
+        settings.diagnostic("Robô retomado.")
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // 2. recordOperationalResult remove dono anterior.
+        settings.diagnostic("Aviso Ana", clientId = "cli-ana", conversationId = "conv-ana")
+        settings.recordOperationalResult(SendResult.Sent)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // 3. writeConversationPauseReason (via recordConversationQuotaPause) remove dono anterior.
+        settings.diagnostic("Aviso Ana", clientId = "cli-ana", conversationId = "conv-ana")
+        settings.recordConversationQuotaPause("conv-q", OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT, generation = 1L)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // 4. pauseForGlobalHourlyLimit e releaseExpiredHourlyLimitPauseIfNeeded removem dono anterior.
+        settings.diagnostic("Aviso Ana", clientId = "cli-ana", conversationId = "conv-ana")
+        settings.pauseForGlobalHourlyLimit()
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+        assertTrue(
+            prefs.edit()
+                .putString("diagnostic_client_id", "cli-ana")
+                .putString("diagnostic_conversation_id", "conv-ana")
+                .commit(),
+        )
+        val futureSettings = MessagingSettings(context) { 10_000L + MessagingSettings.HOUR_WINDOW_MS + 1L }
+        assertFalse(futureSettings.paused)
+        assertEquals(MessagingSettings.HOURLY_LIMIT_RECOVERED_DIAGNOSTIC, futureSettings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // 5. claimOperationalReplyOutcome ao bater GLOBAL_HOURLY_LIMIT remove dono anterior.
+        settings.operationalEnabled = true
+        settings.paused = false
+        repeat(MessagingSettings.MAX_HOURLY_REPLIES) { index ->
+            assertEquals(OperationalQuotaResult.ALLOWED, settings.claimOperationalReplyOutcome("c-$index", 10_000L + index))
+        }
+        settings.diagnostic("Aviso Ana", clientId = "cli-ana", conversationId = "conv-ana")
+        assertEquals(
+            OperationalQuotaResult.GLOBAL_HOURLY_LIMIT,
+            settings.claimOperationalReplyOutcome("c-over", 10_000L + MessagingSettings.MAX_HOURLY_REPLIES),
+        )
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // 6. JSON legado sem os 4 campos, com JSONObject.NULL e orderNumber <= 0 continua legível.
+        val legacyArray = JSONArray()
+            .put(JSONObject().put("message", "Aviso legado").put("recordedAt", 1_000L))
+            .put(
+                JSONObject()
+                    .put("message", "Aviso com nulos")
+                    .put("recordedAt", 2_000L)
+                    .put("clientId", JSONObject.NULL)
+                    .put("orderId", JSONObject.NULL)
+                    .put("conversationId", "  ")
+                    .put("orderNumber", 0),
+            )
+            .put(
+                JSONObject()
+                    .put("message", "Aviso completo")
+                    .put("recordedAt", 3_000L)
+                    .put("clientId", "cli-x")
+                    .put("orderId", "ord-x")
+                    .put("conversationId", "conv-x")
+                    .put("orderNumber", 42),
+            )
+        assertTrue(prefs.edit().putString("op_dismissed_confirmations", legacyArray.toString()).commit())
+        assertEquals(
+            listOf(
+                DismissedConfirmationWarning("Aviso legado", 1_000L),
+                DismissedConfirmationWarning("Aviso com nulos", 2_000L),
+                DismissedConfirmationWarning("Aviso completo", 3_000L, "cli-x", "ord-x", "conv-x", 42),
+            ),
+            settings.dismissedConfirmationWarnings,
+        )
+    }
+
+    @Test fun `clearErasedClientData removes only matching client or exclusive conversation without matching message text`() {
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        val settings = MessagingSettings(context) { 1_700_000_050_000L }
+        val warningAna =
+            "A resposta do pedido de Ana já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val warningBia =
+            "A resposta do pedido de Bia já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+
+        // Lista vazia ou só espaços não apaga nada (inclusive entradas com IDs nulos).
+        settings.recordDismissedConfirmationWarning(warningAna, 1_000L)
+        settings.recordDismissedConfirmationWarning(warningAna, 2_000L, clientId = "cli-ana", orderId = "ord-ana", conversationId = "conv-shared", orderNumber = 1)
+        settings.recordDismissedConfirmationWarning(warningAna, 3_000L, clientId = "cli-ana-2", orderId = "ord-ana-2", conversationId = "conv-ana-2", orderNumber = 2)
+        settings.recordDismissedConfirmationWarning(warningBia, 4_000L, clientId = "cli-bia", orderId = "ord-bia", conversationId = "conv-shared", orderNumber = 3)
+        settings.recordDismissedConfirmationWarning("Aviso exclusivo sem cliente", 5_000L, conversationId = "conv-excl")
+        settings.diagnostic(warningAna, clientId = "cli-ana", conversationId = "conv-shared")
+
+        assertEquals(0, settings.clearErasedClientData(listOf("", "  "), listOf(" ")))
+        assertEquals(5, settings.dismissedConfirmationWarnings.size)
+
+        // Apagar cli-ana e conv-excl remove o aviso de cli-ana (mesmo em conversa compartilhada), o aviso de conv-excl e o diagnóstico de cli-ana;
+        // preserva homônimo legado sem IDs, homônimo cli-ana-2 e Bia na mesma conversa compartilhada.
+        assertEquals(3, settings.clearErasedClientData(listOf("cli-ana"), listOf("conv-excl")))
+        assertEquals(
+            listOf(
+                DismissedConfirmationWarning(warningBia, 4_000L, "cli-bia", "ord-bia", "conv-shared", 3),
+                DismissedConfirmationWarning(warningAna, 3_000L, "cli-ana-2", "ord-ana-2", "conv-ana-2", 2),
+                DismissedConfirmationWarning(warningAna, 1_000L),
+            ),
+            settings.dismissedConfirmationWarnings,
+        )
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // Idempotente ao rodar de novo.
+        assertEquals(0, settings.clearErasedClientData(listOf("cli-ana"), listOf("conv-excl")))
+
+        // Diagnóstico legado com mesmo texto de Ana (sem IDs) nunca é apagado por clearErasedClientData.
+        settings.diagnostic(warningAna)
+        assertEquals(1, settings.clearErasedClientData(listOf("cli-ana-2"), listOf("conv-ana-2")))
+        assertEquals(warningAna, settings.lastDiagnostic)
+
+        // Ao conferir todos os avisos (incluindo o legado sem IDs), a chave e o diagnóstico legado correspondente são limpos.
+        assertEquals(1, settings.dismissedConfirmationWarnings.count { it.clientId == null })
+        settings.clearDismissedConfirmationWarnings()
         assertFalse(prefs.contains("op_dismissed_confirmations"))
         assertEquals("Nenhum evento", settings.lastDiagnostic)
     }

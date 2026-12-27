@@ -1,11 +1,13 @@
 package com.barberflow.app.ui
 
+import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.Neighborhood
@@ -16,6 +18,8 @@ import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.contatos.OrigemCliente
 import com.barberflow.app.contatos.encodeOrigem
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.DismissedConfirmationWarning
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.screens.ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE
 import com.barberflow.app.screens.CLIENT_ERASE_CONFIRM_LABEL
 import com.barberflow.app.screens.CLIENT_ERASE_DIALOG_BODY
@@ -418,5 +422,102 @@ class ClientesAdegaScreenTest : ShellHarness() {
         val desfeita = awaitDb({ runBlocking { db.dao().messagingBinding(chat) } }) { it?.blocked == false }
         assertFalse(desfeita?.blocked ?: true)
         assertEquals("desfazer não toca o cadastro", original, runBlocking { db.adegaCustomers().client("cli-ana") })
+    }
+
+    @Test
+    fun `owner erase client clears MessagingSettings warnings and diagnostic post-commit without touching homonyms`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        val settings = MessagingSettings(context)
+        val chatAna = "wa:" + "a".repeat(64)
+        val chatOther = "wa:" + "b".repeat(64)
+        val warningAna =
+            "A resposta do pedido de Ana Paula já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val warningCarlos =
+            "A resposta do pedido de Carlos Silva já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+
+        runBlocking {
+            db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana Paula", phone = "34991234567"))
+            db.dao().saveClient(ClientEntity(id = "cli-carlos", name = "Carlos Silva", phone = "34988880000"))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Ana Zap",
+                    clientId = "cli-ana",
+                    paused = false,
+                    lastSeenAt = fixedNow,
+                ),
+            )
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatOther,
+                    displayLabel = "Carlos Zap",
+                    clientId = "cli-carlos",
+                    paused = false,
+                    lastSeenAt = fixedNow,
+                ),
+            )
+        }
+
+        try {
+            settings.recordDismissedConfirmationWarning(
+                message = warningAna,
+                atEpochMs = fixedNow - 3_000L,
+                clientId = "cli-ana",
+                orderId = "ord-ana",
+                conversationId = chatAna,
+                orderNumber = 1,
+            )
+            settings.recordDismissedConfirmationWarning(
+                message = warningAna,
+                atEpochMs = fixedNow - 2_000L,
+                clientId = "cli-outra-ana",
+                orderId = "ord-outra-ana",
+                conversationId = "wa:" + "c".repeat(64),
+                orderNumber = 2,
+            )
+            settings.recordDismissedConfirmationWarning(
+                message = warningCarlos,
+                atEpochMs = fixedNow - 1_000L,
+                clientId = "cli-carlos",
+                orderId = "ord-carlos",
+                conversationId = chatOther,
+                orderNumber = 3,
+            )
+            settings.diagnostic(warningAna, clientId = "cli-ana", conversationId = chatAna)
+
+            val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
+            activity.shows("Ana Paula", "Carlos Silva")
+            activity.abrirEdicao("Ana Paula")
+            activity.click("Apagar dados")
+            activity.shows("Apagar dados de Ana Paula?", CLIENT_ERASE_CONFIRM_LABEL)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
+            activity.click(CLIENT_ERASE_CONFIRM_LABEL)
+
+            val erased = awaitDb({ db.adegaCustomers().client("cli-ana") }) { it?.anonymizedAt != null }
+            assertNotNull(erased?.anonymizedAt)
+
+            awaitDb({ settings.dismissedConfirmationWarnings }) { warnings -> warnings.size == 2 }
+            assertEquals(
+                listOf(
+                    DismissedConfirmationWarning(warningCarlos, fixedNow - 1_000L, "cli-carlos", "ord-carlos", chatOther, 3),
+                    DismissedConfirmationWarning(
+                        warningAna,
+                        fixedNow - 2_000L,
+                        "cli-outra-ana",
+                        "ord-outra-ana",
+                        "wa:" + "c".repeat(64),
+                        2,
+                    ),
+                ),
+                settings.dismissedConfirmationWarnings,
+            )
+            assertEquals("Nenhum evento", settings.lastDiagnostic)
+            assertFalse(prefs.contains("diagnostic_client_id"))
+            assertFalse(prefs.contains("diagnostic_conversation_id"))
+        } finally {
+            prefs.edit().clear().commit()
+        }
     }
 }

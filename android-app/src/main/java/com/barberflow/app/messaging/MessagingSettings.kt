@@ -1,8 +1,10 @@
 package com.barberflow.app.messaging
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -14,6 +16,10 @@ import java.util.Locale
 data class DismissedConfirmationWarning(
     val message: String,
     val recordedAt: Long,
+    val clientId: String? = null,
+    val orderId: String? = null,
+    val conversationId: String? = null,
+    val orderNumber: Int? = null,
 )
 
 /** Sinal gravado dentro da trava de segurança e entregue FORA dela (ver [RobotAlerts.drain]). */
@@ -166,21 +172,59 @@ class MessagingSettings(
      * called on the main thread, and a blocking commit() here held the processing lock while waiting on
      * disk (it hung the whole test JVM on CI twice on 16/12/2026). Safety state (claims, pause) still commits.
      */
-    internal fun diagnostic(value: String) {
-        if (isPausedForGlobalHourlyLimit() || isPausedForFailures()) return
-        preferences.edit().putString("diagnostic", value).putLong("diagnostic_at", now()).apply()
+    internal fun diagnostic(
+        value: String,
+        clientId: String? = null,
+        conversationId: String? = null,
+    ) = synchronized(operationalLock) {
+        if (isPausedForGlobalHourlyLimit() || isPausedForFailures()) return@synchronized
+        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanConversationId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
+        val editor = preferences.edit()
+            .putString("diagnostic", value)
+            .putLong("diagnostic_at", now())
+        if (cleanClientId != null) {
+            editor.putString(KEY_DIAGNOSTIC_CLIENT_ID, cleanClientId)
+        } else {
+            editor.remove(KEY_DIAGNOSTIC_CLIENT_ID)
+        }
+        if (cleanConversationId != null) {
+            editor.putString(KEY_DIAGNOSTIC_CONVERSATION_ID, cleanConversationId)
+        } else {
+            editor.remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
+        }
+        editor.apply()
     }
 
     internal fun recordDismissedConfirmationWarning(
         message: String,
         atEpochMs: Long = now(),
         warnedOutboxIds: Collection<String> = emptyList(),
+        clientId: String? = null,
+        orderId: String? = null,
+        conversationId: String? = null,
+        orderNumber: Int? = null,
     ) = synchronized(operationalLock) {
         val clean = message.trim()
         if (clean.isEmpty()) return@synchronized
+        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanOrderId = orderId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanConversationId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanOrderNumber = orderNumber?.takeIf { it > 0 }
         val timestamp = if (atEpochMs > 0L) atEpochMs else now()
-        val existing = readDismissedConfirmationWarnings().filterNot { it.message == clean }
-        val updated = (listOf(DismissedConfirmationWarning(clean, timestamp)) + existing)
+        val warningKey = warningDedupKey(cleanOrderId, cleanClientId, cleanConversationId, clean)
+        val existing = readDismissedConfirmationWarnings().filterNot {
+            warningDedupKey(it.orderId, it.clientId, it.conversationId, it.message) == warningKey
+        }
+        val entry = DismissedConfirmationWarning(
+            message = clean,
+            recordedAt = timestamp,
+            clientId = cleanClientId,
+            orderId = cleanOrderId,
+            conversationId = cleanConversationId,
+            orderNumber = cleanOrderNumber,
+        )
+        val updated = (listOf(entry) + existing)
             .take(MAX_DISMISSED_CONFIRMATION_WARNINGS)
         val editor = preferences.edit().putString(
             KEY_DISMISSED_CONFIRMATIONS,
@@ -207,6 +251,10 @@ class MessagingSettings(
         clientName: String?,
         warnedOutboxIds: Collection<String>,
         atEpochMs: Long = now(),
+        clientId: String? = null,
+        orderId: String? = null,
+        conversationId: String? = null,
+        orderNumber: Int? = null,
     ): Boolean = synchronized(operationalLock) {
         val cleanIds = warnedOutboxIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
         if (cleanIds.isEmpty()) return@synchronized false
@@ -214,8 +262,18 @@ class MessagingSettings(
         val unwarned = cleanIds.filter { it !in recorded }
         if (unwarned.isEmpty()) return@synchronized false
         val message = unsentConfirmationWarningMessage(clientName)
-        recordDismissedConfirmationWarning(message, atEpochMs, unwarned)
-        diagnostic(message)
+        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanConversationId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
+        recordDismissedConfirmationWarning(
+            message = message,
+            atEpochMs = atEpochMs,
+            warnedOutboxIds = unwarned,
+            clientId = cleanClientId,
+            orderId = orderId,
+            conversationId = cleanConversationId,
+            orderNumber = orderNumber,
+        )
+        diagnostic(message, clientId = cleanClientId, conversationId = cleanConversationId)
         true
     }
 
@@ -229,8 +287,14 @@ class MessagingSettings(
             }
             val editor = preferences.edit().remove(KEY_DISMISSED_CONFIRMATIONS)
             val currentDiagnostic = preferences.getString("diagnostic", null)?.trim()
-            if (currentDiagnostic != null && existing.any { it.message == currentDiagnostic }) {
-                editor.remove("diagnostic").remove("diagnostic_at")
+            val diagnosticClientId = preferences.getString(KEY_DIAGNOSTIC_CLIENT_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+            val diagnosticConversationId = preferences.getString(KEY_DIAGNOSTIC_CONVERSATION_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+            if (currentDiagnostic != null &&
+                existing.any {
+                    diagnosticMatchesWarning(currentDiagnostic, diagnosticClientId, diagnosticConversationId, it)
+                }
+            ) {
+                clearDiagnostic(editor)
             }
             check(editor.commit())
             return@synchronized existing.size
@@ -253,24 +317,114 @@ class MessagingSettings(
             )
         }
         val currentDiagnostic = preferences.getString("diagnostic", null)?.trim()
+        val diagnosticClientId = preferences.getString(KEY_DIAGNOSTIC_CLIENT_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val diagnosticConversationId = preferences.getString(KEY_DIAGNOSTIC_CONVERSATION_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
         if (currentDiagnostic != null &&
-            removed.any { it.message == currentDiagnostic } &&
-            remaining.none { it.message == currentDiagnostic }
+            removed.any {
+                diagnosticMatchesWarning(currentDiagnostic, diagnosticClientId, diagnosticConversationId, it)
+            } &&
+            remaining.none {
+                diagnosticMatchesWarning(currentDiagnostic, diagnosticClientId, diagnosticConversationId, it)
+            }
         ) {
-            editor.remove("diagnostic").remove("diagnostic_at")
+            clearDiagnostic(editor)
         }
         check(editor.commit())
         removed.size
     }
 
+    /**
+     * Remove avisos e diagnóstico pertencentes aos clientes ou conversas exclusivas apagados (LGPD).
+     * Nunca compara por `message` para evitar apagar dados de homônimos.
+     */
+    internal fun clearErasedClientData(
+        clientIds: Collection<String>,
+        conversationIds: Collection<String>,
+    ): Int = synchronized(operationalLock) {
+        val cleanClientIds = clientIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val cleanConversationIds = conversationIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (cleanClientIds.isEmpty() && cleanConversationIds.isEmpty()) return@synchronized 0
+
+        val existing = readDismissedConfirmationWarnings()
+        val (removedWarnings, remainingWarnings) = existing.partition { warning ->
+            (warning.clientId != null && warning.clientId in cleanClientIds) ||
+                (warning.conversationId != null && warning.conversationId in cleanConversationIds)
+        }
+
+        val diagnosticClientId = preferences.getString(KEY_DIAGNOSTIC_CLIENT_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val diagnosticConversationId = preferences.getString(KEY_DIAGNOSTIC_CONVERSATION_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val removeDiagnostic = (diagnosticClientId != null && diagnosticClientId in cleanClientIds) ||
+            (diagnosticConversationId != null && diagnosticConversationId in cleanConversationIds)
+
+        if (removedWarnings.isEmpty() && !removeDiagnostic) return@synchronized 0
+
+        val editor = preferences.edit()
+        if (removedWarnings.isNotEmpty()) {
+            if (remainingWarnings.isEmpty()) {
+                editor.remove(KEY_DISMISSED_CONFIRMATIONS)
+            } else {
+                editor.putString(
+                    KEY_DISMISSED_CONFIRMATIONS,
+                    encodeDismissedConfirmationWarnings(remainingWarnings),
+                )
+            }
+        }
+        if (removeDiagnostic) {
+            clearDiagnostic(editor)
+        }
+        check(editor.commit())
+        removedWarnings.size + if (removeDiagnostic) 1 else 0
+    }
+
+    private fun clearDiagnostic(editor: SharedPreferences.Editor): SharedPreferences.Editor =
+        editor
+            .remove("diagnostic")
+            .remove("diagnostic_at")
+            .remove(KEY_DIAGNOSTIC_CLIENT_ID)
+            .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
+
+    private fun clearDiagnosticOwner(editor: SharedPreferences.Editor): SharedPreferences.Editor =
+        editor
+            .remove(KEY_DIAGNOSTIC_CLIENT_ID)
+            .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
+
+    private fun warningDedupKey(
+        orderId: String?,
+        clientId: String?,
+        conversationId: String?,
+        message: String,
+    ): String = orderId ?: clientId ?: conversationId ?: message
+
+    private fun diagnosticMatchesWarning(
+        currentDiagnostic: String,
+        diagnosticClientId: String?,
+        diagnosticConversationId: String?,
+        warning: DismissedConfirmationWarning,
+    ): Boolean {
+        if (warning.message != currentDiagnostic) return false
+        val diagnosticHasOwner = diagnosticClientId != null || diagnosticConversationId != null
+        val warningHasOwner = warning.clientId != null || warning.conversationId != null
+        if (!diagnosticHasOwner && !warningHasOwner) return true
+        if (diagnosticClientId != null && warning.clientId != null) {
+            return diagnosticClientId == warning.clientId
+        }
+        if (diagnosticConversationId != null && warning.conversationId != null) {
+            return diagnosticConversationId == warning.conversationId
+        }
+        return false
+    }
+
     private fun encodeDismissedConfirmationWarnings(items: List<DismissedConfirmationWarning>): String {
         val array = JSONArray()
         for (item in items) {
-            array.put(
-                JSONObject()
-                    .put("message", item.message)
-                    .put("recordedAt", item.recordedAt),
-            )
+            val obj = JSONObject()
+                .put("message", item.message)
+                .put("recordedAt", item.recordedAt)
+            item.clientId?.trim()?.takeIf { it.isNotEmpty() }?.let { obj.put("clientId", it) }
+            item.orderId?.trim()?.takeIf { it.isNotEmpty() }?.let { obj.put("orderId", it) }
+            item.conversationId?.trim()?.takeIf { it.isNotEmpty() }?.let { obj.put("conversationId", it) }
+            item.orderNumber?.takeIf { it > 0 }?.let { obj.put("orderNumber", it) }
+            array.put(obj)
         }
         return array.toString()
     }
@@ -343,6 +497,8 @@ class MessagingSettings(
                         .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
                         .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
                         .putLong("diagnostic_at", currentTime)
+                        .remove(KEY_DIAGNOSTIC_CLIENT_ID)
+                        .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
                         .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
                         .commit(),
                 )
@@ -525,6 +681,8 @@ class MessagingSettings(
             .putLong(KEY_HOURLY_LIMIT_RESUME_AT, resumeAt)
             .putString("diagnostic", HOURLY_LIMIT_DIAGNOSTIC)
             .putLong("diagnostic_at", currentTime)
+            .remove(KEY_DIAGNOSTIC_CLIENT_ID)
+            .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
             .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
         if (preferences.getLong(KEY_HOUR_WINDOW, -1L) < 0L) {
             editor.putLong(KEY_HOUR_WINDOW, currentTime)
@@ -570,11 +728,15 @@ class MessagingSettings(
         } else if (result == SendResult.Sent) {
             editor.remove(KEY_FAILURE_PAUSED)
         }
-        check(editor.putString("diagnostic", when {
-            failures >= 3 -> FAILURE_PAUSE_DIAGNOSTIC
-            result == SendResult.Sent -> "Resposta encaminhada à ação Android; entrega não confirmada."
-            else -> "Resposta não concluída; confira a conversa. Nenhum reenvio incerto será feito."
-        }).putLong("diagnostic_at", now()).commit())
+        check(
+            clearDiagnosticOwner(
+                editor.putString("diagnostic", when {
+                    failures >= 3 -> FAILURE_PAUSE_DIAGNOSTIC
+                    result == SendResult.Sent -> "Resposta encaminhada à ação Android; entrega não confirmada."
+                    else -> "Resposta não concluída; confira a conversa. Nenhum reenvio incerto será feito."
+                }).putLong("diagnostic_at", now()),
+            ).commit(),
+        )
     }
 
     private data class QuotaEvaluation(
@@ -672,7 +834,7 @@ class MessagingSettings(
         val editor = preferences.edit().putString("$KEY_CHAT_PAUSE_REASON_PREFIX$digest", text)
         if (generation != null) editor.putLong("$KEY_CHAT_GEN_PREFIX$digest", generation)
         if (!isPausedForGlobalHourlyLimit() && !isPausedForFailures()) {
-            editor.putString("diagnostic", text).putLong("diagnostic_at", now())
+            clearDiagnosticOwner(editor.putString("diagnostic", text).putLong("diagnostic_at", now()))
         }
         check(editor.commit())
     }
@@ -688,7 +850,36 @@ class MessagingSettings(
                     val message = obj.optString("message", "").trim()
                     val recordedAt = obj.optLong("recordedAt", 0L)
                     if (message.isNotEmpty()) {
-                        add(DismissedConfirmationWarning(message = message, recordedAt = recordedAt))
+                        val clientId = if (!obj.isNull("clientId")) {
+                            obj.optString("clientId", "").trim().takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
+                        val orderId = if (!obj.isNull("orderId")) {
+                            obj.optString("orderId", "").trim().takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
+                        val conversationId = if (!obj.isNull("conversationId")) {
+                            obj.optString("conversationId", "").trim().takeIf { it.isNotEmpty() }
+                        } else {
+                            null
+                        }
+                        val orderNumber = if (!obj.isNull("orderNumber")) {
+                            obj.optInt("orderNumber", 0).takeIf { it > 0 }
+                        } else {
+                            null
+                        }
+                        add(
+                            DismissedConfirmationWarning(
+                                message = message,
+                                recordedAt = recordedAt,
+                                clientId = clientId,
+                                orderId = orderId,
+                                conversationId = conversationId,
+                                orderNumber = orderNumber,
+                            ),
+                        )
                     }
                 }
             }
@@ -763,6 +954,8 @@ class MessagingSettings(
                 .remove(KEY_HOUR_WINDOW)
                 .putString("diagnostic", HOURLY_LIMIT_RECOVERED_DIAGNOSTIC)
                 .putLong("diagnostic_at", currentTime)
+                .remove(KEY_DIAGNOSTIC_CLIENT_ID)
+                .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
                 .putString(KEY_ALERT_SIGNAL, SIGNAL_CLEAR)
                 .commit(),
         )
@@ -811,6 +1004,8 @@ class MessagingSettings(
         private const val SIGNAL_HOURLY_PREFIX = "hourly:"
         private const val KEY_DISMISSED_CONFIRMATIONS = "op_dismissed_confirmations"
         private const val KEY_WARNED_CONFIRMATION_OUTBOX_IDS = "op_warned_confirmation_outbox_ids"
+        private const val KEY_DIAGNOSTIC_CLIENT_ID = "diagnostic_client_id"
+        private const val KEY_DIAGNOSTIC_CONVERSATION_ID = "diagnostic_conversation_id"
         internal const val MAX_DISMISSED_CONFIRMATION_WARNINGS = 5
         private const val MAX_WARNED_CONFIRMATION_OUTBOX_IDS = 64
         internal const val FAILURE_PAUSE_DIAGNOSTIC =
@@ -911,13 +1106,18 @@ internal fun unsentConfirmationWarningMessage(clientName: String?): String {
     return "A resposta do pedido de $resolved já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
 }
 
+internal fun confirmationOrderId(deduplicationKey: String): String? =
+    deduplicationKey
+        .substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "")
+        .trim()
+        .takeIf { it.isNotEmpty() }
+
 /**
  * O pedido ainda está em andamento? Cancelado ou já entregue não pede aviso à dona. A chave `confirm:<evento>|o:<pedido>`
  * aponta o pedido; sem o ponteiro não há como conferir e vale avisar.
  */
 internal suspend fun savedOrderStillStands(db: AppDatabase, deduplicationKey: String): Boolean {
-    val orderId = deduplicationKey.substringAfter(OrderConversationCoordinator.CONFIRMATION_ORDER_MARKER, "")
-    if (orderId.isEmpty()) return true
+    val orderId = confirmationOrderId(deduplicationKey) ?: return true
     return db.orders().order(orderId)?.status.let { it != null && it != "CANCELLED" && it != "DELIVERED" }
 }
 
@@ -929,13 +1129,35 @@ internal suspend fun recordUnsentConfirmationWarning(
 ) {
     if (confirmations.isEmpty()) return
     try {
-        val standing = confirmations
-            .distinctBy { it.id }
-            .filter { !settings.isConfirmationWarningRecorded(it.id) && savedOrderStillStands(db, it.deduplicationKey) }
-        if (standing.isEmpty()) return
-        val ids = standing.map { it.id }
-        val clientName = clientId?.takeIf { it.isNotBlank() }?.let { db.dao().client(it)?.name }
-        settings.recordUnsentConfirmationWarningIfNew(clientName, ids)
+        // Ordem canônica: processingMutex -> db -> prefs. Serializa com APAGAR para nunca regravar
+        // nome pré-apagamento ou IDs de um cliente anonimizado depois de clearErasedClientData.
+        DataMaintenanceLock.withProcessingLock {
+            val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+            val client = cleanClientId?.let { db.dao().client(it) }
+            if (cleanClientId != null && client?.anonymizedAt != null) return@withProcessingLock
+            val standing = confirmations
+                .distinctBy { it.id }
+                .filter { !settings.isConfirmationWarningRecorded(it.id) && savedOrderStillStands(db, it.deduplicationKey) }
+            if (standing.isEmpty()) return@withProcessingLock
+            val clientName = client?.name
+            val grouped = standing.groupBy { row ->
+                confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
+            }
+            for (rows in grouped.values) {
+                val ids = rows.map { it.id }
+                val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
+                val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
+                settings.recordUnsentConfirmationWarningIfNew(
+                    clientName = clientName,
+                    warnedOutboxIds = ids,
+                    clientId = cleanClientId,
+                    orderId = orderId,
+                    conversationId = conversationId,
+                    orderNumber = orderNumber,
+                )
+            }
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

@@ -454,7 +454,10 @@ internal suspend fun finalizeOperationalAttempt(
                 onFutureSkewExhausted()
             } else if (work.batch.events.any { !it.own && processorHandles(it, ProductionOrderEngine) }) {
                 val label = work.batch.displayLabel.trim().ifBlank { "Conversa" }
-                settings.diagnostic("${OperationalMessageProcessor.FUTURE_TIMESTAMP_SILENCE_REASON} ($label)")
+                settings.diagnostic(
+                    "${OperationalMessageProcessor.FUTURE_TIMESTAMP_SILENCE_REASON} ($label)",
+                    conversationId = work.batch.identityHash,
+                )
             }
         }
         return null

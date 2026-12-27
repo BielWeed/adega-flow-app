@@ -189,8 +189,18 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:j2-expired")?.state)
         val expectedWarning =
             "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val orderJ2 = allOrders().single { it.order.clientId == "client" }.order
         assertEquals(
-            listOf(DismissedConfirmationWarning(expectedWarning, t)),
+            listOf(
+                DismissedConfirmationWarning(
+                    message = expectedWarning,
+                    recordedAt = t,
+                    clientId = "client",
+                    orderId = orderJ2.id,
+                    conversationId = chat,
+                    orderNumber = orderJ2.orderNumber,
+                ),
+            ),
             settings.dismissedConfirmationWarnings,
         )
         assertEquals(expectedWarning, settings.lastDiagnostic)
@@ -432,8 +442,18 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-confirm")?.state)
         val expectedWarning =
             "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val orderB2 = allOrders().single { it.order.clientId == "client" && it.order.status == OrderStatus.NEW }.order
         assertEquals(
-            listOf(DismissedConfirmationWarning(expectedWarning, t)),
+            listOf(
+                DismissedConfirmationWarning(
+                    message = expectedWarning,
+                    recordedAt = t,
+                    clientId = "client",
+                    orderId = orderB2.id,
+                    conversationId = chat,
+                    orderNumber = orderB2.orderNumber,
+                ),
+            ),
             settings.dismissedConfirmationWarnings,
         )
 
@@ -517,8 +537,18 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertTrue(sent().isEmpty())
         val expectedEditWarning =
             "A resposta do pedido de Lucas Teste já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val orderEdit = allOrders().single { it.order.clientId == "client" && it.order.status == OrderStatus.NEW }.order
         assertEquals(
-            listOf(DismissedConfirmationWarning(expectedEditWarning, editTs)),
+            listOf(
+                DismissedConfirmationWarning(
+                    message = expectedEditWarning,
+                    recordedAt = editTs,
+                    clientId = "client",
+                    orderId = orderEdit.id,
+                    conversationId = chat,
+                    orderNumber = orderEdit.orderNumber,
+                ),
+            ),
             settings.dismissedConfirmationWarnings,
         )
 
@@ -553,8 +583,18 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals("CANCELLED", db.dao().outboxMessage("reply:b2-del-1")?.state)
         val expectedDelWarning =
             "A resposta do pedido de Maria Souza já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val orderDel = allOrders().single { it.order.clientId == "client-b2-del" && it.order.status == OrderStatus.NEW }.order
         assertEquals(
-            listOf(DismissedConfirmationWarning(expectedDelWarning, delTs)),
+            listOf(
+                DismissedConfirmationWarning(
+                    message = expectedDelWarning,
+                    recordedAt = delTs,
+                    clientId = "client-b2-del",
+                    orderId = orderDel.id,
+                    conversationId = chatDel,
+                    orderNumber = orderDel.orderNumber,
+                ),
+            ),
             settings.dismissedConfirmationWarnings,
         )
     }

@@ -31,6 +31,8 @@ data class InboundTurnResult(
     val orderCreatedId: String? = null,
     /** Conversas exclusivas do cliente apagado nesta rodada (`APAGAR`) para limpeza pós-commit de avisos (LGPD). */
     val erasedExclusiveConversationIds: List<String> = emptyList(),
+    /** Id do cliente apagado nesta rodada (`APAGAR`) para limpeza pós-commit em `MessagingSettings` (LGPD). */
+    val erasedClientId: String? = null,
 )
 
 /**

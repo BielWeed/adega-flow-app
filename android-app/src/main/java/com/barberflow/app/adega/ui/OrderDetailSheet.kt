@@ -395,6 +395,10 @@ internal fun OrderDetailSheet(
                         updateScreenAfterSave { reloadTick += 1 }
                         throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
                     }
+
+                    StatusChangeResult.Maintenance -> {
+                        throw FeedbackNotice(ORDER_MAINTENANCE_MESSAGE)
+                    }
                 }
             }
         }

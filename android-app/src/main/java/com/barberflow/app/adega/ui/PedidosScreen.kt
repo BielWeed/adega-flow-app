@@ -127,6 +127,7 @@ private val PaymentChipBg = Color(0xFFF2EFEA)
 private val ClosedChipBg = Color(0xFFFBE9EC)
 
 internal const val ORDER_ALREADY_CHANGED_MESSAGE = "Este pedido já mudou. Veja a lista."
+internal const val ORDER_MAINTENANCE_MESSAGE = "Manutenção em andamento. Tente novamente em instantes."
 internal const val REJECT_CANCEL_REASON = "Recusado pela loja"
 
 @Volatile
@@ -431,6 +432,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     StatusChangeResult.NotFound,
                                     is StatusChangeResult.NotAllowed ->
                                         throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                                    StatusChangeResult.Maintenance ->
+                                        throw FeedbackNotice(ORDER_MAINTENANCE_MESSAGE)
                                 }
                             }
                         }
@@ -566,6 +569,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                     StatusChangeResult.NotFound,
                                     is StatusChangeResult.NotAllowed ->
                                         throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
+                                    StatusChangeResult.Maintenance ->
+                                        throw FeedbackNotice(ORDER_MAINTENANCE_MESSAGE)
                                 }
                             }
                         }

@@ -201,4 +201,6 @@ sealed interface StatusChangeResult {
     data class Unchanged(val order: Order) : StatusChangeResult
     data object NotFound : StatusChangeResult
     data class NotAllowed(val from: OrderStatus, val to: OrderStatus) : StatusChangeResult
+    /** Manutenção destrutiva (restaurar cópia ou apagar dados) em andamento: nada foi alterado. */
+    data object Maintenance : StatusChangeResult
 }
