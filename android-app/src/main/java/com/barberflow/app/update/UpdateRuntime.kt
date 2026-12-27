@@ -551,6 +551,7 @@ object UpdateRuntime {
         val detachActiveSession = currentState !is UpdateCheckState.AwaitingConfirmation &&
             activeSessionUpdate != null &&
             activeSessionUpdate.versionCode != candidate.versionCode &&
+            (activeSessionUpdate.versionCode == current?.versionCode || activeSessionStamp > ManifestReading.UNKNOWN_ISSUED_AT) &&
             ManifestReading.provesWithdrawal(activeSessionStamp, readingIssuedAt)
         if (awaitingSession != null) rememberOfferStamp(awaitingSession.versionCode, offerIssuedAtLocked(store, awaitingSession))
         if (activeSessionUpdate != null) rememberOfferStamp(activeSessionUpdate.versionCode, activeSessionStamp)

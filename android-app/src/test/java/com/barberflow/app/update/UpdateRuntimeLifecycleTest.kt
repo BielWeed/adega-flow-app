@@ -647,4 +647,33 @@ class UpdateRuntimeLifecycleTest {
         UpdateInstaller.dispatchInstallEvent(InstallCallbackEvent.Succeeded(sessionV6))
         assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
     }
+
+    @Test(timeout = 30_000)
+    fun `rereading cached v6 does not detach unstamped rehydrated session for v7`() {
+        val v6 = writeApk(6)
+        val v7 = writeApk(7)
+        val sessionV7 = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = mutableListOf<Int>()
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionV7, v7))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
+
+        // Reler o mesmo v6 (stamp 2_000L) com sessão reidratada de v7 sem carimbo próprio (0L) não pode abandoná-la.
+        assertTrue(UpdateRuntime.publishBackgroundUpdate(app, v6, manifestIssuedAt = 2_000L))
+        assertEquals(sessionV7, store.readActiveInstallSession()?.sessionId)
+        assertTrue("não deve abandonar sessão v7 sem prova contra ela", abandoned.isEmpty())
+    }
 }

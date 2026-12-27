@@ -525,6 +525,24 @@ class HealthPanelRotationAndSafTest {
         )
         assertNull(isolated.consumeResult("painel-2"))
         assertNull(isolated.consumeResult("painel-1"))
+
+        // Reabertura rápida com ação anterior ainda em voo recusa nova escrita concorrente até a conclusão.
+        assertTrue(isolated.tryStart("painel-a"))
+        isolated.discardFor("painel-a")
+        isolated.attachPanel("painel-b")
+        assertTrue(isolated.inFlight)
+        assertFalse(isolated.tryStart("painel-b"))
+        isolated.finish(
+            ownerId = "painel-a",
+            feedback = "Descartada em voo.",
+            isError = true,
+            acknowledged = true,
+            reload = true,
+            snapshot = sampleSnapshot,
+        )
+        assertFalse(isolated.inFlight)
+        assertNull(isolated.consumeResult("painel-b"))
+        assertTrue(isolated.tryStart("painel-b"))
     }
 
     @Test
