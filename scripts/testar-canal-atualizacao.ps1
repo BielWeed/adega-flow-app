@@ -235,6 +235,21 @@ exit 0
   Set-Content -Encoding ASCII "$out\manifest.json" "{`"payload`":`"$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))`",`"signature`":`"$($j.signature)`"}"
   Canal enviar publicar 0.4.0 $out; Para 'manifesto adulterado (assinatura)' 'assinatura do manifesto nao confere'
   Intacto 'adulterado' $antes
+  Canal assinar publicar 0.4.0 $out
+  $j = Get-Content "$out\manifest.json" -Raw | ConvertFrom-Json
+  foreach ($vn in 'abc', '../0.4.0') {
+    $p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.payload)) -replace '"versionName":"[^"]+"', "`"versionName`":`"$vn`""
+    Set-Content -Encoding ASCII "$out\manifest.json" "{`"payload`":`"$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))`",`"signature`":`"$($j.signature)`"}"
+    Canal enviar publicar 0.4.0 $out; Para "manifesto local com versionName invalido ($vn)" 'versionName invalido'
+    Intacto "versionName local invalido ($vn)" $antes
+  }
+  Canal assinar publicar 0.4.0 $out
+  Canal enviar publicar 0.4.1 $out; Para 'manifesto local de outra versao no envio' "o manifesto assinado e' da versao 0\.4\.0, nao da 0\.4\.1"
+  Intacto 'outra versao no envio' $antes
+  $uErrada = 'https://github.com/BielWeed/adega-flow/releases/download/v0.3.9/android-app-release.apk'
+  Ferramenta atualizacao-manifesto --apk "$out\android-app-release.apk" --metadata "$out\output-metadata.json" --url $uErrada --primeira --saida "$out\manifest.json" --pasta $cofre | Out-Null
+  Canal enviar publicar 0.4.0 $out; Para 'manifesto local com downloadUrl de outra versao' 'nao para a Release v0\.4\.0'
+  Intacto 'downloadUrl de outra versao' $antes
 
   '=== pull, push e programa ausente'
   Canal assinar publicar 0.4.0 $out
@@ -308,6 +323,7 @@ exit 0
   '=== canal sem carimbo (comparacao com vazio)'
   Canal assinar reassinar 0.3.9 $r
   git -C "$T\semente" pull --quiet $remoto canal-atualizacao
+  $headAntes = git -C "$T\semente" rev-parse HEAD
   $sem = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"versionCode":21,"versionName":"0.3.9","sha256":"a","downloadUrl":"https://x"}'))
   Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$sem`",`"signature`":`"AAAA`"}"
   git -C "$T\semente" commit --quiet -am 'sem carimbo'
@@ -343,7 +359,24 @@ exit 0
   $antes = Cabeca
   Canal enviar reassinar 0.3.9 $r; Para 'canal com outro packageName' 'com.outro.app'
   Intacto 'canal com outro packageName' $antes
-  git -C "$T\semente" checkout --quiet HEAD~5 -- manifest.json
+  foreach ($caso in @(
+      @('canal com versionName invalido (abc)', '{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"abc","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'versionName invalido'),
+      @('canal com versionName invalido (../0.3.9)', '{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"../0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'versionName invalido'),
+      @('canal com versionCode em string', '{"packageName":"com.adegaflow.app","versionCode":"21","versionName":"0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'versionCode invalido'),
+      @('canal com versionCode negativo', '{"packageName":"com.adegaflow.app","versionCode":-1,"versionName":"0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'versionCode invalido'),
+      @('canal com issuedAt em string', '{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":"1000","expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'issuedAt invalido'),
+      @('canal com issuedAt negativo', '{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":-1,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'issuedAt invalido'),
+      @('canal com assinatura invalida', '{"packageName":"com.adegaflow.app","versionCode":21,"versionName":"0.3.9","issuedAt":1000,"expiresAt":2000,"sha256":"a","downloadUrl":"https://x"}', 'assinatura do manifesto no canal nao confere')
+    )) {
+    $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($caso[1]))
+    Set-Content -Encoding ASCII "$T\semente\manifest.json" "{`"payload`":`"$b64`",`"signature`":`"AAAA`"}"
+    git -C "$T\semente" commit --quiet -am $caso[0]
+    git -C "$T\semente" push --quiet $remoto canal-atualizacao
+    $antes = Cabeca
+    Canal enviar reassinar 0.3.9 $r; Para $caso[0] $caso[2]
+    Intacto $caso[0] $antes
+  }
+  git -C "$T\semente" checkout --quiet $headAntes -- manifest.json
   git -C "$T\semente" commit --quiet -m 'restaura manifesto valido'
   git -C "$T\semente" push --quiet $remoto canal-atualizacao
 
