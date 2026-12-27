@@ -137,9 +137,7 @@ class OrderReplyCountTest {
             text("Rua dos Ipês, 88, salão de festas"),
             text("4"), // Dinheiro com troco
             text("900"),
-            text("3"), // Alterar endereço ou pagamento -> prefere Pix
-            text("2"), // Vila Nova
-            text("Rua dos Ipês, 88, salão de festas"),
+            text("3"), // Alterar pagamento -> prefere Pix (mantém Vila Nova e Rua dos Ipês)
             text("1"), // Pix
             text("1"), // Confirmar pedido
         )

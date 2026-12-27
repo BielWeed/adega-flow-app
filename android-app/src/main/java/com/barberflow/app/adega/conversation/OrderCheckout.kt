@@ -1241,9 +1241,10 @@ internal object OrderCheckout {
             } else {
                 emitPlaceOrder(state, ctx, newOrderKey)
             }
-            // Alterar itens ou endereço a partir do resumo reabre uma lista numerada: segura números até a tela sair.
+            // Alterar itens, pagamento ou endereço a partir do resumo reabre uma lista numerada: segura números até a tela sair.
             2 -> openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
-            3 -> {
+            3 -> openPayment(state.copy(addressLocked = true), ctx).asRebuiltMenu()
+            4 -> {
                 // Trocar o endereço: a localização mandada antes não vale mais (igual à opção 2 do endereço salvo).
                 if (savedAddressAndNeighborhood(ctx) != null) {
                     val base = if (state.hasLocationPin) {
