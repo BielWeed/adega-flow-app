@@ -14,8 +14,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
@@ -417,6 +422,109 @@ class HealthPanelRotationAndSafTest {
         // Toque explícito em "Atualizar diagnóstico" volta a atualizar o texto padrão.
         click("Atualizar diagnóstico")
         awaitShowing("Estado atualizado localmente.")
+    }
+
+    @Test
+    fun `HealthPanel delivers in-flight action result after rotation when panel remains open`() {
+        var ackCount = 0
+        mount { HealthPanel(db = db, onAcknowledged = { ackCount++ }) }
+        awaitShowing("Estado atualizado localmente.")
+
+        val activityBefore = requireNotNull(controller).get()
+        val actionState = ViewModelProvider(activityBefore)[HealthPanelActionViewModel::class.java].state
+        val ownerId = requireNotNull(actionState.currentOwnerId())
+        assertTrue(actionState.tryStart(ownerId))
+
+        // Rotação (isChangingConfigurations == true) preserva o dono lógico e não descarta a ação em voo.
+        requireNotNull(controller).recreate()
+        settle()
+        awaitShowing("Estado atualizado localmente.")
+        assertEquals(ownerId, actionState.currentOwnerId())
+
+        actionState.finish(
+            ownerId = ownerId,
+            feedback = "Resultado pós-rotação.",
+            isError = false,
+            acknowledged = true,
+            reload = false,
+            snapshot = sampleSnapshot,
+        )
+        settle()
+
+        awaitShowing("Resultado pós-rotação.")
+        assertFalse(texts().contains("Estado atualizado localmente."))
+        assertTrue(texts().any { it.contains("1 incertas") })
+        assertEquals(1, ackCount)
+    }
+
+    @Test
+    fun `HealthPanel discards stale action result when support tools panel closes without rotation`() {
+        var supportToolsOpen by mutableStateOf(true)
+        var ackCount = 0
+        mount {
+            if (supportToolsOpen) {
+                HealthPanel(db = db, onAcknowledged = { ackCount++ })
+            } else {
+                Text("Painel recolhido")
+            }
+        }
+        awaitShowing("Estado atualizado localmente.")
+
+        val actionState = ViewModelProvider(requireNotNull(controller).get())[HealthPanelActionViewModel::class.java].state
+        val firstOwnerId = requireNotNull(actionState.currentOwnerId())
+        assertTrue(actionState.tryStart(firstOwnerId))
+
+        // Fechar "Ferramentas de suporte" (não-rotação) descarta a ação pendente antes da conclusão e da reabertura.
+        supportToolsOpen = false
+        settle()
+        awaitShowing("Painel recolhido")
+
+        actionState.finish(
+            ownerId = firstOwnerId,
+            feedback = "Resultado velho.",
+            isError = true,
+            acknowledged = true,
+            reload = false,
+            snapshot = sampleSnapshot,
+        )
+        settle()
+        assertFalse("inFlight deve ser liberado após conclusão da ação descartada", actionState.inFlight)
+
+        supportToolsOpen = true
+        settle()
+        awaitShowing("Estado atualizado localmente.")
+        assertFalse("resultado velho não pode sobrescrever o estado local", texts().contains("Resultado velho."))
+        assertFalse("snapshot velho não pode ser entregue após reabrir", texts().any { it.contains("1 incertas") })
+        assertEquals("onAcknowledged não pode disparar para resultado descartado", 0, ackCount)
+
+        val secondOwnerId = requireNotNull(actionState.currentOwnerId())
+        assertTrue("reabertura deve gerar nova identidade lógica", secondOwnerId != firstOwnerId)
+
+        // Resultado já gravado em pending (ainda não consumido) é descartado tanto por discardFor quanto por troca de dono.
+        val isolated = HealthPanelActionState()
+        assertTrue(isolated.tryStart("painel-1"))
+        isolated.finish(
+            ownerId = "painel-1",
+            feedback = "Pendente velho.",
+            isError = true,
+            acknowledged = true,
+            reload = false,
+            snapshot = sampleSnapshot,
+        )
+        isolated.discardFor("painel-1")
+        assertNull(isolated.consumeResult("painel-1"))
+        assertNull(isolated.consumeResult("painel-2"))
+
+        assertTrue(isolated.tryStart("painel-1"))
+        isolated.finish(
+            ownerId = "painel-1",
+            feedback = "Órfão.",
+            isError = true,
+            acknowledged = true,
+            reload = false,
+        )
+        assertNull(isolated.consumeResult("painel-2"))
+        assertNull(isolated.consumeResult("painel-1"))
     }
 
     @Test

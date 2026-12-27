@@ -537,21 +537,34 @@ object UpdateRuntime {
         val replaced = current?.takeIf { candidate.versionCode < it.versionCode }
         // K4j e K4l: qualquer versão DIFERENTE de uma oferta conhecida (a atual e a do cache) exige a prova do carimbo dela.
         if (isStaleAgainstKnownOffers(store, candidate, readingIssuedAt, current)) return false
+        val currentState = _state.value
         // K4m: a sessão do diálogo do sistema é a da versão da TELA, não a da oferta que sai do cache: só cai com versão MENOR que a dela e a
         // prova do carimbo dela. Decidido antes de o cache ser sobrescrito (o carimbo dela pode estar só nele).
-        val session = (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
-        val abandonSession = session != null && candidate.versionCode < session.versionCode &&
-            ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, session), readingIssuedAt)
-        if (session != null) rememberOfferStamp(session.versionCode, offerIssuedAtLocked(store, session))
+        val awaitingSession = (currentState as? UpdateCheckState.AwaitingConfirmation)?.update
+        val abandonAwaitingSession = awaitingSession != null && candidate.versionCode < awaitingSession.versionCode &&
+            ManifestReading.provesWithdrawal(offerIssuedAtLocked(store, awaitingSession), readingIssuedAt)
+        // Fora de AwaitingConfirmation (ex.: após Process Death, _state voltou para Available(v6) com activeSessionId/activeInstallUpdate
+        // reidratados para v6), qualquer oferta de outra versão provada contra a sessão ativa precisa desanexá-la para que eventos
+        // atrasados não sequestrem a nova oferta.
+        val activeSessionUpdate = activeInstallUpdate.takeIf { activeSessionId != -1 }
+        val activeSessionStamp = activeSessionUpdate?.let { offerIssuedAtLocked(store, it) } ?: ManifestReading.UNKNOWN_ISSUED_AT
+        val detachActiveSession = currentState !is UpdateCheckState.AwaitingConfirmation &&
+            activeSessionUpdate != null &&
+            activeSessionUpdate.versionCode != candidate.versionCode &&
+            ManifestReading.provesWithdrawal(activeSessionStamp, readingIssuedAt)
+        if (awaitingSession != null) rememberOfferStamp(awaitingSession.versionCode, offerIssuedAtLocked(store, awaitingSession))
+        if (activeSessionUpdate != null) rememberOfferStamp(activeSessionUpdate.versionCode, activeSessionStamp)
         if (current != null) rememberOfferStamp(current.versionCode, currentStamp)
         validCachedOfferLocked(store)?.let { rememberOfferStamp(it.versionCode, offerIssuedAtLocked(store, it)) }
         rememberOfferStamp(candidate.versionCode, readingIssuedAt)
         runCatching { store?.writeCachedUpdate(candidate, readingIssuedAt) }
         if (isOperationRunningLocked()) return true
         if (replaced != null) discardWithdrawnOffer(appContext, replaced)
-        if (abandonSession && session != null) {
+        if (abandonAwaitingSession && awaitingSession != null) {
             onSessionDetached(detachActiveSessionLocked(appContext))
-            discardWithdrawnOffer(appContext, session)
+            discardWithdrawnOffer(appContext, awaitingSession)
+        } else if (detachActiveSession) {
+            onSessionDetached(detachActiveSessionLocked(appContext))
         }
         when (val state = _state.value) {
             is UpdateCheckState.NotConfigured,
@@ -569,7 +582,7 @@ object UpdateRuntime {
                     _state.value = state.copy(update = candidate)
                 }
             }
-            is UpdateCheckState.AwaitingConfirmation -> if (abandonSession) {
+            is UpdateCheckState.AwaitingConfirmation -> if (abandonAwaitingSession) {
                 _availableBannerUpdate.value = candidate
                 _state.value = UpdateCheckState.Available(candidate)
             }
@@ -631,6 +644,13 @@ object UpdateRuntime {
     }
 
     /**
+     * Regra única de retirada por marca d'água no boot pós-Process Death: só descarta quando há
+     * carimbo conhecido para a oferta e ele é estritamente anterior ao maior manifesto já lido.
+     */
+    private fun isWithdrawnByWatermark(offerIssuedAt: Long, watermark: Long): Boolean =
+        offerIssuedAt > ManifestReading.UNKNOWN_ISSUED_AT && offerIssuedAt < watermark
+
+    /**
      * Traz a oferta do cache para a tela. Ler, decidir e gravar rodam sob [scopeLock], a mesma trava de quem grava e retira a oferta (K4p):
      * antes a leitura ficava fora dela, e uma oferta retirada no meio voltava para a tela, ou o `null` de uma oferta vencida apagava a versão
      * válida que o vigia gravou no meio. O `null` só vale para a versão que foi lida.
@@ -658,7 +678,7 @@ object UpdateRuntime {
             val stamp = offerIssuedAtLocked(store, cached)
             val watermark = store.readMaxManifestIssuedAt()
             if (offerOnScreen(_state.value)?.versionCode != cached.versionCode &&
-                stamp > ManifestReading.UNKNOWN_ISSUED_AT && stamp < watermark
+                isWithdrawnByWatermark(stamp, watermark)
             ) {
                 discardWithdrawnOffer(appContext, cached)
                 withdrawnWatermark = watermark
@@ -774,8 +794,10 @@ object UpdateRuntime {
                 )
             }
         }
-        hydrateCachedUpdate(appContext)
+        // Reidrata/valida a sessão antes de hydrateCachedUpdate apagar um cache retirado por marca d'água:
+        // assim offerIssuedAtLocked ainda enxerga o carimbo gravado no cache da mesma versão.
         hydrateActiveInstallSession(appContext)
+        hydrateCachedUpdate(appContext)
     }
 
     /**
@@ -794,7 +816,9 @@ object UpdateRuntime {
         val stillValid = persisted.update.versionCode > installedVersion && !isUpdateExpired(persisted.update, nowMs)
         synchronized(scopeLock) {
             if (activeSessionId != -1 || isOperationRunningLocked()) return@synchronized
-            if (!stillValid) {
+            val stamp = offerIssuedAtLocked(store, persisted.update)
+            val watermark = store.readMaxManifestIssuedAt()
+            if (!stillValid || isWithdrawnByWatermark(stamp, watermark)) {
                 store.clearActiveInstallSession()
                 return@synchronized
             }
@@ -802,6 +826,7 @@ object UpdateRuntime {
                 store.clearActiveInstallSession()
                 return@synchronized
             }
+            rememberOfferStamp(persisted.update.versionCode, stamp)
             activeSessionId = persisted.sessionId
             activeInstallUpdate = persisted.update
         }
