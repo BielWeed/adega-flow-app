@@ -292,7 +292,15 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
     internal suspend fun eraseClientWithConversations(clientId: String, now: Long): OwnerEraseOutcome =
         db.withTransaction {
             val customers = db.adegaCustomers()
-            if (customers.client(clientId) == null) return@withTransaction OwnerEraseOutcome(EraseResult.NotFound)
+            val client = customers.client(clientId) ?: return@withTransaction OwnerEraseOutcome(EraseResult.NotFound)
+            if (client.anonymizedAt != null) {
+                return@withTransaction OwnerEraseOutcome(
+                    result = EraseResult.Erased(
+                        anonymizedOrders = 0,
+                        openOrdersKept = db.orders().openOrdersForClient(clientId).size,
+                    ),
+                )
+            }
 
             val ordersDao = db.orders()
             val boundConversationIds = db.clientesDao().bindingsOfClientAll(clientId).map { it.conversationId }

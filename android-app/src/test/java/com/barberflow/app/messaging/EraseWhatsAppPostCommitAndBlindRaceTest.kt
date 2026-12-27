@@ -14,12 +14,15 @@ import com.barberflow.app.adega.data.OrderEntity
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.adega.domain.EraseResult
+import com.barberflow.app.conversation.ConversationMenuEntity
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -367,9 +370,316 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         assertEquals(setOf(chatAnaExclusive, chatSharedOrder, chatSharedSession), first.boundConversationIds.toSet())
 
         val second = repo.eraseClientWithConversations("cli-ana", clock + 1_000L)
-        assertTrue(second.result is EraseResult.Erased)
-        assertTrue("conversa exclusiva segue presente", chatAnaExclusive in second.exclusiveConversationIds)
-        assertFalse("conversa com pedido de cliente ativo segue excluída", chatSharedOrder in second.exclusiveConversationIds)
+        assertEquals(EraseResult.Erased(anonymizedOrders = 0, openOrdersKept = 0), second.result)
+        assertTrue("re-apagamento não deve devolver conversas vinculadas", second.boundConversationIds.isEmpty())
+        assertTrue("re-apagamento não deve devolver conversas exclusivas", second.exclusiveConversationIds.isEmpty())
+        assertEquals("re-apagamento não deve sobrescrever anonymizedAt", clock, db.dao().client("cli-ana")?.anonymizedAt)
+        assertEquals(
+            "re-apagamento não deve gravar novo evento CLIENT_ERASED",
+            1,
+            db.orders().recentEventsFlow().first().count { it.kind == "CLIENT_ERASED" },
+        )
+    }
+
+    @Test
+    fun `eraseClientByOwner and eraseClient isolate active other client in shared session both directions`() = runBlocking {
+        val repo = RoomCustomerRepository(db)
+        val chatSharedSession = "wa:" + "f".repeat(64)
+        val chatInverseSession = "wa:" + "1".repeat(64)
+        val chatAnonOther = "wa:" + "2".repeat(64)
+        val chatWaShared = "wa:" + "3".repeat(64)
+        val chatWaInverse = "wa:" + "4".repeat(64)
+        val chatWaAnonOther = "wa:" + "5".repeat(64)
+
+        suspend fun seedSharedOutbox(prefix: String, chat: String, body: String) {
+            db.dao().enqueue(OutboxEntity("$prefix-pend", chat, body, "k:$prefix-pend", state = "PENDING"))
+            db.dao().enqueue(OutboxEntity("$prefix-unc", chat, body, "k:$prefix-unc", state = "UNCERTAIN"))
+            db.dao().enqueue(OutboxEntity("$prefix-sent", chat, body, "k:$prefix-sent", state = "SENT"))
+            db.dao().enqueue(OutboxEntity("$prefix-fail", chat, body, "k:$prefix-fail", state = "FAILED"))
+            db.dao().enqueue(OutboxEntity("$prefix-canc", chat, body, "k:$prefix-canc", state = "CANCELLED"))
+            db.dao().enqueue(OutboxEntity("$prefix-man", chat, body, "k:$prefix-man", state = "MANUAL_NOTIFY"))
+        }
+
+        suspend fun assertSharedOutboxUntouched(prefix: String, body: String) {
+            assertEquals("PENDING", db.dao().outboxMessage("$prefix-pend")?.state)
+            assertEquals(body, db.dao().outboxMessage("$prefix-pend")?.body)
+            assertEquals("UNCERTAIN", db.dao().outboxMessage("$prefix-unc")?.state)
+            assertEquals(body, db.dao().outboxMessage("$prefix-unc")?.body)
+            assertEquals(body, db.dao().outboxMessage("$prefix-sent")?.body)
+            assertEquals(body, db.dao().outboxMessage("$prefix-fail")?.body)
+            assertEquals(body, db.dao().outboxMessage("$prefix-canc")?.body)
+            assertEquals(body, db.dao().outboxMessage("$prefix-man")?.body)
+        }
+
+        db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana", phone = "11999990001", nameConfirmed = true))
+        db.dao().saveClient(ClientEntity(id = "cli-bia", name = "Bia", phone = "11999990002", nameConfirmed = true))
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-bia-anon",
+                name = ANONYMIZED_CLIENT_NAME,
+                phone = "",
+                nameConfirmed = false,
+                anonymizedAt = clock - 1_000L,
+            ),
+        )
+
+        // Direção 1 (binding = A, session = B ativo) + Direção 2 (binding = B ativo, session = A) + B já anonimizado
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatSharedSession,
+                displayLabel = "Bia Sessao",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990002",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatSharedSession, "cli-bia", "MENU", clock, "k-s1"))
+        db.menus().save(ConversationMenuEntity(chatSharedSession, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("own-s1", chatSharedSession, "Mensagem de Bia na sessao")
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatInverseSession,
+                displayLabel = "Bia Vinculo",
+                clientId = "cli-bia",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990002",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatInverseSession, "cli-ana", "MENU", clock, "k-s2"))
+        db.menus().save(ConversationMenuEntity(chatInverseSession, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("own-s2", chatInverseSession, "Mensagem de Bia no vinculo")
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatAnonOther,
+                displayLabel = "Ana Com Anon",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990001",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatAnonOther, "cli-bia-anon", "MENU", clock, "k-s3"))
+        db.menus().save(ConversationMenuEntity(chatAnonOther, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("own-anon", chatAnonOther, "Mensagem antiga de Ana")
+
+        assertTrue(repo.eraseClientByOwner("cli-ana", clock) is EraseResult.Erased)
+
+        assertNotNull("sessão de Bia ativa deve sobreviver (binding=A, session=B)", db.dao().conversation(chatSharedSession))
+        assertNotNull("menu de Bia ativa deve sobreviver (binding=A, session=B)", db.menus().get(chatSharedSession))
+        val bindingS1 = requireNotNull(db.dao().messagingBinding(chatSharedSession))
+        assertEquals("Bia Sessao", bindingS1.displayLabel)
+        assertEquals("11999990002", bindingS1.detectedPhone)
+        assertEquals("HUMAN", bindingS1.attentionReason)
+        assertEquals(clock, bindingS1.attentionAt)
+        assertSharedOutboxUntouched("own-s1", "Mensagem de Bia na sessao")
+
+        assertNotNull("sessão em conversa com binding=B ativo deve sobreviver", db.dao().conversation(chatInverseSession))
+        assertNotNull("menu em conversa com binding=B ativo deve sobreviver", db.menus().get(chatInverseSession))
+        val bindingS2 = requireNotNull(db.dao().messagingBinding(chatInverseSession))
+        assertEquals("Bia Vinculo", bindingS2.displayLabel)
+        assertEquals("11999990002", bindingS2.detectedPhone)
+        assertEquals("HUMAN", bindingS2.attentionReason)
+        assertEquals(clock, bindingS2.attentionAt)
+        assertSharedOutboxUntouched("own-s2", "Mensagem de Bia no vinculo")
+
+        // Outro cliente já anonimizado não bloqueia a limpeza da conversa de Ana.
+        assertNull(db.dao().conversation(chatAnonOther))
+        assertNull(db.menus().get(chatAnonOther))
+        val bindingAnon = requireNotNull(db.dao().messagingBinding(chatAnonOther))
+        assertEquals("Conversa", bindingAnon.displayLabel)
+        assertNull(bindingAnon.detectedPhone)
+        assertNull(bindingAnon.attentionReason)
+        assertNull(bindingAnon.attentionAt)
+        assertEquals("CANCELLED", db.dao().outboxMessage("own-anon-pend")?.state)
+        assertEquals("", db.dao().outboxMessage("own-anon-pend")?.body)
+        assertEquals("", db.dao().outboxMessage("own-anon-sent")?.body)
+
+        // Repete os mesmos cenários pelo caminho do APAGAR via WhatsApp (eraseClient).
+        db.dao().saveClient(ClientEntity(id = "cli-cintia", name = "Cintia", phone = "11999990003", nameConfirmed = true))
+        db.dao().saveClient(ClientEntity(id = "cli-davi", name = "Davi", phone = "11999990004", nameConfirmed = true))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatWaShared,
+                displayLabel = "Davi Sessao",
+                clientId = "cli-cintia",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990004",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatWaShared, "cli-davi", "MENU", clock, "k-w1"))
+        db.menus().save(ConversationMenuEntity(chatWaShared, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("wa-s1", chatWaShared, "Mensagem de Davi na sessao")
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatWaInverse,
+                displayLabel = "Davi Vinculo",
+                clientId = "cli-davi",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990004",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatWaInverse, "cli-cintia", "MENU", clock, "k-w2"))
+        db.menus().save(ConversationMenuEntity(chatWaInverse, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("wa-s2", chatWaInverse, "Mensagem de Davi no vinculo")
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatWaAnonOther,
+                displayLabel = "Cintia Com Anon",
+                clientId = "cli-cintia",
+                paused = false,
+                lastSeenAt = clock,
+                detectedPhone = "11999990003",
+                attentionReason = "HUMAN",
+                attentionAt = clock,
+            ),
+        )
+        db.dao().saveConversation(ConversationSessionEntity(chatWaAnonOther, "cli-bia-anon", "MENU", clock, "k-w3"))
+        db.menus().save(ConversationMenuEntity(chatWaAnonOther, "ORDER_STATE", "{}", clock))
+        seedSharedOutbox("wa-anon", chatWaAnonOther, "Mensagem antiga de Cintia")
+
+        assertTrue(repo.eraseClient("cli-cintia", clock) is EraseResult.Erased)
+
+        assertNotNull(db.dao().conversation(chatWaShared))
+        assertNotNull(db.menus().get(chatWaShared))
+        assertEquals("Davi Sessao", db.dao().messagingBinding(chatWaShared)?.displayLabel)
+        assertEquals("11999990004", db.dao().messagingBinding(chatWaShared)?.detectedPhone)
+        assertSharedOutboxUntouched("wa-s1", "Mensagem de Davi na sessao")
+
+        assertNotNull(db.dao().conversation(chatWaInverse))
+        assertNotNull(db.menus().get(chatWaInverse))
+        assertEquals("Davi Vinculo", db.dao().messagingBinding(chatWaInverse)?.displayLabel)
+        assertEquals("11999990004", db.dao().messagingBinding(chatWaInverse)?.detectedPhone)
+        assertSharedOutboxUntouched("wa-s2", "Mensagem de Davi no vinculo")
+
+        assertNull(db.dao().conversation(chatWaAnonOther))
+        assertNull(db.menus().get(chatWaAnonOther))
+        assertEquals("Conversa", db.dao().messagingBinding(chatWaAnonOther)?.displayLabel)
+        assertNull(db.dao().messagingBinding(chatWaAnonOther)?.detectedPhone)
+        assertEquals("PENDING", db.dao().outboxMessage("wa-anon-pend")?.state)
+        assertEquals("", db.dao().outboxMessage("wa-anon-sent")?.body)
+    }
+
+    @Test
+    fun `maybeCollectBlindOverdue keeps Conversa when unlinked binding is Conversa or blank without masking new chats`() = runBlocking {
+        val blindFrom = clock - 120 * minute
+        val blindUntil = clock - 5 * minute
+        val overdueAt = clock - 70 * minute
+        val chatUnlinkedLabel = "wa:" + "6".repeat(64)
+        val chatUnlinkedBlank = "wa:" + "7".repeat(64)
+        val chatNewUnlinked = "wa:" + "8".repeat(64)
+        val chatActivePlaceholder = "wa:" + "9".repeat(64)
+
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatUnlinkedLabel,
+                displayLabel = "Conversa",
+                clientId = null,
+                paused = false,
+                lastSeenAt = overdueAt,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatUnlinkedBlank,
+                displayLabel = "   ",
+                clientId = null,
+                paused = false,
+                lastSeenAt = overdueAt,
+            ),
+        )
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-bia",
+                name = "Bia Cadastro",
+                phone = "11999990002",
+                nameConfirmed = false,
+                anonymizedAt = null,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatActivePlaceholder,
+                displayLabel = "Conversa",
+                clientId = "cli-bia",
+                paused = false,
+                lastSeenAt = overdueAt,
+            ),
+        )
+
+        val collected = mutableListOf<Pair<String, String>>()
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = settings(),
+            conversationEngine = ProductionOrderEngine,
+            blindWindow = { _ -> blindFrom to blindUntil },
+            onBlindOverdue = { conversationId, displayName, _ ->
+                collected += conversationId to displayName
+            },
+        )
+
+        processor.process(
+            OperationalBatch(
+                chatUnlinkedLabel,
+                OperationalIdentitySource.SHORTCUT,
+                "Ana Real",
+                listOf(OperationalEvent("ov-u1", "oi", overdueAt, own = false)),
+            ),
+        )
+        processor.process(
+            OperationalBatch(
+                chatUnlinkedBlank,
+                OperationalIdentitySource.SHORTCUT,
+                "Ana Real",
+                listOf(OperationalEvent("ov-u2", "oi", overdueAt, own = false)),
+            ),
+        )
+        processor.process(
+            OperationalBatch(
+                chatNewUnlinked,
+                OperationalIdentitySource.SHORTCUT,
+                "Carlos Novo",
+                listOf(OperationalEvent("ov-new", "oi", overdueAt, own = false)),
+            ),
+        )
+        processor.process(
+            OperationalBatch(
+                chatActivePlaceholder,
+                OperationalIdentitySource.SHORTCUT,
+                "Bia Zap",
+                listOf(OperationalEvent("ov-act", "oi", overdueAt, own = false)),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                chatUnlinkedLabel to "Conversa",
+                chatUnlinkedBlank to "Conversa",
+                chatNewUnlinked to "Carlos Novo",
+                chatActivePlaceholder to "Bia Zap",
+            ),
+            collected,
+        )
     }
 
     @Test

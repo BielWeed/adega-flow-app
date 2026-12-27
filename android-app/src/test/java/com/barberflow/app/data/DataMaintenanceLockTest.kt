@@ -239,4 +239,120 @@ class DataMaintenanceLockTest {
         assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertEquals(1, resets)
     }
+
+    @Test(timeout = 30_000)
+    fun `processing locks are reentrant on same coroutine without deadlock and reject nested withMaintenance`() = runBlocking {
+        withTimeout(10_000) {
+            val steps = mutableListOf<String>()
+
+            val fromIdle = DataMaintenanceLock.withProcessingIfIdle {
+                steps += "idle-outer"
+                val innerIdle = DataMaintenanceLock.withProcessingIfIdle {
+                    steps += "idle-inner"
+                    "ok-idle"
+                }
+                assertEquals("ok-idle", innerIdle)
+                val innerLock = DataMaintenanceLock.withProcessingLock {
+                    steps += "lock-inside-idle"
+                    "ok-lock"
+                }
+                assertEquals("ok-lock", innerLock)
+                val nestedMaintenance = runCatching {
+                    DataMaintenanceLock.withMaintenance { "nao-deve-rodar" }
+                }.exceptionOrNull()
+                assertTrue(
+                    "withMaintenance dentro de withProcessingIfIdle deve falhar em vez de deadlock",
+                    nestedMaintenance is IllegalStateException,
+                )
+                "done-idle"
+            }
+            assertEquals("done-idle", fromIdle)
+
+            val fromLock = DataMaintenanceLock.withProcessingLock {
+                steps += "lock-outer"
+                val innerIdle = DataMaintenanceLock.withProcessingIfIdle {
+                    steps += "idle-inside-lock"
+                    "ok-idle-from-lock"
+                }
+                assertEquals("ok-idle-from-lock", innerIdle)
+                "done-lock"
+            }
+            assertEquals("done-lock", fromLock)
+
+            DataMaintenanceLock.withMaintenance {
+                steps += "maint-outer"
+                assertNull(
+                    "withProcessingIfIdle dentro de withMaintenance deve retornar null sem deadlock",
+                    DataMaintenanceLock.withProcessingIfIdle {
+                        steps += "should-not-run"
+                        "bad"
+                    },
+                )
+                val innerLock = DataMaintenanceLock.withProcessingLock {
+                    steps += "lock-inside-maint"
+                    "ok-lock-maint"
+                }
+                assertEquals("ok-lock-maint", innerLock)
+            }
+
+            assertEquals(
+                listOf(
+                    "idle-outer",
+                    "idle-inner",
+                    "lock-inside-idle",
+                    "lock-outer",
+                    "idle-inside-lock",
+                    "maint-outer",
+                    "lock-inside-maint",
+                ),
+                steps,
+            )
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `nested withProcessingIfIdle returns null immediately when maintenance is waiting on processingMutex`() = runBlocking {
+        withTimeout(10_000) {
+            val processingEntered = CompletableDeferred<Unit>()
+            val releaseProcessing = CompletableDeferred<Unit>()
+            val nestedRan = AtomicBoolean(false)
+            val maintenanceEntered = AtomicBoolean(false)
+
+            val processingJob = async(Dispatchers.IO) {
+                DataMaintenanceLock.withProcessingIfIdle {
+                    processingEntered.complete(Unit)
+                    releaseProcessing.await()
+                    DataMaintenanceLock.withProcessingIfIdle {
+                        nestedRan.set(true)
+                        "nao-deve-entrar"
+                    }
+                }
+            }
+
+            processingEntered.await()
+
+            val maintenanceJob = async(Dispatchers.IO) {
+                DataMaintenanceLock.withMaintenance {
+                    maintenanceEntered.set(true)
+                    "maintained"
+                }
+            }
+
+            var tries = 0
+            try {
+                while (!DataMaintenanceLock.isMaintenanceActive && tries++ < 200) {
+                    Thread.sleep(5)
+                }
+                assertTrue(DataMaintenanceLock.isMaintenanceActive)
+                assertFalse(maintenanceEntered.get())
+            } finally {
+                releaseProcessing.complete(Unit)
+            }
+            assertNull("chamada reentrante com manutenção aguardando deve retornar null sem deadlock", processingJob.await())
+            assertFalse("bloco interno não pode rodar com manutenção pendente", nestedRan.get())
+            assertEquals("maintained", maintenanceJob.await())
+            assertFalse(DataMaintenanceLock.isMaintenanceActive)
+        }
+    }
 }

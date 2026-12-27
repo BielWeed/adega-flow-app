@@ -22,11 +22,15 @@ import kotlin.coroutines.coroutineContext
  */
 object DataMaintenanceLock {
     private object MaintenanceContextKey : CoroutineContext.Key<MaintenanceContextElement>
+    private object ProcessingContextKey : CoroutineContext.Key<ProcessingContextElement>
 
     /** Um por chamada de [withMaintenance]; carrega o que a troca de dados declarou sobre o próprio resultado. */
     private class MaintenanceContextElement : AbstractCoroutineContextElement(MaintenanceContextKey) {
         @Volatile var databaseUntouched: Boolean = false
     }
+
+    /** Marca que a corrotina atual já detém [processingMutex] via [withProcessingIfIdle] ou [withProcessingLock]. */
+    private class ProcessingContextElement : AbstractCoroutineContextElement(ProcessingContextKey)
 
     val processingMutex: Mutex = Mutex()
     private val activeMaintenanceCount = AtomicInteger(0)
@@ -72,6 +76,9 @@ object DataMaintenanceLock {
         if (coroutineContext[MaintenanceContextKey] != null) {
             return block()
         }
+        check(coroutineContext[ProcessingContextKey] == null) {
+            "withMaintenance não pode ser chamado dentro de withProcessingIfIdle ou withProcessingLock"
+        }
         coroutineContext.ensureActive()
         return withContext(NonCancellable) {
             activeMaintenanceCount.incrementAndGet()
@@ -95,12 +102,19 @@ object DataMaintenanceLock {
     /**
      * Executa [block] sob [processingMutex], descartando (retornando `null`) sem gravar se uma
      * manutenção estiver ativa antes ou logo após adquirir a trava.
+     * Reentrante na mesma corrotina quando já está dentro de [withProcessingIfIdle] ou
+     * [withProcessingLock] (e nenhuma manutenção está ativa ou aguardando).
      */
     suspend fun <T> withProcessingIfIdle(block: suspend () -> T): T? {
         if (isMaintenanceActive) return null
+        if (coroutineContext[ProcessingContextKey] != null) {
+            return block()
+        }
         return processingMutex.withLock {
             if (isMaintenanceActive) return@withLock null
-            block()
+            withContext(ProcessingContextElement()) {
+                block()
+            }
         }
     }
 
@@ -108,10 +122,17 @@ object DataMaintenanceLock {
      * Executa [block] sob [processingMutex], sem ligar [isMaintenanceActive] e sem disparar
      * [notifyMaintenanceReset]. Usado para serializar ações pontuais da UI (ex.: apagar dados de
      * um cliente) com os lotes do robô e com a limpeza pós-commit de avisos sem descartar lotes
-     * nem zerar a memória global do robô.
+     * nem zerar a memória global do robô. Reentrante na mesma corrotina sob [withProcessingIfIdle],
+     * [withProcessingLock] ou [withMaintenance].
      */
-    suspend fun <T> withProcessingLock(block: suspend () -> T): T =
-        processingMutex.withLock {
-            block()
+    suspend fun <T> withProcessingLock(block: suspend () -> T): T {
+        if (coroutineContext[ProcessingContextKey] != null || coroutineContext[MaintenanceContextKey] != null) {
+            return block()
         }
+        return processingMutex.withLock {
+            withContext(ProcessingContextElement()) {
+                block()
+            }
+        }
+    }
 }

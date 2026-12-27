@@ -18,7 +18,12 @@ import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.data.DataMaintenanceLock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -329,15 +334,18 @@ class OrderAlertsTest : OwnerNoticeHarness() {
         val fired = mutableListOf<String>()
         var statusWhenFired: OrderStatus? = null
         var inTransaction = true
+        var mutexLocked = true
         val store = OrderStore(db, onOrderCancelled = { id ->
             fired += id
             statusWhenFired = runBlocking { OrderStore(db).order(id)?.order?.status }
             inTransaction = db.inTransaction()
+            mutexLocked = DataMaintenanceLock.processingMutex.isLocked
         })
         assertTrue(store.moveStatus(orderId, OrderStatus.CANCELLED, clock + 1, "cliente desistiu") is StatusChangeResult.Moved)
         assertEquals(listOf(orderId), fired)
         assertEquals(OrderStatus.CANCELLED, statusWhenFired)
         assertFalse(inTransaction)
+        assertFalse("onOrderCancelled deve rodar fora de processingMutex", mutexLocked)
         // Toque duplo, ou cancelar o que já foi cancelado, não avisa de novo.
         assertTrue(store.moveStatus(orderId, OrderStatus.CANCELLED, clock + 2) is StatusChangeResult.Unchanged)
         assertEquals(listOf(orderId), fired)
@@ -354,6 +362,59 @@ class OrderAlertsTest : OwnerNoticeHarness() {
         assertTrue(store.moveStatus(orderId, OrderStatus.CANCELLED, clock + 4) is StatusChangeResult.NotAllowed)
         assertEquals(StatusChangeResult.NotFound, store.moveStatus("nao-existe", OrderStatus.CANCELLED, clock + 5))
         assertTrue(fired.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun `moveStatus returns Maintenance during withMaintenance without changing order or firing cancel hook`() = runBlocking {
+        withTimeout(10_000) {
+            val orderId = placeOrder()
+            val fired = mutableListOf<String>()
+            val store = OrderStore(db, onOrderCancelled = { fired += it })
+            val enteredMaintenance = CompletableDeferred<Unit>()
+            val releaseMaintenance = CompletableDeferred<Unit>()
+
+            val maintenanceJob = async(Dispatchers.IO) {
+                DataMaintenanceLock.withMaintenance {
+                    enteredMaintenance.complete(Unit)
+                    releaseMaintenance.await()
+                }
+            }
+
+            enteredMaintenance.await()
+            try {
+                assertEquals(
+                    StatusChangeResult.Maintenance,
+                    store.moveStatus(orderId, OrderStatus.CANCELLED, clock + 1, "durante manutencao"),
+                )
+                assertEquals(OrderStatus.NEW, store.order(orderId)?.order?.status)
+                assertTrue(fired.isEmpty())
+            } finally {
+                releaseMaintenance.complete(Unit)
+                maintenanceJob.await()
+            }
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `moveStatus works reentrantly inside withProcessingIfIdle without deadlock`() = runBlocking {
+        withTimeout(10_000) {
+            val orderId = placeOrder()
+            val fired = mutableListOf<String>()
+            var inTransaction = true
+            val store = OrderStore(db, onOrderCancelled = { id ->
+                fired += id
+                inTransaction = db.inTransaction()
+            })
+
+            val moved = DataMaintenanceLock.withProcessingIfIdle {
+                store.moveStatus(orderId, OrderStatus.CANCELLED, clock + 1, "reentrante")
+            }
+
+            assertTrue(moved is StatusChangeResult.Moved)
+            assertEquals(OrderStatus.CANCELLED, store.order(orderId)?.order?.status)
+            assertEquals(listOf(orderId), fired)
+            assertFalse("onOrderCancelled deve rodar fora da transação mesmo em chamada reentrante", inTransaction)
+        }
     }
 
     @Test fun `the owner own cancel in the screens stays silent, because nothing hooks the plain store`() = runBlocking {

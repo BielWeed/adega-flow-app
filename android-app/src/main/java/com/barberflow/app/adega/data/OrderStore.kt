@@ -27,6 +27,7 @@ import com.barberflow.app.adega.ui.OrderMessages
 import com.barberflow.app.clientes.phonesMatchForComparison
 import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -219,7 +220,9 @@ class OrderStore(
         now: Long,
         cancelReason: String?,
     ): StatusChangeResult {
-        val result = moveStatusInTransaction(orderId, to, now, cancelReason)
+        val result = DataMaintenanceLock.withProcessingIfIdle {
+            moveStatusInTransaction(orderId, to, now, cancelReason)
+        } ?: return StatusChangeResult.Maintenance
         if (to == OrderStatus.CANCELLED && result is StatusChangeResult.Moved) {
             try {
                 onOrderCancelled?.invoke(orderId)

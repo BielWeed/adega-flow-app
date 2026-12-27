@@ -28,6 +28,51 @@ private const val EXCLUSIVE_CONVERSATION_GUARD_SQL =
         "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL" +
         ")"
 
+/**
+ * Guarda para operações de apagamento sobre `messaging_bindings`, `outbox`, `conversation_menus` e
+ * `conversation_sessions`: preserva conversas nas quais outro cliente ativo (`anonymizedAt IS NULL`)
+ * mantém vínculo ou sessão, inclusive quando `messaging_bindings.clientId != conversation_sessions.clientId`.
+ */
+private const val NO_OTHER_ACTIVE_CLIENT_FOR_BINDINGS_SQL =
+    "NOT EXISTS (" +
+        "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+        "WHERE b.conversationId = messaging_bindings.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+        "WHERE s.conversationId = messaging_bindings.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ")"
+
+private const val NO_OTHER_ACTIVE_CLIENT_FOR_OUTBOX_SQL =
+    "NOT EXISTS (" +
+        "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+        "WHERE b.conversationId = outbox.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+        "WHERE s.conversationId = outbox.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ")"
+
+private const val NO_OTHER_ACTIVE_CLIENT_FOR_MENUS_SQL =
+    "NOT EXISTS (" +
+        "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+        "WHERE b.conversationId = conversation_menus.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+        "WHERE s.conversationId = conversation_menus.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ")"
+
+private const val NO_OTHER_ACTIVE_CLIENT_FOR_SESSIONS_SQL =
+    "NOT EXISTS (" +
+        "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+        "WHERE b.conversationId = conversation_sessions.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+        "WHERE s.conversationId = conversation_sessions.conversationId AND c.id != :clientId AND c.anonymizedAt IS NULL" +
+        ")"
+
 @Dao
 interface CatalogDao {
     @Query("SELECT * FROM categories ORDER BY sortOrder, name, id")
@@ -358,8 +403,9 @@ interface AdegaCustomerDao {
 
     @Query(
         "UPDATE messaging_bindings SET displayLabel = :label, detectedPhone = NULL, attentionReason = NULL, attentionAt = NULL " +
-            "WHERE clientId = :clientId " +
-            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)",
+            "WHERE (clientId = :clientId " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)) " +
+            "AND $NO_OTHER_ACTIVE_CLIENT_FOR_BINDINGS_SQL",
     )
     suspend fun anonymizeBindingsForClient(clientId: String, label: String): Int
 
@@ -367,26 +413,28 @@ interface AdegaCustomerDao {
      * "Apagar dados" pela DONA: o que ainda está na fila (PENDING) ou reservado para sair (UNCERTAIN) não sai mais. Roda na
      * mesma transação do apagamento e ANTES de [clearFinishedOutboxBodiesForClient] (que então limpa o texto destas linhas) e
      * de [deleteSessionsForClient] (a sessão também diz quais conversas são do cliente). O APAGAR pedido pelo cliente no
-     * WhatsApp não passa por aqui.
+     * WhatsApp não passa por aqui. Preserva conversas em que outro cliente ativo mantém vínculo ou sessão.
      */
     @Query(
         "UPDATE outbox SET state='CANCELLED' " +
             "WHERE state IN ('PENDING', 'UNCERTAIN') " +
             "AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
-            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)) " +
+            "AND $NO_OTHER_ACTIVE_CLIENT_FOR_OUTBOX_SQL",
     )
     suspend fun cancelUnsentOutboxForClient(clientId: String): Int
 
     /**
      * APAGAR: texto das mensagens já encerradas (SENT/FAILED/CANCELLED) e dos avisos manuais
      * registrados pelo dono (MANUAL_NOTIFY) some; PENDING (a resposta do próprio APAGAR) e
-     * UNCERTAIN (em envio) ficam.
+     * UNCERTAIN (em envio) ficam. Preserva conversas em que outro cliente ativo mantém vínculo ou sessão.
      */
     @Query(
         "UPDATE outbox SET body = '' " +
             "WHERE state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
             "AND (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
-            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)) " +
+            "AND $NO_OTHER_ACTIVE_CLIENT_FOR_OUTBOX_SQL",
     )
     suspend fun clearFinishedOutboxBodiesForClient(clientId: String): Int
 
@@ -425,15 +473,17 @@ interface AdegaCustomerDao {
 
     @Query(
         "DELETE FROM conversation_menus " +
-            "WHERE conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
-            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)",
+            "WHERE (conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId) " +
+            "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId)) " +
+            "AND $NO_OTHER_ACTIVE_CLIENT_FOR_MENUS_SQL",
     )
     suspend fun deleteMenusForClient(clientId: String): Int
 
     @Query(
         "DELETE FROM conversation_sessions " +
-            "WHERE clientId = :clientId " +
-            "OR conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId)",
+            "WHERE (clientId = :clientId " +
+            "OR conversationId IN (SELECT conversationId FROM messaging_bindings WHERE clientId = :clientId)) " +
+            "AND $NO_OTHER_ACTIVE_CLIENT_FOR_SESSIONS_SQL",
     )
     suspend fun deleteSessionsForClient(clientId: String): Int
 

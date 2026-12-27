@@ -1436,6 +1436,8 @@ class OperationalMessageProcessor(
                     invalidStreak = 0,
                     pausedAt = 0L,
                 )
+                binding.clientId == null && (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") ->
+                    if (binding.displayLabel == "Conversa") binding else binding.copy(displayLabel = "Conversa")
                 (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") &&
                     batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" -> {
                     val cleaned = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120)
