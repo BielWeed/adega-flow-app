@@ -3,6 +3,7 @@ package com.barberflow.app.messaging
 import android.content.Context
 import android.content.SharedPreferences
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
+import com.barberflow.app.adega.data.ANONYMIZED_CLIENT_NAME
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.OutboxEntity
@@ -1134,24 +1135,30 @@ internal suspend fun recordUnsentConfirmationWarning(
         DataMaintenanceLock.withProcessingLock {
             val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
             val client = cleanClientId?.let { db.dao().client(it) }
-            if (cleanClientId != null && client?.anonymizedAt != null) return@withProcessingLock
+            val isAnonymized = cleanClientId != null && client?.anonymizedAt != null
             val standing = confirmations
                 .distinctBy { it.id }
                 .filter { !settings.isConfirmationWarningRecorded(it.id) && savedOrderStillStands(db, it.deduplicationKey) }
             if (standing.isEmpty()) return@withProcessingLock
-            val clientName = client?.name
+            // Pedido aberto continua valendo após apagamento LGPD: avisa a dona sem nome nem IDs do cliente removido.
+            val clientName = if (isAnonymized) ANONYMIZED_CLIENT_NAME else client?.name
+            val effectiveClientId = if (isAnonymized) null else cleanClientId
             val grouped = standing.groupBy { row ->
                 confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
             }
             for (rows in grouped.values) {
                 val ids = rows.map { it.id }
                 val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
-                val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                val conversationId = if (isAnonymized) {
+                    null
+                } else {
+                    rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                }
                 val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
                 settings.recordUnsentConfirmationWarningIfNew(
                     clientName = clientName,
                     warnedOutboxIds = ids,
-                    clientId = cleanClientId,
+                    clientId = effectiveClientId,
                     orderId = orderId,
                     conversationId = conversationId,
                     orderNumber = orderNumber,
