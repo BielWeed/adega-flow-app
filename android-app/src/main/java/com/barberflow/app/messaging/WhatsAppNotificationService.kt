@@ -554,6 +554,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) { }
     }
     @Volatile private var serviceDestroyed = false
+    @Volatile private var listenerBound = false
     @Volatile private var fatalPauseFailed = false
     @Volatile private var fatalPauseWasRunning = false
     private val fatalPauseRetryInFlight = AtomicBoolean(false)
@@ -689,14 +690,28 @@ class WhatsAppNotificationService : NotificationListenerService() {
         NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
     }
     internal val operationalDispatcherFatalHandled: Boolean get() = operationalDispatcher?.isFatalHandled == true
+    internal val isFatalPauseRecoveryInFlight: Boolean get() = fatalPauseRetryInFlight.get()
+    /** Costura de teste: executa entre `tryRecoverFatalPause()` bem-sucedido e a tentativa de restaurar a conexão do ouvinte. */
+    @Volatile internal var beforeRecoveryReconnect: (() -> Unit)? = null
     private fun markListenerConnected() {
         synchronized(activeInstanceLock) {
-            activeInstance = this
+            if (serviceDestroyed) return
+            listenerBound = true
             settings.setListenerConnected(true)
+            activeInstance = this
         }
     }
 
-    private fun clearListenerConnectedIfCurrent(): Boolean = synchronized(activeInstanceLock) {
+    private fun markListenerConnectedIfStillBound(): Boolean = synchronized(activeInstanceLock) {
+        if (serviceDestroyed || !listenerBound || fatalPauseFailed) return false
+        if (activeInstance != null && activeInstance !== this) return false
+        settings.setListenerConnected(true)
+        activeInstance = this
+        true
+    }
+
+    private fun clearListenerConnectedIfCurrent(unbind: Boolean = false): Boolean = synchronized(activeInstanceLock) {
+        if (unbind) listenerBound = false
         if (activeInstance != null && activeInstance !== this) return false
         activeInstance = null
         settings.setListenerConnected(false)
@@ -1147,7 +1162,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (serviceDestroyed || !fatalPauseRetryInFlight.compareAndSet(false, true)) return
         scope.launch {
             try {
-                tryRecoverFatalPause()
+                if (tryRecoverFatalPause()) {
+                    beforeRecoveryReconnect?.invoke()
+                    try {
+                        markListenerConnectedIfStillBound()
+                    } catch (_: RuntimeException) {
+                        Log.e("BarberFlow", "Não foi possível restaurar o estado de conexão do ouvinte após recuperação.")
+                    }
+                }
             } finally {
                 fatalPauseRetryInFlight.set(false)
             }
@@ -1213,6 +1235,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         cancelTraySweep()
         cancelOrphanConfirmations()
+        // Registra o vínculo do SO mesmo se tryRecoverFatalPause() falhar com disco quebrado: assim, quando o disco
+        // voltar, scheduleFatalPauseRecovery() consegue restaurar listenerConnected/activeInstance sem esperar outro rebind.
+        synchronized(activeInstanceLock) {
+            if (!serviceDestroyed) listenerBound = true
+        }
         // Se uma falha fatal anterior não pôde persistir a pausa no disco, só reconecta após gravá-la;
         // o robô segue pausado até a dona conferir, mas o dispatcher deixa de ficar travado para sempre.
         if (fatalPauseFailed && !tryRecoverFatalPause()) return
@@ -1243,7 +1270,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         scheduleTraySweep(closeOrphans = true)
     }
     override fun onListenerDisconnected() {
-        val cleared = clearListenerConnectedIfCurrent()
+        val cleared = clearListenerConnectedIfCurrent(unbind = true)
         cancelTraySweep()
         cancelOrphanConfirmations()
         if (!cleared) return
@@ -1404,7 +1431,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         events.close()
         dispatcher?.close()
         scope.cancel()
-        clearListenerConnectedIfCurrent()
+        clearListenerConnectedIfCurrent(unbind = true)
         super.onDestroy()
     }
 

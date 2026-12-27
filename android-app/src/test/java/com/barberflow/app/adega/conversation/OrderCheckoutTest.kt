@@ -1291,6 +1291,110 @@ class OrderCheckoutTest {
     }
 
     @Test
+    fun `deposit turned on in openReview or emitPlaceOrder preserves typed address after bottle answer`() {
+        val depositCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(hasReturnableDeposit = true, depositPriceCents = 500L) else it
+            },
+        )
+        val noSavedCtx = AdegaTestFixture.context(catalog = depositCatalog)
+        val withOtherSavedCtx = AdegaTestFixture.context(
+            catalog = depositCatalog,
+            customer = AdegaTestFixture.confirmedCustomer(
+                name = "Mariana",
+                savedAddress = "Av. Brasil, 450, ap 32",
+                savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+            ),
+        )
+
+        // (a) openReview sem endereço salvo: mantém endereço digitado e volta ao PAYMENT com casco cobrado ("2").
+        val inPaymentNoSaved = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "bot-keep-1",
+            cart = listOf(heinekenLine(priceCents = 6490L)),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            address = "Rua das Flores, 120",
+            addressLocked = false,
+            customerBringsDeposit = null,
+        )
+        val askedNoSaved = machine.handle(inPaymentNoSaved, OrderInput("1"), noSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedNoSaved.next.step)
+        assertTrue(askedNoSaved.menuRebuilt)
+        assertTrue(askedNoSaved.next.addressLocked)
+        val afterBottleCharge = machine.handle(askedNoSaved.next, OrderInput("2"), noSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, afterBottleCharge.next.step)
+        assertEquals("Rua das Flores, 120", afterBottleCharge.next.address)
+        assertEquals(AdegaTestFixture.nbCentro.id, afterBottleCharge.next.neighborhoodId)
+        assertEquals(false, afterBottleCharge.next.customerBringsDeposit)
+        assertNull(afterBottleCharge.next.paymentMethod)
+        assertNull(afterBottleCharge.next.cashChangeForCents)
+        assertEquals(7490L, (afterBottleCharge.reply as OrderReply.ChoosePayment).totalCents)
+
+        // (b) openReview com outro endereço salvo: não descarta o digitado para ADDRESS_CHOICE ("1" traz casco).
+        val askedWithSaved = machine.handle(inPaymentNoSaved, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedWithSaved.next.step)
+        assertTrue(askedWithSaved.next.addressLocked)
+        val afterBottleExchange = machine.handle(askedWithSaved.next, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, afterBottleExchange.next.step)
+        assertEquals("Rua das Flores, 120", afterBottleExchange.next.address)
+        assertEquals(AdegaTestFixture.nbCentro.id, afterBottleExchange.next.neighborhoodId)
+        assertEquals(true, afterBottleExchange.next.customerBringsDeposit)
+        assertNull(afterBottleExchange.next.paymentMethod)
+        assertEquals(6990L, (afterBottleExchange.reply as OrderReply.ChoosePayment).totalCents)
+
+        // (c) emitPlaceOrder ("1" no REVIEW) com outro endereço salvo: preserva endereço digitado e pede pagamento atualizado.
+        val inReview = reviewState(
+            cart = listOf(heinekenLine(priceCents = 6490L)),
+            paymentMethod = PaymentMethod.CASH,
+            cashChangeForCents = 10_000L,
+            orderKey = "bot-keep-rev",
+        ).copy(customerBringsDeposit = null, address = "Rua das Flores, 120", addressLocked = false)
+        assertFalse(inReview.addressLocked)
+        val askedFromReview = machine.handle(inReview, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedFromReview.next.step)
+        assertTrue(askedFromReview.menuRebuilt)
+        assertTrue(askedFromReview.next.addressLocked)
+        val afterReviewBottle = machine.handle(askedFromReview.next, OrderInput("2"), withOtherSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, afterReviewBottle.next.step)
+        assertEquals("Rua das Flores, 120", afterReviewBottle.next.address)
+        assertEquals(AdegaTestFixture.nbCentro.id, afterReviewBottle.next.neighborhoodId)
+        assertEquals(false, afterReviewBottle.next.customerBringsDeposit)
+        assertNull(afterReviewBottle.next.paymentMethod)
+        assertNull(afterReviewBottle.next.cashChangeForCents)
+        assertEquals(7490L, (afterReviewBottle.reply as OrderReply.ChoosePayment).totalCents)
+
+        // (d) openReview após localização + complemento: preserva pino e complemento ao responder casco.
+        val inPaymentWithPin = inPaymentNoSaved.copy(
+            orderKey = "bot-keep-pin",
+            address = "$LOCATION_PLACEHOLDER — Casa 48",
+            hasLocationPin = true,
+        )
+        val askedPin = machine.handle(inPaymentWithPin, OrderInput("1"), noSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedPin.next.step)
+        assertTrue(askedPin.next.addressLocked)
+        val afterPinBottle = machine.handle(askedPin.next, OrderInput("2"), noSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, afterPinBottle.next.step)
+        assertTrue(afterPinBottle.next.hasLocationPin)
+        assertEquals("$LOCATION_PLACEHOLDER — Casa 48", afterPinBottle.next.address)
+        assertEquals(AdegaTestFixture.nbCentro.id, afterPinBottle.next.neighborhoodId)
+        assertEquals(7490L, (afterPinBottle.reply as OrderReply.ChoosePayment).totalCents)
+
+        // (e) emitPlaceOrder quando o bairro foi pausado junto com o casco: proceedAfterBottle ainda manda para NEIGHBORHOOD.
+        val pausedDepositCtx = AdegaTestFixture.context(
+            catalog = depositCatalog,
+            neighborhoods = AdegaTestFixture.neighborhoods.map {
+                if (it.id == AdegaTestFixture.nbCentro.id) it.copy(active = false) else it
+            },
+        )
+        val askedPaused = machine.handle(inReview, OrderInput("1"), pausedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedPaused.next.step)
+        assertTrue(askedPaused.next.addressLocked)
+        val afterPausedBottle = machine.handle(askedPaused.next, OrderInput("1"), pausedDepositCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.NEIGHBORHOOD, afterPausedBottle.next.step)
+    }
+
+    @Test
     fun `startRepeatLastOrder preserves location pin instead of jumping to REPEAT_ADDRESS`() {
         val lastOrder = OrderWithItems(
             order = AdegaTestFixture.sampleOrder(status = OrderStatus.DELIVERED),

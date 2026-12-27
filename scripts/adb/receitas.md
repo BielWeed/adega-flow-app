@@ -15,7 +15,7 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 
 ## R2 — Abrir o app do projeto
 - Comandos: `"$ADB_CMD" shell am start -n "$MAIN"`
-- Verificação: `.foco` contém `com.barberflow.app`; R1 mostra a tela inicial.
+- Verificação: `.foco` contém `com.adegaflow.app`; R1 mostra a tela inicial.
 - Fallback: `"$ADB_CMD" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1`.
 
 ## R3 — Toque seguro
@@ -41,14 +41,14 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 
 ## R7 — Reativar listener de notificações do projeto
 - Comandos: `"$ADB_CMD" shell cmd notification disallow_listener "$LISTENER"`; sleep 2; `"$ADB" -s $P shell cmd notification allow_listener $L`
-- **Na HyperOS, o cmd SÓ rebinda com o app em PRIMEIRO PLANO**: 1) `am start` do app; 2) ciclo disallow/allow; 3) `MSYS_NO_PATHCONV=1 cmd notification post -S bigtext -t teste tag "ping"` para forçar a conexão; 4) verificar. Se ainda não: toggle real em `android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` → Barber Flow → Desativar/Permitir (dialog "Perigo": radio + OK).
-- A HyperOS pode MATAR o app em segundo plano (SmartPower) — antes de testar o bot, `am start` do app e considere `dumpsys deviceidle whitelist +com.barberflow.app`.
+- **Na HyperOS, o cmd SÓ rebinda com o app em PRIMEIRO PLANO**: 1) `am start` do app; 2) ciclo disallow/allow; 3) `MSYS_NO_PATHCONV=1 cmd notification post -S bigtext -t teste tag "ping"` para forçar a conexão; 4) verificar. Se ainda não: toggle real em `android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS` → Adega Flow → Desativar/Permitir (dialog "Perigo": radio + OK).
+- A HyperOS pode MATAR o app em segundo plano (SmartPower) — antes de testar o bot, `am start` do app e considere `dumpsys deviceidle whitelist +com.adegaflow.app`.
 - Verificação: `dumpsys activity service $LISTENER` mostra `SERVICE ... pid=` (0 ServiceRecord em `dumpsys activity services` é normal quando o sistema ainda não conectou).
 - Nota: às vezes o primeiro ciclo não rebinda na HyperOS — repetir uma vez (confiado em 20/09).
 
 ## R8 — Instalar o APK debug do projeto
 - Comandos: `bash scripts/install-debug-apk.sh` (já exige 1 dispositivo e usa `install -r`).
-- Verificação: `dumpsys package com.barberflow.app | grep -m1 versionName` + R2 abre a versão nova + `firstInstallTime` intacto.
+- Verificação: `dumpsys package com.adegaflow.app | grep -m1 versionName` + R2 abre a versão nova + `firstInstallTime` intacto.
 - Fallback: falha de assinatura → relatar ao dono. PROIBIDO resolver com uninstall.
 
 ## R9 — Reabrir app após atualização (regra do listener)
@@ -58,14 +58,14 @@ Formato de cada receita: Objetivo / Pré-requisitos / Comandos / Verificação d
 - Objetivo: dev autônomo — o agente compila, instala, testa e lê os logs sem abrir a IDE.
 - Comandos (1 ciclo = 1 VER + 1 leitura de log; build sempre explícito fora do ciclo.sh):
   1. `cd android-app && cmd //c "gradlew.bat assembleDebug --console=plain"` (ou `./gradlew assembleDebug`)
-  2. `bash scripts/adb/ciclo.sh` — limpa logcat, `install -r` (valida 1 dispositivo), `am start`, VER `posdeploy` e triagem de log (AndroidRuntime:E, *:E com grep barberflow/ANR).
-- Verificação: `.foco` contém com.barberflow.app; log sem FATAL/crash; VER pós-deploy mostra a tela esperada.
+  2. `bash scripts/adb/ciclo.sh` — limpa logcat, `install -r` (valida 1 dispositivo), `am start`, VER `posdeploy` e triagem de log (AndroidRuntime:E, *:E com grep adegaflow/barberflow/ANR).
+- Verificação: `.foco` contém `com.adegaflow.app`; log sem FATAL/crash; VER pós-deploy mostra a tela esperada.
 - Fallback: crash no log → R11 ANTES de qualquer nova ação; erro de compilação → corrigir o Kotlin, nunca re-buildar em loop (máx. 3 ciclos).
 - PROIBIDO: pular a leitura de log pós-instalação; re-buildar sem ler o erro.
 
 ## R11 — Triagem de crash/ANR
 - Comandos: `"$ADB_CMD" logcat -d -t 400 AndroidRuntime:E CRASH:E "*:S"` | se buffer perdido: `dumpsys dropbox --print | grep -A25 data_app_crash`.
-- Fluxo: identificar a linha `com.barberflow.app` no stacktrace → mapear para o arquivo Kotlin → corrigir → voltar ao R10. Anexar o trecho do log ao relato.
+- Fluxo: identificar a linha `com.barberflow.app` (pacote Kotlin) no stacktrace → mapear para o arquivo Kotlin → corrigir → voltar ao R10. Anexar o trecho do log ao relato.
 
 ## R12 — Emulador (quando existir AVD utilizável)
 - Criar imagem/AVD via cmdline-tools do SDK (`sdkmanager "system-images;android-34;google_apis;x86_64"`; `avdmanager create avd`).
