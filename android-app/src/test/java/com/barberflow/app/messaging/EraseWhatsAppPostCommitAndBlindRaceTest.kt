@@ -1099,9 +1099,9 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
                 OperationalIdentitySource.SHORTCUT,
                 "Ana",
                 listOf(
-                    OperationalEvent("er-gate-1", "1", clock, own = false),
-                    OperationalEvent("er-gate-2", "apagar", clock + 1L, own = false),
-                    OperationalEvent("er-gate-3", "1", clock + 2L, own = false),
+                    OperationalEvent("er-gate-1", "1", clock - 2L, own = false),
+                    OperationalEvent("er-gate-2", "apagar", clock - 1L, own = false),
+                    OperationalEvent("er-gate-3", "1", clock, own = false),
                 ),
             ),
         )
