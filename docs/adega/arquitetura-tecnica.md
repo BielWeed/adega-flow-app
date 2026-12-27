@@ -227,7 +227,7 @@ START
        │                                                               ──► NEIGHBORHOOD
        │                                  ──► PAYMENT (força Pix se newNumberPixFirst && cliente novo)
        │                                        └─ Dinheiro ──► CASH_CHANGE
-       │                                  ──► ORDER_REVIEW (1 Confirmar · 2 Carrinho · 3 Endereço/Pgto · 0 Loja)
+       │                                  ──► ORDER_REVIEW (1 Confirmar pedido · 2 Alterar itens · 3 Alterar pagamento · 4 Alterar endereço · 0 Menu principal)
        │                                        ──► CONFIRMING ──► COMPLETE (grava pedido + envia #N + prazo + Pix)
        ├─ 2 Repetir último pedido (só se houver pedido anterior válido; revalida estoque/preço) ──► CART_MORE / ADDRESS_CHOICE
        ├─ 3 Ver status (ou palavra STATUS em qualquer etapa) ──► responde sem perder carrinho

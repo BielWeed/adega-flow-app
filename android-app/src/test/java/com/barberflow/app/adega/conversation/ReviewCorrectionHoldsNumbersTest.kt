@@ -88,7 +88,7 @@ class ReviewCorrectionHoldsNumbersTest {
         val payment = step(reviewState(hasLocationPin = true), "3", ctx)
         assertEquals(OrderStep.PAYMENT, payment.next.step)
         assertTrue("a escolha do pagamento reaberta segura os números até sair", payment.menuRebuilt)
-        assertTrue("trava o endereço para evitar rajada de número da casa", payment.next.addressLocked)
+        assertFalse("não sobrecarrega addressLocked em pedido que veio sem trava", payment.next.addressLocked)
         assertTrue("mantém o pino de localização", payment.next.hasLocationPin)
         assertEquals(AdegaTestFixture.nbVilaNova.id, payment.next.neighborhoodId)
         assertEquals("Av. Brasil, 450", payment.next.address)
@@ -102,15 +102,15 @@ class ReviewCorrectionHoldsNumbersTest {
         val payment = step(reviewState(hasLocationPin = true), "3", ctx)
         val held = ctx.copy(screenUndelivered = true)
 
-        for (number in listOf("1", "2", "3", "4")) {
-            val attempt = step(payment.next, number, held)
-            assertEquals("número $number não pode trocar o pagamento antes da tela sair", OrderStep.PAYMENT, attempt.next.step)
-            assertNull("número $number não pode gravar pagamento", attempt.next.paymentMethod)
-            assertNull("número $number não pode confirmar resumo", attempt.next.reviewedTotalCents)
+        for (input in listOf("1", "2", "3", "4", "voltar")) {
+            val attempt = step(payment.next, input, held)
+            assertEquals("entrada '$input' não pode sair do pagamento antes da tela sair", OrderStep.PAYMENT, attempt.next.step)
+            assertNull("entrada '$input' não pode gravar pagamento", attempt.next.paymentMethod)
+            assertNull("entrada '$input' não pode confirmar resumo", attempt.next.reviewedTotalCents)
             assertEquals(AdegaTestFixture.nbVilaNova.id, attempt.next.neighborhoodId)
             assertEquals("Av. Brasil, 450", attempt.next.address)
             assertTrue(attempt.next.hasLocationPin)
-            assertTrue(attempt.next.addressLocked)
+            assertFalse(attempt.next.addressLocked)
             assertTrue(attempt.menuRebuilt)
             assertFalse(attempt.unrecognizedInput)
         }
@@ -122,7 +122,7 @@ class ReviewCorrectionHoldsNumbersTest {
         assertEquals(AdegaTestFixture.nbVilaNova.id, delivered.next.neighborhoodId)
         assertEquals("Av. Brasil, 450", delivered.next.address)
         assertTrue(delivered.next.hasLocationPin)
-        assertTrue(delivered.next.addressLocked)
+        assertFalse(delivered.next.addressLocked)
     }
 
     // ---------- C5a: Alterar endereço (com endereço salvo) ----------

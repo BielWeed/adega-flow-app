@@ -300,14 +300,14 @@ class AbandonedOrderTest {
     // ---------- alterar pagamento no resumo ----------
 
     @Test
-    fun `changing payment at the summary keeps neighborhood, address and location pin with address locked`() {
+    fun `changing payment at the summary keeps neighborhood, address, location pin and addressLocked flag`() {
         val ctx = AdegaTestFixture.context()
         val change = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), ctx)
         assertEquals(OrderStep.PAYMENT, change.next.step)
         assertEquals(AdegaTestFixture.nbCentro.id, change.next.neighborhoodId)
         assertEquals("Rua das Flores, 120", change.next.address)
         assertTrue("mantém o pino de localização", change.next.hasLocationPin)
-        assertTrue("trava o endereço para dígito não virar número da casa", change.next.addressLocked)
+        assertFalse("não sobrecarrega addressLocked quando veio false", change.next.addressLocked)
         assertTrue("reabre a lista numerada de pagamento", change.menuRebuilt)
         assertNull(change.next.paymentMethod)
         assertNull(change.next.cashChangeForCents)
@@ -320,7 +320,10 @@ class AbandonedOrderTest {
         assertEquals(AdegaTestFixture.nbCentro.id, reviewed.next.neighborhoodId)
         assertEquals("Rua das Flores, 120", reviewed.next.address)
         assertTrue(reviewed.next.hasLocationPin)
-        assertTrue(reviewed.next.addressLocked)
+        assertFalse(reviewed.next.addressLocked)
+
+        val changeLocked = reply(draftAt(OrderStep.REVIEW, pin = true).copy(addressLocked = true), OrderInput("3"), ctx)
+        assertTrue("preserva addressLocked = true quando já estava travado", changeLocked.next.addressLocked)
     }
 
     @Test
@@ -346,7 +349,7 @@ class AbandonedOrderTest {
         val change = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), ctx)
         assertEquals(OrderStep.PAYMENT, change.next.step)
         assertTrue(change.menuRebuilt)
-        assertTrue(change.next.addressLocked)
+        assertFalse(change.next.addressLocked)
         assertEquals(AdegaTestFixture.nbCentro.id, change.next.neighborhoodId)
         assertEquals("Rua das Flores, 120", change.next.address)
         assertTrue(change.next.hasLocationPin)
@@ -377,10 +380,19 @@ class AbandonedOrderTest {
                 savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
             ),
         )
-        val payWithSaved = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), savedCtx)
-        assertEquals(OrderStep.PAYMENT, payWithSaved.next.step)
-        assertTrue(payWithSaved.next.addressLocked)
-        val backToChoice = reply(payWithSaved.next, OrderInput("voltar"), savedCtx)
+        // Cliente com endereço salvo que digitou outro endereço/pino (addressLocked = false) volta para o complemento.
+        val paySavedOther = reply(draftAt(OrderStep.REVIEW, pin = true), OrderInput("3"), savedCtx)
+        assertEquals(OrderStep.PAYMENT, paySavedOther.next.step)
+        assertFalse(paySavedOther.next.addressLocked)
+        val backSavedOther = reply(paySavedOther.next, OrderInput("voltar"), savedCtx)
+        assertEquals(OrderStep.ADDRESS_LOCATION_COMPLEMENT, backSavedOther.next.step)
+        assertTrue(backSavedOther.next.hasLocationPin)
+
+        // Cliente que escolheu o endereço salvo (addressLocked = true) volta para ADDRESS_CHOICE.
+        val paySavedLocked = reply(draftAt(OrderStep.REVIEW, pin = false).copy(addressLocked = true), OrderInput("3"), savedCtx)
+        assertEquals(OrderStep.PAYMENT, paySavedLocked.next.step)
+        assertTrue(paySavedLocked.next.addressLocked)
+        val backToChoice = reply(paySavedLocked.next, OrderInput("voltar"), savedCtx)
         assertEquals(OrderStep.ADDRESS_CHOICE, backToChoice.next.step)
     }
 
