@@ -56,14 +56,36 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
     fun `large font 2x keeps 48dp touch targets`() {
         semearElenco()
         abrirTela(escala = 2f)
-        // A 2x o cabeçalho, o cartão do robô e a busca ocupam quase a tela: só o começo da lista existe (a lista é preguiçosa).
+        // A 2x o cabeçalho, o cartão do robô, a busca, os filtros e o botão Novo cliente ficam no alto, acima do 1º card.
         mostra("Trazer dos contatos", "Novo cliente")
         mostra("Buscar")
         naoMostra("Buscar por nome ou telefone")
         confereToque("tela 2x")
+        val busca = campoDeBusca().boundsInRoot
+        val novoCliente = clickableWithText(ClientesTextos.BOTAO_NOVO_CLIENTE).boundsInRoot
+        val primeiroCard = clickableWithText("+55 34 99877-1203").boundsInRoot
+        assertTrue(
+            "tela 2x: Novo cliente ($novoCliente) não pode cobrir a busca ($busca)",
+            busca.bottom <= novoCliente.top + 0.5f,
+        )
+        assertTrue(
+            "tela 2x: Novo cliente ($novoCliente) fica acima do 1º card ($primeiroCard)",
+            novoCliente.bottom <= primeiroCard.top + 0.5f,
+        )
         clicar("Com você")
         mostra("Instalação")
         confereToque("com você 2x")
+        val buscaComVoce = campoDeBusca().boundsInRoot
+        val novoComVoce = clickableWithText(ClientesTextos.BOTAO_NOVO_CLIENTE).boundsInRoot
+        val primeiroComVoce = clickableWithText("Renato Dias").boundsInRoot
+        assertTrue(
+            "com você 2x: Novo cliente ($novoComVoce) não pode cobrir a busca ($buscaComVoce)",
+            buscaComVoce.bottom <= novoComVoce.top + 0.5f,
+        )
+        assertTrue(
+            "com você 2x: Novo cliente ($novoComVoce) fica acima do 1º card ($primeiroComVoce)",
+            novoComVoce.bottom <= primeiroComVoce.top + 0.5f,
+        )
     }
 
     // ---- As fotos do desenho (só com BF_CAPTURAS) ------------------------------------------------------------------------------

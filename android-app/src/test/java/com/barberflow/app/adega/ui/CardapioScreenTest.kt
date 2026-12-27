@@ -1430,4 +1430,45 @@ class CardapioScreenTest : ShellHarness() {
         val snap = awaitDb({ repo.snapshot() }, { it.product("p1")?.active == false })
         assertFalse("um toque de verdade arquiva o produto", snap.product("p1")!!.active)
     }
+
+    @Test
+    fun `at fontScale 2f add product button sits inline above first product without overlapping`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p1", "cat-beer", "Heineken 350 ml", isAlcoholic = true, inStock = true, sortOrder = 1))
+            repo.saveVariant(ProductVariant("v1", "p1", "Lata", naturalPriceCents = 650L, coldPriceCents = 690L))
+        }
+
+        ShellTestActivity.fontScale = 2f
+        val activity = launchCardapio()
+        activity.shows("Cervejas", "+ Produto", "Heineken 350 ml")
+
+        fun clickableNode(label: String): SemanticsNode =
+            roots(activity).asReversed().flatMap { it.walk().toList() }.first { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child -> child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } }
+            }
+
+        val categoriesBounds = clickableNode("Cervejas").boundsInRoot
+        val addBounds = clickableNode("+ Produto").boundsInRoot
+        val firstProductBounds = clickableNode("Heineken 350 ml").boundsInRoot
+
+        assertTrue(
+            "em 2x '+ Produto' ($addBounds) deve ficar abaixo das categorias ($categoriesBounds)",
+            categoriesBounds.bottom <= addBounds.top + 0.5f,
+        )
+        assertTrue(
+            "em 2x '+ Produto' ($addBounds) deve ficar acima do 1º produto ($firstProductBounds) sem sobrepor",
+            addBounds.bottom <= firstProductBounds.top + 0.5f,
+        )
+        val density = activity.resources.displayMetrics.density
+        assertTrue(
+            "em 2x '+ Produto' precisa ter altura mínima de 48dp; teve ${addBounds.height / density}dp",
+            addBounds.height / density >= 47.5f,
+        )
+
+        activity.click("+ Produto")
+        activity.shows("Novo produto", "Nome do produto")
+    }
 }
