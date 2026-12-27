@@ -14,6 +14,9 @@ import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.podeRemoverDe
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.messaging.OrderAlerts
+import com.barberflow.app.messaging.OrderNotice
+import com.barberflow.app.messaging.OrderNoticeKind
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.StoreRequestThrottle
 import kotlinx.coroutines.runBlocking
@@ -366,6 +369,35 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         esperar("a folha fechou") { !aberta }
         assertNull(bandeja.getNotification(chatBruno.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
         assertNotNull(bandeja.getNotification(chatGustavo.conversationId, StoreRequestAlerts.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun `apagar dados cancels OrderAlerts for open and closed orders of the client and leaves other clients intact`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val bandeja = shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+        val brunoAberto = pedidoDe(bruno.id, "09:00", "2026-12-20", status = "NEW")
+        val brunoFechado = pedidoDe(bruno.id, "10:00", "2026-12-03", status = "DELIVERED")
+        val gustavoAberto = pedidoDe(gustavo.id, "09:05", "2026-12-20", status = "NEW")
+        semear(listOf(bruno, gustavo), pedidos = listOf(brunoAberto, brunoFechado, gustavoAberto))
+        for (pedido in listOf(brunoAberto, brunoFechado, gustavoAberto)) {
+            val nome = if (pedido.clientId == bruno.id) bruno.name else gustavo.name
+            assertTrue(OrderAlerts(app).raise(OrderNotice(OrderNoticeKind.CREATED, pedido.id, pedido.orderNumber, nome, 1_500L, "Centro")))
+            assertTrue(OrderAlerts(app).raise(OrderNotice(OrderNoticeKind.CANCELLED, pedido.id, pedido.orderNumber, nome, 1_500L, "Centro")))
+        }
+        abrir(bruno)
+        clicar("Apagar dados")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
+        clicar("Confirmar exclusão")
+        esperar("os dados foram apagados") { clienteNoBanco(bruno.id)?.anonymizedAt != null }
+        esperar("a folha fechou") { !aberta }
+
+        assertNull(bandeja.getNotification("novo:${brunoAberto.id}", OrderAlerts.NOTIFICATION_ID))
+        assertNull(bandeja.getNotification("cancelado:${brunoAberto.id}", OrderAlerts.NOTIFICATION_ID))
+        assertNull(bandeja.getNotification("novo:${brunoFechado.id}", OrderAlerts.NOTIFICATION_ID))
+        assertNull(bandeja.getNotification("cancelado:${brunoFechado.id}", OrderAlerts.NOTIFICATION_ID))
+        assertNotNull(bandeja.getNotification("novo:${gustavoAberto.id}", OrderAlerts.NOTIFICATION_ID))
+        assertNotNull(bandeja.getNotification("cancelado:${gustavoAberto.id}", OrderAlerts.NOTIFICATION_ID))
     }
 
     @Test

@@ -1118,4 +1118,246 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         assertFalse(prefs.contains("diagnostic_client_id"))
         assertFalse(prefs.contains("diagnostic_conversation_id"))
     }
+
+    @Test
+    fun `whatsapp apagar cancels OrderAlerts for open and closed orders post-commit without touching other clients`() = runBlocking {
+        db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana", phone = "11999990001", nameConfirmed = true))
+        db.dao().saveClient(ClientEntity(id = "cli-bia", name = "Bia", phone = "11999990002", nameConfirmed = true))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatAnaExclusive,
+                displayLabel = "Ana",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+            ),
+        )
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatSharedOrder,
+                displayLabel = "Bia",
+                clientId = "cli-bia",
+                paused = false,
+                lastSeenAt = clock,
+            ),
+        )
+        db.orders().insertOrder(sampleOrder("ord-ana-open", 1, "cli-ana", chatAnaExclusive, status = "NEW"))
+        db.orders().insertOrder(sampleOrder("ord-ana-closed", 2, "cli-ana", chatSharedOrder, status = "DELIVERED"))
+        db.orders().insertOrder(sampleOrder("ord-bia-open", 3, "cli-bia", chatSharedOrder, status = "NEW"))
+
+        for (id in listOf("ord-ana-open", "ord-ana-closed", "ord-bia-open")) {
+            val name = if (id.startsWith("ord-bia")) "Bia" else "Ana"
+            assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CREATED, id, 1, name, 1_500L, "Centro")))
+            assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CANCELLED, id, 1, name, 1_500L, "Centro")))
+        }
+
+        val erasedOrders = mutableListOf<List<String>>()
+        val sawInTransaction = AtomicBoolean(true)
+        val sawMutexLocked = AtomicBoolean(false)
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = settings(),
+            conversationEngine = ProductionOrderEngine,
+            onClientErasedOrders = { ids ->
+                sawInTransaction.set(db.inTransaction())
+                sawMutexLocked.set(DataMaintenanceLock.processingMutex.isLocked)
+                erasedOrders += ids
+                OrderAlerts.cancelForOrders(context, ids)
+            },
+        )
+
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-er-1", "apagar", clock, own = false)),
+                ),
+            ),
+        )
+        assertTrue(erasedOrders.isEmpty())
+        assertNotNull(shadowOf(manager).getNotification("novo:ord-ana-open", OrderAlerts.NOTIFICATION_ID))
+
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-er-2", "1", clock, own = false)),
+                ),
+            ),
+        )
+        assertNotNull(db.dao().client("cli-ana")?.anonymizedAt)
+        assertEquals(1, erasedOrders.size)
+        assertEquals(setOf("ord-ana-open", "ord-ana-closed"), erasedOrders.single().toSet())
+        assertFalse("onClientErasedOrders deve rodar fora de db.withTransaction", sawInTransaction.get())
+        assertTrue("onClientErasedOrders deve rodar sob processingMutex", sawMutexLocked.get())
+
+        assertNull(shadowOf(manager).getNotification("novo:ord-ana-open", OrderAlerts.NOTIFICATION_ID))
+        assertNull(shadowOf(manager).getNotification("cancelado:ord-ana-open", OrderAlerts.NOTIFICATION_ID))
+        assertNull(shadowOf(manager).getNotification("novo:ord-ana-closed", OrderAlerts.NOTIFICATION_ID))
+        assertNull(shadowOf(manager).getNotification("cancelado:ord-ana-closed", OrderAlerts.NOTIFICATION_ID))
+        assertNotNull(shadowOf(manager).getNotification("novo:ord-bia-open", OrderAlerts.NOTIFICATION_ID))
+        assertNotNull(shadowOf(manager).getNotification("cancelado:ord-bia-open", OrderAlerts.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun `whatsapp apagar rolled back by StaleBatchException preserves OrderAlerts`() = runBlocking {
+        db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana", phone = "11999990001", nameConfirmed = true))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatAnaExclusive,
+                displayLabel = "Ana",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+            ),
+        )
+        db.orders().insertOrder(sampleOrder("ord-ana-rb-open", 1, "cli-ana", chatAnaExclusive, status = "NEW"))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CREATED, "ord-ana-rb-open", 1, "Ana", 1_500L, "Centro")))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CANCELLED, "ord-ana-rb-open", 1, "Ana", 1_500L, "Centro")))
+
+        val stale = AtomicBoolean(false)
+        val innerEngine = ProductionOrderEngine
+        val staleAfterEraseEngine = object : InboundConversationEngine by innerEngine {
+            override fun open(
+                db: AppDatabase,
+                isBlocked: suspend (conversationId: String) -> Boolean,
+            ): InboundConversationCoordinator {
+                val delegate = innerEngine.open(db, isBlocked)
+                return object : InboundConversationCoordinator {
+                    override suspend fun process(
+                        turn: InboundTurn,
+                        preservePendingPrompt: Boolean,
+                    ): InboundTurnResult {
+                        val result = delegate.process(turn, preservePendingPrompt)
+                        if (result.erasedOrderIds.isNotEmpty()) {
+                            stale.set(true)
+                        }
+                        return result
+                    }
+                }
+            }
+        }
+
+        val erasedOrderCalls = AtomicInteger(0)
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = settings(),
+            snapshotCurrent = { !stale.get() },
+            conversationEngine = staleAfterEraseEngine,
+            onClientErasedOrders = {
+                erasedOrderCalls.incrementAndGet()
+                OrderAlerts.cancelForOrders(context, it)
+            },
+        )
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-rb-1", "apagar", clock, own = false)),
+                ),
+            ),
+        )
+        clock += 1_000L
+        assertNull(
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-rb-2", "1", clock, own = false)),
+                ),
+            ),
+        )
+        assertTrue(stale.get())
+        assertNull(db.dao().client("cli-ana")?.anonymizedAt)
+        assertEquals(0, erasedOrderCalls.get())
+        assertNotNull(shadowOf(manager).getNotification("novo:ord-ana-rb-open", OrderAlerts.NOTIFICATION_ID))
+        assertNotNull(shadowOf(manager).getNotification("cancelado:ord-ana-rb-open", OrderAlerts.NOTIFICATION_ID))
+    }
+
+    @Test
+    fun `whatsapp apagar in the same batch after order creation suppresses OrderCreated and reports erased orderId`() = runBlocking {
+        seedAdegaCatalog(db)
+        val ms = settings()
+        val chatAna = chatAnaExclusive
+        val setupProc = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = ms,
+            conversationEngine = ProductionOrderEngine,
+        )
+        ADEGA_UNTIL_REVIEW.forEachIndexed { idx, body ->
+            clock += 1_000L
+            assertEquals(
+                SendResult.Sent,
+                setupProc.process(
+                    OperationalBatch(
+                        chatAna,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Ana",
+                        listOf(OperationalEvent("oa-same-setup-$idx", body, clock, own = false)),
+                    ),
+                ),
+            )
+        }
+        assertEquals("REVIEW", db.dao().conversation(chatAna)?.step)
+        val anaClientId = requireNotNull(db.dao().messagingBinding(chatAna)?.clientId)
+        val deliveredCreated = mutableListOf<String>()
+        val erasedOrders = mutableListOf<String>()
+        val batchProc = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = ms,
+            conversationEngine = ProductionOrderEngine,
+            onOwnerNotice = { notice ->
+                if (notice is OwnerNotice.OrderCreated) deliveredCreated += notice.orderId
+                OwnerNoticeDelivery.deliver(context, db, notice)
+            },
+            onClientErasedOrders = { ids ->
+                erasedOrders += ids
+                OrderAlerts.cancelForOrders(context, ids)
+            },
+        )
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            batchProc.process(
+                OperationalBatch(
+                    chatAna,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(
+                        OperationalEvent("oa-same-1", "1", clock - 2L, own = false),
+                        OperationalEvent("oa-same-2", "apagar", clock - 1L, own = false),
+                        OperationalEvent("oa-same-3", "1", clock, own = false),
+                    ),
+                ),
+            ),
+        )
+        assertNotNull(db.dao().client(anaClientId)?.anonymizedAt)
+        val createdOrder = db.orders().openOrdersForClient(anaClientId).single()
+        assertTrue("OrderCreated do mesmo lote não deve ser entregue após APAGAR", deliveredCreated.isEmpty())
+        assertEquals(listOf(createdOrder.id), erasedOrders)
+        assertNull(shadowOf(manager).getNotification("novo:${createdOrder.id}", OrderAlerts.NOTIFICATION_ID))
+    }
 }

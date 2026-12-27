@@ -202,6 +202,8 @@ internal data class OwnerEraseOutcome(
     val boundConversationIds: List<String> = emptyList(),
     /** Conversas exclusivas do cliente (vínculos e pedidos sem outro cliente ativo), apuradas na mesma transação. */
     val exclusiveConversationIds: List<String> = emptyList(),
+    /** Todos os pedidos do cliente (abertos e fechados) apurados antes da anonimização (para limpar `OrderAlerts`). */
+    val orderIds: List<String> = emptyList(),
 )
 
 class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
@@ -263,6 +265,7 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
             val ordersDao = db.orders()
             val boundConversationIds = db.clientesDao().bindingsOfClientAll(clientId).map { it.conversationId }
             val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+            val orderIds = ordersDao.allOrderIdsForClient(clientId)
             val exclusiveConversationIds = (boundConversationIds + orderConversationIds)
                 .distinct()
                 .filter { convId -> customers.isConversationExclusiveToClient(convId, clientId) == 1 }
@@ -281,6 +284,7 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
                 result = eraseClientInTransaction(clientId, now, orderConversationIds),
                 boundConversationIds = boundConversationIds,
                 exclusiveConversationIds = exclusiveConversationIds,
+                orderIds = orderIds,
             )
         }
 
@@ -305,8 +309,9 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
             val ordersDao = db.orders()
             val boundConversationIds = db.clientesDao().bindingsOfClientAll(clientId).map { it.conversationId }
             // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL` e `conversationId = NULL`,
-            // coleta conversas vinculadas e dos pedidos e apura as exclusivas (sem outro cliente ativo).
+            // coleta conversas vinculadas, conversas e IDs de todos os pedidos (abertos e fechados) e apura as exclusivas.
             val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+            val orderIds = ordersDao.allOrderIdsForClient(clientId)
             val exclusiveConversationIds = (boundConversationIds + orderConversationIds)
                 .distinct()
                 .filter { convId -> customers.isConversationExclusiveToClient(convId, clientId) == 1 }
@@ -314,6 +319,7 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
                 result = eraseClientInTransaction(clientId, now, orderConversationIds),
                 boundConversationIds = boundConversationIds,
                 exclusiveConversationIds = exclusiveConversationIds,
+                orderIds = orderIds,
             )
         }
 

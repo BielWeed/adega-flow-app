@@ -10,8 +10,10 @@ import com.barberflow.app.adega.conversation.RoomOrderSessionStore
 import com.barberflow.app.adega.conversation.sample.SampleCatalog
 import com.barberflow.app.adega.data.OrderStore
 import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.domain.CreateOrderResult
+import com.barberflow.app.adega.domain.EraseResult
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.OrderStatus
@@ -442,5 +444,69 @@ class OrderAlertsTest : OwnerNoticeHarness() {
         OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCancelled(orderId)) // ainda NEW
         OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCancelled("nao-existe"))
         assertEquals(0, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test fun `cancelForOrders cancels novo and cancelado notices for listed orders only and ignores blanks and duplicates`() {
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CREATED, "o-1", 1, "Ana", 1_000L, "Centro")))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CANCELLED, "o-1", 1, "Ana", 1_000L, "Centro")))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CREATED, "o-2", 2, "Ana", 2_000L, "Centro")))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CREATED, "o-other", 3, "Bia", 3_000L, "Centro")))
+        assertTrue(OrderAlerts(context).raise(OrderNotice(OrderNoticeKind.CANCELLED, "o-other", 3, "Bia", 3_000L, "Centro")))
+        assertTrue(StoreRequestAlerts(context).raise(chat, "Lucas Teste"))
+
+        // Lista vazia ou só com espaços não toca em nada.
+        OrderAlerts.cancelForOrders(context, emptyList())
+        OrderAlerts.cancelForOrders(context, listOf("", "   "))
+        assertNotNull(orderPosted("novo:o-1"))
+        assertNotNull(orderPosted("cancelado:o-1"))
+        assertNotNull(orderPosted("novo:o-2"))
+        assertNotNull(orderPosted("novo:o-other"))
+        assertNotNull(orderPosted("cancelado:o-other"))
+        assertNotNull(storeRequestPosted(chat))
+
+        // Cancela os pedidos indicados (com espaços e duplicatas), sem tocar nos demais avisos.
+        OrderAlerts.cancelForOrders(context, listOf(" o-1 ", "o-1", "", "o-2"))
+        assertNull(orderPosted("novo:o-1"))
+        assertNull(orderPosted("cancelado:o-1"))
+        assertNull(orderPosted("novo:o-2"))
+        assertNull(orderPosted("cancelado:o-2"))
+        assertNotNull(orderPosted("novo:o-other"))
+        assertNotNull(orderPosted("cancelado:o-other"))
+        assertNotNull(storeRequestPosted(chat))
+    }
+
+    @Test fun `deliverOrder skips open and cancelled notices when client is anonymized or maintenance is active`() = runBlocking {
+        val openOrderId = placeOrder(chat)
+        val cancelledOrderId = placeOrder(otherChat)
+        manager.cancelAll()
+
+        // Cliente apagado com pedido aberto: deliverOrder nunca posta nome real (nem CREATED nem CANCELLED).
+        assertTrue(RoomCustomerRepository(db).eraseClientByOwner("client", clock + 120_000L) is EraseResult.Erased)
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCreated(openOrderId))
+        assertNull(orderPosted("novo:$openOrderId"))
+
+        // Pedido aberto de cliente apagado forçado para CANCELLED sem limpar clientId: também não vaza nome real.
+        val openRow = requireNotNull(db.orders().order(openOrderId))
+        db.orders().updateOrder(openRow.copy(status = OrderStatus.CANCELLED.name, cancelledAt = clock + 121_000L))
+        OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCancelled(openOrderId))
+        assertNull(orderPosted("cancelado:$openOrderId"))
+
+        // Durante manutenção ativa, deliverOrder não posta nem para cliente ativo.
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val maintenance = async(Dispatchers.IO) {
+            DataMaintenanceLock.withMaintenance {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        entered.await()
+        try {
+            OwnerNoticeDelivery.deliver(context, db, OwnerNotice.OrderCreated(cancelledOrderId))
+            assertNull(orderPosted("novo:$cancelledOrderId"))
+        } finally {
+            release.complete(Unit)
+            maintenance.await()
+        }
     }
 }

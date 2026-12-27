@@ -60,6 +60,9 @@ class OperationalMessageProcessor(
     // Pass by name only: conversas exclusivas do cliente apagado (`APAGAR`) via WhatsApp. Chamado DEPOIS que a transação
     // do lote gravou (ainda sob `DataMaintenanceLock.processingMutex`), nunca dentro dela nem após rollback.
     private val onClientErasedConversations: (List<String>) -> Unit = {},
+    // Pass by name only: todos os pedidos (abertos e fechados) do cliente apagado (`APAGAR`) via WhatsApp, para cancelar
+    // avisos `OrderAlerts` pós-commit (ainda sob `DataMaintenanceLock.processingMutex`), nunca dentro da transação nem após rollback.
+    private val onClientErasedOrders: (List<String>) -> Unit = {},
 ) {
     /** Linha de outbox preservada de um balão anterior (ex.: lista reconstruída ou pergunta do nome) tentada neste lote. */
     @Volatile
@@ -337,8 +340,9 @@ class OperationalMessageProcessor(
         }
         // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
         val ownerNotices = mutableListOf<OwnerNotice>()
-        // Conversas exclusivas e IDs de clientes apagados (`APAGAR`) dentro da transação; limpos só se ela gravar.
+        // Conversas exclusivas, pedidos e IDs de clientes apagados (`APAGAR`) dentro da transação; limpos só se ela gravar.
         val erasedExclusiveConversationIds = mutableListOf<String>()
+        val erasedOrderIds = mutableListOf<String>()
         val erasedClientIds = mutableListOf<String>()
         var expiredConfirmationClientId: String? = null
         val expiredConfirmationRows = mutableListOf<OutboxEntity>()
@@ -365,6 +369,7 @@ class OperationalMessageProcessor(
         val outcome = try { db.withTransaction {
             ownerNotices.clear()
             erasedExclusiveConversationIds.clear()
+            erasedOrderIds.clear()
             erasedClientIds.clear()
             expiredConfirmationClientId = null
             expiredConfirmationRows.clear()
@@ -1041,6 +1046,9 @@ class OperationalMessageProcessor(
                     if (result.erasedExclusiveConversationIds.isNotEmpty()) {
                         erasedExclusiveConversationIds += result.erasedExclusiveConversationIds
                     }
+                    if (result.erasedOrderIds.isNotEmpty()) {
+                        erasedOrderIds += result.erasedOrderIds
+                    }
                     result.erasedClientId?.takeIf { it.isNotBlank() }?.let { erasedClientIds += it }
                 }
                 if (!result.duplicate && result.reply != null) {
@@ -1192,6 +1200,7 @@ class OperationalMessageProcessor(
         } } catch (_: StaleBatchException) {
             ownerNotices.clear()
             erasedExclusiveConversationIds.clear()
+            erasedOrderIds.clear()
             erasedClientIds.clear()
             expiredConfirmationClientId = null
             expiredConfirmationRows.clear()
@@ -1210,7 +1219,14 @@ class OperationalMessageProcessor(
         val committedErasedClientIds = erasedClientIds.distinct()
         val committedErasedClientIdSet = committedErasedClientIds.toSet()
         val committedErasedConversations = erasedExclusiveConversationIds.distinct()
-        deliverOwnerNotices(ownerNotices)
+        val committedErasedOrders = erasedOrderIds.distinct()
+        val noticesToDeliver = if (committedErasedOrders.isEmpty()) {
+            ownerNotices
+        } else {
+            val erasedOrderSet = committedErasedOrders.toSet()
+            ownerNotices.filterNot { it is OwnerNotice.OrderCreated && it.orderId in erasedOrderSet }
+        }
+        deliverOwnerNotices(noticesToDeliver)
         expiredConfirmationClientId?.let { clientId ->
             recordUnsentConfirmationWarning(
                 clientId.takeIf { id -> id.isNotBlank() },
@@ -1245,6 +1261,7 @@ class OperationalMessageProcessor(
             }
         }
         deliverErasedConversations(committedErasedConversations)
+        deliverErasedOrders(committedErasedOrders)
 
         when (outcome) {
             TransactionOutcome.Nothing -> {
@@ -1550,6 +1567,17 @@ class OperationalMessageProcessor(
         if (conversationIds.isEmpty()) return
         try {
             onClientErasedConversations(conversationIds)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A limpeza do aviso é um extra: nunca pausa nem derruba o robô.
+        }
+    }
+
+    private fun deliverErasedOrders(orderIds: List<String>) {
+        if (orderIds.isEmpty()) return
+        try {
+            onClientErasedOrders(orderIds)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {

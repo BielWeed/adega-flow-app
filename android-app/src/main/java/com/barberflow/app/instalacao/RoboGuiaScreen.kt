@@ -149,6 +149,15 @@ internal suspend fun lerPausadoForaDaThreadPrincipal(read: () -> Boolean): Boole
  */
 internal suspend fun <T> lerForaDaThreadPrincipal(read: () -> T): T = withContext(Dispatchers.IO) { read() }
 
+/** Executa uma leitura de prefs/sistema mantendo [atual] em falha transitória ([RuntimeException]) sem matar o polling. */
+internal fun <T> lerOuManter(atual: T, read: () -> T): T = try {
+    read()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: RuntimeException) {
+    atual
+}
+
 /**
  * Tela "Ligar o robô do WhatsApp": passo a passo de 3 etapas no mesmo modelo visual de [BateriaScreen]
  * (aceitar o termo, liberar acesso às notificações e confirmar a conexão do serviço).
@@ -199,20 +208,41 @@ fun RoboGuiaScreen(
     }
 
     val atualizarEstados: suspend () -> Unit = {
-        val pausadoAgora = lerPausadoForaDaThreadPrincipal { settings.paused }
-        val (notificacoesAgora, whatsappBusinessAgora, avisosAgora) = lerForaDaThreadPrincipal {
-            Triple(
-                lerNotificacoesLiberadas(context),
-                isWhatsAppBusinessInstalled(context),
-                RobotAlerts.areAlertsEnabled(context),
-            )
+        val pausadoAgora = try {
+            lerPausadoForaDaThreadPrincipal { settings.paused }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            pausado
         }
-        val (termoAgora, acaoAgora) = lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
+        val notificacoesPrev = notificacoesLiberadas
+        val whatsappBusinessPrev = whatsappBusinessInstalado
+        val avisosPrev = avisosLigados
+        val (notificacoesAgora, whatsappBusinessAgora, avisosAgora) = try {
+            lerForaDaThreadPrincipal {
+                Triple(
+                    lerOuManter(notificacoesPrev) { lerNotificacoesLiberadas(context) },
+                    lerOuManter(whatsappBusinessPrev) { isWhatsAppBusinessInstalled(context) },
+                    lerOuManter(avisosPrev) { RobotAlerts.areAlertsEnabled(context) },
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            Triple(notificacoesPrev, whatsappBusinessPrev, avisosPrev)
+        }
+        val (termoAgora, acaoAgora) = try {
+            lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            termoAceito to acaoAvisos
+        }
         val lojaAgora = lerLojaCadastrada(db)
         lojaCadastrada = lojaAgora
         termoAceito = termoAgora
         notificacoesLiberadas = notificacoesAgora
-        servicoConectado = settings.listenerConnected
+        servicoConectado = lerOuManter(servicoConectado) { settings.listenerConnected }
         pausado = pausadoAgora
         whatsappBusinessInstalado = whatsappBusinessAgora
         avisosLigados = avisosAgora
