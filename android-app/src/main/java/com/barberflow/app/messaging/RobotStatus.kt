@@ -241,7 +241,11 @@ suspend fun readRobotStatus(
         val dao = db.dao()
         val bindings = dao.messagingBindings().first()
         val sessions = dao.conversations().first()
-        val anonymizedClientIds = db.adegaCustomers().anonymizedClientIds().toHashSet()
+        val anonymizedClientIds = if (sharedClientIds(bindings).isNotEmpty()) {
+            db.adegaCustomers().anonymizedClientIds().toHashSet()
+        } else {
+            emptySet()
+        }
         conversationStatusCounts(bindings, sessions, now, anonymizedClientIds)
     } catch (cancelled: CancellationException) {
         throw cancelled

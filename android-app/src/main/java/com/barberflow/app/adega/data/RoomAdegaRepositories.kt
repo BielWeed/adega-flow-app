@@ -196,6 +196,14 @@ class RoomStoreRepository(private val db: AppDatabase) : StoreRepository {
     override suspend fun timeZone(): ZoneId = resolveStoreTimeZone(db)
 }
 
+internal data class OwnerEraseOutcome(
+    val result: EraseResult,
+    /** Conversas vinculadas ao cliente no momento da transação (para encerrar `StoreRequestAlerts`). */
+    val boundConversationIds: List<String> = emptyList(),
+    /** Conversas exclusivas do cliente (vínculos e pedidos sem outro cliente ativo), apuradas na mesma transação. */
+    val exclusiveConversationIds: List<String> = emptyList(),
+)
+
 class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
     override suspend fun profile(clientId: String): CustomerProfile? =
         db.adegaCustomers().client(clientId)?.toCustomerProfile()
@@ -231,32 +239,50 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
      * deste cliente sai depois, e o texto dela não fica guardado. O APAGAR pedido pelo cliente no WhatsApp usa [eraseClient]:
      * a resposta que confirma o apagamento é dele e precisa sair.
      */
-    suspend fun eraseClientByOwner(clientId: String, now: Long): EraseResult = db.withTransaction {
-        // Conferido NESTA transação: o cliente pode ter pedido APAGAR depois de a tela ler o cadastro, e a confirmação que ele
-        // está para receber não pode ser cancelada.
-        val client = db.adegaCustomers().client(clientId) ?: return@withTransaction EraseResult.NotFound
-        if (client.anonymizedAt != null) {
-            return@withTransaction EraseResult.Erased(
-                anonymizedOrders = 0,
-                openOrdersKept = db.orders().openOrdersForClient(clientId).size,
+    suspend fun eraseClientByOwner(clientId: String, now: Long): EraseResult =
+        eraseClientByOwnerWithConversations(clientId, now).result
+
+    /**
+     * Variante interna que devolve, da MESMA transação do apagamento, os `conversationId`s vinculados e os exclusivos
+     * seguros (via `AdegaCustomerDao.isConversationExclusiveToClient`), evitando TOCTOU e duplicação de regra no chamador.
+     */
+    internal suspend fun eraseClientByOwnerWithConversations(clientId: String, now: Long): OwnerEraseOutcome =
+        db.withTransaction {
+            // Conferido NESTA transação: o cliente pode ter pedido APAGAR depois de a tela ler o cadastro, e a confirmação que ele
+            // está para receber não pode ser cancelada.
+            val customers = db.adegaCustomers()
+            val client = customers.client(clientId) ?: return@withTransaction OwnerEraseOutcome(EraseResult.NotFound)
+            if (client.anonymizedAt != null) {
+                return@withTransaction OwnerEraseOutcome(
+                    result = EraseResult.Erased(
+                        anonymizedOrders = 0,
+                        openOrdersKept = db.orders().openOrdersForClient(clientId).size,
+                    ),
+                )
+            }
+            val ordersDao = db.orders()
+            val boundConversationIds = db.clientesDao().bindingsOfClientAll(clientId).map { it.conversationId }
+            val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+            val exclusiveConversationIds = (boundConversationIds + orderConversationIds)
+                .distinct()
+                .filter { convId -> customers.isConversationExclusiveToClient(convId, clientId) == 1 }
+            customers.cancelUnsentOutboxForClient(clientId)
+            // Cancela linhas ainda pendentes/em envio em conversas desligadas referenciadas por pedidos do cliente,
+            // sem tocar em conversas que pertençam a outro cliente ativo.
+            for (conversationId in orderConversationIds) {
+                customers.cancelUnsentOutboxForExclusiveConversation(conversationId, clientId)
+            }
+            // Limpa/cancela confirmações `confirm:...|o:<orderId>` dos pedidos abertos mesmo em conversas já desligadas.
+            for (openOrder in ordersDao.openOrdersForClient(clientId)) {
+                ordersDao.cancelConfirmationsByOrderId(openOrder.id)
+                ordersDao.clearFinishedOrderConfirmationBodies(openOrder.id)
+            }
+            OwnerEraseOutcome(
+                result = eraseClient(clientId, now),
+                boundConversationIds = boundConversationIds,
+                exclusiveConversationIds = exclusiveConversationIds,
             )
         }
-        val ordersDao = db.orders()
-        val customers = db.adegaCustomers()
-        val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
-        customers.cancelUnsentOutboxForClient(clientId)
-        // Cancela linhas ainda pendentes/em envio em conversas desligadas referenciadas por pedidos do cliente,
-        // sem tocar em conversas que pertençam a outro cliente ativo.
-        for (conversationId in orderConversationIds) {
-            customers.cancelUnsentOutboxForExclusiveConversation(conversationId, clientId)
-        }
-        // Limpa/cancela confirmações `confirm:...|o:<orderId>` dos pedidos abertos mesmo em conversas já desligadas.
-        for (openOrder in ordersDao.openOrdersForClient(clientId)) {
-            ordersDao.cancelConfirmationsByOrderId(openOrder.id)
-            ordersDao.clearFinishedOrderConfirmationBodies(openOrder.id)
-        }
-        eraseClient(clientId, now)
-    }
 
     override suspend fun eraseClient(clientId: String, now: Long): EraseResult = db.withTransaction {
         val customers = db.adegaCustomers()

@@ -10,6 +10,24 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ERASE_CONFIRMATION_PREFIX_SQL
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Guarda de exclusividade de conversa para limpeza/coleta de `outbox` e avisos no apagamento: nenhum outro cliente ativo
+ * (`anonymizedAt IS NULL`) pode possuir vínculo, sessão ou qualquer pedido (aberto ou fechado) nessa conversa.
+ */
+private const val EXCLUSIVE_CONVERSATION_GUARD_SQL =
+    "NOT EXISTS (" +
+        "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+        "WHERE b.conversationId = :conversationId AND b.clientId != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+        "WHERE s.conversationId = :conversationId AND s.clientId != :clientId AND c.anonymizedAt IS NULL" +
+        ") " +
+        "AND NOT EXISTS (" +
+        "SELECT 1 FROM orders o JOIN clients c ON c.id = o.clientId " +
+        "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL" +
+        ")"
+
 @Dao
 interface CatalogDao {
     @Query("SELECT * FROM categories ORDER BY sortOrder, name, id")
@@ -373,52 +391,35 @@ interface AdegaCustomerDao {
     suspend fun clearFinishedOutboxBodiesForClient(clientId: String): Int
 
     /**
+     * Retorna 1 quando nenhum outro cliente ativo possui vínculo, sessão ou qualquer pedido (aberto ou fechado)
+     * nessa conversa, reutilizando exatamente [EXCLUSIVE_CONVERSATION_GUARD_SQL].
+     */
+    @Query("SELECT CASE WHEN $EXCLUSIVE_CONVERSATION_GUARD_SQL THEN 1 ELSE 0 END")
+    suspend fun isConversationExclusiveToClient(conversationId: String, clientId: String): Int
+
+    /**
      * Cancela linhas ainda não enviadas (`PENDING`/`UNCERTAIN`) de uma conversa desligada referenciada por pedido do cliente
-     * apagado, somente quando nenhum outro cliente ativo possui vínculo, sessão ou pedido aberto nessa conversa.
+     * apagado, somente quando nenhum outro cliente ativo possui vínculo, sessão ou pedido nessa conversa.
      */
     @Query(
         "UPDATE outbox SET state = 'CANCELLED' " +
             "WHERE conversationId = :conversationId " +
             "AND state IN ('PENDING', 'UNCERTAIN') " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
-            "WHERE b.conversationId = :conversationId AND b.clientId != :clientId AND c.anonymizedAt IS NULL" +
-            ") " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
-            "WHERE s.conversationId = :conversationId AND s.clientId != :clientId AND c.anonymizedAt IS NULL" +
-            ") " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM orders o JOIN clients c ON c.id = o.clientId " +
-            "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL " +
-            "AND o.status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY')" +
-            ")",
+            "AND $EXCLUSIVE_CONVERSATION_GUARD_SQL",
     )
     suspend fun cancelUnsentOutboxForExclusiveConversation(conversationId: String, clientId: String): Int
 
     /**
      * Limpa o corpo das mensagens encerradas (`SENT`/`FAILED`/`CANCELLED`/`MANUAL_NOTIFY`) de uma conversa desligada
      * referenciada por pedido do cliente apagado, somente quando nenhum outro cliente ativo possui vínculo, sessão ou pedido
-     * aberto nessa conversa. Preserva o texto fixo de confirmação do próprio APAGAR.
+     * nessa conversa. Preserva o texto fixo de confirmação do próprio APAGAR.
      */
     @Query(
         "UPDATE outbox SET body = '' " +
             "WHERE conversationId = :conversationId " +
             "AND state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
             "AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
-            "WHERE b.conversationId = :conversationId AND b.clientId != :clientId AND c.anonymizedAt IS NULL" +
-            ") " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
-            "WHERE s.conversationId = :conversationId AND s.clientId != :clientId AND c.anonymizedAt IS NULL" +
-            ") " +
-            "AND NOT EXISTS (" +
-            "SELECT 1 FROM orders o JOIN clients c ON c.id = o.clientId " +
-            "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL " +
-            "AND o.status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY')" +
-            ")",
+            "AND $EXCLUSIVE_CONVERSATION_GUARD_SQL",
     )
     suspend fun clearFinishedOutboxBodiesForExclusiveConversation(conversationId: String, clientId: String): Int
 

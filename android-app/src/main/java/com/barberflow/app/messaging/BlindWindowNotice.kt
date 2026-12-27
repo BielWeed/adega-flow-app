@@ -105,7 +105,6 @@ internal class BlindWindowNotice(
         cancelScheduledPostLocked()
         deliveryGeneration += 1L
         clearGeneration += 1L
-        lastClearDeliveryGeneration = deliveryGeneration
         cancelNotification()
         try {
             preferences.edit().clear().apply()
@@ -117,10 +116,13 @@ internal class BlindWindowNotice(
     /**
      * Remove conversas específicas (ex.: cliente apagado pela LGPD) sem afetar outros clientes na mesma janela.
      * Cancela imediatamente a notificação atual na bandeja (que ainda pode conter o nome removido) e, se sobrarem
-     * outras conversas na janela, persiste a lista restante com `commit()` e agenda a reemissão consolidada apenas com elas.
-     * Nunca lança.
+     * outras conversas na janela, persiste a lista restante com `commit()`. Só agenda reemissão se já havia postagem
+     * pendente ou notificação ativa na bandeja dentro da janela válida (`PENDING_MAX_AGE_MS`). Nunca lança.
      */
-    fun removeConversations(conversationIds: Collection<String>): Boolean = synchronized(LOCK) {
+    fun removeConversations(
+        conversationIds: Collection<String>,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = synchronized(LOCK) {
         try {
             val ids = conversationIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             if (ids.isEmpty()) return@synchronized false
@@ -128,18 +130,23 @@ internal class BlindWindowNotice(
             if (entries.isEmpty()) return@synchronized false
             val remaining = entries.filterNot { it.first in ids }
             if (remaining.size == entries.size) return@synchronized false
+            val wasPending = preferences.getBoolean(KEY_POST_PENDING, false)
+            val hadActiveNotification = hasActiveNotification()
             cancelScheduledPostLocked()
             deliveryGeneration += 1L
             clearGeneration += 1L
-            lastClearDeliveryGeneration = deliveryGeneration
             cancelNotification()
             val windowFrom = preferences.getLong(KEY_WINDOW_FROM, 0L)
             if (remaining.isEmpty() || windowFrom <= 0L) {
                 preferences.edit().clear().commit()
                 return@synchronized true
             }
-            saveEntriesEditor(windowFrom, remaining).commit()
-            if (RobotAlerts.canPost(context)) {
+            val tooOld = now > windowFrom && now - windowFrom > PENDING_MAX_AGE_MS
+            val tooFarInFuture = now > 0L && windowFrom > now &&
+                windowFrom - now > FUTURE_GENERATION_TOLERANCE_MS
+            val shouldRepost = (wasPending || hadActiveNotification) && !tooOld && !tooFarInFuture
+            saveEntriesEditor(windowFrom, remaining, postPending = shouldRepost).commit()
+            if (shouldRepost && RobotAlerts.canPost(context)) {
                 ensureChannel()
                 if (!RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
                     schedulePostLocked()
@@ -150,6 +157,14 @@ internal class BlindWindowNotice(
             Log.w(TAG, "não consegui remover conversas do aviso de clientes sem resposta: ${error.javaClass.simpleName}")
             false
         }
+    }
+
+    private fun hasActiveNotification(): Boolean = try {
+        context.getSystemService(NotificationManager::class.java)
+            ?.activeNotifications
+            ?.any { it.id == NOTIFICATION_ID } == true
+    } catch (_: Exception) {
+        false
     }
 
     private fun retryPendingIfUnscheduledLocked(): Boolean {
@@ -211,16 +226,13 @@ internal class BlindWindowNotice(
             val notification = build(entries.map { it.second })
             if (synchronized(LOCK) { deliveryGeneration != expectedGeneration }) return
             deliver(notification)
-            // Fase 3 (sob LOCK): se um clear() (LGPD/restauração) ocorreu entre a checagem e deliver(), cancela
-            // imediatamente para não deixar nomes apagados reaparecerem na bandeja; só limpa post_pending se intacto.
+            // Fase 3 (sob LOCK): se um clear() ou removeConversations() (LGPD/restauração) ocorreu entre a checagem e
+            // deliver(), cancela sempre para não deixar nomes apagados reaparecerem na bandeja — mesmo que um record()
+            // concorrente tenha avançado deliveryGeneration depois. Só limpa post_pending se intacto.
             synchronized(LOCK) {
-                if (clearGeneration != expectedClearGeneration &&
-                    deliveryGeneration == lastClearDeliveryGeneration
-                ) {
+                if (clearGeneration != expectedClearGeneration) {
                     cancelNotification()
-                } else if (clearGeneration == expectedClearGeneration &&
-                    deliveryGeneration == expectedGeneration
-                ) {
+                } else if (deliveryGeneration == expectedGeneration) {
                     preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
                 }
             }
@@ -330,6 +342,7 @@ internal class BlindWindowNotice(
     private fun saveEntriesEditor(
         windowFrom: Long,
         entries: List<Pair<String, String>>,
+        postPending: Boolean = true,
     ): android.content.SharedPreferences.Editor {
         val array = JSONArray()
         for ((id, name) in entries) {
@@ -338,7 +351,7 @@ internal class BlindWindowNotice(
         return preferences.edit()
             .putLong(KEY_WINDOW_FROM, windowFrom)
             .putString(KEY_ENTRIES, array.toString())
-            .putBoolean(KEY_POST_PENDING, true)
+            .putBoolean(KEY_POST_PENDING, postPending)
     }
 
     companion object {
@@ -346,7 +359,6 @@ internal class BlindWindowNotice(
         private val LOCK = Any()
         private var deliveryGeneration: Long = 0L
         private var clearGeneration: Long = 0L
-        private var lastClearDeliveryGeneration: Long = -1L
         private var scheduledHandler: Handler? = null
         private var scheduledPost: Runnable? = null
         const val CHANNEL_ID = "clientes_sem_resposta"

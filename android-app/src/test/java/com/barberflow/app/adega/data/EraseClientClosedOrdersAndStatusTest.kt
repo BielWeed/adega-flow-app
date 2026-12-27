@@ -72,6 +72,8 @@ class EraseClientClosedOrdersAndStatusTest {
     private val chatSessionJoao = "wa:" + "e".repeat(64)
     private val chatOpenOrderJoao = "wa:" + "f".repeat(64)
     private val chatJoao = "wa:" + "1".repeat(64)
+    private val chatAna = "wa:" + "2".repeat(64)
+    private val chatClosedOrderJoao = "wa:" + "3".repeat(64)
 
     private val eraseReplyText =
         "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui."
@@ -314,8 +316,11 @@ class EraseClientClosedOrdersAndStatusTest {
     }
 
     @Test
-    fun `exclusive detached cleanup guards against active other client session or open order`() = runBlocking {
+    fun `exclusive detached cleanup and owner outcome guard against active other client binding session open or closed order`() = runBlocking {
         seedClients()
+        db.orders().insertOrder(orderRow("ord-m-det", 10, "cli-maria", chatDetached, "DELIVERED"))
+        db.orders().insertOrder(orderRow("ord-m-rel", 11, "cli-maria", chatRelinked, "DELIVERED"))
+
         db.dao().saveMessagingBinding(MessagingBindingEntity(chatSessionJoao, "Joao", null, paused = true, lastSeenAt = 30L))
         db.dao().saveConversation(ConversationSessionEntity(chatSessionJoao, "cli-joao", "MENU", 30L, "k-s"))
         db.orders().insertOrder(orderRow("ord-m-sess", 1, "cli-maria", chatSessionJoao, "DELIVERED"))
@@ -328,7 +333,17 @@ class EraseClientClosedOrdersAndStatusTest {
         val joaoOpenManual = ManualNotifyEcho.record(db, chatOpenOrderJoao, "Aviso manual do pedido aberto de Joao")
         putOutbox("open-pend", chatOpenOrderJoao, "PENDING", "reply:o1", "Pendente com pedido aberto de Joao")
 
-        assertTrue(RoomCustomerRepository(db).eraseClientByOwner("cli-maria", 5_000L) is EraseResult.Erased)
+        db.dao().saveMessagingBinding(MessagingBindingEntity(chatClosedOrderJoao, "Joao", null, paused = true, lastSeenAt = 50L))
+        db.orders().insertOrder(orderRow("ord-m-closed-j", 4, "cli-maria", chatClosedOrderJoao, "DELIVERED"))
+        db.orders().insertOrder(orderRow("ord-j-closed", 5, "cli-joao", chatClosedOrderJoao, "DELIVERED"))
+        putOutbox("closed-j-sent", chatClosedOrderJoao, "SENT", "reply:cj1", "Historico de pedido fechado de Joao")
+        putOutbox("closed-j-pend", chatClosedOrderJoao, "PENDING", "reply:cj2", "Pendente com pedido fechado de Joao")
+
+        val repo = RoomCustomerRepository(db)
+        val outcome = repo.eraseClientByOwnerWithConversations("cli-maria", 5_000L)
+        assertTrue(outcome.result is EraseResult.Erased)
+        assertEquals(listOf(chatMaria), outcome.boundConversationIds)
+        assertEquals(setOf(chatMaria, chatDetached), outcome.exclusiveConversationIds.toSet())
 
         assertEquals("Mensagem com sessao ativa de Joao", outbox("sess-sent").body)
         assertEquals("PENDING", outbox("sess-pend").state)
@@ -336,6 +351,20 @@ class EraseClientClosedOrdersAndStatusTest {
         assertEquals("Aviso manual do pedido aberto de Joao", outbox(joaoOpenManual).body)
         assertEquals("PENDING", outbox("open-pend").state)
         assertEquals("Pendente com pedido aberto de Joao", outbox("open-pend").body)
+        assertEquals("Historico de pedido fechado de Joao", outbox("closed-j-sent").body)
+        assertEquals("PENDING", outbox("closed-j-pend").state)
+        assertEquals("Pendente com pedido fechado de Joao", outbox("closed-j-pend").body)
+
+        // Repeticao em cliente ja anonimizado ou inexistente devolve listas vazias (sem TOCTOU de avisos).
+        val repeated = repo.eraseClientByOwnerWithConversations("cli-maria", 6_000L)
+        assertEquals(EraseResult.Erased(anonymizedOrders = 0, openOrdersKept = 0), repeated.result)
+        assertTrue(repeated.boundConversationIds.isEmpty())
+        assertTrue(repeated.exclusiveConversationIds.isEmpty())
+
+        val missing = repo.eraseClientByOwnerWithConversations("inexistente", 6_000L)
+        assertEquals(EraseResult.NotFound, missing.result)
+        assertTrue(missing.boundConversationIds.isEmpty())
+        assertTrue(missing.exclusiveConversationIds.isEmpty())
     }
 
     @Test
@@ -403,6 +432,7 @@ class EraseClientClosedOrdersAndStatusTest {
     @Test
     fun `BlindWindowNotice removeConversations removes only target chats keeps others and clears last entry`() {
         val windowFrom = 1_800_000_000_000L
+        val now = windowFrom + 1_000L
         val notice = BlindWindowNotice(context)
 
         assertTrue(notice.record(windowFrom, chatMaria, "Maria Teste"))
@@ -410,8 +440,8 @@ class EraseClientClosedOrdersAndStatusTest {
         flushBlindNotice()
         assertNotNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
 
-        assertFalse(notice.removeConversations(emptyList()))
-        assertTrue(notice.removeConversations(listOf("  $chatMaria  ", "wa:inexistente")))
+        assertFalse(notice.removeConversations(emptyList(), now = now))
+        assertTrue(notice.removeConversations(listOf("  $chatMaria  ", "wa:inexistente"), now = now))
         assertNull("notificacao antiga com nome removido deve sair na hora", shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
 
         flushBlindNotice()
@@ -423,26 +453,62 @@ class EraseClientClosedOrdersAndStatusTest {
         assertFalse(text.contains("Maria Teste"))
 
         // Repetir para conversa ja removida nao mexe na notificacao ativa de Joao.
-        assertFalse(notice.removeConversations(listOf(chatMaria)))
+        assertFalse(notice.removeConversations(listOf(chatMaria), now = now))
         assertNotNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
 
         // Remover o ultimo item apaga a notificacao e limpa as preferencias.
-        assertTrue(notice.removeConversations(listOf(chatJoao)))
+        assertTrue(notice.removeConversations(listOf(chatJoao), now = now))
         flushBlindNotice()
         assertNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
         assertTrue(blindPrefs.all.isEmpty())
     }
 
+    @Test
+    fun `BlindWindowNotice removeConversations does not renotify dismissed or expired notice`() {
+        val windowFrom = 1_800_000_000_000L
+        val notice = BlindWindowNotice(context)
+
+        // Aviso ja postado e dispensado pela dona (post_pending = false, sem notificacao ativa).
+        assertTrue(notice.record(windowFrom, chatMaria, "Maria Teste"))
+        assertTrue(notice.record(windowFrom, chatJoao, "Joao Teste"))
+        flushBlindNotice()
+        notificationManager.cancel(BlindWindowNotice.NOTIFICATION_ID)
+        assertNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        assertFalse(blindPrefs.getBoolean("post_pending", true))
+
+        assertTrue(notice.removeConversations(listOf(chatMaria), now = windowFrom + 1_000L))
+        flushBlindNotice()
+        assertNull("aviso dispensado nao pode renotificar", shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        assertFalse(blindPrefs.getBoolean("post_pending", true))
+        val remainingEntries = blindPrefs.getString("entries", "").orEmpty()
+        assertTrue(remainingEntries.contains(chatJoao))
+        assertFalse(remainingEntries.contains(chatMaria))
+
+        // Aviso ativo porem fora de PENDING_MAX_AGE_MS: cancela Maria e nao renotifica.
+        assertTrue(notice.record(windowFrom, chatMaria, "Maria Teste"))
+        flushBlindNotice()
+        assertNotNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+
+        val expiredNow = windowFrom + BlindWindowNotice.PENDING_MAX_AGE_MS + 1L
+        assertTrue(notice.removeConversations(listOf(chatMaria), now = expiredNow))
+        assertNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        flushBlindNotice()
+        assertNull("janela expirada nao pode renotificar", shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        assertFalse(blindPrefs.getBoolean("post_pending", true))
+    }
+
     @Test(timeout = 30_000)
-    fun `BlindWindowNotice removeConversations concurrent with deliver cancels resurrected notification and reposts remaining`() {
+    fun `BlindWindowNotice removeConversations concurrent with deliver and record cancels resurrected notification and reposts remaining`() {
         val windowFrom = 1_800_000_000_000L
         val intercepted = AtomicBoolean(false)
         val noticeRef = AtomicReference<BlindWindowNotice>()
 
         val notice = BlindWindowNotice(context) { id, notification ->
             if (intercepted.compareAndSet(false, true)) {
-                // Simula removeConversations entrando entre a checagem de geracao e o notify efetivo.
-                assertTrue(noticeRef.get().removeConversations(listOf(chatMaria)))
+                // Simula removeConversations seguido de record() entrando entre a checagem de geracao e notify():
+                // record() avanca deliveryGeneration apos removeConversations(), mas clearGeneration mudou.
+                assertTrue(noticeRef.get().removeConversations(listOf(chatMaria), now = windowFrom + 1_000L))
+                assertTrue(noticeRef.get().record(windowFrom, chatAna, "Ana Teste"))
             }
             notificationManager.notify(id, notification)
         }
@@ -453,14 +519,15 @@ class EraseClientClosedOrdersAndStatusTest {
         flushBlindNotice()
 
         assertTrue(intercepted.get())
-        // Fase 3 cancelou imediatamente a notificacao que ressuscitou com Maria.
+        // Fase 3 cancelou imediatamente a notificacao que ressuscitou com Maria mesmo apos record() avancar deliveryGeneration.
         assertNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
 
-        // O reagendamento feito por removeConversations posta apenas Joao.
+        // O reagendamento feito por record() posta apenas Joao e Ana (sem Maria).
         flushBlindNotice()
         val reposted = requireNotNull(shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
         val text = reposted.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
         assertTrue(text.contains("Joao Teste"))
+        assertTrue(text.contains("Ana Teste"))
         assertFalse(text.contains("Maria Teste"))
     }
 }
