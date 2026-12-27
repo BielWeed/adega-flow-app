@@ -116,6 +116,7 @@ import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.TelaCheiaDialog
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
@@ -299,6 +300,7 @@ internal fun ContatosListaTela(
 
     // Outra busca é outra lista: a pergunta "Marcar os N" que um giro deixou esperando a leitura não volta com outro N.
     fun aoBuscar(texto: String) {
+        if (salvando) return
         if (texto != estado.busca) desistirDaPergunta()
         estado.busca = texto
     }
@@ -345,6 +347,7 @@ internal fun ContatosListaTela(
                         valor = busca,
                         onValor = { aoBuscar(it) },
                         modifier = Modifier.weight(1f).padding(start = 4.dp),
+                        enabled = !salvando,
                     )
                 }
             } else {
@@ -365,6 +368,7 @@ internal fun ContatosListaTela(
                     valor = busca,
                     onValor = { aoBuscar(it) },
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
+                    enabled = !salvando,
                 )
             }
             if (!soBusca) {
@@ -372,10 +376,13 @@ internal fun ContatosListaTela(
                     filtro = filtro,
                     contagens = if (lidos != null) contagens else null,
                     onFiltro = {
-                        desistirDaPergunta()
-                        estado.filtro = it
+                        if (!salvando) {
+                            desistirDaPergunta()
+                            estado.filtro = it
+                        }
                     },
                     modifier = Modifier.padding(top = if (telaBaixa) 0.dp else 4.dp),
+                    enabled = !salvando,
                 )
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -402,6 +409,7 @@ internal fun ContatosListaTela(
                             texto = ContatosTextos.CONFIRA_O_NOME,
                             botao = ContatosTextos.LIMPAR_BUSCA,
                             onBotao = { aoBuscar("") },
+                            botaoHabilitado = !salvando,
                         )
                         filtro == FiltroContatos.ESCOLHIDOS -> EstadoVazio(
                             icone = Icons.Outlined.Contacts,
@@ -441,8 +449,9 @@ internal fun ContatosListaTela(
                                 item(key = "marcar-todos") {
                                     CartaoMarcarTodos(
                                         quantos = visiveis.size,
-                                        onClick = { estado.confirmarMarcar = true },
+                                        onClick = { if (!salvando) estado.confirmarMarcar = true },
                                         modifier = Modifier.padding(bottom = 12.dp),
+                                        enabled = !salvando,
                                     )
                                 }
                             }
@@ -492,6 +501,7 @@ internal fun ContatosListaTela(
                 onSalvar = {
                     // O botão desligado não deixa tocar; este teste cobre o caminho dos leitores de tela, que chamam a ação direto.
                     if (lidos != null && validas.isNotEmpty() && !salvando) {
+                        desistirDaPergunta()
                         onSalvar(ContatosEscolhas(escolhas = validas, completarTelefone = lista.filter { it.reconhecimento is Reconhecimento.JaEClientePeloWhatsApp }))
                     }
                 },
@@ -517,14 +527,17 @@ internal fun ContatosListaTela(
                 sempreEmpilhado = false,
                 onCancelar = { estado.confirmarMarcar = false },
                 onConfirmar = {
-                    val novas = estado.marcas.toMutableMap()
-                    // Só quem ainda não tem escolha: uma escolha do dono (um Bloquear, um Cliente já com número) nunca é trocada.
-                    for (item in visiveis) {
-                        if (item.aceita(TipoEscolha.CLIENTE) && item.chave !in novas && !item.perguntaNumero()) novas[item.chave] = MarcaContato(TipoEscolha.CLIENTE)
+                    if (!salvando) {
+                        val novas = estado.marcas.toMutableMap()
+                        // Só quem ainda não tem escolha: uma escolha do dono (um Bloquear, um Cliente já com número) nunca é trocada.
+                        for (item in visiveis) {
+                            if (item.aceita(TipoEscolha.CLIENTE) && item.chave !in novas && !item.perguntaNumero()) novas[item.chave] = MarcaContato(TipoEscolha.CLIENTE)
+                        }
+                        estado.marcas = novas
+                        estado.confirmarMarcar = false
                     }
-                    estado.marcas = novas
-                    estado.confirmarMarcar = false
                 },
+                confirmarHabilitado = !salvando,
             )
         }
     }
@@ -543,9 +556,12 @@ internal fun ContatosListaTela(
             sempreEmpilhado = true,
             onCancelar = { estado.confirmarSair = false },
             onConfirmar = {
-                estado.confirmarSair = false
-                onFechar()
+                if (!salvando) {
+                    estado.confirmarSair = false
+                    onFechar()
+                }
             },
+            confirmarHabilitado = !salvando,
         )
     }
 
@@ -556,8 +572,10 @@ internal fun ContatosListaTela(
             alvo != null && alvo.aceita(TipoEscolha.CLIENTE) && alvo.perguntaNumero() -> QualNumeroSheet(
                 contato = alvo.contato,
                 onUsar = { indice ->
-                    estado.marcar(alvo.chave, MarcaContato(TipoEscolha.CLIENTE, indice))
-                    estado.perguntarChave = null
+                    if (!salvando) {
+                        estado.marcar(alvo.chave, MarcaContato(TipoEscolha.CLIENTE, indice))
+                        estado.perguntarChave = null
+                    }
                 },
                 onCancelar = { estado.perguntarChave = null },
             )
@@ -647,7 +665,7 @@ private fun Cabecalho(onVoltar: () -> Unit) {
 }
 
 @Composable
-private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val cores = MaterialTheme.colorScheme
     val interacao = remember { MutableInteractionSource() }
     val focado by interacao.collectIsFocusedAsState()
@@ -655,8 +673,12 @@ private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Mo
         value = valor,
         onValueChange = onValor,
         modifier = modifier.fillMaxWidth().semantics { contentDescription = ContatosTextos.BUSCA_CONTATOS },
+        enabled = enabled,
         singleLine = true,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, color = cores.onSurface),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 15.sp,
+            color = if (enabled) cores.onSurface else cores.onSurfaceVariant.copy(alpha = 0.6f),
+        ),
         cursorBrush = SolidColor(cores.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         interactionSource = interacao,
@@ -664,14 +686,19 @@ private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Mo
             Surface(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(24.dp),
-                color = cores.surface,
-                border = BorderStroke(1.dp, if (focado) cores.primary else cores.outlineVariant),
+                color = if (enabled) cores.surface else cores.surfaceVariant,
+                border = BorderStroke(1.dp, if (focado && enabled) cores.primary else cores.outlineVariant),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = if (valor.isNotEmpty()) 4.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = cores.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = if (enabled) cores.onSurfaceVariant else cores.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(20.dp),
+                    )
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.weight(1f).padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                         if (valor.isEmpty()) {
@@ -680,8 +707,12 @@ private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Mo
                         campo()
                     }
                     if (valor.isNotEmpty()) {
-                        IconButton(onClick = { onValor("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = ContatosTextos.LIMPAR_BUSCA, tint = cores.onSurfaceVariant)
+                        IconButton(onClick = { if (enabled) onValor("") }, enabled = enabled) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = ContatosTextos.LIMPAR_BUSCA,
+                                tint = if (enabled) cores.onSurfaceVariant else cores.onSurfaceVariant.copy(alpha = 0.6f),
+                            )
                         }
                     }
                 }
@@ -701,6 +732,7 @@ private fun FiltrosContatos(
     contagens: ContatosContagens?,
     onFiltro: (FiltroContatos) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val rolagem = rememberScrollState()
     val meioNaTela = remember { BringIntoViewRequester() }
@@ -721,29 +753,41 @@ private fun FiltrosContatos(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FiltroDeContatos(ContatosTextos.FILTRO_TODOS, contagens?.todos, filtro == FiltroContatos.TODOS, { onFiltro(FiltroContatos.TODOS) })
+        FiltroDeContatos(ContatosTextos.FILTRO_TODOS, contagens?.todos, filtro == FiltroContatos.TODOS, { onFiltro(FiltroContatos.TODOS) }, enabled = enabled)
         FiltroDeContatos(
             ContatosTextos.FILTRO_JA_CONVERSARAM, contagens?.jaConversaram, filtro == FiltroContatos.JA_CONVERSARAM,
-            { onFiltro(FiltroContatos.JA_CONVERSARAM) }, Modifier.bringIntoViewRequester(meioNaTela),
+            { onFiltro(FiltroContatos.JA_CONVERSARAM) }, Modifier.bringIntoViewRequester(meioNaTela), enabled = enabled,
         )
-        FiltroDeContatos(ContatosTextos.FILTRO_ESCOLHIDOS, contagens?.escolhidos, filtro == FiltroContatos.ESCOLHIDOS, { onFiltro(FiltroContatos.ESCOLHIDOS) })
+        FiltroDeContatos(ContatosTextos.FILTRO_ESCOLHIDOS, contagens?.escolhidos, filtro == FiltroContatos.ESCOLHIDOS, { onFiltro(FiltroContatos.ESCOLHIDOS) }, enabled = enabled)
     }
 }
 
 @Composable
-private fun FiltroDeContatos(nome: String, quantos: Int?, selecionado: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun FiltroDeContatos(
+    nome: String,
+    quantos: Int?,
+    selecionado: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
     Box(
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .selectable(selected = selecionado, role = Role.Tab, onClick = onClick)
+            .selectable(selected = selecionado, enabled = enabled, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = ContatosTextos.filtroDescricao(nome, quantos) },
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             modifier = Modifier.heightIn(min = 32.dp),
             shape = RoundedCornerShape(50),
-            color = if (selecionado) BarberColors.ChipSelected else cores.surface,
+            color = when {
+                selecionado && enabled -> BarberColors.ChipSelected
+                selecionado -> BarberColors.ChipSelected.copy(alpha = 0.6f)
+                enabled -> cores.surface
+                else -> cores.surfaceVariant
+            },
             border = if (selecionado) null else BorderStroke(1.dp, cores.outlineVariant),
         ) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -751,7 +795,12 @@ private fun FiltroDeContatos(nome: String, quantos: Int?, selecionado: Boolean, 
                 Text(
                     text = nome,
                     style = estilo,
-                    color = if (selecionado) cores.onSecondary else cores.onSurface,
+                    color = when {
+                        selecionado && enabled -> cores.onSecondary
+                        selecionado -> cores.onSecondary.copy(alpha = 0.7f)
+                        enabled -> cores.onSurface
+                        else -> cores.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -761,7 +810,12 @@ private fun FiltroDeContatos(nome: String, quantos: Int?, selecionado: Boolean, 
                     Text(
                         text = quantos.toString(),
                         style = estilo,
-                        color = if (selecionado) BarberColors.DarkCardLabel else cores.onSurfaceVariant,
+                        color = when {
+                            selecionado && enabled -> BarberColors.DarkCardLabel
+                            selecionado -> BarberColors.DarkCardLabel.copy(alpha = 0.7f)
+                            enabled -> cores.onSurfaceVariant
+                            else -> cores.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1026,24 +1080,41 @@ private fun SegmentoDoSeletor(
             .semantics { contentDescription = descricao },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            // 68 dp por segmento, como no desenho (o nome ganha o resto da linha); cresce se a letra grande pedir, para o rótulo
-            // nunca sair cortado, e preenche quando o seletor ocupa a linha toda.
-            modifier = (if (larguraTotal) Modifier.fillMaxWidth() else Modifier.widthIn(min = 68.dp))
-                .heightIn(min = 36.dp)
-                .clip(forma)
-                .background(fundo)
-                .border(if (bloquearMarcado) 1.5.dp else 1.dp, traco, forma)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = rotulo,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
-                color = tinta,
-                maxLines = 1,
-                softWrap = false,
-            )
+        val estiloBase = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
+        // 68 dp por segmento, como no desenho (o nome ganha o resto da linha); cresce se a letra grande pedir, para o rótulo
+        // nunca sair cortado, e preenche quando o seletor ocupa a linha toda (reduzindo a fonte só se a palavra não couber).
+        val caixaModifier = (if (larguraTotal) Modifier.fillMaxWidth() else Modifier.widthIn(min = 68.dp))
+            .heightIn(min = 36.dp)
+            .clip(forma)
+            .background(fundo)
+            .border(if (bloquearMarcado) 1.5.dp else 1.dp, traco, forma)
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+        if (larguraTotal) {
+            BoxWithConstraints(modifier = caixaModifier, contentAlignment = Alignment.Center) {
+                val densidade = LocalDensity.current
+                val medidor = rememberTextMeasurer()
+                val estilo = remember(rotulo, estiloBase, constraints.maxWidth, densidade, medidor) {
+                    estiloSemPartirPalavra(rotulo, estiloBase, constraints.maxWidth, medidor)
+                }
+                Text(
+                    text = rotulo,
+                    style = estilo,
+                    color = tinta,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            Box(modifier = caixaModifier, contentAlignment = Alignment.Center) {
+                Text(
+                    text = rotulo,
+                    style = estiloBase,
+                    color = tinta,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -1080,7 +1151,7 @@ private fun CartaoDeAviso(titulo: String, texto: String, modifier: Modifier = Mo
 
 /** 09c: o botão "Marcar os N como cliente" no alto de Já conversaram (a confirmação vem antes de marcar). */
 @Composable
-private fun CartaoMarcarTodos(quantos: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun CartaoMarcarTodos(quantos: Int, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val cores = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1089,14 +1160,26 @@ private fun CartaoMarcarTodos(quantos: Int, onClick: () -> Unit, modifier: Modif
         border = BorderStroke(1.dp, cores.outlineVariant),
     ) {
         Box(Modifier.padding(12.dp)) {
-            ListaBotaoContorno(texto = ContatosTextos.marcarOsN(quantos), onClick = onClick, icone = Icons.Outlined.Check)
+            ListaBotaoContorno(
+                texto = ContatosTextos.marcarOsN(quantos),
+                onClick = onClick,
+                icone = Icons.Outlined.Check,
+                habilitado = enabled,
+            )
         }
     }
 }
 
 /** O meio da tela quando não há lista: ícone, título, texto e (se houver) um botão. */
 @Composable
-private fun EstadoVazio(icone: ImageVector, titulo: String, texto: String, botao: String? = null, onBotao: () -> Unit = {}) {
+private fun EstadoVazio(
+    icone: ImageVector,
+    titulo: String,
+    texto: String,
+    botao: String? = null,
+    onBotao: () -> Unit = {},
+    botaoHabilitado: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = 24.dp),
@@ -1117,7 +1200,15 @@ private fun EstadoVazio(icone: ImageVector, titulo: String, texto: String, botao
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
-        if (botao != null) ListaBotaoContorno(texto = botao, onClick = onBotao, modifier = Modifier.padding(top = 24.dp), larguraTotal = false)
+        if (botao != null) {
+            ListaBotaoContorno(
+                texto = botao,
+                onClick = onBotao,
+                modifier = Modifier.padding(top = 24.dp),
+                larguraTotal = false,
+                habilitado = botaoHabilitado,
+            )
+        }
     }
 }
 
@@ -1257,14 +1348,16 @@ private fun ListaBotaoContorno(
     modifier: Modifier = Modifier,
     icone: ImageVector? = null,
     larguraTotal: Boolean = true,
+    habilitado: Boolean = true,
 ) {
     val cores = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
+        enabled = habilitado,
         modifier = modifier.then(if (larguraTotal) Modifier.fillMaxWidth() else Modifier).heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
-        color = cores.surface,
-        contentColor = cores.onSurface,
+        color = if (habilitado) cores.surface else cores.surfaceVariant,
+        contentColor = if (habilitado) cores.onSurface else cores.onSurfaceVariant.copy(alpha = 0.6f),
         border = BorderStroke(1.dp, cores.outlineVariant),
     ) {
         Row(
@@ -1301,6 +1394,7 @@ internal fun ConfirmacaoDialogo(
     sempreEmpilhado: Boolean,
     onCancelar: () -> Unit,
     onConfirmar: () -> Unit,
+    confirmarHabilitado: Boolean = true,
 ) {
     val cores = MaterialTheme.colorScheme
     val medidor = rememberTextMeasurer()
@@ -1339,7 +1433,16 @@ internal fun ConfirmacaoDialogo(
                     }
                     val empilha = sempreEmpilhado || maiorRotulo > metade - 18.dp
                     val botaoCancelar: @Composable (Modifier) -> Unit = { m -> BotaoDaCaixa(cancelar, preenchido = false, perigoso = false, onClick = onCancelar, modifier = m) }
-                    val botaoConfirmar: @Composable (Modifier) -> Unit = { m -> BotaoDaCaixa(confirmar, preenchido = true, perigoso = perigoso, onClick = onConfirmar, modifier = m) }
+                    val botaoConfirmar: @Composable (Modifier) -> Unit = { m ->
+                        BotaoDaCaixa(
+                            confirmar,
+                            preenchido = true,
+                            perigoso = perigoso,
+                            onClick = { if (confirmarHabilitado) onConfirmar() },
+                            modifier = m,
+                            habilitado = confirmarHabilitado,
+                        )
+                    }
                     if (empilha) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             botaoCancelar(Modifier.fillMaxWidth())
@@ -1358,18 +1461,28 @@ internal fun ConfirmacaoDialogo(
 }
 
 @Composable
-private fun BotaoDaCaixa(rotulo: String, preenchido: Boolean, perigoso: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun BotaoDaCaixa(
+    rotulo: String,
+    preenchido: Boolean,
+    perigoso: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    habilitado: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
+        enabled = habilitado,
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(24.dp),
         color = when {
+            !habilitado && preenchido -> cores.surfaceVariant
             !preenchido -> cores.surface
             perigoso -> cores.error
             else -> cores.primary
         },
         contentColor = when {
+            !habilitado -> cores.onSurfaceVariant.copy(alpha = 0.6f)
             !preenchido -> cores.onSurface
             perigoso -> cores.onError
             else -> cores.onPrimary
