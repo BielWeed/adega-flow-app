@@ -264,8 +264,8 @@ class OrderStore(
             if (originalClientId != null) {
                 ordersDao.cancelConfirmationsForOrder(originalClientId, orderId)
             }
-            if (clientAnonymized) {
-                ordersDao.cancelConfirmationsByOrderId(orderId)
+            if (!clientAnonymized) {
+                ordersDao.cancelPendingConfirmationsByOrderId(orderId)
             }
             val qtyByVariant = LinkedHashMap<String, Int>()
             for (item in ordersDao.items(orderId)) {
@@ -287,6 +287,7 @@ class OrderStore(
 
         val shouldAnonymize = !to.isOpen && clientAnonymized
         if (shouldAnonymize) {
+            ordersDao.cancelConfirmationsByOrderId(orderId)
             ordersDao.clearFinishedOrderConfirmationBodies(orderId)
         }
         val updated = if (shouldAnonymize) {
