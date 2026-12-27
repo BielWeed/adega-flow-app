@@ -942,7 +942,8 @@ class OrderReplyFormatterTest {
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(cashReview),
         )
@@ -960,7 +961,8 @@ class OrderReplyFormatterTest {
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             plain.format(cashReview),
         )
@@ -986,7 +988,8 @@ class OrderReplyFormatterTest {
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(pixReview),
         )
@@ -1013,7 +1016,8 @@ class OrderReplyFormatterTest {
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(bottleExchangeReview),
         )
@@ -1326,7 +1330,8 @@ class OrderReplyFormatterTest {
                 "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
         )
@@ -1343,7 +1348,8 @@ class OrderReplyFormatterTest {
                 "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             plain.format(reply),
         )
@@ -1721,7 +1727,8 @@ class OrderReplyFormatterTest {
                 "*Previsão:* 30 a 45 min\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
-                "3️⃣ *Alterar endereço ou pagamento*\n" +
+                "3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *Alterar endereço*\n" +
                 "0️⃣ Menu principal",
             formattedReview,
         )

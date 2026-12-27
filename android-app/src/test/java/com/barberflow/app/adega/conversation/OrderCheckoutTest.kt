@@ -978,8 +978,8 @@ class OrderCheckoutTest {
         val firstKey = firstReview.next.orderKey
         assertNotEquals("initial-key", firstKey)
 
-        // Cliente altera o endereço (3 -> Centro -> Rua B, 200, casa 2 -> Pix)
-        val chooseNb = machine.handle(firstReview.next, OrderInput("3"), ctx) as OrderDecision.Reply
+        // Cliente altera o endereço (4 -> Centro -> Rua B, 200, casa 2 -> Pix)
+        val chooseNb = machine.handle(firstReview.next, OrderInput("4"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.NEIGHBORHOOD, chooseNb.next.step)
         val askAddr = machine.handle(chooseNb.next, OrderInput("1"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.ADDRESS_TEXT, askAddr.next.step)
@@ -1093,8 +1093,8 @@ class OrderCheckoutTest {
         assertEquals(listOf("Heineken 350 ml (fardo c/ 12) · gelada"), firstReply.changedItems)
         assertTrue(formatter.format(firstReply).contains("O preço de *Heineken 350 ml (fardo c/ 12) · gelada* foi atualizado."))
 
-        // 1ª volta ao resumo: cliente sai em "3" (alterar endereço/pagamento) e volta ao resumo.
-        val backToNb = machine.handle(firstReview.next, OrderInput("3"), raisedCtx) as OrderDecision.Reply
+        // 1ª volta ao resumo: cliente sai em "4" (alterar endereço) e volta ao resumo.
+        val backToNb = machine.handle(firstReview.next, OrderInput("4"), raisedCtx) as OrderDecision.Reply
         val backToAddr = machine.handle(backToNb.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply
         val backToPay = machine.handle(backToAddr.next, OrderInput("Rua Nova, 88, casa"), raisedCtx) as OrderDecision.Reply
         val secondReview = machine.handle(backToPay.next, OrderInput("1"), raisedCtx) as OrderDecision.Reply

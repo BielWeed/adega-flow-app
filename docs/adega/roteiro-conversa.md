@@ -60,7 +60,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `ADDRESS_LOCATION_COMPLEMENT` | **Sim** | Confirma que a localização 📍 foi recebida na conversa e pede só *número da casa/prédio e ponto de referência* + `0️⃣ Menu principal` | Texto com ≥ 2 chars e ≤ 200 chars · `voltar` · `0` | Válido → grava `"Localização na conversa — <texto>"` → `PAYMENT`. Inválido → `address_location_invalid`. `voltar` → `NEIGHBORHOOD` |
 | `PAYMENT` | Não | Mostra total (itens + casco + taxa) e opções: `1️⃣ Pix`, `2️⃣ Cartão na maquininha`, `3️⃣ Dinheiro (sem troco)`, `4️⃣ Dinheiro (preciso de troco)` + `0️⃣ Menu principal`. *(Se opção anti-trote "cliente novo paga Pix" estiver LIGADA e for 1º pedido: avisa e mostra só `1️⃣ Continuar com Pix` + `0️⃣ Menu principal`.)* | `1` · `2` · `3` · `4` · `voltar` · `0` | `1` (Pix), `2` (Cartão), `3` (Dinheiro sem troco) → `REVIEW`. `4` (Dinheiro c/ troco) → `CHANGE`. `voltar` → `ADDRESS_CHOICE` ou `ADDRESS_TEXT` |
 | `CHANGE` | **Sim** (numérico) | Mostra o total do pedido e pergunta *"Troco para quanto?"* (ex.: *50*, *100*) ou `1` para sem troco + `0️⃣ Menu principal` | `1` (sem troco) · valor monetário (`50`, `100`, `100,00`, `R$ 100`) > total do pedido · `voltar` · `0` | `1` → grava sem troco → `REVIEW`. Valor > total → calcula `changeDue = changeFor - total` → `REVIEW`. Valor ≤ total → `change_too_low` (permanece em `CHANGE`). Texto não numérico → `change_invalid` (`unrecognizedInput = true`). `voltar` → `PAYMENT` |
-| `REVIEW` | Não | Resumo completo: itens, subtotal, casco (se houver), taxa, **total**, endereço, pagamento/troco, prazo estimado e aviso de documento +18 (se álcool). `1️⃣ Confirmar pedido`, `2️⃣ Alterar itens`, `3️⃣ Alterar endereço ou pagamento`, `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1` → executa `CONFIRMING` (transação atômica). `2` → `CART`. `3` → `ADDRESS_CHOICE` (ou `NEIGHBORHOOD`). `0` → `MAIN_MENU` |
+| `REVIEW` | Não | Resumo completo: itens, subtotal, casco (se houver), taxa, **total**, endereço, pagamento/troco, prazo estimado e aviso de documento +18 (se álcool). `1️⃣ Confirmar pedido`, `2️⃣ Alterar itens`, `3️⃣ Alterar pagamento`, `4️⃣ Alterar endereço`, `0️⃣ Menu principal` | `1` · `2` · `3` · `4` · `0` | `1` → executa `CONFIRMING` (transação atômica). `2` → `CART`. `3` → `PAYMENT` (mantendo bairro, endereço e localização). `4` → `ADDRESS_CHOICE` (ou `NEIGHBORHOOD`). `0` → `MAIN_MENU` |
 | `CONFIRMING` | Não *(interno)* | *(Revalidação atômica na transação Room — igual [PersistentConversationCoordinator.kt:959-1073](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L959-L1073))* | — | Revalida: (a) loja aberta; (b) horário de álcool; (c) limite de pedidos abertos (rede de segurança, mesma regra de `open_orders_limit`: número novo = 1 em andamento, conhecido sem limite, aberto há 12 h ou mais não conta); (d) nenhum item ficou "em falta"; (e) preços não mudaram; (f) pedido mínimo. **Tudo OK**: grava `Order` (`NOVO`), atualiza endereço padrão do cliente, envia `confirmed` + `confirmed_details` → `COMPLETE`. **Item em falta**: remove item, avisa → `CART` (ou `CATEGORY`). **Preço mudou**: atualiza, avisa → `REVIEW`. **Álcool expirou**: remove alcoólicos, avisa → `CART`/`START`. **Loja fechou**: `store_closed` → `START`. |
 | `COMPLETE` | Não | Pedido `#{{order_number}}` confirmado + chave Pix (se Pix) + casco + aviso documento +18 + `PEDIDO — NÃO É DOCUMENTO FISCAL.` + `Para acompanhar, responda *3*.` | `3` ou `status` → mostra status (e a conversa vai para `MAIN_MENU`) · `4` ou `loja` → fala com a loja (`HUMAN`); os dois números só valem com o cadastro confirmado, como no menu principal · `📷`/`📄` (se Pix aberto) → confirma recebimento da imagem · `0`/`menu`/qualquer saudação → `MAIN_MENU` | `MAIN_MENU` (nova sessão limpa se iniciar novo pedido) |
 | `LGPD_CONFIRM` | Não | Explica o que será apagado (nome, endereço e histórico salvo) e pede confirmação: `1️⃣ Confirmar e apagar meus dados`, `2️⃣ Cancelar` | `1` · `2` | `1`: se há pedido em andamento, avisa que a entrega atual segue e apaga dados salvos ao concluir (ou apaga cadastro salvo mantendo apenas o registro operacional do pedido em curso); remove nome, endereço, vínculo salvo → envia `lgpd_deleted` → `START`. `2`: volta ao `MAIN_MENU` |
@@ -787,7 +787,8 @@ Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de tro
 
 1️⃣ *Confirmar pedido*
 2️⃣ *Alterar itens*
-3️⃣ *Alterar endereço ou pagamento*
+3️⃣ *Alterar pagamento*
+4️⃣ *Alterar endereço*
 0️⃣ Menu principal
 ```
 - **Sem emojis:**
@@ -808,7 +809,8 @@ Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de tro
 
 1️⃣ *Confirmar pedido*
 2️⃣ *Alterar itens*
-3️⃣ *Alterar endereço ou pagamento*
+3️⃣ *Alterar pagamento*
+4️⃣ *Alterar endereço*
 0️⃣ Menu principal
 ```
 *(Valores das linhas opcionais:*
@@ -1326,7 +1328,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 >
 > 1️⃣ *Confirmar pedido*
 > 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar endereço ou pagamento*
+> 3️⃣ *Alterar pagamento*
+> 4️⃣ *Alterar endereço*
 > 0️⃣ Menu principal
 
 > **Cliente (21:14):**
@@ -1421,7 +1424,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 >
 > 1️⃣ *Confirmar pedido*
 > 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar endereço ou pagamento*
+> 3️⃣ *Alterar pagamento*
+> 4️⃣ *Alterar endereço*
 > 0️⃣ Menu principal
 
 > **Cliente (22:06):**
@@ -1618,7 +1622,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 >
 > 1️⃣ *Confirmar pedido*
 > 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar endereço ou pagamento*
+> 3️⃣ *Alterar pagamento*
+> 4️⃣ *Alterar endereço*
 > 0️⃣ Menu principal
 
 > **Cliente (22:34):**

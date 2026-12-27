@@ -347,12 +347,12 @@ class ScreenNotDeliveredTest {
     }
 
     @Test
-    fun `order summary not delivered - 1, 2, 3 and text only get the summary again`() = runBlocking<Unit> {
+    fun `order summary not delivered - 1, 2, 3, 4 and text only get the summary again`() = runBlocking<Unit> {
         for (lost in lostStates) {
             val chat = newChat()
             sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1", "Rua B, 45")
             assertLostScreenHoldsTheAnswer(
-                chat, "1", lost, listOf("2", "3", "pode mandar", "1"), listOf("Heineken", "Rua B, 45", "Confirmar pedido"), "1",
+                chat, "1", lost, listOf("2", "3", "4", "pode mandar", "1"), listOf("Heineken", "Rua B, 45", "Confirmar pedido"), "1",
             ) { assertEquals(OrderStep.COMPLETE, it.step) }
         }
     }

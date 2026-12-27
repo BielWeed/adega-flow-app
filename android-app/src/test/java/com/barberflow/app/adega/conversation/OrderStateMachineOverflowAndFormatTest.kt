@@ -190,7 +190,8 @@ class OrderStateMachineOverflowAndFormatTest {
             assertTrue(text.contains("*Total:*"))
             assertTrue(text.contains("1️⃣ *Confirmar pedido*"))
             assertTrue(text.contains("2️⃣ *Alterar itens*"))
-            assertTrue(text.contains("3️⃣ *Alterar endereço ou pagamento*"))
+            assertTrue(text.contains("3️⃣ *Alterar pagamento*"))
+            assertTrue(text.contains("4️⃣ *Alterar endereço*"))
             assertTrue(text.contains("0️⃣ Menu principal"))
         }
     }

@@ -790,13 +790,64 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
     }
 
     @Test
+    fun `burst 2 after alter payment on review never picks from the reopened payment menu`() = runBlocking<Unit> {
+        toReviewStep("ap")
+
+        val before = sent().size
+        var snapshotValid = true
+        t += 5_000L
+        val evAlter = event("ap-3", "3", t)
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter)),
+        )
+        assertEquals(OrderStep.PAYMENT, state().step)
+        assertEquals("nb-centro", state().neighborhoodId)
+        assertEquals("Rua das Flores, 120", state().address)
+        assertNull(state().paymentMethod)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ap-3")?.state)
+        assertEquals(before, sent().size)
+
+        t += 500L
+        val evPick = event("ap-2", "2", t)
+        snapshotValid = true
+        assertNull(
+            proc(
+                pacing = ReplyPacing { snapshotValid = false },
+                snapshotCurrent = { snapshotValid },
+            ).process(batch(chat, evAlter, evPick)),
+        )
+        assertEquals(OrderStep.PAYMENT, state().step)
+        assertNull("2 em rajada não pode escolher pagamento antes da tela reaberta sair", state().paymentMethod)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:ap-3")?.state)
+        assertNull(db.dao().outboxMessage("reply:ap-2"))
+        assertEquals(before, sent().size)
+
+        assertEquals(SendResult.Sent, proc().process(batch(chat, evAlter, evPick)))
+        assertEquals(OrderStep.PAYMENT, state().step)
+        assertNull("após envio do menu de pagamento, paymentMethod segue nulo", state().paymentMethod)
+        assertEquals("SENT", db.dao().outboxMessage("reply:ap-3")?.state)
+        assertEquals(before + 1, sent().size)
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Pix*"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ *Cartão"))
+
+        clientSays("ap-4", "2")
+        assertEquals(OrderStep.REVIEW, state().step)
+        assertEquals(PaymentMethod.CARD, state().paymentMethod)
+        assertEquals("nb-centro", state().neighborhoodId)
+        assertEquals("Rua das Flores, 120", state().address)
+    }
+
+    @Test
     fun `burst 2 after alter address on review never picks from the reopened neighborhood list`() = runBlocking<Unit> {
         toReviewStep("aa")
 
         val before = sent().size
         var snapshotValid = true
         t += 5_000L
-        val evAlter = event("aa-3", "3", t)
+        val evAlter = event("aa-4", "4", t)
         assertNull(
             proc(
                 pacing = ReplyPacing { snapshotValid = false },
@@ -805,7 +856,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         )
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertNull(state().neighborhoodId)
-        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-4")?.state)
         assertEquals(before, sent().size)
 
         t += 500L
@@ -819,19 +870,19 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         )
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertNull("2 em rajada não pode escolher da lista de bairros reaberta ainda não vista", state().neighborhoodId)
-        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertEquals("PENDING", db.dao().outboxMessage("reply:aa-4")?.state)
         assertNull(db.dao().outboxMessage("reply:aa-2"))
         assertEquals(before, sent().size)
 
         assertEquals(SendResult.Sent, proc().process(batch(chat, evAlter, evPick)))
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertNull("após envio da lista reaberta, neighborhoodId segue nulo", state().neighborhoodId)
-        assertEquals("SENT", db.dao().outboxMessage("reply:aa-3")?.state)
+        assertEquals("SENT", db.dao().outboxMessage("reply:aa-4")?.state)
         assertEquals(before + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("1️⃣ Centro"))
         assertTrue(sent().last(), sent().last().contains("2️⃣ Vila Nova"))
 
-        clientSays("aa-4", "2")
+        clientSays("aa-4b", "2")
         assertEquals(OrderStep.ADDRESS_TEXT, state().step)
         assertEquals("nb-vila-nova", state().neighborhoodId)
     }

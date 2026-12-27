@@ -619,7 +619,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
 
         is OrderReply.Review ->
-            "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar endereço ou pagamento*\n0️⃣ Menu principal"
+            "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar pagamento*\n4️⃣ *Alterar endereço*\n0️⃣ Menu principal"
 
         is OrderReply.PriceChangedConfirm -> options(reply.review)
         is OrderReply.StockShortageConfirm -> options(reply.review)

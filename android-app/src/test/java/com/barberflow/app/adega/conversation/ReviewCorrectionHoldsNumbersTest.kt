@@ -4,13 +4,14 @@ import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Porte do 0.5.19 do Barber Flow (C5a) para a máquina do pedido, sem rede nem banco:
- * "Alterar itens/endereço" no resumo reabre uma tela numerada; número digitado ANTES de ela sair vem da tela velha
- * (o resumo) e não pode remover item do carrinho nem escolher/trocar o endereço salvo. Só dados fictícios.
+ * "Alterar itens/pagamento/endereço" no resumo reabre uma tela numerada; número digitado ANTES de ela sair vem da tela velha
+ * (o resumo) e não pode remover item do carrinho, trocar o pagamento nem escolher/trocar o endereço salvo. Só dados fictícios.
  */
 class ReviewCorrectionHoldsNumbersTest {
     private var keyCounter = 0
@@ -21,12 +22,13 @@ class ReviewCorrectionHoldsNumbersTest {
         quantity = 1,
     )
 
-    private fun reviewState() = OrderConversationState(
+    private fun reviewState(hasLocationPin: Boolean = false) = OrderConversationState(
         step = OrderStep.REVIEW,
         orderKey = "rc-review",
         cart = listOf(heinekenLine()),
         neighborhoodId = AdegaTestFixture.nbVilaNova.id,
         address = "Av. Brasil, 450",
+        hasLocationPin = hasLocationPin,
         paymentMethod = PaymentMethod.PIX,
         reviewedTotalCents = 7190L,
     )
@@ -53,7 +55,7 @@ class ReviewCorrectionHoldsNumbersTest {
         val cart = step(reviewState(), "2", AdegaTestFixture.context())
         val held = AdegaTestFixture.context().copy(screenUndelivered = true)
 
-        // O 3 do cliente é o "3" do RESUMO antigo (alterar endereço), não o "Tirar último item" do carrinho novo.
+        // O 3 do cliente é o "3" do RESUMO antigo (alterar pagamento), não o "Tirar último item" do carrinho novo.
         val attempt = step(cart.next, "3", held)
         assertEquals(OrderStep.CART, attempt.next.step)
         assertEquals("o carrinho segue com o item", 1, attempt.next.cart.size)
@@ -78,12 +80,57 @@ class ReviewCorrectionHoldsNumbersTest {
         assertEquals(OrderStep.CART, step(cart.next, "ver mais", held).next.step)
     }
 
+    // ---------- C5a: Alterar pagamento ----------
+
+    @Test
+    fun `change payment from review marks the reopened payment menu as rebuilt and preserves address and pin`() {
+        val ctx = AdegaTestFixture.context()
+        val payment = step(reviewState(hasLocationPin = true), "3", ctx)
+        assertEquals(OrderStep.PAYMENT, payment.next.step)
+        assertTrue("a escolha do pagamento reaberta segura os números até sair", payment.menuRebuilt)
+        assertFalse("não sobrecarrega addressLocked em pedido que veio sem trava", payment.next.addressLocked)
+        assertTrue("mantém o pino de localização", payment.next.hasLocationPin)
+        assertEquals(AdegaTestFixture.nbVilaNova.id, payment.next.neighborhoodId)
+        assertEquals("Av. Brasil, 450", payment.next.address)
+        assertNull(payment.next.paymentMethod)
+        assertNull(payment.next.reviewedTotalCents)
+    }
+
+    @Test
+    fun `payment numbers typed before the reopened payment menu was sent change nothing`() {
+        val ctx = AdegaTestFixture.context()
+        val payment = step(reviewState(hasLocationPin = true), "3", ctx)
+        val held = ctx.copy(screenUndelivered = true)
+
+        for (input in listOf("1", "2", "3", "4", "voltar")) {
+            val attempt = step(payment.next, input, held)
+            assertEquals("entrada '$input' não pode sair do pagamento antes da tela sair", OrderStep.PAYMENT, attempt.next.step)
+            assertNull("entrada '$input' não pode gravar pagamento", attempt.next.paymentMethod)
+            assertNull("entrada '$input' não pode confirmar resumo", attempt.next.reviewedTotalCents)
+            assertEquals(AdegaTestFixture.nbVilaNova.id, attempt.next.neighborhoodId)
+            assertEquals("Av. Brasil, 450", attempt.next.address)
+            assertTrue(attempt.next.hasLocationPin)
+            assertFalse(attempt.next.addressLocked)
+            assertTrue(attempt.menuRebuilt)
+            assertFalse(attempt.unrecognizedInput)
+        }
+
+        // Controle: com a tela entregue, o 2 escolhe cartão e volta ao resumo com o mesmo endereço e pino.
+        val delivered = step(payment.next, "2", ctx)
+        assertEquals(OrderStep.REVIEW, delivered.next.step)
+        assertEquals(PaymentMethod.CARD, delivered.next.paymentMethod)
+        assertEquals(AdegaTestFixture.nbVilaNova.id, delivered.next.neighborhoodId)
+        assertEquals("Av. Brasil, 450", delivered.next.address)
+        assertTrue(delivered.next.hasLocationPin)
+        assertFalse(delivered.next.addressLocked)
+    }
+
     // ---------- C5a: Alterar endereço (com endereço salvo) ----------
 
     @Test
     fun `change address from review with a saved address marks the reopened choice as rebuilt`() {
         val ctx = AdegaTestFixture.context(customer = saved)
-        val choice = step(reviewState(), "3", ctx)
+        val choice = step(reviewState(), "4", ctx)
         assertEquals(OrderStep.ADDRESS_CHOICE, choice.next.step)
         assertTrue("a escolha do endereço reaberta segura os números até sair", choice.menuRebuilt)
     }
@@ -91,7 +138,7 @@ class ReviewCorrectionHoldsNumbersTest {
     @Test
     fun `address choice numbers typed before the reopened choice was sent change nothing`() {
         val ctx = AdegaTestFixture.context(customer = saved)
-        val choice = step(reviewState(), "3", ctx)
+        val choice = step(reviewState(), "4", ctx)
         val held = ctx.copy(screenUndelivered = true)
 
         // O "1" do cliente é o "1" do resumo antigo (confirmar): não pode virar "usar o endereço salvo".
