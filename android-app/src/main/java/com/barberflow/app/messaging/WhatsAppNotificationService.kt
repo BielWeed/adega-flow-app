@@ -571,6 +571,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private fun watchState(): RobotWatchState = RobotWatchState(applicationContext, now = { clock() })
 
     private fun recordAliveSignal(force: Boolean = false) {
+        if (DataMaintenanceLock.isMaintenanceActive) return
         try {
             val state = watchState()
             // Sem horário: o relógio é lido dentro da trava do sinal de vida (ver [RobotWatchState.recordAlive]).
@@ -1246,16 +1247,18 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // Sequência síncrona mantida de propósito: marca conectado, fecha janela/reabre vigia e varre a bandeja
         // sob trayOrderLock antes de liberar notificações novas (ver ListenerReconnectTest).
         markListenerConnected()
-        try {
-            val state = watchState()
-            val heartbeat = recordListenerConnected(settings, state)
-            if (heartbeat.opened) {
-                val duration = state.lastBlindDurationMs
-                Log.i("BarberFlow", "Janela de cegueira aberta: $duration ms")
-                RobotDiary(applicationContext, now = { clock() }).recordOutage(from = heartbeat.at - duration, durationMs = duration)
+        if (!DataMaintenanceLock.isMaintenanceActive) {
+            try {
+                val state = watchState()
+                val heartbeat = recordListenerConnected(settings, state)
+                if (heartbeat.opened) {
+                    val duration = state.lastBlindDurationMs
+                    Log.i("BarberFlow", "Janela de cegueira aberta: $duration ms")
+                    RobotDiary(applicationContext, now = { clock() }).recordOutage(from = heartbeat.at - duration, durationMs = duration)
+                }
+            } catch (error: RuntimeException) {
+                Log.w("BarberFlow", "Não consegui atualizar janela de cegueira: ${error.javaClass.simpleName}")
             }
-        } catch (error: RuntimeException) {
-            Log.w("BarberFlow", "Não consegui atualizar janela de cegueira: ${error.javaClass.simpleName}")
         }
         robotIsBack()
         val active = synchronized(trayOrderLock) {
@@ -1317,7 +1320,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val alerts = RobotAlerts(applicationContext)
             alerts.drain(settings)
             alerts.clearIfRunning(settings)
-            if (settings.operationalEnabled) {
+            if (settings.operationalEnabled && !DataMaintenanceLock.isMaintenanceActive) {
                 BlindWindowNotice(applicationContext).retryPending(clock())
             }
             KeepAlive.start(applicationContext)

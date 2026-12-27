@@ -15,6 +15,7 @@ import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification
 import java.time.ZoneId
@@ -182,7 +183,7 @@ internal object RobotWatchdog {
             // Sinal de vida: só se a instância viva do serviço NESTE processo está conectada (marca em memória, nunca disco).
             // Continua gravando mesmo com o robô desligado ou pausado.
             val listenerUp = WhatsAppNotificationService.isLiveListenerConnected()
-            if (listenerUp) {
+            if (listenerUp && !DataMaintenanceLock.isMaintenanceActive) {
                 // Sem horário: o relógio é lido dentro da trava do sinal de vida (a liberação de uma pausa no meio da rodada não é desfeita).
                 watchState.recordAlive()
             }
@@ -192,7 +193,9 @@ internal object RobotWatchdog {
                 batteryFree = RobotDiary.readBatteryFree(app),
                 listenerUp = listenerUp,
             )
-            watchState.clearBlindWindowIfExpired(currentTime)
+            if (!DataMaintenanceLock.isMaintenanceActive) {
+                watchState.clearBlindWindowIfExpired(currentTime)
+            }
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {
                 cancel(app)

@@ -6,6 +6,9 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
+import com.barberflow.app.contatos.contactDisplayName
+import com.barberflow.app.contatos.takeCodePointsSafe
+import com.barberflow.app.contatos.truncateLabelPreservingKey
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
@@ -903,7 +906,7 @@ class OperationalMessageProcessor(
                     db.menus().delete(batch.identityHash)
                 }
                 val provisionalId = UUID.randomUUID().toString()
-                val provisionalName = batch.displayLabel.trim().take(40).ifBlank { "Cliente WhatsApp" }
+                val provisionalName = takeCodePointsSafe(batch.displayLabel.trim(), 40).trimEnd().ifBlank { "Cliente WhatsApp" }
                 dao.saveClient(
                     ClientEntity(
                         id = provisionalId,
@@ -1405,7 +1408,7 @@ class OperationalMessageProcessor(
         val nameBinding = when {
             binding == null -> ConversationBinding(
                 conversationId = batch.identityHash,
-                displayLabel = batch.displayLabel.take(120),
+                displayLabel = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120),
                 clientId = null,
                 paused = false,
                 lastSeenAt = currentTime,
@@ -1416,8 +1419,10 @@ class OperationalMessageProcessor(
                 pausedAt = 0L,
             )
             (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") &&
-                batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" ->
-                binding.copy(displayLabel = batch.displayLabel.take(120))
+                batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" -> {
+                val cleaned = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120)
+                if (cleaned.isNotBlank() && cleaned != "Conversa") binding.copy(displayLabel = cleaned) else binding
+            }
             else -> binding
         }
         val displayName = safeConversationName(nameBinding, client)
@@ -1599,7 +1604,7 @@ class OperationalMessageProcessor(
         currentTime: Long,
     ): ConversationBinding = ConversationBinding(
         conversationId = conversationId,
-        displayLabel = displayLabel.take(120),
+        displayLabel = truncateLabelPreservingKey(displayLabel, 120),
         clientId = null,
         paused = true,
         lastSeenAt = currentTime,

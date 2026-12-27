@@ -57,6 +57,8 @@ import kotlinx.coroutines.withContext
 
 internal const val TITULO_DADOS_DANIFICADOS = "Os dados deste celular se danificaram"
 internal const val MENSAGEM_FALHA_CONCLUIR = "Não deu para concluir. Tente de novo."
+internal const val MENSAGEM_FALHA_SALVAR_AVISO_LIMPEZA =
+    "Não deu para salvar este aviso neste celular. Libere espaço e toque em Continuar."
 internal const val TEXTO_LIMPEZA_PENDENTE_RESTAURACAO =
     "Os pedidos, o cardápio, os clientes e as configurações da cópia foram restaurados — o que mudou depois da última cópia se perdeu. " +
         "Não deu para limpar todas as configurações do robô; confira em Instalação › Ligar o robô antes de religar."
@@ -202,6 +204,12 @@ internal fun DadosDanificadosTela(
                             )
                             if (marcada != null) {
                                 novaLimpeza = LimpezaPendenteDoDano(marcada, tituloLimpeza, textoLimpeza)
+                            } else if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+                                novaLimpeza = LimpezaPendenteDoDano(vista, tituloLimpeza, textoLimpeza)
+                                atualizarFalha = true
+                                falhaFinal = vista to MENSAGEM_FALHA_SALVAR_AVISO_LIMPEZA
+                            } else {
+                                limparPendencia = true
                             }
                         }
                     }

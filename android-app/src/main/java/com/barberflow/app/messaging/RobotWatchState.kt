@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import android.content.Context
+import com.barberflow.app.data.DataMaintenanceLock
 
 /**
  * O que o vigia, o aviso e o contador de "parou sem avisar" precisam lembrar entre execuções (o processo pode morrer
@@ -396,11 +397,14 @@ internal data class ListenerHeartbeat(val opened: Boolean, val at: Long)
  * setter de `paused` já a seguem), então não há espera circular. Ler `paused` primeiro libera uma pausa vencida (puxa o sinal de
  * vida e a barreira para o fim dela); o relógio é lido depois, dentro da trava do sinal de vida.
  */
-internal fun recordListenerConnected(settings: MessagingSettings, state: RobotWatchState): ListenerHeartbeat =
-    settings.underOperationalLock {
+internal fun recordListenerConnected(settings: MessagingSettings, state: RobotWatchState): ListenerHeartbeat {
+    if (DataMaintenanceLock.isMaintenanceActive) return ListenerHeartbeat(opened = false, at = 0L)
+    return settings.underOperationalLock {
+        if (DataMaintenanceLock.isMaintenanceActive) return@underOperationalLock ListenerHeartbeat(opened = false, at = 0L)
         val openWindow = settings.operationalEnabled && !settings.paused
         state.connectHeartbeat(openWindow = openWindow)
     }
+}
 
 /** "Parou sem avisar": quantas vezes o processo morreu com o robô conectado e ligado. */
 internal data class StoppedWithoutWarningCounts(

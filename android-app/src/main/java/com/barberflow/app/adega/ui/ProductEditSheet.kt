@@ -90,6 +90,7 @@ import com.barberflow.app.adega.domain.ProductSuggestion
 import com.barberflow.app.adega.domain.ProductSuggestions
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.adega.domain.SuggestionKind
+import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
@@ -143,7 +144,7 @@ internal val PACKAGING_PRESETS: List<PackagingPreset> = listOf(
 internal fun copiedProductName(originalName: String): String {
     val trimmed = originalName.trim()
     val maxBase = PRODUCT_NAME_MAX_LENGTH - COPY_NAME_SUFFIX.length
-    val base = if (trimmed.length <= maxBase) trimmed else trimmed.take(maxBase).trimEnd()
+    val base = if (trimmed.length <= maxBase) trimmed else takeCodePointsSafe(trimmed, maxBase).trimEnd()
     return "$base$COPY_NAME_SUFFIX"
 }
 
@@ -743,7 +744,7 @@ internal fun ProductEditSheet(
         if (suggestionsDismissed) emptyList() else ProductSuggestions.suggest(name)
     }
     fun pickSuggestion(suggestion: ProductSuggestion) {
-        name = suggestion.name.take(PRODUCT_NAME_MAX_LENGTH)
+        name = takeCodePointsSafe(suggestion.name, PRODUCT_NAME_MAX_LENGTH)
         suggestionsDismissed = true
         nameError = null
         if (!categoryTouched) {
