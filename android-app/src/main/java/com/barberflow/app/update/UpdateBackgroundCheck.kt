@@ -14,6 +14,8 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -46,6 +48,8 @@ internal object UpdateBackgroundCheck {
     const val READ_TIMEOUT_MS: Int = 3_000
     const val HTTP_DEADLINE_NANOS: Long = 5_000_000_000L
     const val HARD_TIMEOUT_MS: Long = 6_000L
+    /** Teto de segurança (< 10 s do goAsync) para concluir `pending.finish()` mesmo se o worker travar ou recusar. */
+    internal const val GO_ASYNC_BUDGET_MS: Long = 8_500L
     private const val ALARM_REQUEST_CODE: Int = 7107
 
     private val inFlight = AtomicBoolean(false)
@@ -53,10 +57,19 @@ internal object UpdateBackgroundCheck {
     private val alarmWorker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "atualizacao-alarme").apply { isDaemon = true }
     }
+    private val goAsyncTimer = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "atualizacao-alarme-teto").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+    }
 
     /** Costura de teste: roda na hora. Por padrão, thread própria fora da thread principal. */
     @Volatile
     internal var alarmBackground: (Runnable) -> Unit = { task -> alarmWorker.execute(task) }
+
+    /** Costura de teste: orçamento máximo (ms) antes de encerrar `goAsync()` automaticamente. */
+    @Volatile
+    internal var goAsyncBudgetMs: Long = GO_ASYNC_BUDGET_MS
 
     private val networkExecutor = ThreadPoolExecutor(
         0,
@@ -311,6 +324,52 @@ internal object UpdateBackgroundCheck {
         }
     }
 
+    /**
+     * Despacha o trabalho de [UpdateCheckReceiver] com garantia de chamar [finish] no máximo uma vez:
+     * ao terminar normalmente, em exceção síncrona de [alarmBackground] ou ao atingir [goAsyncBudgetMs].
+     */
+    internal fun dispatchReceiverWork(
+        work: () -> Unit,
+        finish: (() -> Unit)?,
+    ) {
+        val finished = AtomicBoolean(false)
+        val finishOnce: () -> Unit = {
+            if (finish != null && finished.compareAndSet(false, true)) {
+                runCatching { finish() }
+            }
+        }
+        val timeoutFuture: ScheduledFuture<*>? = if (finish != null) {
+            try {
+                goAsyncTimer.schedule(finishOnce, goAsyncBudgetMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+            } catch (_: RuntimeException) {
+                null
+            }
+        } else {
+            null
+        }
+        val cancelTimeout: () -> Unit = { timeoutFuture?.cancel(false) }
+        val task = Runnable {
+            try {
+                work()
+            } finally {
+                cancelTimeout()
+                finishOnce()
+            }
+        }
+        var dispatched = false
+        try {
+            alarmBackground(task)
+            dispatched = true
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "não consegui agendar checagem de atualização: ${error.javaClass.simpleName}")
+        } finally {
+            if (!dispatched) {
+                cancelTimeout()
+                finishOnce()
+            }
+        }
+    }
+
     internal fun resetForTest() {
         connectionOpener = { it.openConnection() as HttpsURLConnection }
         manifestFetcher = null
@@ -318,6 +377,7 @@ internal object UpdateBackgroundCheck {
         fetchTimeoutMs = HARD_TIMEOUT_MS
         notificationNotifier = null
         alarmBackground = { task -> alarmWorker.execute(task) }
+        goAsyncBudgetMs = GO_ASYNC_BUDGET_MS
     }
 }
 
@@ -344,14 +404,9 @@ class UpdateCheckReceiver : BroadcastReceiver() {
             else -> return
         }
         val pending = goAsync()
-        UpdateBackgroundCheck.alarmBackground(
-            Runnable {
-                try {
-                    work()
-                } finally {
-                    pending?.finish()
-                }
-            },
+        UpdateBackgroundCheck.dispatchReceiverWork(
+            work = work,
+            finish = pending?.let { result -> { result.finish() } },
         )
     }
 }

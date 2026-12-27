@@ -780,6 +780,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
         now = { clock() },
         settings = settings,
         onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(applicationContext, db, notice) },
+        onClientErasedConversations = { conversationIds ->
+            BlindWindowNotice(applicationContext).removeConversations(conversationIds, now = clock())
+        },
     )
 
     private fun replyOutboxIds(batch: OperationalBatch): Set<String> =
@@ -1006,6 +1009,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             blindResumeAt = { at -> state.activeBlindResumeAt(at) },
             onBlindOverdue = { conversationId, displayName, windowFrom ->
                 BlindWindowNotice(applicationContext).record(windowFrom, conversationId, displayName)
+            },
+            onClientErasedConversations = { conversationIds ->
+                BlindWindowNotice(applicationContext).removeConversations(conversationIds, now = clock())
             },
         )
         val result = processor.process(batch, effectiveReceivedAt, work.carriedOwnEvents)

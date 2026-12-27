@@ -72,6 +72,7 @@ import com.barberflow.app.clientes.formatDuplicatePhoneWarning
 import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.StoreRequestAlerts
@@ -501,18 +502,23 @@ internal fun ClienteEditarSheet(
                         },
                     ) {
                         val resultado = finishDespiteRotation {
-                            val atual = db.adegaCustomers().client(cliente.id)
-                                ?: throw FeedbackNotice(ClientesTextos.CLIENTE_APAGADO)
-                            if (atual.anonymizedAt != null) {
-                                null
-                            } else {
-                                val outcome = RoomCustomerRepository(db).eraseClientByOwnerWithConversations(cliente.id, clientesNowEpochMs())
-                                // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
-                                if (outcome.result is EraseResult.Erased) {
-                                    outcome.boundConversationIds.forEach { StoreRequestAlerts(appContext).ownerReturned(it) }
-                                    BlindWindowNotice(appContext).removeConversations(outcome.exclusiveConversationIds)
+                            // Ordem canônica: processingMutex -> db.withTransaction (dentro do repositório) ->
+                            // limpeza de avisos fora da transação, serializada com lotes do WhatsApp e
+                            // maybeCollectBlindOverdue sem disparar notifyMaintenanceReset().
+                            DataMaintenanceLock.withProcessingLock {
+                                val atual = db.adegaCustomers().client(cliente.id)
+                                    ?: throw FeedbackNotice(ClientesTextos.CLIENTE_APAGADO)
+                                if (atual.anonymizedAt != null) {
+                                    null
+                                } else {
+                                    val outcome = RoomCustomerRepository(db).eraseClientByOwnerWithConversations(cliente.id, clientesNowEpochMs())
+                                    // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
+                                    if (outcome.result is EraseResult.Erased) {
+                                        outcome.boundConversationIds.forEach { StoreRequestAlerts(appContext).ownerReturned(it) }
+                                        BlindWindowNotice(appContext).removeConversations(outcome.exclusiveConversationIds)
+                                    }
+                                    outcome.result
                                 }
-                                outcome.result
                             }
                         }
                         when (resultado) {

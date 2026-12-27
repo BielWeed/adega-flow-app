@@ -103,4 +103,15 @@ object DataMaintenanceLock {
             block()
         }
     }
+
+    /**
+     * Executa [block] sob [processingMutex], sem ligar [isMaintenanceActive] e sem disparar
+     * [notifyMaintenanceReset]. Usado para serializar ações pontuais da UI (ex.: apagar dados de
+     * um cliente) com os lotes do robô e com a limpeza pós-commit de avisos sem descartar lotes
+     * nem zerar a memória global do robô.
+     */
+    suspend fun <T> withProcessingLock(block: suspend () -> T): T =
+        processingMutex.withLock {
+            block()
+        }
 }

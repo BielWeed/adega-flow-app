@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.conversation
 
+import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.CatalogRepository
 import com.barberflow.app.adega.domain.CreateOrderResult
@@ -89,6 +90,8 @@ data class OrderTurnOutcome(
     val pixReceiptOrderId: String? = null,
     /** true quando o cliente foi apagado (`APAGAR`): o coordenador não deve recriar sessão vazia para ele. */
     val erased: Boolean = false,
+    /** Conversas exclusivas do cliente apagado (`APAGAR`) para limpeza pós-commit de avisos na bandeja (LGPD). */
+    val erasedExclusiveConversationIds: List<String> = emptyList(),
 )
 
 /**
@@ -197,6 +200,7 @@ class OrderTurnRunner(
         }
 
         var erased = false
+        var erasedExclusiveConversationIds: List<String> = emptyList()
         var finalReply = replyDecision.reply
         for (effect in replyDecision.effects) {
             when (effect) {
@@ -206,7 +210,17 @@ class OrderTurnRunner(
                 is OrderEffect.MarkAttention -> customers.markAttention(conversationId, effect.reason, now)
                 is OrderEffect.MarkOrderLocation -> orders.markLocation(effect.orderId)
                 OrderEffect.EraseCustomer -> {
-                    val eraseResult = customers.eraseClient(clientId, now)
+                    val eraseResult: EraseResult
+                    if (customers is RoomCustomerRepository) {
+                        val eraseOutcome = customers.eraseClientWithConversations(clientId, now)
+                        eraseResult = eraseOutcome.result
+                        if (eraseResult is EraseResult.Erased && eraseOutcome.exclusiveConversationIds.isNotEmpty()) {
+                            erasedExclusiveConversationIds =
+                                (erasedExclusiveConversationIds + eraseOutcome.exclusiveConversationIds).distinct()
+                        }
+                    } else {
+                        eraseResult = customers.eraseClient(clientId, now)
+                    }
                     erased = true
                     if (eraseResult is EraseResult.Erased &&
                         eraseResult.openOrdersKept == 0 &&
@@ -244,6 +258,7 @@ class OrderTurnRunner(
                 ctx.openOrders.firstOrNull { it.orderNumber == receipt.orderNumber }?.id ?: receipt.orderNumber.toString()
             },
             erased = erased,
+            erasedExclusiveConversationIds = erasedExclusiveConversationIds,
         )
     }
 

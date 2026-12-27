@@ -278,21 +278,50 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
                 ordersDao.clearFinishedOrderConfirmationBodies(openOrder.id)
             }
             OwnerEraseOutcome(
-                result = eraseClient(clientId, now),
+                result = eraseClientInTransaction(clientId, now, orderConversationIds),
                 boundConversationIds = boundConversationIds,
                 exclusiveConversationIds = exclusiveConversationIds,
             )
         }
 
-    override suspend fun eraseClient(clientId: String, now: Long): EraseResult = db.withTransaction {
-        val customers = db.adegaCustomers()
-        if (customers.client(clientId) == null) return@withTransaction EraseResult.NotFound
+    /**
+     * Variante interna usada pelo `APAGAR` via WhatsApp: apura `boundConversationIds` e `exclusiveConversationIds`
+     * (via `AdegaCustomerDao.isConversationExclusiveToClient`) ANTES de `applyErasureCore`, na mesma transação do
+     * apagamento, para limpeza pós-commit de `BlindWindowNotice` fora da transação (e nunca em rollback).
+     */
+    internal suspend fun eraseClientWithConversations(clientId: String, now: Long): OwnerEraseOutcome =
+        db.withTransaction {
+            val customers = db.adegaCustomers()
+            if (customers.client(clientId) == null) return@withTransaction OwnerEraseOutcome(EraseResult.NotFound)
 
+            val ordersDao = db.orders()
+            val boundConversationIds = db.clientesDao().bindingsOfClientAll(clientId).map { it.conversationId }
+            // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL` e `conversationId = NULL`,
+            // coleta conversas vinculadas e dos pedidos e apura as exclusivas (sem outro cliente ativo).
+            val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+            val exclusiveConversationIds = (boundConversationIds + orderConversationIds)
+                .distinct()
+                .filter { convId -> customers.isConversationExclusiveToClient(convId, clientId) == 1 }
+            OwnerEraseOutcome(
+                result = eraseClientInTransaction(clientId, now, orderConversationIds),
+                boundConversationIds = boundConversationIds,
+                exclusiveConversationIds = exclusiveConversationIds,
+            )
+        }
+
+    override suspend fun eraseClient(clientId: String, now: Long): EraseResult =
+        eraseClientWithConversations(clientId, now).result
+
+    private suspend fun eraseClientInTransaction(
+        clientId: String,
+        now: Long,
+        orderConversationIds: List<String>,
+    ): EraseResult.Erased {
+        val customers = db.adegaCustomers()
         val ordersDao = db.orders()
         // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL` e `conversationId = NULL`,
-        // coleta conversas dos pedidos e cancela/limpa confirmações `confirm:...|o:<orderId>` dos pedidos fechados
-        // (inclusive PENDING/UNCERTAIN em conversas desligadas ou religadas).
-        val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+        // cancela/limpa confirmações `confirm:...|o:<orderId>` dos pedidos fechados (inclusive PENDING/UNCERTAIN
+        // em conversas desligadas ou religadas).
         for (orderId in ordersDao.closedOrderIdsForClient(clientId)) {
             ordersDao.cancelConfirmationsByOrderId(orderId)
             ordersDao.clearFinishedOrderConfirmationBodies(orderId)
@@ -319,7 +348,7 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
             ),
         )
 
-        EraseResult.Erased(
+        return EraseResult.Erased(
             anonymizedOrders = anonymizedOrders,
             openOrdersKept = openOrdersKept,
         )

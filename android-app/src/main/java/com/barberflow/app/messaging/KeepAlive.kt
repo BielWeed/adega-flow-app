@@ -112,6 +112,7 @@ object KeepAlive {
             return false
         }
         var attempt = 0L
+        var recorded = false
         val failure: Exception? = synchronized(startStopLock) {
             attempt = startSequence.incrementAndGet()
             // Marca ANTES de pedir: um stop concorrente já enxerga o início a caminho.
@@ -122,6 +123,16 @@ object KeepAlive {
                 null
             } catch (error: Exception) {
                 startHandled() // recusado: não vai haver `startForeground` para atender este pedido
+                // Atualiza sequências e grava a recusa na mesma trava: uma chamada concorrente mais antiga
+                // (attempt menor) nunca limpa esta falha/recusa, nem esta recusa atrasada sobrescreve um
+                // aceite mais novo.
+                lastForegroundFailureSequence = maxOf(lastForegroundFailureSequence, attempt)
+                lastForegroundRefusedSequence = maxOf(lastForegroundRefusedSequence, attempt)
+                val watchState = RobotWatchState(app)
+                watchState.keepAliveStartRefused = true
+                recorded = watchState.recordKeepAliveFailure(
+                    "${error.javaClass.simpleName}: ${error.message.orEmpty()}",
+                )
                 error
             }
         }
@@ -137,14 +148,6 @@ object KeepAlive {
                 }
             }
             return true
-        }
-        // Marcado aqui para valer em todo caminho (ouvinte que voltou, dona ligou, boot): o vigia tenta de novo.
-        val recorded = synchronized(startStopLock) {
-            val watchState = RobotWatchState(app)
-            watchState.keepAliveStartRefused = true
-            watchState.recordKeepAliveFailure(
-                "${failure.javaClass.simpleName}: ${failure.message.orEmpty()}",
-            )
         }
         if (recorded) Log.w(TAG, "modo robô ligado recusado: ${failure.javaClass.simpleName}")
         return false

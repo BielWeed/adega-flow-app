@@ -57,6 +57,9 @@ class OperationalMessageProcessor(
     // Pass by name only: coleta clientes nascidos no escuro que passaram de 60 min (aviso único por janela à dona).
     // `windowFrom` identifica a janela pelo INÍCIO: uma 2ª queda que junta as janelas avança o fim, não o início.
     private val onBlindOverdue: suspend (conversationId: String, displayName: String, windowFrom: Long) -> Unit = { _, _, _ -> },
+    // Pass by name only: conversas exclusivas do cliente apagado (`APAGAR`) via WhatsApp. Chamado DEPOIS que a transação
+    // do lote gravou (ainda sob `DataMaintenanceLock.processingMutex`), nunca dentro dela nem após rollback.
+    private val onClientErasedConversations: (List<String>) -> Unit = {},
 ) {
     /** Linha de outbox preservada de um balão anterior (ex.: lista reconstruída ou pergunta do nome) tentada neste lote. */
     @Volatile
@@ -327,6 +330,8 @@ class OperationalMessageProcessor(
         }
         // Avisos recolhidos DENTRO da transação e entregues só se ela gravar: lote desfeito (StaleBatchException) não avisa.
         val ownerNotices = mutableListOf<OwnerNotice>()
+        // Conversas exclusivas de clientes apagados (`APAGAR`) dentro da transação; limpas só se ela gravar.
+        val erasedExclusiveConversationIds = mutableListOf<String>()
         var expiredConfirmationClientId: String? = null
         var droppedConfirmationClientId: String? = null
         // Confirmações de pedido já gravado que a fila cancelou por inteiro (pausa, limite, conversa com o dono): nenhuma saiu,
@@ -349,6 +354,7 @@ class OperationalMessageProcessor(
         val outboxOwnCutoff = activeOwnSpeechCutoff(currentTime)
         val outcome = try { db.withTransaction {
             ownerNotices.clear()
+            erasedExclusiveConversationIds.clear()
             expiredConfirmationClientId = null
             droppedConfirmationClientId = null
             unsentConfirmationIds.clear()
@@ -996,6 +1002,9 @@ class OperationalMessageProcessor(
                     preservePendingPrompt = true,
                 )
                 retiredInBatch = conversationEngine.clientRetired(db, clientId)
+                if (!result.duplicate && result.erasedExclusiveConversationIds.isNotEmpty()) {
+                    erasedExclusiveConversationIds += result.erasedExclusiveConversationIds
+                }
                 if (!result.duplicate && result.reply != null) {
                     if (result.unrecognizedInput) {
                         streak += 1
@@ -1142,6 +1151,7 @@ class OperationalMessageProcessor(
             }
         } } catch (_: StaleBatchException) {
             ownerNotices.clear()
+            erasedExclusiveConversationIds.clear()
             expiredConfirmationClientId = null
             droppedConfirmationClientId = null
             unsentConfirmationIds.clear()
@@ -1153,8 +1163,9 @@ class OperationalMessageProcessor(
             TransactionOutcome.Nothing
         }
 
-        // A transação gravou (qualquer desfecho que chega aqui): agora o dono pode ser avisado, antes de qualquer envio.
+        // A transação gravou (qualquer desfecho que chega aqui): agora o dono pode ser avisado e avisos LGPD limpos, antes de qualquer envio.
         deliverOwnerNotices(ownerNotices)
+        deliverErasedConversations(erasedExclusiveConversationIds.distinct())
         (expiredConfirmationClientId ?: droppedConfirmationClientId)?.let {
             recordUnsentConfirmationWarning(it.takeIf { id -> id.isNotBlank() })
         }
@@ -1375,57 +1386,66 @@ class OperationalMessageProcessor(
         for (own in ownCandidates) {
             if (isHumanOwnSpeech(batch.identityHash, own)) return false
         }
-        val dao = db.dao()
-        val binding = dao.messagingBinding(batch.identityHash)
-        val session = dao.conversation(batch.identityHash)
-        val pauseExpiredBeforeOverdue = binding != null && (
-            (pauseExpired(binding, latestOverdueAt) && pauseExpired(binding, currentTime)) ||
-                (loopHandoffExpired(binding, session, latestOverdueAt) && loopHandoffExpired(binding, session, currentTime))
-            )
-        if (binding != null) {
-            if (binding.blocked) return false
-            if (binding.paused && !pauseExpiredBeforeOverdue) return false
-            val clientId = binding.clientId
-            if (clientId != null &&
-                (dao.client(clientId) == null || ConversationBindings(db).clientLinkedElsewhere(batch.identityHash, clientId))
-            ) {
-                return false
+        val nameAndClient = db.withTransaction<Pair<ConversationBinding, ClientEntity?>?> {
+            val dao = db.dao()
+            val binding = dao.messagingBinding(batch.identityHash)
+            val session = dao.conversation(batch.identityHash)
+            val rawClient = binding?.clientId?.let { dao.client(it) }
+            val pauseExpiredBeforeOverdue = binding != null && (
+                (pauseExpired(binding, latestOverdueAt) && pauseExpired(binding, currentTime)) ||
+                    (loopHandoffExpired(binding, session, latestOverdueAt) && loopHandoffExpired(binding, session, currentTime))
+                )
+            if (binding != null) {
+                if (binding.blocked) return@withTransaction null
+                if (binding.paused && !pauseExpiredBeforeOverdue) return@withTransaction null
+                val clientId = binding.clientId
+                if (clientId != null &&
+                    (rawClient == null || ConversationBindings(db).clientLinkedElsewhere(batch.identityHash, clientId))
+                ) {
+                    return@withTransaction null
+                }
+                // Snapshot enfileirado antes do APAGAR não pode regravar o nome real do cliente anonimizado no aviso.
+                val anonymizedAt = rawClient?.anonymizedAt
+                if (anonymizedAt != null && latestOverdueAt <= anonymizedAt) {
+                    return@withTransaction null
+                }
+                // Marca adiantada além da tolerância: aqui vira 0L em vez de effectiveClockMark (now - 5 min),
+                // senão todo aviso cego (> 60 min) ficaria escondido atrás do corte recente.
+                fun blindOverdueClockMark(mark: Long): Long =
+                    if (mark - currentTime > FUTURE_GENERATION_TOLERANCE_MS) 0L else mark
+                val minRelevantTimestamp = maxOf(
+                    blindOverdueClockMark(binding.automationSince),
+                    blindOverdueClockMark(binding.lastProcessedAt),
+                )
+                if (blindOverdueEvents.none { it.timestamp > minRelevantTimestamp }) return@withTransaction null
             }
-            // Marca adiantada além da tolerância: aqui vira 0L em vez de effectiveClockMark (now - 5 min),
-            // senão todo aviso cego (> 60 min) ficaria escondido atrás do corte recente.
-            fun blindOverdueClockMark(mark: Long): Long =
-                if (mark - currentTime > FUTURE_GENERATION_TOLERANCE_MS) 0L else mark
-            val minRelevantTimestamp = maxOf(
-                blindOverdueClockMark(binding.automationSince),
-                blindOverdueClockMark(binding.lastProcessedAt),
-            )
-            if (blindOverdueEvents.none { it.timestamp > minRelevantTimestamp }) return false
-        }
-        if (session != null && stepNeedsOwner(session.step) && !pauseExpiredBeforeOverdue) return false
-        val client = binding?.clientId
-            ?.takeUnless { conversationEngine.clientRetired(db, it) }
-            ?.let { dao.client(it) }
-        val nameBinding = when {
-            binding == null -> ConversationBinding(
-                conversationId = batch.identityHash,
-                displayLabel = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120),
-                clientId = null,
-                paused = false,
-                lastSeenAt = currentTime,
-                automationSince = 0L,
-                lastProcessedAt = 0L,
-                blocked = false,
-                invalidStreak = 0,
-                pausedAt = 0L,
-            )
-            (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") &&
-                batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" -> {
-                val cleaned = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120)
-                if (cleaned.isNotBlank() && cleaned != "Conversa") binding.copy(displayLabel = cleaned) else binding
+            if (session != null && stepNeedsOwner(session.step) && !pauseExpiredBeforeOverdue) return@withTransaction null
+            val client = binding?.clientId
+                ?.takeUnless { conversationEngine.clientRetired(db, it) }
+                ?.let { rawClient }
+            val nameBinding = when {
+                binding == null -> ConversationBinding(
+                    conversationId = batch.identityHash,
+                    displayLabel = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120),
+                    clientId = null,
+                    paused = false,
+                    lastSeenAt = currentTime,
+                    automationSince = 0L,
+                    lastProcessedAt = 0L,
+                    blocked = false,
+                    invalidStreak = 0,
+                    pausedAt = 0L,
+                )
+                (binding.displayLabel.isBlank() || binding.displayLabel == "Conversa") &&
+                    batch.displayLabel.isNotBlank() && batch.displayLabel != "Conversa" -> {
+                    val cleaned = takeCodePointsSafe(contactDisplayName(batch.displayLabel), 120)
+                    if (cleaned.isNotBlank() && cleaned != "Conversa") binding.copy(displayLabel = cleaned) else binding
+                }
+                else -> binding
             }
-            else -> binding
-        }
-        val displayName = safeConversationName(nameBinding, client)
+            nameBinding to client
+        } ?: return false
+        val displayName = safeConversationName(nameAndClient.first, nameAndClient.second)
         try {
             onBlindOverdue(batch.identityHash, displayName, blindFrom)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1434,6 +1454,17 @@ class OperationalMessageProcessor(
             // O aviso é um extra: nunca pausa nem derruba o robô.
         }
         return true
+    }
+
+    private fun deliverErasedConversations(conversationIds: List<String>) {
+        if (conversationIds.isEmpty()) return
+        try {
+            onClientErasedConversations(conversationIds)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A limpeza do aviso é um extra: nunca pausa nem derruba o robô.
+        }
     }
 
     private suspend fun deliverOwnerNotices(notices: List<OwnerNotice>) {

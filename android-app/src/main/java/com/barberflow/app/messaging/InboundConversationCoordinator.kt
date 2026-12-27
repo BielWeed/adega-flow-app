@@ -29,6 +29,8 @@ data class InboundTurnResult(
     val robotGaveUp: Boolean = false,
     /** Id do pedido que ESTA rodada acabou de gravar (nunca de um pedido já existente). */
     val orderCreatedId: String? = null,
+    /** Conversas exclusivas do cliente apagado nesta rodada (`APAGAR`) para limpeza pós-commit de avisos (LGPD). */
+    val erasedExclusiveConversationIds: List<String> = emptyList(),
 )
 
 /**
