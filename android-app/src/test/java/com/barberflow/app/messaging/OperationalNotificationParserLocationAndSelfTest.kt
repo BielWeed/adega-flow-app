@@ -14,13 +14,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * Fixa os contratos de seguranca verificados na Frente 21:
- * - Item 4: image/* com PREFIX_LOCATION e endereco digitado continua IMAGE_WITH_CAPTION (contrato 13805029 /
- *   OperationalNotificationParserTest:925), enquanto localizacao sem endereco digitado continua LOCATION.
- * - Item 6: self com key e selfName vazio/nulo continua recusando remetente anonimo para nao confundir
- *   fala propria sem key/uri ("Voce") com mensagem de cliente.
- */
+// Fixa os contratos de seguranca verificados na Frente 21:
+// - Item 4: anexo image/* com PREFIX_LOCATION e endereco digitado continua IMAGE_WITH_CAPTION (contrato 13805029 /
+//   OperationalNotificationParserTest:925), enquanto localizacao sem endereco digitado continua LOCATION.
+// - Item 6: self com key e selfName vazio/nulo continua recusando remetente anonimo para nao confundir
+//   fala propria sem key/uri ("Voce") com mensagem de cliente.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class OperationalNotificationParserLocationAndSelfTest {
