@@ -48,8 +48,18 @@ private class IndiceContatos(contatos: List<ContatoCelular>) {
         }
     }
 
-    /** O hash da chave do contato (o mesmo do marcador de bloqueio e o que vai em `clients.source`) -> o contato. */
-    private val porHash: Map<String, ContatoCelular> by lazy { contatos.associateBy { preBlockId(it.chave) } }
+    /**
+     * O hash da chave do contato (o mesmo do marcador de bloqueio e o que vai em `clients.source`) -> o contato;
+     * nulo quando dois ou mais contatos repetem a mesma chave (ambiguidade, mesmo padrão de `ContatosLeitor.prepararMarcadores`).
+     */
+    private val porHash: Map<String, ContatoCelular?> by lazy {
+        HashMap<String, ContatoCelular?>(contatos.size * 2).also { mapa ->
+            for (contato in contatos) {
+                val id = preBlockId(contato.chave)
+                mapa[id] = if (id in mapa) null else contato
+            }
+        }
+    }
 
     fun contatoPorHash(hash: String): ContatoCelular? = porHash[hash]
 

@@ -8,10 +8,15 @@ import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.conversation.MenuCopy
 import com.barberflow.app.conversation.joinBands
 import com.barberflow.app.conversation.joinBlocks
+import com.barberflow.app.messaging.MAX_OUTBOUND_BODY_LENGTH
 import com.barberflow.app.messaging.truncateWithEllipsis
 
 /** Limite de caracteres por linha exibida nos menus numerados e listas de itens (evita mensagens acima de 4096 com nomes longos). */
 internal const val MAX_MENU_LINE_LENGTH = 80
+/** Limite de caracteres para listas embutidas em uma frase (cascos e aviso de mudança de preço). */
+private const val MAX_INLINE_SUMMARY_LENGTH = 300
+/** Folga reservada abaixo de [MAX_OUTBOUND_BODY_LENGTH] para manter resumo e opções intactos no WhatsApp. */
+private const val OUTBOUND_SUMMARY_MARGIN = 200
 private val MENU_LINE_BREAKS = Regex("[\r\n]+")
 
 /** Aviso de privacidade (LGPD): sai na pergunta do nome e, para quem não passou por ela, na da idade. */
@@ -170,12 +175,27 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.AskBottleReturn -> {
             val label = if (reply.quantity == 1) "garrafa retornável" else "garrafas retornáveis"
-            val items = reply.items.joinToString(", ")
-            joinBlocks(
-                "${prefix("🔄 ")}*Troca de casco*",
-                "Seu pedido tem *${reply.quantity} $label* ($items). Você tem casco para trocar na entrega?",
-                options(reply),
-            )
+            val title = "${prefix("🔄 ")}*Troca de casco*"
+            val opts = options(reply)
+            val questionPrefix = "Seu pedido tem *${reply.quantity} $label* ("
+            val questionSuffix = "). Você tem casco para trocar na entrega?"
+            val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+                title.length - 2 - questionPrefix.length - questionSuffix.length - 2 - opts.length
+            val itemsBudget = minOf(MAX_INLINE_SUMMARY_LENGTH, remainingBudget).coerceAtLeast(0)
+            val cleanedItems = reply.items
+                .map { truncateWithEllipsis(cleanMenuPart(it), MAX_MENU_LINE_LENGTH) }
+                .filter { it.isNotBlank() }
+            val items = if (cleanedItems.isEmpty() || itemsBudget == 0) {
+                ""
+            } else {
+                summarizeInline(cleanedItems, maxChars = itemsBudget, useAndForLast = false)
+            }
+            val question = if (items.isEmpty()) {
+                "Seu pedido tem *${reply.quantity} $label*. Você tem casco para trocar na entrega?"
+            } else {
+                "$questionPrefix$items$questionSuffix"
+            }
+            joinBlocks(title, question, opts)
         }
 
         is OrderReply.AddressChoice -> joinBlocks(
@@ -261,12 +281,27 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.PriceChangedConfirm -> {
-            val header = if (reply.changedItems.isNotEmpty()) {
-                "O preço de *${safe(joinInline(reply.changedItems))}* foi atualizado. Confira o novo resumo antes de confirmar:"
+            val body = reviewBody(reply.review)
+            val fallbackHeader = "O valor do pedido foi atualizado. Confira o novo resumo antes de confirmar:"
+            val cleanedItems = reply.changedItems
+                .map { truncateWithEllipsis(safe(cleanMenuPart(it)), MAX_MENU_LINE_LENGTH) }
+                .filter { it.isNotBlank() }
+            val header = if (cleanedItems.isNotEmpty()) {
+                val headerPrefix = "O preço de *"
+                val headerSuffix = "* foi atualizado. Confira o novo resumo antes de confirmar:"
+                val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+                    headerPrefix.length - headerSuffix.length - 2 - body.length
+                val itemsBudget = minOf(MAX_INLINE_SUMMARY_LENGTH, remainingBudget)
+                if (itemsBudget >= 20) {
+                    val summary = summarizeInline(cleanedItems, maxChars = itemsBudget, useAndForLast = true)
+                    "$headerPrefix$summary$headerSuffix"
+                } else {
+                    fallbackHeader
+                }
             } else {
-                "O valor do pedido foi atualizado. Confira o novo resumo antes de confirmar:"
+                fallbackHeader
             }
-            joinBlocks(header, reviewBody(reply.review))
+            joinBlocks(header, body)
         }
 
         is OrderReply.StockShortageConfirm -> joinBlocks(
@@ -963,6 +998,31 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         1 -> items[0]
         2 -> "${items[0]} e ${items[1]}"
         else -> "${items.dropLast(1).joinToString(", ")} e ${items.last()}"
+    }
+
+    /**
+     * Formata uma lista em linha respeitando [maxChars]; quando excede, resume os excedentes
+     * como `" e mais N item/itens"` sem partir pares substitutos UTF-16.
+     */
+    private fun summarizeInline(items: List<String>, maxChars: Int, useAndForLast: Boolean): String {
+        if (items.isEmpty() || maxChars <= 0) return ""
+        if (items.size == 1) return truncateWithEllipsis(items[0], maxChars)
+        val full = if (useAndForLast) joinInline(items) else items.joinToString(", ")
+        if (full.length <= maxChars) return full
+        for (count in (items.size - 1) downTo 1) {
+            val remaining = items.size - count
+            val suffix = if (remaining == 1) " e mais 1 item" else " e mais $remaining itens"
+            val candidate = items.take(count).joinToString(", ") + suffix
+            if (candidate.length <= maxChars) return candidate
+        }
+        val remaining = items.size - 1
+        val suffix = if (remaining == 1) " e mais 1 item" else " e mais $remaining itens"
+        val firstBudget = maxChars - suffix.length
+        return if (firstBudget >= 2) {
+            "${truncateWithEllipsis(items[0], firstBudget)}$suffix"
+        } else {
+            truncateWithEllipsis("${items.size} itens", maxChars)
+        }
     }
 
     private fun bottleWord(quantity: Int): String = if (quantity == 1) "casco" else "cascos"

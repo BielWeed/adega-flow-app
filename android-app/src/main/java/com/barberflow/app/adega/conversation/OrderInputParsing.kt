@@ -13,7 +13,8 @@ sealed interface CashAnswer {
 }
 
 private val DIACRITICS_REGEX = Regex("\\p{M}+")
-private val WHITESPACE_REGEX = Regex("\\s+")
+private val WHITESPACE_REGEX = Regex("[\\s\\p{Zs}]+")
+private val INVISIBLE_FORMAT_REGEX = Regex("[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+")
 
 private const val KEYCAP_TEN = "\uD83D\uDD1F"
 private val ASCII_DIGITS_REGEX = Regex("^[0-9]+$")
@@ -134,18 +135,31 @@ private val NOT_A_NAME_START = Regex(
 /** Pergunta no meio do texto com "tem" seguido de produto ("Carlos tem gelo"); não alcança nomes como "Carlos" ou "Temer". */
 private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:cervejas?|bebidas?|$PRODUCT_WORDS)\\b")
 
-/** Remove espaços/controles ASCII e marcas invisíveis de direção/BOM das pontas (`\u200E`, `\u200F`, `\uFEFF`). */
+/** Marcas invisíveis de largura zero, direção bidirecional e BOM removidas em comandos e números. */
+private fun isInvisibleFormat(ch: Char): Boolean =
+    ch == '\u061C' ||
+        ch in '\u200B'..'\u200F' ||
+        ch in '\u202A'..'\u202E' ||
+        ch in '\u2066'..'\u2069' ||
+        ch == '\uFEFF'
+
+private fun isEdgeFormatOrSpace(ch: Char): Boolean =
+    ch <= ' ' || ch.isWhitespace() || Character.isSpaceChar(ch) || isInvisibleFormat(ch)
+
+/** Remove espaços/controles ASCII, espaços Unicode (incluindo NBSP) e marcas invisíveis/BOM das pontas. */
 private fun trimEdgeFormatAndSpace(text: String): String =
-    text.trim { it <= ' ' || it == '\u200E' || it == '\u200F' || it == '\uFEFF' }
+    text.trim(::isEdgeFormatOrSpace)
 
 /**
- * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos e espaços colapsados.
- * Mesmo padrão que a antiga coordenadora da agenda usava.
+ * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos, sem marcas invisíveis e
+ * espaços Unicode colapsados. Mesmo padrão que a antiga coordenadora da agenda usava.
  */
 internal fun normalizeCommand(text: String): String =
     Normalizer.normalize(trimEdgeFormatAndSpace(text).lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(DIACRITICS_REGEX, "")
+        .replace(INVISIBLE_FORMAT_REGEX, "")
         .replace(WHITESPACE_REGEX, " ")
+        .trim()
 
 private fun stripCommandPunctuation(normalized: String): String =
     normalized.trimEnd { it in "?!.,;:" }.trim()
@@ -200,12 +214,10 @@ internal fun parseMenuNumber(text: String): Int? {
     var body = if (hasOuterStars) trimEdgeFormatAndSpace(trimmed.substring(1, trimmed.length - 1)) else trimmed
     if (body.isEmpty()) return null
 
-    val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it == '\u00A0' }
+    val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it.category == CharCategory.SPACE_SEPARATOR }
     if (firstSpace > 0) {
         if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
-        body = body.substring(firstSpace).trimStart {
-            it == ' ' || it == '\t' || it == '\u00A0' || it == '\u200E' || it == '\u200F' || it == '\uFEFF'
-        }
+        body = body.substring(firstSpace).trimStart(::isEdgeFormatOrSpace)
         if (body.isEmpty()) return null
         if (!hasOuterStars && body.length >= 2 && body.startsWith('*') && body.endsWith('*')) {
             body = trimEdgeFormatAndSpace(body.substring(1, body.length - 1))
@@ -231,6 +243,12 @@ internal fun parsePlainMenuNumber(text: String): Int? {
 internal fun parseQuantity(text: String): Int? {
     val digits = parseDigitToken(unwrapBalancedAsterisks(text)) ?: return null
     return digits.toIntOrNull()?.takeIf { it >= 1 }
+}
+
+/** Verdadeiro quando o texto é um inteiro positivo puro (dígitos, `*N*` ou teclas) que excede [Int.MAX_VALUE]. */
+internal fun isQuantityOverflow(text: String): Boolean {
+    val digits = parseDigitToken(unwrapBalancedAsterisks(text)) ?: return false
+    return digits.any { it != '0' } && digits.toIntOrNull() == null
 }
 
 /**

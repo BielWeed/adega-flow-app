@@ -10,6 +10,13 @@ import com.barberflow.app.data.OutboxEntity
 import java.util.concurrent.CancellationException
 
 private const val ROTULO_MAX = 120
+
+/**
+ * Preserva o rótulo bruto quando já cabe em [maxChars]; quando excede, limpa marcas invisíveis
+ * e espaços extras ([contactDisplayName]) antes de truncar para não decepar o fim de nomes longos.
+ */
+internal fun truncateLabelPreservingKey(label: String, maxChars: Int = ROTULO_MAX): String =
+    if (label.length <= maxChars) label else takeCodePointsSafe(contactDisplayName(label), maxChars)
 internal const val DEVOLVIDA_EVENT_PREFIX = "devolvida:"
 internal const val SEPARADA_EVENT_PREFIX = "separada:"
 internal const val SOLTA_EVENT_PREFIX = "solta:"
@@ -248,11 +255,11 @@ internal suspend fun reconhecerNaPrimeiraMensagem(
     agenda: LeituraContatos?,
 ): Boolean {
     if (atual != null && !ehConversaReconhecivel(db, atual)) return false
-    if (!isMatchableLabel(label)) return false
-    val chave = contactNameKey(label)
+    val mostrado = truncateLabelPreservingKey(label, ROTULO_MAX)
+    if (!isMatchableLabel(mostrado)) return false
+    val chave = contactNameKey(mostrado)
     val dao = db.dao()
     val clientes = db.clientesDao()
-    val mostrado = takeCodePointsSafe(label, ROTULO_MAX)
 
     val comEsteNome = clientes.contactPreBlocks().filter { contactNameKey(it.displayLabel) == chave }
     if (comEsteNome.isNotEmpty()) {
@@ -374,7 +381,7 @@ internal suspend fun bloquearAoMudarRotulo(
     onPendingConfirmations: (clientId: String?, confirmations: List<OutboxEntity>) -> Unit = { _, _ -> },
 ): Boolean {
     if (atual.blocked) return false
-    val mostrado = takeCodePointsSafe(novoRotulo, ROTULO_MAX)
+    val mostrado = truncateLabelPreservingKey(novoRotulo, ROTULO_MAX)
     if (!isMatchableLabel(mostrado)) return false
     val keyNova = contactNameKey(mostrado)
     if (keyNova == contactNameKey(atual.displayLabel)) return false
@@ -565,7 +572,7 @@ private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String
  */
 internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label: String): LeituraContatos? {
     val fonte = FonteDeContatos.atual ?: return null
-    val mostrado = takeCodePointsSafe(label, ROTULO_MAX)
+    val mostrado = truncateLabelPreservingKey(label, ROTULO_MAX)
     if (!isMatchableLabel(mostrado)) return null
     val atual = db.dao().messagingBinding(id)
     val chave = contactNameKey(mostrado)
