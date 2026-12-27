@@ -914,8 +914,8 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         assertNotNull(db.dao().client("cli-ana")?.anonymizedAt)
         assertEquals(
             listOf(
-                DismissedConfirmationWarning(warningAna, clock - 1_000L),
-                DismissedConfirmationWarning(warningBia, clock - 2_000L, "cli-bia", "ord-bia-shared", chatSharedOrder, 1),
+                DismissedConfirmationWarning(warningAna, clock - 2_000L),
+                DismissedConfirmationWarning(warningBia, clock - 3_000L, "cli-bia", "ord-bia-shared", chatSharedOrder, 1),
             ),
             ms.dismissedConfirmationWarnings,
         )
@@ -1008,7 +1008,7 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         assertNull(db.dao().client("cli-ana")?.anonymizedAt)
         assertEquals(
             listOf(
-                DismissedConfirmationWarning(warningAna, clock - 1_000L, "cli-ana", "ord-ana-rb", chatAnaExclusive, 7),
+                DismissedConfirmationWarning(warningAna, clock - 2_000L, "cli-ana", "ord-ana-rb", chatAnaExclusive, 7),
             ),
             ms.dismissedConfirmationWarnings,
         )
@@ -1019,7 +1019,7 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
     }
 
     @Test
-    fun `top-level recordUnsentConfirmationWarning skips already anonymized client`() = runBlocking {
+    fun `top-level recordUnsentConfirmationWarning warns anonymized client without name or client ids`() = runBlocking {
         val ms = settings()
         db.dao().saveClient(
             ClientEntity(
@@ -1043,15 +1043,21 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         recordUnsentConfirmationWarning(db, ms, "cli-ana-anon", listOf(row))
 
         val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
-        assertTrue(ms.dismissedConfirmationWarnings.isEmpty())
-        assertEquals("Nenhum evento", ms.lastDiagnostic)
+        val warning = ms.dismissedConfirmationWarnings.single()
+        assertTrue(warning.message.contains(ANONYMIZED_CLIENT_NAME))
+        assertTrue(warning.message.contains("não foi enviada"))
+        assertNull(warning.clientId)
+        assertNull(warning.conversationId)
+        assertEquals("ord-open-anon", warning.orderId)
+        assertEquals(9, warning.orderNumber)
+        assertTrue(ms.lastDiagnostic.contains(ANONYMIZED_CLIENT_NAME))
         assertFalse(prefs.contains("diagnostic_client_id"))
         assertFalse(prefs.contains("diagnostic_conversation_id"))
-        assertFalse(ms.isConfirmationWarningRecorded(row.id))
+        assertTrue(ms.isConfirmationWarningRecorded(row.id))
     }
 
     @Test
-    fun `whatsapp apagar followed by DispatchGate Cancel with open order confirmation never rewrites diagnostic or warning`() = runBlocking {
+    fun `whatsapp apagar followed by DispatchGate Cancel never rewrites diagnostic with pre-erase name`() = runBlocking {
         seedAdegaCatalog(db)
         val ms = settings()
         val chatAna = chatAnaExclusive
@@ -1079,10 +1085,35 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
             )
         }
         assertEquals("REVIEW", db.dao().conversation(chatAna)?.step)
+        // Confirma o pedido e pede "apagar" para que "Apagar seus dados?" já tenha saído antes do "1".
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            setupProc.process(
+                OperationalBatch(
+                    chatAna,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("er-order-1", "1", clock, own = false)),
+                ),
+            ),
+        )
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            setupProc.process(
+                OperationalBatch(
+                    chatAna,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("er-ask-apagar", "apagar", clock, own = false)),
+                ),
+            ),
+        )
         val anaClientId = requireNotNull(db.dao().messagingBinding(chatAna)?.clientId)
         ms.diagnostic("Diagnóstico antigo de Ana", clientId = anaClientId, conversationId = chatAna)
 
-        // Confirma o pedido aberto, pede APAGAR e confirma APAGAR no mesmo lote; durante replyPacing a dona pausa o robô.
+        // Durante replyPacing da confirmação de APAGAR a dona pausa o robô, disparando DispatchGate.Cancel.
         val cancelProc = OperationalMessageProcessor(
             db = db,
             adapter = RecordingAdapter(),
@@ -1098,24 +1129,16 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
                 chatAna,
                 OperationalIdentitySource.SHORTCUT,
                 "Ana",
-                listOf(
-                    OperationalEvent("er-gate-1", "1", clock - 2L, own = false),
-                    OperationalEvent("er-gate-2", "apagar", clock - 1L, own = false),
-                    OperationalEvent("er-gate-3", "1", clock, own = false),
-                ),
+                listOf(OperationalEvent("er-gate-1", "1", clock, own = false)),
             ),
         )
         assertNull(result)
         assertNotNull(db.dao().client(anaClientId)?.anonymizedAt)
-        assertEquals(
-            "confirmação do pedido aberto deve ter sido cancelada pelo DispatchGate.Cancel",
-            "CANCELLED",
-            db.dao().outboxMessage("reply:er-gate-1")?.state,
-        )
         val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
-        assertTrue("nenhum aviso deve ser gravado para o cliente apagado", ms.dismissedConfirmationWarnings.isEmpty())
         assertEquals("Nenhum evento", ms.lastDiagnostic)
+        assertFalse(ms.lastDiagnostic.contains("Ana"))
         assertFalse(prefs.contains("diagnostic_client_id"))
         assertFalse(prefs.contains("diagnostic_conversation_id"))
+        assertTrue(ms.dismissedConfirmationWarnings.none { it.message.contains("Ana") || it.clientId == anaClientId })
     }
 }

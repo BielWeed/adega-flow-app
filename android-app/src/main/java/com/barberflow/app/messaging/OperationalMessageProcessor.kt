@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
+import com.barberflow.app.adega.data.ANONYMIZED_CLIENT_NAME
 import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.contatos.truncateLabelPreservingKey
@@ -1597,10 +1598,11 @@ class OperationalMessageProcessor(
         val currentSettings = settings ?: return
         try {
             val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
-            if (cleanClientId != null && cleanClientId in erasedClientIds) return
             val client = cleanClientId?.let { db.dao().client(it) }
-            if (cleanClientId != null && client?.anonymizedAt != null) return
-            val clientName = client?.name?.trim()?.takeIf { name -> name.isNotBlank() }
+            val isErased = cleanClientId != null && (cleanClientId in erasedClientIds || client?.anonymizedAt != null)
+            // Pedido aberto continua valendo após apagamento LGPD: avisa a dona sem nome nem IDs do cliente removido.
+            val clientName = if (isErased) ANONYMIZED_CLIENT_NAME else client?.name?.trim()?.takeIf { name -> name.isNotBlank() }
+            val effectiveClientId = if (isErased) null else cleanClientId
             val at = now()
             val distinctRows = warnedConfirmations.distinctBy { it.id }
             if (distinctRows.isNotEmpty()) {
@@ -1610,14 +1612,18 @@ class OperationalMessageProcessor(
                 for (rows in grouped.values) {
                     val ids = rows.map { it.id }
                     val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
-                    val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
-                        ?: fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
+                    val conversationId = if (isErased) {
+                        null
+                    } else {
+                        rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                            ?: fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
+                    }
                     val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
                     currentSettings.recordUnsentConfirmationWarningIfNew(
                         clientName = clientName,
                         warnedOutboxIds = ids,
                         atEpochMs = at,
-                        clientId = cleanClientId,
+                        clientId = effectiveClientId,
                         orderId = orderId,
                         conversationId = conversationId,
                         orderNumber = orderNumber,
@@ -1625,14 +1631,14 @@ class OperationalMessageProcessor(
                 }
             } else {
                 val message = unsentConfirmationWarningMessage(clientName)
-                val cleanConv = fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
+                val cleanConv = if (isErased) null else fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
                 currentSettings.recordDismissedConfirmationWarning(
                     message = message,
                     atEpochMs = at,
-                    clientId = cleanClientId,
+                    clientId = effectiveClientId,
                     conversationId = cleanConv,
                 )
-                currentSettings.diagnostic(message, clientId = cleanClientId, conversationId = cleanConv)
+                currentSettings.diagnostic(message, clientId = effectiveClientId, conversationId = cleanConv)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
