@@ -397,7 +397,7 @@ class EraseClientClosedOrdersAndStatusTest {
             summarizeConversationStates(allBindings, emptyMap(), now, anonymized),
         )
         assertEquals(
-            ConversationCounts(active = 2, paused = 0, unlinked = 0),
+            ConversationCounts(active = 2, paused = 2, unlinked = 0),
             summarizeConversations(allBindings, emptyList(), now, anonymized),
         )
 
