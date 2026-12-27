@@ -32,6 +32,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +67,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -329,13 +332,14 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
 
     val cardBorderColor = MaterialTheme.colorScheme.outlineVariant
     val normalRowBackground = MaterialTheme.colorScheme.surface
+    val inlineAction = LocalDensity.current.fontScale >= 1.5f
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = if (inlineAction) 16.dp else 96.dp),
         ) {
             item(key = "header") {
                 Box(Modifier.padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)) {
@@ -426,6 +430,35 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            if (inlineAction && catalogLoaded) {
+                item(key = "add-product-inline") {
+                    Button(
+                        onClick = {
+                            editingProductId = null
+                            copySourceProductId = null
+                            productSheetSession += 1
+                            productSheetOpen = true
+                        },
+                        enabled = !host.busy,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)
+                            .padding(top = 12.dp)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = "+ Produto",
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }
@@ -567,7 +600,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
         }
 
-        if (catalogLoaded && !host.busy) {
+        if (!inlineAction && catalogLoaded && !host.busy) {
             FloatingActionButton(
                 onClick = {
                     editingProductId = null

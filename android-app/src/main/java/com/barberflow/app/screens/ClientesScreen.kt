@@ -480,6 +480,7 @@ internal fun ClientesTela(
     DisposableEffect(reservaDoPe) { onDispose { reservaDoPe?.value = 0.dp } }
 
     val fontScale = LocalDensity.current.fontScale
+    val inlineAction = fontScale >= 1.5f
     val cardBackgroundColor = MaterialTheme.colorScheme.surface
     val cardBorderColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -493,7 +494,10 @@ internal fun ClientesTela(
         val lateral = Modifier.padding(horizontal = CLIENTS_LIST_HORIZONTAL_PADDING)
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = CLIENTS_LIST_BOTTOM_PADDING),
+            contentPadding = PaddingValues(
+                top = 8.dp,
+                bottom = if (inlineAction && aviso == null) 16.dp else maxOf(CLIENTS_LIST_BOTTOM_PADDING, reservaAgora + 24.dp),
+            ),
         ) {
             item(key = "header") {
                 Box(lateral) {
@@ -565,6 +569,31 @@ internal fun ClientesTela(
                         },
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                }
+            }
+            if (inlineAction && modelo.vazio != VazioClientes.TODOS) {
+                item(key = "add-client-inline") {
+                    Button(
+                        onClick = novoCliente,
+                        enabled = !host.busy,
+                        shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = lateral
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Text(ClientesTextos.BOTAO_NOVO_CLIENTE, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
                 }
             }
             // Com a leitura das conversas falhada (02d) a lista só aparece se há quem mostrar; vazio ali não se afirma.
@@ -674,7 +703,7 @@ internal fun ClientesTela(
         // O botão flutuante some na tela de "Nenhum cliente ainda" (o "Cadastrar à mão" já está no meio) e dá lugar à faixa
         // Desfazer. O botão compartilhado já traz 24 dp à direita e 16 embaixo; o offset devolve isso para a faixa caber
         // com a mesma margem dos dois lados.
-        if (modelo.vazio != VazioClientes.TODOS || aviso != null) {
+        if ((!inlineAction && modelo.vazio != VazioClientes.TODOS) || aviso != null) {
             FabOuAvisoDesfazer(
                 aviso = aviso,
                 avisoId = avisoId,
@@ -703,12 +732,14 @@ internal fun ClientesTela(
                     fotos = emptyList()
                 },
                 fab = {
-                    LabeledFab(
-                        label = ClientesTextos.BOTAO_NOVO_CLIENTE,
-                        icon = Icons.Filled.Add,
-                        onClick = novoCliente,
-                        modifier = Modifier.offset(x = 24.dp, y = 16.dp),
-                    )
+                    if (!inlineAction) {
+                        LabeledFab(
+                            label = ClientesTextos.BOTAO_NOVO_CLIENTE,
+                            icon = Icons.Filled.Add,
+                            onClick = novoCliente,
+                            modifier = Modifier.offset(x = 24.dp, y = 16.dp),
+                        )
+                    }
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
