@@ -89,6 +89,7 @@ import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.updateScreenAfterSave
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -517,10 +518,16 @@ internal fun ClienteEditarSheet(
                                     if (outcome.result is EraseResult.Erased) {
                                         outcome.boundConversationIds.forEach { StoreRequestAlerts(appContext).ownerReturned(it) }
                                         BlindWindowNotice(appContext).removeConversations(outcome.exclusiveConversationIds)
-                                        MessagingSettings(appContext).clearErasedClientData(
-                                            clientIds = listOf(cliente.id),
-                                            conversationIds = outcome.exclusiveConversationIds,
-                                        )
+                                        try {
+                                            MessagingSettings(appContext).clearErasedClientData(
+                                                clientIds = listOf(cliente.id),
+                                                conversationIds = outcome.exclusiveConversationIds,
+                                            )
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            // O apagamento no banco já comitou; falha ao limpar preferências não pode parecer erro da ação.
+                                        }
                                     }
                                     outcome.result
                                 }

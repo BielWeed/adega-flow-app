@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -175,8 +176,8 @@ class MessagingSettings(
         value: String,
         clientId: String? = null,
         conversationId: String? = null,
-    ) {
-        if (isPausedForGlobalHourlyLimit() || isPausedForFailures()) return
+    ) = synchronized(operationalLock) {
+        if (isPausedForGlobalHourlyLimit() || isPausedForFailures()) return@synchronized
         val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanConversationId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
         val editor = preferences.edit()
@@ -211,9 +212,9 @@ class MessagingSettings(
         val cleanConversationId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
         val cleanOrderNumber = orderNumber?.takeIf { it > 0 }
         val timestamp = if (atEpochMs > 0L) atEpochMs else now()
-        val warningKey = cleanOrderId ?: cleanClientId ?: clean
+        val warningKey = warningDedupKey(cleanOrderId, cleanClientId, cleanConversationId, clean)
         val existing = readDismissedConfirmationWarnings().filterNot {
-            (it.orderId ?: it.clientId ?: it.message) == warningKey
+            warningDedupKey(it.orderId, it.clientId, it.conversationId, it.message) == warningKey
         }
         val entry = DismissedConfirmationWarning(
             message = clean,
@@ -387,6 +388,13 @@ class MessagingSettings(
             .remove(KEY_DIAGNOSTIC_CLIENT_ID)
             .remove(KEY_DIAGNOSTIC_CONVERSATION_ID)
 
+    private fun warningDedupKey(
+        orderId: String?,
+        clientId: String?,
+        conversationId: String?,
+        message: String,
+    ): String = orderId ?: clientId ?: conversationId ?: message
+
     private fun diagnosticMatchesWarning(
         currentDiagnostic: String,
         diagnosticClientId: String?,
@@ -394,13 +402,16 @@ class MessagingSettings(
         warning: DismissedConfirmationWarning,
     ): Boolean {
         if (warning.message != currentDiagnostic) return false
-        return when {
-            diagnosticClientId != null && warning.clientId != null ->
-                diagnosticClientId == warning.clientId
-            diagnosticConversationId != null && warning.conversationId != null ->
-                diagnosticConversationId == warning.conversationId
-            else -> true
+        val diagnosticHasOwner = diagnosticClientId != null || diagnosticConversationId != null
+        val warningHasOwner = warning.clientId != null || warning.conversationId != null
+        if (!diagnosticHasOwner && !warningHasOwner) return true
+        if (diagnosticClientId != null && warning.clientId != null) {
+            return diagnosticClientId == warning.clientId
         }
+        if (diagnosticConversationId != null && warning.conversationId != null) {
+            return diagnosticConversationId == warning.conversationId
+        }
+        return false
     }
 
     private fun encodeDismissedConfirmationWarnings(items: List<DismissedConfirmationWarning>): String {
@@ -1118,28 +1129,34 @@ internal suspend fun recordUnsentConfirmationWarning(
 ) {
     if (confirmations.isEmpty()) return
     try {
-        val standing = confirmations
-            .distinctBy { it.id }
-            .filter { !settings.isConfirmationWarningRecorded(it.id) && savedOrderStillStands(db, it.deduplicationKey) }
-        if (standing.isEmpty()) return
-        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
-        val clientName = cleanClientId?.let { db.dao().client(it)?.name }
-        val grouped = standing.groupBy { row ->
-            confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
-        }
-        for (rows in grouped.values) {
-            val ids = rows.map { it.id }
-            val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
-            val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
-            val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
-            settings.recordUnsentConfirmationWarningIfNew(
-                clientName = clientName,
-                warnedOutboxIds = ids,
-                clientId = cleanClientId,
-                orderId = orderId,
-                conversationId = conversationId,
-                orderNumber = orderNumber,
-            )
+        // Ordem canônica: processingMutex -> db -> prefs. Serializa com APAGAR para nunca regravar
+        // nome pré-apagamento ou IDs de um cliente anonimizado depois de clearErasedClientData.
+        DataMaintenanceLock.withProcessingLock {
+            val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+            val client = cleanClientId?.let { db.dao().client(it) }
+            if (cleanClientId != null && client?.anonymizedAt != null) return@withProcessingLock
+            val standing = confirmations
+                .distinctBy { it.id }
+                .filter { !settings.isConfirmationWarningRecorded(it.id) && savedOrderStillStands(db, it.deduplicationKey) }
+            if (standing.isEmpty()) return@withProcessingLock
+            val clientName = client?.name
+            val grouped = standing.groupBy { row ->
+                confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
+            }
+            for (rows in grouped.values) {
+                val ids = rows.map { it.id }
+                val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
+                val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
+                settings.recordUnsentConfirmationWarningIfNew(
+                    clientName = clientName,
+                    warnedOutboxIds = ids,
+                    clientId = cleanClientId,
+                    orderId = orderId,
+                    conversationId = conversationId,
+                    orderNumber = orderNumber,
+                )
+            }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

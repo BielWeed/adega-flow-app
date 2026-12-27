@@ -1017,4 +1017,105 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         assertEquals("cli-ana", prefs.getString("diagnostic_client_id", null))
         assertEquals(chatAnaExclusive, prefs.getString("diagnostic_conversation_id", null))
     }
+
+    @Test
+    fun `top-level recordUnsentConfirmationWarning skips already anonymized client`() = runBlocking {
+        val ms = settings()
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-ana-anon",
+                name = ANONYMIZED_CLIENT_NAME,
+                phone = "",
+                nameConfirmed = false,
+                anonymizedAt = clock - 1_000L,
+            ),
+        )
+        db.orders().insertOrder(sampleOrder("ord-open-anon", 9, "cli-ana-anon", chatAnaExclusive, status = "NEW"))
+        val row = OutboxEntity(
+            id = "reply:anon-conf",
+            conversationId = chatAnaExclusive,
+            body = "Pedido #9 anotado!",
+            deduplicationKey = "confirm:anon-conf|o:ord-open-anon",
+            state = "CANCELLED",
+        )
+        db.dao().enqueue(row)
+
+        recordUnsentConfirmationWarning(db, ms, "cli-ana-anon", listOf(row))
+
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        assertTrue(ms.dismissedConfirmationWarnings.isEmpty())
+        assertEquals("Nenhum evento", ms.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+        assertFalse(ms.isConfirmationWarningRecorded(row.id))
+    }
+
+    @Test
+    fun `whatsapp apagar followed by DispatchGate Cancel with open order confirmation never rewrites diagnostic or warning`() = runBlocking {
+        seedAdegaCatalog(db)
+        val ms = settings()
+        val chatAna = chatAnaExclusive
+
+        val setupProc = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = ms,
+            conversationEngine = ProductionOrderEngine,
+        )
+        ADEGA_UNTIL_REVIEW.forEachIndexed { idx, body ->
+            clock += 1_000L
+            assertEquals(
+                SendResult.Sent,
+                setupProc.process(
+                    OperationalBatch(
+                        chatAna,
+                        OperationalIdentitySource.SHORTCUT,
+                        "Ana",
+                        listOf(OperationalEvent("rev-setup-$idx", body, clock, own = false)),
+                    ),
+                ),
+            )
+        }
+        assertEquals("REVIEW", db.dao().conversation(chatAna)?.step)
+        val anaClientId = requireNotNull(db.dao().messagingBinding(chatAna)?.clientId)
+        ms.diagnostic("Diagnóstico antigo de Ana", clientId = anaClientId, conversationId = chatAna)
+
+        // Confirma o pedido aberto, pede APAGAR e confirma APAGAR no mesmo lote; durante replyPacing a dona pausa o robô.
+        val cancelProc = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { !ms.paused },
+            now = { clock },
+            settings = ms,
+            replyPacing = ReplyPacing { ms.paused = true },
+            conversationEngine = ProductionOrderEngine,
+        )
+        clock += 1_000L
+        val result = cancelProc.process(
+            OperationalBatch(
+                chatAna,
+                OperationalIdentitySource.SHORTCUT,
+                "Ana",
+                listOf(
+                    OperationalEvent("er-gate-1", "1", clock, own = false),
+                    OperationalEvent("er-gate-2", "apagar", clock + 1L, own = false),
+                    OperationalEvent("er-gate-3", "1", clock + 2L, own = false),
+                ),
+            ),
+        )
+        assertNull(result)
+        assertNotNull(db.dao().client(anaClientId)?.anonymizedAt)
+        assertEquals(
+            "confirmação do pedido aberto deve ter sido cancelada pelo DispatchGate.Cancel",
+            "CANCELLED",
+            db.dao().outboxMessage("reply:er-gate-1")?.state,
+        )
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        assertTrue("nenhum aviso deve ser gravado para o cliente apagado", ms.dismissedConfirmationWarnings.isEmpty())
+        assertEquals("Nenhum evento", ms.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+    }
 }

@@ -1207,12 +1207,16 @@ class OperationalMessageProcessor(
         }
 
         // A transação gravou (qualquer desfecho que chega aqui): agora o dono pode ser avisado e avisos LGPD limpos, antes de qualquer envio.
+        val committedErasedClientIds = erasedClientIds.distinct()
+        val committedErasedClientIdSet = committedErasedClientIds.toSet()
+        val committedErasedConversations = erasedExclusiveConversationIds.distinct()
         deliverOwnerNotices(ownerNotices)
         expiredConfirmationClientId?.let { clientId ->
             recordUnsentConfirmationWarning(
                 clientId.takeIf { id -> id.isNotBlank() },
                 expiredConfirmationRows.distinctBy { it.id },
                 fallbackConversationId = batch.identityHash,
+                erasedClientIds = committedErasedClientIdSet,
             )
         }
         droppedConfirmationClientId?.let { clientId ->
@@ -1220,6 +1224,7 @@ class OperationalMessageProcessor(
                 clientId.takeIf { id -> id.isNotBlank() },
                 droppedConfirmationRows.distinctBy { it.id },
                 fallbackConversationId = batch.identityHash,
+                erasedClientIds = committedErasedClientIdSet,
             )
         }
         if (unsentConfirmationRows.isNotEmpty()) {
@@ -1227,10 +1232,9 @@ class OperationalMessageProcessor(
                 unsentConfirmationClientId?.takeIf { it.isNotBlank() },
                 unsentConfirmationRows.distinctBy { it.id },
                 fallbackConversationId = batch.identityHash,
+                erasedClientIds = committedErasedClientIdSet,
             )
         }
-        val committedErasedClientIds = erasedClientIds.distinct()
-        val committedErasedConversations = erasedExclusiveConversationIds.distinct()
         if (committedErasedClientIds.isNotEmpty() || committedErasedConversations.isNotEmpty()) {
             try {
                 settings?.clearErasedClientData(committedErasedClientIds, committedErasedConversations)
@@ -1288,8 +1292,10 @@ class OperationalMessageProcessor(
                     when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
                         DispatchGate.Ready -> Unit
                         is DispatchGate.Cancel -> {
-                            cancelRemainingItems(outcome.items, index, expectedClient)
-                            if (!anySent) recordSilence(batch, gate.reason, activeClientId(expectedClient))
+                            cancelRemainingItems(outcome.items, index, expectedClient, committedErasedClientIdSet)
+                            if (!anySent && committedErasedClientIds.isEmpty() && committedErasedConversations.isEmpty()) {
+                                recordSilence(batch, gate.reason, activeClientId(expectedClient))
+                            }
                             return@withLock finalResult
                         }
                         DispatchGate.Defer -> {
@@ -1299,7 +1305,7 @@ class OperationalMessageProcessor(
                             }
                             // Pedido cancelado pela loja: esta confirmação morreu, as outras respostas do lote seguem.
                             if (confirmationCancelledWithItsOrder(item)) continue
-                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                             return@withLock finalResult
                         }
                     }
@@ -1311,13 +1317,15 @@ class OperationalMessageProcessor(
                         when (val gate = evaluateDispatchGate(item.outboxId, expectedClient, generation)) {
                             DispatchGate.Ready -> Unit
                             is DispatchGate.Cancel -> {
-                                cancelRemainingItems(outcome.items, index, expectedClient)
-                                if (!anySent) recordSilence(batch, gate.reason, activeClientId(expectedClient))
+                                cancelRemainingItems(outcome.items, index, expectedClient, committedErasedClientIdSet)
+                                if (!anySent && committedErasedClientIds.isEmpty() && committedErasedConversations.isEmpty()) {
+                                    recordSilence(batch, gate.reason, activeClientId(expectedClient))
+                                }
                                 return@withLock finalResult
                             }
                             DispatchGate.Defer -> {
                                 if (confirmationCancelledWithItsOrder(item)) continue
-                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                                 return@withLock finalResult
                             }
                         }
@@ -1345,8 +1353,8 @@ class OperationalMessageProcessor(
                         ) {
                             // Robô pausado ou conversa assumida no meio do envio: o despachante pode ter devolvido a linha à
                             // fila para uma nova tentativa que não vai acontecer. Cancela o que sobrou do lote e avisa.
-                            cancelRemainingItems(outcome.items, index, expectedClient)
-                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            cancelRemainingItems(outcome.items, index, expectedClient, committedErasedClientIdSet)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                             // Era a última tentativa: a linha ficou FAILED, e as duas chamadas acima só olham as canceladas.
                             if (item.isConfirmation) {
                                 val failed = item.confirmationIds.ifEmpty { listOf(item.outboxId) }.mapNotNull { id ->
@@ -1355,7 +1363,13 @@ class OperationalMessageProcessor(
                                             savedOrderStillStands(row.deduplicationKey)
                                     }
                                 }
-                                if (failed.isNotEmpty()) recordUnsentConfirmationWarning(expectedClient, failed)
+                                if (failed.isNotEmpty()) {
+                                    recordUnsentConfirmationWarning(
+                                        expectedClient,
+                                        failed,
+                                        erasedClientIds = committedErasedClientIdSet,
+                                    )
+                                }
                             }
                             // O que já saiu neste lote vale: a pausa na resposta seguinte não é falha do aparelho.
                             return@withLock finalResult ?: result
@@ -1383,7 +1397,7 @@ class OperationalMessageProcessor(
                                             db.dao().outboxMessage(id)?.takeIf { it.state == "FAILED" }
                                         }
                                 }
-                                warnUnsentConfirmations(expectedClient, unsent)
+                                warnUnsentConfirmations(expectedClient, unsent, committedErasedClientIdSet)
                             } else if (currentState == "CANCELLED") {
                                 if (result is SendResult.Unavailable && confirmationCancelledWithItsOrder(item)) {
                                     cancelledResult = result
@@ -1392,14 +1406,14 @@ class OperationalMessageProcessor(
                                 // O despachante cancelou na hora de enviar (limite de respostas estourado): a confirmação do pedido
                                 // gravado morreu sem sair e a loja precisa saber. Os seguintes do lote também não saem.
                                 for (j in (index + 1) until outcome.items.size) cancelItem(outcome.items[j])
-                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                                warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                             } else if (currentState == "PENDING") {
                                 // Envio combinado em que a linha principal voltou à fila mas uma parceira esgotou tentativas e virou FAILED.
                                 val failedPartners = item.confirmationIds.mapNotNull { id ->
                                     db.dao().outboxMessage(id)?.takeIf { it.state == "FAILED" }
                                 }
                                 if (failedPartners.isNotEmpty()) {
-                                    warnUnsentConfirmations(expectedClient, failedPartners)
+                                    warnUnsentConfirmations(expectedClient, failedPartners, committedErasedClientIdSet)
                                 }
                             }
                         }
@@ -1413,11 +1427,11 @@ class OperationalMessageProcessor(
                             dispatchBlocked(batch.identityHash, expectedClient, generation, item.outboxId)
                         ) {
                             // Pausa entre o portão e a reivindicação: o despachante nem chega a reservar a linha.
-                            cancelRemainingItems(outcome.items, index, expectedClient)
-                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                            cancelRemainingItems(outcome.items, index, expectedClient, committedErasedClientIdSet)
+                            warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                             return@withLock finalResult
                         }
-                        warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient)
+                        warnConfirmationsCancelledElsewhere(outcome.items, index, expectedClient, committedErasedClientIdSet)
                         return@withLock finalResult
                     }
                 }
@@ -1578,52 +1592,66 @@ class OperationalMessageProcessor(
         clientId: String?,
         warnedConfirmations: Collection<OutboxEntity> = emptyList(),
         fallbackConversationId: String? = null,
+        erasedClientIds: Set<String> = emptySet(),
     ) {
         val currentSettings = settings ?: return
-        val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
-        val clientName = cleanClientId?.let { db.dao().client(it)?.name?.trim()?.takeIf { name -> name.isNotBlank() } }
-        val at = now()
-        val distinctRows = warnedConfirmations.distinctBy { it.id }
-        if (distinctRows.isNotEmpty()) {
-            val grouped = distinctRows.groupBy { row ->
-                confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
-            }
-            for (rows in grouped.values) {
-                val ids = rows.map { it.id }
-                val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
-                val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
-                    ?: fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
-                val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
-                currentSettings.recordUnsentConfirmationWarningIfNew(
-                    clientName = clientName,
-                    warnedOutboxIds = ids,
+        try {
+            val cleanClientId = clientId?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanClientId != null && cleanClientId in erasedClientIds) return
+            val client = cleanClientId?.let { db.dao().client(it) }
+            if (cleanClientId != null && client?.anonymizedAt != null) return
+            val clientName = client?.name?.trim()?.takeIf { name -> name.isNotBlank() }
+            val at = now()
+            val distinctRows = warnedConfirmations.distinctBy { it.id }
+            if (distinctRows.isNotEmpty()) {
+                val grouped = distinctRows.groupBy { row ->
+                    confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
+                }
+                for (rows in grouped.values) {
+                    val ids = rows.map { it.id }
+                    val orderId = rows.firstNotNullOfOrNull { confirmationOrderId(it.deduplicationKey) }
+                    val conversationId = rows.firstNotNullOfOrNull { it.conversationId.trim().takeIf(String::isNotEmpty) }
+                        ?: fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
+                    val orderNumber = orderId?.let { db.orders().order(it)?.orderNumber }?.takeIf { it > 0 }
+                    currentSettings.recordUnsentConfirmationWarningIfNew(
+                        clientName = clientName,
+                        warnedOutboxIds = ids,
+                        atEpochMs = at,
+                        clientId = cleanClientId,
+                        orderId = orderId,
+                        conversationId = conversationId,
+                        orderNumber = orderNumber,
+                    )
+                }
+            } else {
+                val message = unsentConfirmationWarningMessage(clientName)
+                val cleanConv = fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
+                currentSettings.recordDismissedConfirmationWarning(
+                    message = message,
                     atEpochMs = at,
                     clientId = cleanClientId,
-                    orderId = orderId,
-                    conversationId = conversationId,
-                    orderNumber = orderNumber,
+                    conversationId = cleanConv,
                 )
+                currentSettings.diagnostic(message, clientId = cleanClientId, conversationId = cleanConv)
             }
-        } else {
-            val message = unsentConfirmationWarningMessage(clientName)
-            val cleanConv = fallbackConversationId?.trim()?.takeIf { it.isNotEmpty() }
-            currentSettings.recordDismissedConfirmationWarning(
-                message = message,
-                atEpochMs = at,
-                clientId = cleanClientId,
-                conversationId = cleanConv,
-            )
-            currentSettings.diagnostic(message, clientId = cleanClientId, conversationId = cleanConv)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A gravação no banco já valeu; falha ao registrar o aviso não pode impedir a limpeza pós-commit.
         }
     }
 
     /** Avisa a dona, uma vez por confirmação, das que não saíram e cujo pedido segue de pé. */
-    private suspend fun warnUnsentConfirmations(clientId: String?, confirmations: List<OutboxEntity>) {
+    private suspend fun warnUnsentConfirmations(
+        clientId: String?,
+        confirmations: List<OutboxEntity>,
+        erasedClientIds: Set<String> = emptySet(),
+    ) {
         val lost = confirmations.filter { row ->
             settings?.isConfirmationWarningRecorded(row.id) != true &&
                 savedOrderStillStands(row.deduplicationKey)
         }
-        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
+        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost, erasedClientIds = erasedClientIds)
     }
 
     /** Há confirmação ainda na fila, com tentativa sobrando? [outboxIds] nulo vale para todas as da conversa. */
@@ -1914,11 +1942,16 @@ class OperationalMessageProcessor(
      * O portão de envio recusou (pausa da dona, robô desligado, vínculo mudado) depois de a transação já ter gravado o pedido: o
      * que ainda estava PENDING não sai mais, e a loja é avisada, uma vez por confirmação, de que o cliente não a recebeu.
      */
-    private suspend fun cancelRemainingItems(items: List<DispatchItem>, fromIndex: Int, clientId: String) {
+    private suspend fun cancelRemainingItems(
+        items: List<DispatchItem>,
+        fromIndex: Int,
+        clientId: String,
+        erasedClientIds: Set<String> = emptySet(),
+    ) {
         val unsent = mutableListOf<OutboxEntity>()
         for (j in fromIndex until items.size) unsent += cancelItem(items[j])
         val unwarned = unsent.filter { settings?.isConfirmationWarningRecorded(it.id) != true }
-        if (unwarned.isNotEmpty()) recordUnsentConfirmationWarning(clientId, unwarned)
+        if (unwarned.isNotEmpty()) recordUnsentConfirmationWarning(clientId, unwarned, erasedClientIds = erasedClientIds)
     }
 
     /**
@@ -1926,7 +1959,12 @@ class OperationalMessageProcessor(
      * cancelou depois de reivindicar): a linha da confirmação já está CANCELLED e o portão só a vê como adiada. Se o pedido
      * segue de pé (cancelar o pedido também cancela a confirmação, e aí não há nada a avisar), a loja precisa saber.
      */
-    private suspend fun warnConfirmationsCancelledElsewhere(items: List<DispatchItem>, fromIndex: Int, clientId: String) {
+    private suspend fun warnConfirmationsCancelledElsewhere(
+        items: List<DispatchItem>,
+        fromIndex: Int,
+        clientId: String,
+        erasedClientIds: Set<String> = emptySet(),
+    ) {
         val dao = db.dao()
         val lost = items.drop(fromIndex)
             .filter { it.isConfirmation }
@@ -1937,7 +1975,7 @@ class OperationalMessageProcessor(
                         savedOrderStillStands(row.deduplicationKey)
                 }
             }
-        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost)
+        if (lost.isNotEmpty()) recordUnsentConfirmationWarning(clientId, lost, erasedClientIds = erasedClientIds)
     }
 
     /**

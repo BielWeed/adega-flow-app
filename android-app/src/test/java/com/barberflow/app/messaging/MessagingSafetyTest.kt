@@ -819,15 +819,64 @@ class MessagingSafetyTest {
         assertEquals("Robô desligado; não respondeu (João)", settings.lastDiagnostic)
         assertEquals("cli-1", prefs.getString("diagnostic_client_id", null))
 
-        // Sem clientId, clearDismissedConfirmationWarnings compara por conversationId.
+        // Sem clientId/orderId, conversas distintas não colidem e clearDismissedConfirmationWarnings compara por conversationId.
         val convWarning1 = DismissedConfirmationWarning(warningJoao, 1_700_000_006_000L, conversationId = "conv-a")
         val convWarning2 = DismissedConfirmationWarning(warningJoao, 1_700_000_007_000L, conversationId = "conv-b")
         settings.recordDismissedConfirmationWarning(convWarning1.message, convWarning1.recordedAt, conversationId = "conv-a")
         settings.recordDismissedConfirmationWarning(convWarning2.message, convWarning2.recordedAt, conversationId = "conv-b")
+        assertEquals(listOf(convWarning2, convWarning1), settings.dismissedConfirmationWarnings)
         settings.diagnostic(warningJoao, conversationId = "conv-b")
         assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(convWarning2)))
+        assertEquals(listOf(convWarning1), settings.dismissedConfirmationWarnings)
         assertEquals("Nenhum evento", settings.lastDiagnostic)
         assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        // diagnosticMatchesWarning não cruza dono ausente com dono presente (nem clientId vs conversationId).
+        settings.clearDismissedConfirmationWarnings()
+        val legacyWarning = DismissedConfirmationWarning(warningJoao, 1_700_000_008_000L)
+        val ownedWarning = DismissedConfirmationWarning(
+            warningJoao,
+            1_700_000_009_000L,
+            clientId = "cli-2",
+            orderId = "ord-2",
+            conversationId = "conv-2",
+            orderNumber = 2,
+        )
+        settings.recordDismissedConfirmationWarning(legacyWarning.message, legacyWarning.recordedAt)
+        settings.recordDismissedConfirmationWarning(
+            ownedWarning.message,
+            ownedWarning.recordedAt,
+            clientId = ownedWarning.clientId,
+            orderId = ownedWarning.orderId,
+            conversationId = ownedWarning.conversationId,
+            orderNumber = ownedWarning.orderNumber,
+        )
+        settings.diagnostic(warningJoao, clientId = "cli-2", conversationId = "conv-2")
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(ownedWarning)))
+        assertEquals(listOf(legacyWarning), settings.dismissedConfirmationWarnings)
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+
+        settings.clearDismissedConfirmationWarnings()
+        val convOnlyWarning = DismissedConfirmationWarning(warningJoao, 1_700_000_010_000L, conversationId = "conv-1")
+        settings.recordDismissedConfirmationWarning(convOnlyWarning.message, convOnlyWarning.recordedAt, conversationId = "conv-1")
+        settings.diagnostic(warningJoao, clientId = "cli-2")
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(convOnlyWarning)))
+        assertEquals(warningJoao, settings.lastDiagnostic)
+        assertEquals("cli-2", prefs.getString("diagnostic_client_id", null))
+
+        settings.recordDismissedConfirmationWarning(
+            ownedWarning.message,
+            ownedWarning.recordedAt,
+            clientId = ownedWarning.clientId,
+            orderId = ownedWarning.orderId,
+            conversationId = ownedWarning.conversationId,
+            orderNumber = ownedWarning.orderNumber,
+        )
+        settings.diagnostic(warningJoao)
+        assertEquals(1, settings.clearDismissedConfirmationWarnings(listOf(ownedWarning)))
+        assertEquals(warningJoao, settings.lastDiagnostic)
     }
 
     @Test fun `generic diagnostic writes always clear previous owner keys and legacy JSON stays readable`() {
@@ -962,10 +1011,11 @@ class MessagingSafetyTest {
         assertEquals(1, settings.clearErasedClientData(listOf("cli-ana-2"), listOf("conv-ana-2")))
         assertEquals(warningAna, settings.lastDiagnostic)
 
-        // Remover o último aviso com ID apaga só ele; remover os demais deixa legado e nunca apaga diagnóstico sem ID.
+        // Ao conferir todos os avisos (incluindo o legado sem IDs), a chave e o diagnóstico legado correspondente são limpos.
         assertEquals(1, settings.dismissedConfirmationWarnings.count { it.clientId == null })
         settings.clearDismissedConfirmationWarnings()
         assertFalse(prefs.contains("op_dismissed_confirmations"))
+        assertEquals("Nenhum evento", settings.lastDiagnostic)
     }
 
     private fun enabled() = MessagingSettings(context).apply { paused = false; testRepliesEnabled = true }
