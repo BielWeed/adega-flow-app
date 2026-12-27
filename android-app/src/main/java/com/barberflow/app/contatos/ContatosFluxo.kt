@@ -208,6 +208,7 @@ internal class ContatosFluxo : ViewModel() {
 
     /** "Tentar de novo" depois de uma falha: as mesmas escolhas, que a lista continua mostrando. */
     fun tentarDeNovo(importacao: ContatosImportacao) {
+        if (salvando) return
         val escolhas = ultimasEscolhas ?: return fecharAvisoDeFalha()
         salvar(escolhas, importacao)
     }
@@ -296,6 +297,7 @@ internal fun ContatosFluxoTela(
                     sempreEmpilhado = false,
                     onCancelar = { fluxo.fecharAvisoDeFalha() },
                     onConfirmar = { fluxo.tentarDeNovo(importacao) },
+                    confirmarHabilitado = !fluxo.salvando,
                 )
             }
         }

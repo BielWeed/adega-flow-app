@@ -61,6 +61,10 @@ class ContatosSeletorLetraTest : ClientesHarness() {
     @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
     fun `selector labels stay whole at 2_0x on a narrow screen`() = confere(2.0f)
 
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xhdpi")
+    fun `selector labels stay whole at 2_5x on a narrow screen`() = confere(2.5f)
+
     private fun confere(escala: Float) {
         abrirContatos(escala)
         ateOCarlos()

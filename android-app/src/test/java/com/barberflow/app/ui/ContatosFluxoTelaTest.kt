@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.ViewModelProvider
 import com.barberflow.app.contatos.ContatoCelular
 import com.barberflow.app.contatos.ContatosCaminho
+import com.barberflow.app.contatos.ContatosEscolhas
 import com.barberflow.app.contatos.ContatosFluxo
 import com.barberflow.app.contatos.ContatosFluxoTela
 import com.barberflow.app.contatos.ContatosFonte
@@ -371,6 +372,30 @@ class ContatosFluxoTelaTest : ClientesSheetHarness() {
         assertTrue("nada foi gravado: as escolhas eram do banco de antes", clientesDoBanco().none { it.name == "Carlos Mendes" })
         naoMostra("Ver clientes", ContatosTextos.SALVAR_FALHOU_TITULO, "Contatos do celular", "Salvar escolhas")
         mostra("Clientes")
+    }
+
+    @Test
+    fun `saving ignores a second salvar and tentarDeNovo while a save is running`() {
+        abrirListaDeContatos()
+        marcar("Cliente", "Carlos Mendes")
+        val portao = CompletableDeferred<Unit>()
+        agenda.portao = portao
+        clicar("Salvar escolhas")
+        esperar("a gravação chegou à agenda") { agenda.leituras.get() >= 2 }
+        val fluxo = fluxoDaTela()
+        assertTrue(fluxo.salvando)
+
+        val imp = fluxo.importacaoPara(db) { ContatosImportacao(db, checkNotNull(fonte), onLeftWaiting = { saiuDaEspera += it }) }
+        fluxo.tentarDeNovo(imp)
+        fluxo.salvar(ContatosEscolhas(escolhas = emptyList(), completarTelefone = emptyList()), imp)
+        settle()
+        assertEquals("nenhuma nova leitura/gravação começou", 2, agenda.leituras.get())
+        assertTrue(fluxo.salvando)
+
+        portao.complete(Unit)
+        esperar("o resultado apareceu") { texts().contains("Ver clientes") }
+        assertEquals(1, clientesDoBanco().count { it.name == "Carlos Mendes" })
+        assertFalse(fluxo.salvando)
     }
 
     // ---- T14: o nome novo é aprendido ao entrar na tela ------------------------------------------------------------------

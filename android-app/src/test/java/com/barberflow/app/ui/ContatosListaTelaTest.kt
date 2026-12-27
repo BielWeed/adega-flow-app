@@ -1,7 +1,12 @@
 package com.barberflow.app.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import com.barberflow.app.contatos.ContatosListaEstado
+import com.barberflow.app.contatos.ContatosListaTela
+import com.barberflow.app.contatos.FiltroContatos
 import com.barberflow.app.contatos.LeituraContatos
 import com.barberflow.app.contatos.MarcaContato
 import com.barberflow.app.contatos.TETO_CONTATOS
@@ -157,6 +162,96 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         assertFalse("enquanto grava, o botão não deixa mandar de novo", salvarLigado())
         clickableWithText("Salvar escolhas").toqueNativo()
         assertTrue(salvos.isEmpty())
+    }
+
+    @Test
+    fun `saving locks filters, search, mark all and confirm mark`() {
+        val (contatos, bindings, donos) = quatorzeQueConversaram()
+        val estado = ContatosListaEstado(filtro = FiltroContatos.JA_CONVERSARAM, busca = "Zap")
+        mostrar {
+            ContatosListaTela(
+                estado = estado,
+                leitura = lidos(contatos),
+                clientes = donos,
+                conversas = bindings,
+                onSalvar = { salvos += it },
+                onFechar = { fechou++ },
+                salvando = true,
+            )
+        }
+        val todos = nodeWithDescription("Todos, 13")
+        val jaConversaram = nodeWithDescription("Já conversaram, 13")
+        val escolhidos = nodeWithDescription("Escolhidos, 0")
+        assertFalse("filtro Todos fica desligado enquanto grava", todos.isEnabled())
+        assertFalse("filtro Já conversaram fica desligado enquanto grava", jaConversaram.isEnabled())
+        assertFalse("filtro Escolhidos fica desligado enquanto grava", escolhidos.isEnabled())
+        todos.toqueNativo()
+        settle()
+        assertEquals("o filtro não muda enquanto grava", FiltroContatos.JA_CONVERSARAM, estado.filtro)
+
+        val campo = nodeWithDescription("Buscar nos contatos")
+        assertFalse("a busca fica desligada enquanto grava", campo.isEnabled())
+        campo.config.getOrNull(SemanticsActions.SetText)?.action?.invoke(AnnotatedString("Carlos"))
+        settle()
+        assertEquals("a busca não muda enquanto grava", "Zap", estado.busca)
+
+        val limpar = nodeWithDescription("Limpar busca")
+        assertFalse("o botão limpar da busca fica desligado enquanto grava", limpar.isEnabled())
+        limpar.toqueNativo()
+        settle()
+        assertEquals("limpar a busca não muda o texto enquanto grava", "Zap", estado.busca)
+
+        val marcarTodos = clickableWithText("Marcar os 13 como cliente")
+        assertFalse("o cartão Marcar os 13 fica desligado enquanto grava", marcarTodos.isEnabled())
+        marcarTodos.toqueNativo()
+        settle()
+        assertFalse("o cartão não abre a confirmação enquanto grava", estado.confirmarMarcar)
+        naoMostra("Marcar os 13 como cliente?")
+
+        estado.confirmarMarcar = true
+        settle()
+        mostra("Marcar os 13 como cliente?")
+        val confirmar = clickableWithText("Marcar")
+        assertFalse("confirmar marcar todos fica desligado enquanto grava", confirmar.isEnabled())
+        confirmar.toqueNativo()
+        settle()
+        assertTrue("confirmar marcar todos não muta marcas enquanto grava", estado.marcas.isEmpty())
+        mostra("Nada escolhido ainda")
+    }
+
+    @Test
+    fun `saving locks confirm sair and empty search clear button`() {
+        val estado = ContatosListaEstado(
+            filtro = FiltroContatos.TODOS,
+            busca = "Zezinho",
+            marcas = mapOf(carlos.chave to MarcaContato(TipoEscolha.CLIENTE)),
+            confirmarSair = true,
+        )
+        mostrar {
+            ContatosListaTela(
+                estado = estado,
+                leitura = lidos(elenco),
+                clientes = clientes,
+                conversas = conversas,
+                onSalvar = { salvos += it },
+                onFechar = { fechou++ },
+                salvando = true,
+            )
+        }
+        mostra("Sair sem salvar?")
+        val sair = clickableWithText("Sair sem salvar")
+        assertFalse("confirmar saída fica desligado enquanto grava", sair.isEnabled())
+        sair.toqueNativo()
+        settle()
+        assertEquals(0, fechou)
+        assertTrue(estado.confirmarSair)
+
+        clicar("Continuar escolhendo")
+        val limparVazio = clickableWithText("Limpar busca")
+        assertFalse("o botão Limpar busca do vazio fica desligado enquanto grava", limparVazio.isEnabled())
+        limparVazio.toqueNativo()
+        settle()
+        assertEquals("Zezinho", estado.busca)
     }
 
     // ---- 09b: busca sem resultado ----------------------------------------------------------------------------------------
