@@ -83,14 +83,31 @@ class ProductEditStockAndVariantDismissTest : ClientesSheetHarness() {
                 createdAt = clock - 120_000L,
             ),
         )
+        db.dao().saveClient(
+            ClientEntity(
+                id = "cli-2",
+                name = "Cliente Teste 2",
+                phone = "11900000002",
+                nameConfirmed = true,
+                age18ConfirmedAt = clock - 60_000L,
+                lgpdNoticeShownAt = clock - 60_000L,
+                createdAt = clock - 120_000L,
+            ),
+        )
     }
 
-    private fun sellColdUnits(quantity: Int, orderKey: String, now: Long) = runBlocking {
+    private fun sellColdUnits(
+        quantity: Int,
+        orderKey: String,
+        now: Long,
+        clientId: String = "cli-1",
+        unitPriceCents: Long = 690L,
+    ) = runBlocking {
         val orderStore = OrderStore(db)
         val result = orderStore.createOrder(
             OrderDraft(
                 orderKey = orderKey,
-                clientId = "cli-1",
+                clientId = clientId,
                 conversationId = null,
                 items = listOf(
                     OrderDraftItem(
@@ -98,14 +115,14 @@ class ProductEditStockAndVariantDismissTest : ClientesSheetHarness() {
                         variantId = lata.id,
                         temperature = Temperature.COLD,
                         quantity = quantity,
-                        expectedUnitPriceCents = 690L,
+                        expectedUnitPriceCents = unitPriceCents,
                     ),
                 ),
                 customerBringsDeposit = null,
                 neighborhoodId = centro.id,
                 deliveryAddress = "Rua A, 10",
                 paymentMethod = PaymentMethod.PIX,
-                expectedTotalCents = 690L * quantity + centro.deliveryFeeCents,
+                expectedTotalCents = unitPriceCents * quantity + centro.deliveryFeeCents,
             ),
             now = now,
         )
@@ -234,8 +251,14 @@ class ProductEditStockAndVariantDismissTest : ClientesSheetHarness() {
         assertEquals(5, afterToggle.stockCount)
         assertEquals(tSet + 20_000L, afterToggle.stockSetAt)
 
-        // Nova venda em paralelo: 5 -> 3.
-        sellColdUnits(quantity = 2, orderKey = "ord-parallel-2", now = tSet + 25_000L)
+        // Nova venda em paralelo: 5 -> 3 (cliente novo diferente e preço já atualizado para R$ 7,50).
+        sellColdUnits(
+            quantity = 2,
+            orderKey = "ord-parallel-2",
+            now = tSet + 25_000L,
+            clientId = "cli-2",
+            unitPriceCents = 750L,
+        )
         assertEquals(3, runBlocking { repo.snapshot().variant(lata.id)?.stockCount })
 
         // (c) Editou manualmente 5 -> 4 -> 5 -> stockCountSeen virou null -> grava 5 e recarimba.
