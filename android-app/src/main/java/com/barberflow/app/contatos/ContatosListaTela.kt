@@ -102,6 +102,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -1021,27 +1022,71 @@ private fun Seletor(
     larguraTotal: Boolean,
 ) {
     val nome = item.contato.nome
-    Row(modifier.selectableGroup()) {
-        SegmentoDoSeletor(
-            rotulo = ContatosTextos.SELETOR_CLIENTE,
-            descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
-            tipo = TipoEscolha.CLIENTE,
-            selecionado = marca?.tipo == TipoEscolha.CLIENTE,
-            habilitado = true,
-            onTocar = onTocar,
-            larguraTotal = larguraTotal,
-            modifier = if (larguraTotal) Modifier.weight(1f) else Modifier,
-        )
-        SegmentoDoSeletor(
-            rotulo = ContatosTextos.SELETOR_BLOQUEAR,
-            descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
-            tipo = TipoEscolha.BLOQUEAR,
-            selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
-            habilitado = item.bloquearLiberado,
-            onTocar = onTocar,
-            larguraTotal = larguraTotal,
-            modifier = if (larguraTotal) Modifier.weight(1f) else Modifier,
-        )
+    val estiloBase = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
+    if (larguraTotal) {
+        // Mede os dois rótulos num único BoxWithConstraints fora do Row (sem IntrinsicSize sobre SubcomposeLayout)
+        // para que "Cliente" e "Bloquear" mantenham sempre a mesma fonte e altura sem partir palavra.
+        BoxWithConstraints(modifier = modifier) {
+            val densidade = LocalDensity.current
+            val medidor = rememberTextMeasurer()
+            val metadeInternaPx = with(densidade) {
+                (((constraints.maxWidth / 2) - 8.dp.roundToPx()).coerceAtLeast(1))
+            }
+            val estiloComum = remember(estiloBase, metadeInternaPx, densidade, medidor) {
+                val eCliente = estiloSemPartirPalavra(ContatosTextos.SELETOR_CLIENTE, estiloBase, metadeInternaPx, medidor)
+                val eBloquear = estiloSemPartirPalavra(ContatosTextos.SELETOR_BLOQUEAR, estiloBase, metadeInternaPx, medidor)
+                if (eCliente.fontSize.value <= eBloquear.fontSize.value) eCliente else eBloquear
+            }
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                SegmentoDoSeletor(
+                    rotulo = ContatosTextos.SELETOR_CLIENTE,
+                    descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
+                    tipo = TipoEscolha.CLIENTE,
+                    selecionado = marca?.tipo == TipoEscolha.CLIENTE,
+                    habilitado = true,
+                    onTocar = onTocar,
+                    larguraTotal = true,
+                    estilo = estiloComum,
+                    modifier = Modifier.weight(1f),
+                )
+                SegmentoDoSeletor(
+                    rotulo = ContatosTextos.SELETOR_BLOQUEAR,
+                    descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
+                    tipo = TipoEscolha.BLOQUEAR,
+                    selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
+                    habilitado = item.bloquearLiberado,
+                    onTocar = onTocar,
+                    larguraTotal = true,
+                    estilo = estiloComum,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    } else {
+        Row(modifier.selectableGroup()) {
+            SegmentoDoSeletor(
+                rotulo = ContatosTextos.SELETOR_CLIENTE,
+                descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
+                tipo = TipoEscolha.CLIENTE,
+                selecionado = marca?.tipo == TipoEscolha.CLIENTE,
+                habilitado = true,
+                onTocar = onTocar,
+                larguraTotal = false,
+                estilo = estiloBase,
+                modifier = Modifier,
+            )
+            SegmentoDoSeletor(
+                rotulo = ContatosTextos.SELETOR_BLOQUEAR,
+                descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
+                tipo = TipoEscolha.BLOQUEAR,
+                selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
+                habilitado = item.bloquearLiberado,
+                onTocar = onTocar,
+                larguraTotal = false,
+                estilo = estiloBase,
+                modifier = Modifier,
+            )
+        }
     }
 }
 
@@ -1054,6 +1099,7 @@ private fun SegmentoDoSeletor(
     habilitado: Boolean,
     onTocar: (TipoEscolha) -> Unit,
     larguraTotal: Boolean,
+    estilo: TextStyle,
     modifier: Modifier,
 ) {
     val cores = MaterialTheme.colorScheme
@@ -1080,41 +1126,23 @@ private fun SegmentoDoSeletor(
             .semantics { contentDescription = descricao },
         contentAlignment = Alignment.Center,
     ) {
-        val estiloBase = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
         // 68 dp por segmento, como no desenho (o nome ganha o resto da linha); cresce se a letra grande pedir, para o rótulo
-        // nunca sair cortado, e preenche quando o seletor ocupa a linha toda (reduzindo a fonte só se a palavra não couber).
+        // nunca sair cortado, e preenche quando o seletor ocupa a linha toda (com fonte comum medida em Seletor).
         val caixaModifier = (if (larguraTotal) Modifier.fillMaxWidth() else Modifier.widthIn(min = 68.dp))
             .heightIn(min = 36.dp)
             .clip(forma)
             .background(fundo)
             .border(if (bloquearMarcado) 1.5.dp else 1.dp, traco, forma)
             .padding(horizontal = 4.dp, vertical = 8.dp)
-        if (larguraTotal) {
-            BoxWithConstraints(modifier = caixaModifier, contentAlignment = Alignment.Center) {
-                val densidade = LocalDensity.current
-                val medidor = rememberTextMeasurer()
-                val estilo = remember(rotulo, estiloBase, constraints.maxWidth, densidade, medidor) {
-                    estiloSemPartirPalavra(rotulo, estiloBase, constraints.maxWidth, medidor)
-                }
-                Text(
-                    text = rotulo,
-                    style = estilo,
-                    color = tinta,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        } else {
-            Box(modifier = caixaModifier, contentAlignment = Alignment.Center) {
-                Text(
-                    text = rotulo,
-                    style = estiloBase,
-                    color = tinta,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+        Box(modifier = caixaModifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = rotulo,
+                style = estilo,
+                color = tinta,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
