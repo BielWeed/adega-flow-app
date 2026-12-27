@@ -435,7 +435,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 }
             }
 
-            if (inlineAction && catalogLoaded && !host.busy) {
+            if (inlineAction && catalogLoaded) {
                 item(key = "add-product-inline") {
                     Button(
                         onClick = {
@@ -444,6 +444,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             productSheetSession += 1
                             productSheetOpen = true
                         },
+                        enabled = !host.busy,
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
