@@ -720,8 +720,19 @@ class OperationalMessageProcessorTest {
             assertEquals("CANCELLED", db.dao().outboxMessage("reply:n5-fail-extra")?.state)
             val expectedWarningA =
                 "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            val orderA = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
+            val clientIdA = requireNotNull(db.dao().messagingBinding(chat)?.clientId)
             assertEquals(
-                listOf(DismissedConfirmationWarning(expectedWarningA, clock)),
+                listOf(
+                    DismissedConfirmationWarning(
+                        message = expectedWarningA,
+                        recordedAt = clock,
+                        clientId = clientIdA,
+                        orderId = orderA.id,
+                        conversationId = chat,
+                        orderNumber = orderA.orderNumber,
+                    ),
+                ),
                 settings.dismissedConfirmationWarnings,
             )
             assertEquals(expectedWarningA, settings.lastDiagnostic)
@@ -738,7 +749,16 @@ class OperationalMessageProcessorTest {
                 ).process(failedBatch),
             )
             assertEquals(
-                listOf(DismissedConfirmationWarning(expectedWarningA, clock)),
+                listOf(
+                    DismissedConfirmationWarning(
+                        message = expectedWarningA,
+                        recordedAt = clock,
+                        clientId = clientIdA,
+                        orderId = orderA.id,
+                        conversationId = chat,
+                        orderNumber = orderA.orderNumber,
+                    ),
+                ),
                 settings.dismissedConfirmationWarnings,
             )
 
@@ -785,8 +805,18 @@ class OperationalMessageProcessorTest {
             assertEquals("CANCELLED", db.dao().outboxMessage("reply:n5-unavail-extra")?.state)
             val expectedWarningB =
                 "A resposta do pedido de Lucas já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            val orderB = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single { it.clientId == "client-n5-b" }
             assertEquals(
-                listOf(DismissedConfirmationWarning(expectedWarningB, clock + 6_000L)),
+                listOf(
+                    DismissedConfirmationWarning(
+                        message = expectedWarningB,
+                        recordedAt = clock + 6_000L,
+                        clientId = "client-n5-b",
+                        orderId = orderB.id,
+                        conversationId = chatB,
+                        orderNumber = orderB.orderNumber,
+                    ),
+                ),
                 settings.dismissedConfirmationWarnings,
             )
 
@@ -881,9 +911,21 @@ class OperationalMessageProcessorTest {
             assertTrue(result is SendResult.Failed)
             assertEquals("FAILED", db.dao().outboxMessage("reply:d5-confirm")?.state)
 
-            // O dono não é avisado duas vezes pela mesma confirmação: continua UMA entrada (a mais recente).
+            // A entrada legada sem IDs não pode colidir com o aviso identificado por orderId (evita colisão de homônimos).
+            val orderD5 = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
+            val clientIdD5 = requireNotNull(db.dao().messagingBinding(chat)?.clientId)
             assertEquals(
-                listOf(DismissedConfirmationWarning(warning, clock)),
+                listOf(
+                    DismissedConfirmationWarning(
+                        message = warning,
+                        recordedAt = clock,
+                        clientId = clientIdD5,
+                        orderId = orderD5.id,
+                        conversationId = chat,
+                        orderNumber = orderD5.orderNumber,
+                    ),
+                    DismissedConfirmationWarning(warning, clock - 5_000L),
+                ),
                 settings.dismissedConfirmationWarnings,
             )
         } finally {
@@ -1015,8 +1057,19 @@ class OperationalMessageProcessorTest {
             assertEquals("CANCELLED", db.dao().outboxMessage("reply:b1-confirm")?.state)
             val expectedWarning =
                 "A resposta do pedido de Cliente já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+            val orderB1 = OrderStore(db).ordersBetween(0L, Long.MAX_VALUE).single()
+            val clientIdB1 = requireNotNull(db.dao().messagingBinding(chat)?.clientId)
             assertEquals(
-                listOf(DismissedConfirmationWarning(expectedWarning, clock)),
+                listOf(
+                    DismissedConfirmationWarning(
+                        message = expectedWarning,
+                        recordedAt = clock,
+                        clientId = clientIdB1,
+                        orderId = orderB1.id,
+                        conversationId = chat,
+                        orderNumber = orderB1.orderNumber,
+                    ),
+                ),
                 settings.dismissedConfirmationWarnings,
             )
             assertEquals(expectedWarning, settings.lastDiagnostic)

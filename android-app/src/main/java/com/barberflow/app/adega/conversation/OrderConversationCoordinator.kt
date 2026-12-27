@@ -462,6 +462,7 @@ class OrderConversationCoordinator(
             robotGaveUp = outcome.robotGaveUp,
             orderCreatedId = outcome.createdOrderId,
             erasedExclusiveConversationIds = outcome.erasedExclusiveConversationIds,
+            erasedClientId = if (outcome.erased) turn.clientId else null,
         )
     }
 

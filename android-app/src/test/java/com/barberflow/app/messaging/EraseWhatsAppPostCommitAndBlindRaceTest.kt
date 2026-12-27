@@ -834,4 +834,187 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
             DataMaintenanceLock.removeMaintenanceHook(hook)
         }
     }
+
+    @Test
+    fun `whatsapp apagar clears MessagingSettings warnings and diagnostic post-commit including shared chat by clientId`() = runBlocking {
+        val ms = settings()
+        val warningAna =
+            "A resposta do pedido de Ana já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        val warningBia =
+            "A resposta do pedido de Bia já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+
+        db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana", phone = "11999990001", nameConfirmed = true))
+        db.dao().saveClient(ClientEntity(id = "cli-bia", name = "Bia", phone = "11999990002", nameConfirmed = true))
+        // Conversa compartilhada: binding = Ana, pedido histórico = Bia (logo chatSharedOrder NÃO entra em exclusiveConversationIds).
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatSharedOrder,
+                displayLabel = "Ana",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+            ),
+        )
+        db.orders().insertOrder(sampleOrder("ord-bia-shared", 1, "cli-bia", chatSharedOrder))
+
+        ms.recordDismissedConfirmationWarning(
+            message = warningAna,
+            atEpochMs = clock - 3_000L,
+            clientId = "cli-ana",
+            orderId = "ord-ana-1",
+            conversationId = chatSharedOrder,
+            orderNumber = 10,
+        )
+        ms.recordDismissedConfirmationWarning(
+            message = warningBia,
+            atEpochMs = clock - 2_000L,
+            clientId = "cli-bia",
+            orderId = "ord-bia-shared",
+            conversationId = chatSharedOrder,
+            orderNumber = 1,
+        )
+        ms.recordDismissedConfirmationWarning(message = warningAna, atEpochMs = clock - 1_000L)
+        ms.diagnostic(warningAna, clientId = "cli-ana", conversationId = chatSharedOrder)
+
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = ms,
+            conversationEngine = ProductionOrderEngine,
+        )
+
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatSharedOrder,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("ms-er-1", "apagar", clock, own = false)),
+                ),
+            ),
+        )
+        assertEquals(3, ms.dismissedConfirmationWarnings.size)
+        assertEquals(warningAna, ms.lastDiagnostic)
+
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatSharedOrder,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("ms-er-2", "1", clock, own = false)),
+                ),
+            ),
+        )
+        assertNotNull(db.dao().client("cli-ana")?.anonymizedAt)
+        assertEquals(
+            listOf(
+                DismissedConfirmationWarning(warningAna, clock - 1_000L),
+                DismissedConfirmationWarning(warningBia, clock - 2_000L, "cli-bia", "ord-bia-shared", chatSharedOrder, 1),
+            ),
+            ms.dismissedConfirmationWarnings,
+        )
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        assertEquals("Nenhum evento", ms.lastDiagnostic)
+        assertFalse(prefs.contains("diagnostic_client_id"))
+        assertFalse(prefs.contains("diagnostic_conversation_id"))
+    }
+
+    @Test
+    fun `whatsapp apagar rolled back by StaleBatchException preserves MessagingSettings warnings and diagnostic`() = runBlocking {
+        val ms = settings()
+        val warningAna =
+            "A resposta do pedido de Ana já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp."
+        db.dao().saveClient(ClientEntity(id = "cli-ana", name = "Ana", phone = "11999990001", nameConfirmed = true))
+        db.dao().saveMessagingBinding(
+            MessagingBindingEntity(
+                conversationId = chatAnaExclusive,
+                displayLabel = "Ana",
+                clientId = "cli-ana",
+                paused = false,
+                lastSeenAt = clock,
+            ),
+        )
+        ms.recordDismissedConfirmationWarning(
+            message = warningAna,
+            atEpochMs = clock - 1_000L,
+            clientId = "cli-ana",
+            orderId = "ord-ana-rb",
+            conversationId = chatAnaExclusive,
+            orderNumber = 7,
+        )
+        ms.diagnostic(warningAna, clientId = "cli-ana", conversationId = chatAnaExclusive)
+
+        val stale = AtomicBoolean(false)
+        val innerEngine = ProductionOrderEngine
+        val staleAfterEraseEngine = object : InboundConversationEngine by innerEngine {
+            override fun open(
+                db: AppDatabase,
+                isBlocked: suspend (conversationId: String) -> Boolean,
+            ): InboundConversationCoordinator {
+                val delegate = innerEngine.open(db, isBlocked)
+                return object : InboundConversationCoordinator {
+                    override suspend fun process(
+                        turn: InboundTurn,
+                        preservePendingPrompt: Boolean,
+                    ): InboundTurnResult {
+                        val result = delegate.process(turn, preservePendingPrompt)
+                        if (result.erasedClientId != null) {
+                            stale.set(true)
+                        }
+                        return result
+                    }
+                }
+            }
+        }
+
+        val processor = OperationalMessageProcessor(
+            db = db,
+            adapter = RecordingAdapter(),
+            enabled = { true },
+            now = { clock },
+            settings = ms,
+            snapshotCurrent = { !stale.get() },
+            conversationEngine = staleAfterEraseEngine,
+        )
+        assertEquals(
+            SendResult.Sent,
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("ms-rb-1", "apagar", clock, own = false)),
+                ),
+            ),
+        )
+        clock += 1_000L
+        assertNull(
+            processor.process(
+                OperationalBatch(
+                    chatAnaExclusive,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("ms-rb-2", "1", clock, own = false)),
+                ),
+            ),
+        )
+        assertTrue(stale.get())
+        assertNull(db.dao().client("cli-ana")?.anonymizedAt)
+        assertEquals(
+            listOf(
+                DismissedConfirmationWarning(warningAna, clock - 1_000L, "cli-ana", "ord-ana-rb", chatAnaExclusive, 7),
+            ),
+            ms.dismissedConfirmationWarnings,
+        )
+        assertEquals(warningAna, ms.lastDiagnostic)
+        val prefs = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
+        assertEquals("cli-ana", prefs.getString("diagnostic_client_id", null))
+        assertEquals(chatAnaExclusive, prefs.getString("diagnostic_conversation_id", null))
+    }
 }

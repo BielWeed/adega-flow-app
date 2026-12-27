@@ -75,6 +75,7 @@ import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.BlindWindowNotice
+import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.screens.ScreenHost
@@ -516,6 +517,10 @@ internal fun ClienteEditarSheet(
                                     if (outcome.result is EraseResult.Erased) {
                                         outcome.boundConversationIds.forEach { StoreRequestAlerts(appContext).ownerReturned(it) }
                                         BlindWindowNotice(appContext).removeConversations(outcome.exclusiveConversationIds)
+                                        MessagingSettings(appContext).clearErasedClientData(
+                                            clientIds = listOf(cliente.id),
+                                            conversationIds = outcome.exclusiveConversationIds,
+                                        )
                                     }
                                     outcome.result
                                 }
