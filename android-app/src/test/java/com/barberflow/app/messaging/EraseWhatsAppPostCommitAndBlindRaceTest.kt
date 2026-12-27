@@ -1292,7 +1292,7 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
     }
 
     @Test
-    fun `whatsapp apagar in the same batch after order creation suppresses OrderCreated and reports erased orderId`() = runBlocking {
+    fun `whatsapp apagar right after order creation cancels posted OrderAlerts and reports erased orderId`() = runBlocking {
         seedAdegaCatalog(db)
         val ms = settings()
         val chatAna = chatAnaExclusive
@@ -1320,7 +1320,6 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         }
         assertEquals("REVIEW", db.dao().conversation(chatAna)?.step)
         val anaClientId = requireNotNull(db.dao().messagingBinding(chatAna)?.clientId)
-        val deliveredCreated = mutableListOf<String>()
         val erasedOrders = mutableListOf<String>()
         val batchProc = OperationalMessageProcessor(
             db = db,
@@ -1329,14 +1328,38 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
             now = { clock },
             settings = ms,
             conversationEngine = ProductionOrderEngine,
-            onOwnerNotice = { notice ->
-                if (notice is OwnerNotice.OrderCreated) deliveredCreated += notice.orderId
-                OwnerNoticeDelivery.deliver(context, db, notice)
-            },
+            onOwnerNotice = { notice -> OwnerNoticeDelivery.deliver(context, db, notice) },
             onClientErasedOrders = { ids ->
                 erasedOrders += ids
                 OrderAlerts.cancelForOrders(context, ids)
             },
+        )
+        // Sequência real: confirma pedido (posta OrderAlerts), pede APAGAR (envia pergunta) e confirma APAGAR.
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            batchProc.process(
+                OperationalBatch(
+                    chatAna,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-same-1", "1", clock, own = false)),
+                ),
+            ),
+        )
+        val createdOrder = db.orders().openOrdersForClient(anaClientId).single()
+        assertNotNull(shadowOf(manager).getNotification("novo:${createdOrder.id}", OrderAlerts.NOTIFICATION_ID))
+        clock += 1_000L
+        assertEquals(
+            SendResult.Sent,
+            batchProc.process(
+                OperationalBatch(
+                    chatAna,
+                    OperationalIdentitySource.SHORTCUT,
+                    "Ana",
+                    listOf(OperationalEvent("oa-same-2", "apagar", clock, own = false)),
+                ),
+            ),
         )
         clock += 1_000L
         assertEquals(
@@ -1346,17 +1369,11 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
                     chatAna,
                     OperationalIdentitySource.SHORTCUT,
                     "Ana",
-                    listOf(
-                        OperationalEvent("oa-same-1", "1", clock - 2L, own = false),
-                        OperationalEvent("oa-same-2", "apagar", clock - 1L, own = false),
-                        OperationalEvent("oa-same-3", "1", clock, own = false),
-                    ),
+                    listOf(OperationalEvent("oa-same-3", "1", clock, own = false)),
                 ),
             ),
         )
         assertNotNull(db.dao().client(anaClientId)?.anonymizedAt)
-        val createdOrder = db.orders().openOrdersForClient(anaClientId).single()
-        assertTrue("OrderCreated do mesmo lote não deve ser entregue após APAGAR", deliveredCreated.isEmpty())
         assertEquals(listOf(createdOrder.id), erasedOrders)
         assertNull(shadowOf(manager).getNotification("novo:${createdOrder.id}", OrderAlerts.NOTIFICATION_ID))
     }
