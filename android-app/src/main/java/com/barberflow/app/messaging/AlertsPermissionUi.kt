@@ -34,13 +34,17 @@ private fun Context.findActivity(): Activity? {
  * O que um toque da dona deve fazer agora para religar os avisos: abrir a janela de permissão, abrir a configuração
  * de notificações do app, ou nada. Lê o estado de verdade no momento do toque (a dona pode ter mexido nas configurações).
  */
-internal fun currentAlertsAction(context: Context, alertsEnabled: Boolean): AlertsAction = try {
+internal fun readAlertsActionOrThrow(context: Context, alertsEnabled: Boolean): AlertsAction {
     val sdk = Build.VERSION.SDK_INT
     val granted = sdk < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     val rationale = sdk >= Build.VERSION_CODES.TIRAMISU && !granted &&
         (context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.POST_NOTIFICATIONS) } ?: false)
-    alertsActionFor(sdk, alertsEnabled, granted, RobotWatchState(context).permissionRequests, rationale)
+    return alertsActionFor(sdk, alertsEnabled, granted, RobotWatchState(context).permissionRequests, rationale)
+}
+
+internal fun currentAlertsAction(context: Context, alertsEnabled: Boolean): AlertsAction = try {
+    readAlertsActionOrThrow(context, alertsEnabled)
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (_: RuntimeException) {

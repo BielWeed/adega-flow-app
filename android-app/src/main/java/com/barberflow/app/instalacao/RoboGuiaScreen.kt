@@ -73,6 +73,7 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.RobotWatchdog
 import com.barberflow.app.messaging.currentAlertsAction
+import com.barberflow.app.messaging.readAlertsActionOrThrow
 import com.barberflow.app.messaging.rememberAskAlertsPermission
 import com.barberflow.app.messaging.setPausedByOwner
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
@@ -231,12 +232,17 @@ fun RoboGuiaScreen(
         } catch (_: RuntimeException) {
             Triple(notificacoesPrev, whatsappBusinessPrev, avisosPrev)
         }
+        val termoPrev = termoAceito
+        val acaoPrev = acaoAvisos
         val (termoAgora, acaoAgora) = try {
-            lerForaDaThreadPrincipal { settings.operationalEnabled to currentAlertsAction(context, avisosAgora) }
+            lerForaDaThreadPrincipal {
+                lerOuManter(termoPrev) { settings.operationalEnabled } to
+                    lerOuManter(acaoPrev) { readAlertsActionOrThrow(context, avisosAgora) }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
-            termoAceito to acaoAvisos
+            termoPrev to acaoPrev
         }
         val lojaAgora = lerLojaCadastrada(db)
         lojaCadastrada = lojaAgora

@@ -125,16 +125,17 @@ internal object OwnerNoticeDelivery {
     }
 
     private suspend fun deliverOrder(context: Context, db: AppDatabase, orderId: String, kind: OrderNoticeKind) {
-        // Serializa com APAGAR / "Apagar dados" e restauração: nunca lê antes do commit e posta nome real depois.
-        DataMaintenanceLock.withProcessingIfIdle {
-            val orderWithItems = OrderStore(db).order(orderId) ?: return@withProcessingIfIdle
+        // Serializa com APAGAR / "Apagar dados" e restauração; se já estiver sob processingMutex
+        // (lote comitado), conclui mesmo se uma manutenção entrou em espera para não perder alerta.
+        DataMaintenanceLock.withProcessingIfIdleOrReentrant {
+            val orderWithItems = OrderStore(db).order(orderId) ?: return@withProcessingIfIdleOrReentrant
             val order = orderWithItems.order
             // Cliente apagado (LGPD): pedidos abertos mantêm `clientId` e nome real no banco, mas nunca vão para a bandeja.
             val clientId = order.clientId
-            if (clientId != null && db.adegaCustomers().client(clientId)?.anonymizedAt != null) return@withProcessingIfIdle
+            if (clientId != null && db.adegaCustomers().client(clientId)?.anonymizedAt != null) return@withProcessingIfIdleOrReentrant
             // O pedido pode ter mudado de novo entre a gravação e agora: avisa só o estado que ainda é verdade.
             val expected = if (kind == OrderNoticeKind.CANCELLED) OrderStatus.CANCELLED else OrderStatus.NEW
-            if (order.status != expected) return@withProcessingIfIdle
+            if (order.status != expected) return@withProcessingIfIdleOrReentrant
             val soldOutItems = if (kind == OrderNoticeKind.CREATED) {
                 soldOutLabelsForOrder(db, orderWithItems.items)
             } else {
