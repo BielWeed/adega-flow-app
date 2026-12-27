@@ -545,8 +545,9 @@ fun summarizeConversations(
     bindings: List<MessagingBindingEntity>,
     sessions: List<ConversationSessionEntity>,
     now: Long = System.currentTimeMillis(),
+    anonymizedClientIds: Set<String> = emptySet(),
 ): ConversationCounts {
-    val (unlinked, paused) = conversationAttention(bindings, sessions, now)
+    val (unlinked, paused) = conversationAttention(bindings, sessions, now, anonymizedClientIds)
     val unblocked = bindings.count { !it.blocked }
     val active = (unblocked - unlinked - paused).coerceAtLeast(0)
     return ConversationCounts(active = active, paused = paused, unlinked = unlinked)

@@ -155,8 +155,9 @@ internal fun summarizeConversationStates(
     bindings: List<MessagingBindingEntity>,
     sessionsByConversation: Map<String, ConversationSessionEntity>,
     now: Long = System.currentTimeMillis(),
+    anonymizedClientIds: Set<String> = emptySet(),
 ): ConversasSummaryCounts {
-    val sharedClients = sharedClientIds(bindings)
+    val sharedClients = sharedClientIds(bindings, anonymizedClientIds)
     var robotActive = 0
     var ownerTookOver = 0
     var needsYou = 0

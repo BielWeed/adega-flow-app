@@ -73,6 +73,7 @@ import com.barberflow.app.clientes.isValidClientPhone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.screens.ScreenHost
@@ -506,10 +507,24 @@ internal fun ClienteEditarSheet(
                                 null
                             } else {
                                 val conversas = db.clientesDao().bindingsOfClientAll(cliente.id)
+                                val conversasPedidos = db.orders().orderConversationIdsForClient(cliente.id)
+                                val exclusivas = conversasPedidos.filter { convId ->
+                                    val bindingClientId = db.dao().messagingBinding(convId)?.clientId
+                                    val bindingSafe = bindingClientId == null ||
+                                        bindingClientId == cliente.id ||
+                                        db.dao().client(bindingClientId)?.anonymizedAt != null
+                                    val sessionClientId = db.dao().conversation(convId)?.clientId
+                                    val sessionSafe = sessionClientId == null ||
+                                        sessionClientId == cliente.id ||
+                                        db.dao().client(sessionClientId)?.anonymizedAt != null
+                                    bindingSafe && sessionSafe
+                                }
+                                val idsParaLimparAviso = (conversas.map { it.conversationId } + exclusivas).distinct()
                                 val apagado = RoomCustomerRepository(db).eraseClientByOwner(cliente.id, clientesNowEpochMs())
                                 // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
                                 if (apagado is EraseResult.Erased) {
                                     conversas.forEach { StoreRequestAlerts(appContext).ownerReturned(it.conversationId) }
+                                    BlindWindowNotice(appContext).removeConversations(idsParaLimparAviso)
                                 }
                                 apagado
                             }

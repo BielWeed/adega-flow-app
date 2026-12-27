@@ -121,13 +121,17 @@ enum class ConversationDisplayState { ROBOT_ACTIVE, OWNER_TOOK_OVER, NEEDS_YOU, 
 /** Passos de sessão em que o cliente pediu a dona ou o motor entregou a conversa para atendimento humano. */
 internal fun stepNeedsOwner(step: String?): Boolean = step == "HUMAN" || step == "HANDOFF"
 
-/** Clientes ligados a mais de uma conversa não bloqueada. */
-fun sharedClientIds(bindings: List<MessagingBindingEntity>): Set<String> {
+/** Clientes ativos (não anonimizados) ligados a mais de uma conversa não bloqueada. */
+fun sharedClientIds(
+    bindings: List<MessagingBindingEntity>,
+    anonymizedClientIds: Set<String> = emptySet(),
+): Set<String> {
     val firstOwner = HashMap<String, String>()
     val duplicated = HashSet<String>()
     for (binding in bindings) {
         if (binding.blocked) continue
         val clientId = binding.clientId ?: continue
+        if (clientId in anonymizedClientIds) continue
         val previous = firstOwner[clientId]
         if (previous == null) {
             firstOwner[clientId] = binding.conversationId
@@ -171,8 +175,9 @@ fun conversationStatusCounts(
     bindings: List<MessagingBindingEntity>,
     sessions: List<ConversationSessionEntity>,
     now: Long = System.currentTimeMillis(),
+    anonymizedClientIds: Set<String> = emptySet(),
 ): ConversationStatusCounts {
-    val sharedClients = sharedClientIds(bindings)
+    val sharedClients = sharedClientIds(bindings, anonymizedClientIds)
     val sessionsByConversation = sessions.associateBy { it.conversationId }
     var needsYou = 0
     var blocked = 0
@@ -191,10 +196,11 @@ fun conversationAttention(
     bindings: List<MessagingBindingEntity>,
     sessions: List<ConversationSessionEntity>,
     now: Long = System.currentTimeMillis(),
+    anonymizedClientIds: Set<String> = emptySet(),
 ): Pair<Int, Int> {
     val awaiting = bindings.count { !it.blocked && it.clientId == null }
     // Conjunto antes do laço: esta conta roda a cada 1,5 s com a tela aberta o dia inteiro.
-    val sharedClients = sharedClientIds(bindings)
+    val sharedClients = sharedClientIds(bindings, anonymizedClientIds)
     val sessionsByConversation = sessions.associateBy { it.conversationId }
     val stopped = bindings.count { binding ->
         !binding.blocked && binding.clientId != null &&
@@ -232,7 +238,11 @@ suspend fun readRobotStatus(
         // O aviso é um extra: nunca derruba a leitura do estado.
     }
     val counts = try {
-        conversationStatusCounts(db.dao().messagingBindings().first(), db.dao().conversations().first(), now)
+        val dao = db.dao()
+        val bindings = dao.messagingBindings().first()
+        val sessions = dao.conversations().first()
+        val anonymizedClientIds = db.adegaCustomers().anonymizedClientIds().toHashSet()
+        conversationStatusCounts(bindings, sessions, now, anonymizedClientIds)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

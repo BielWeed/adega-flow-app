@@ -35,7 +35,7 @@ private const val CLIENT_ANONYMIZED_FOR_OUTBOX_SQL =
         "WHERE b.conversationId = outbox.conversationId AND c.anonymizedAt IS NOT NULL)"
 
 /** Preserva apenas o texto fixo de confirmação do próprio APAGAR (para reconhecimento de eco). */
-private const val ERASE_CONFIRMATION_PREFIX_SQL = "Seus dados foram apagados deste atendimento.%"
+internal const val ERASE_CONFIRMATION_PREFIX_SQL = "Seus dados foram apagados deste atendimento.%"
 
 private const val CLEAR_BODY_ON_CANCEL_SQL =
     "CASE WHEN body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +

@@ -114,6 +114,44 @@ internal class BlindWindowNotice(
         }
     }
 
+    /**
+     * Remove conversas específicas (ex.: cliente apagado pela LGPD) sem afetar outros clientes na mesma janela.
+     * Cancela imediatamente a notificação atual na bandeja (que ainda pode conter o nome removido) e, se sobrarem
+     * outras conversas na janela, persiste a lista restante com `commit()` e agenda a reemissão consolidada apenas com elas.
+     * Nunca lança.
+     */
+    fun removeConversations(conversationIds: Collection<String>): Boolean = synchronized(LOCK) {
+        try {
+            val ids = conversationIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            if (ids.isEmpty()) return@synchronized false
+            val entries = readEntries()
+            if (entries.isEmpty()) return@synchronized false
+            val remaining = entries.filterNot { it.first in ids }
+            if (remaining.size == entries.size) return@synchronized false
+            cancelScheduledPostLocked()
+            deliveryGeneration += 1L
+            clearGeneration += 1L
+            lastClearDeliveryGeneration = deliveryGeneration
+            cancelNotification()
+            val windowFrom = preferences.getLong(KEY_WINDOW_FROM, 0L)
+            if (remaining.isEmpty() || windowFrom <= 0L) {
+                preferences.edit().clear().commit()
+                return@synchronized true
+            }
+            saveEntriesEditor(windowFrom, remaining).commit()
+            if (RobotAlerts.canPost(context)) {
+                ensureChannel()
+                if (!RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
+                    schedulePostLocked()
+                }
+            }
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui remover conversas do aviso de clientes sem resposta: ${error.javaClass.simpleName}")
+            false
+        }
+    }
+
     private fun retryPendingIfUnscheduledLocked(): Boolean {
         if (scheduledPost != null) return false
         if (!preferences.getBoolean(KEY_POST_PENDING, false)) return false
@@ -286,15 +324,21 @@ internal class BlindWindowNotice(
     }
 
     private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>) {
+        saveEntriesEditor(windowFrom, entries).apply()
+    }
+
+    private fun saveEntriesEditor(
+        windowFrom: Long,
+        entries: List<Pair<String, String>>,
+    ): android.content.SharedPreferences.Editor {
         val array = JSONArray()
         for ((id, name) in entries) {
             array.put(JSONObject().put("id", id).put("name", name))
         }
-        preferences.edit()
+        return preferences.edit()
             .putLong(KEY_WINDOW_FROM, windowFrom)
             .putString(KEY_ENTRIES, array.toString())
             .putBoolean(KEY_POST_PENDING, true)
-            .apply()
     }
 
     companion object {

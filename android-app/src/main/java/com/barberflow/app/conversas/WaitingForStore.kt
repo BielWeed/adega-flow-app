@@ -41,7 +41,8 @@ internal fun waitingForStore(
     val handoffByConversation = sessions.asSequence().filter { it.step == "HANDOFF" }.associateBy { it.conversationId }
     if (handoffByConversation.isEmpty()) return emptyList()
     val clientsById = clients.associateBy { it.id }
-    val sharedClients = sharedClientIds(bindings)
+    val anonymizedClientIds = clients.asSequence().filter { it.anonymizedAt != null }.mapTo(HashSet()) { it.id }
+    val sharedClients = sharedClientIds(bindings, anonymizedClientIds)
     return bindings.asSequence()
         .mapNotNull { binding ->
             val session = handoffByConversation[binding.conversationId] ?: return@mapNotNull null

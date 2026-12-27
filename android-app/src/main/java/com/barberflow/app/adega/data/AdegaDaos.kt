@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ERASE_CONFIRMATION_PREFIX_SQL
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -203,8 +204,9 @@ interface OrderDao {
     suspend fun cancelConfirmationsForOrder(clientId: String, orderId: String): Int
 
     /**
-     * Ao cancelar pedido de cliente já anonimizado (inclusive após relink da conversa a outro cliente),
-     * cancela e limpa confirmações `confirm:...|o:<orderId>` ainda pendentes ou em envio.
+     * Cancela e limpa confirmações `confirm:...|o:<orderId>` ainda pendentes ou em envio (inclusive após relink da conversa
+     * a outro cliente). Usada ao fechar pedido de cliente já anonimizado, em `eraseClient` (pedidos fechados) e em
+     * `eraseClientByOwner` (pedidos abertos).
      */
     @Query(
         "UPDATE outbox SET state = 'CANCELLED', body = '' " +
@@ -255,6 +257,12 @@ interface OrderDao {
     suspend fun closedOrderIdsForClient(clientId: String): List<String>
 
     @Query(
+        "SELECT DISTINCT conversationId FROM orders " +
+            "WHERE clientId = :clientId AND conversationId IS NOT NULL AND conversationId != ''",
+    )
+    suspend fun orderConversationIdsForClient(clientId: String): List<String>
+
+    @Query(
         "UPDATE orders SET " +
             "customerNameSnapshot = :removedName, " +
             "customerPhoneSnapshot = '', " +
@@ -271,6 +279,9 @@ interface OrderDao {
 interface AdegaCustomerDao {
     @Query("SELECT * FROM clients WHERE id = :id")
     suspend fun client(id: String): ClientEntity?
+
+    @Query("SELECT id FROM clients WHERE anonymizedAt IS NOT NULL")
+    suspend fun anonymizedClientIds(): List<String>
 
     @Query("UPDATE clients SET name = :name, nameConfirmed = 1 WHERE id = :id AND anonymizedAt IS NULL")
     suspend fun confirmName(id: String, name: String): Int
@@ -360,6 +371,56 @@ interface AdegaCustomerDao {
             "OR conversationId IN (SELECT conversationId FROM conversation_sessions WHERE clientId = :clientId))",
     )
     suspend fun clearFinishedOutboxBodiesForClient(clientId: String): Int
+
+    /**
+     * Cancela linhas ainda não enviadas (`PENDING`/`UNCERTAIN`) de uma conversa desligada referenciada por pedido do cliente
+     * apagado, somente quando nenhum outro cliente ativo possui vínculo, sessão ou pedido aberto nessa conversa.
+     */
+    @Query(
+        "UPDATE outbox SET state = 'CANCELLED' " +
+            "WHERE conversationId = :conversationId " +
+            "AND state IN ('PENDING', 'UNCERTAIN') " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+            "WHERE b.conversationId = :conversationId AND b.clientId != :clientId AND c.anonymizedAt IS NULL" +
+            ") " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+            "WHERE s.conversationId = :conversationId AND s.clientId != :clientId AND c.anonymizedAt IS NULL" +
+            ") " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM orders o JOIN clients c ON c.id = o.clientId " +
+            "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL " +
+            "AND o.status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY')" +
+            ")",
+    )
+    suspend fun cancelUnsentOutboxForExclusiveConversation(conversationId: String, clientId: String): Int
+
+    /**
+     * Limpa o corpo das mensagens encerradas (`SENT`/`FAILED`/`CANCELLED`/`MANUAL_NOTIFY`) de uma conversa desligada
+     * referenciada por pedido do cliente apagado, somente quando nenhum outro cliente ativo possui vínculo, sessão ou pedido
+     * aberto nessa conversa. Preserva o texto fixo de confirmação do próprio APAGAR.
+     */
+    @Query(
+        "UPDATE outbox SET body = '' " +
+            "WHERE conversationId = :conversationId " +
+            "AND state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
+            "AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
+            "WHERE b.conversationId = :conversationId AND b.clientId != :clientId AND c.anonymizedAt IS NULL" +
+            ") " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM conversation_sessions s JOIN clients c ON c.id = s.clientId " +
+            "WHERE s.conversationId = :conversationId AND s.clientId != :clientId AND c.anonymizedAt IS NULL" +
+            ") " +
+            "AND NOT EXISTS (" +
+            "SELECT 1 FROM orders o JOIN clients c ON c.id = o.clientId " +
+            "WHERE o.conversationId = :conversationId AND o.clientId != :clientId AND c.anonymizedAt IS NULL " +
+            "AND o.status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY')" +
+            ")",
+    )
+    suspend fun clearFinishedOutboxBodiesForExclusiveConversation(conversationId: String, clientId: String): Int
 
     @Query(
         "DELETE FROM conversation_menus " +

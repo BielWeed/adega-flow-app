@@ -242,7 +242,14 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
             )
         }
         val ordersDao = db.orders()
-        db.adegaCustomers().cancelUnsentOutboxForClient(clientId)
+        val customers = db.adegaCustomers()
+        val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
+        customers.cancelUnsentOutboxForClient(clientId)
+        // Cancela linhas ainda pendentes/em envio em conversas desligadas referenciadas por pedidos do cliente,
+        // sem tocar em conversas que pertençam a outro cliente ativo.
+        for (conversationId in orderConversationIds) {
+            customers.cancelUnsentOutboxForExclusiveConversation(conversationId, clientId)
+        }
         // Limpa/cancela confirmações `confirm:...|o:<orderId>` dos pedidos abertos mesmo em conversas já desligadas.
         for (openOrder in ordersDao.openOrdersForClient(clientId)) {
             ordersDao.cancelConfirmationsByOrderId(openOrder.id)
@@ -256,9 +263,12 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
         if (customers.client(clientId) == null) return@withTransaction EraseResult.NotFound
 
         val ordersDao = db.orders()
-        // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL`, limpa confirmações
-        // `confirm:...|o:<orderId>` já encerradas em conversas previamente desligadas do cliente.
+        // Antes de `anonymizeClosedOrdersForClient` soltar `clientId = NULL` e `conversationId = NULL`,
+        // coleta conversas dos pedidos e cancela/limpa confirmações `confirm:...|o:<orderId>` dos pedidos fechados
+        // (inclusive PENDING/UNCERTAIN em conversas desligadas ou religadas).
+        val orderConversationIds = ordersDao.orderConversationIdsForClient(clientId)
         for (orderId in ordersDao.closedOrderIdsForClient(clientId)) {
+            ordersDao.cancelConfirmationsByOrderId(orderId)
             ordersDao.clearFinishedOrderConfirmationBodies(orderId)
         }
 
@@ -267,6 +277,9 @@ class RoomCustomerRepository(private val db: AppDatabase) : CustomerRepository {
 
         // Limpa outbox e remove menus ANTES de apagar conversation_sessions para preservar a união de conversas.
         customers.clearFinishedOutboxBodiesForClient(clientId)
+        for (conversationId in orderConversationIds) {
+            customers.clearFinishedOutboxBodiesForExclusiveConversation(conversationId, clientId)
+        }
         customers.deleteMenusForClient(clientId)
         customers.deleteSessionsForClient(clientId)
 
