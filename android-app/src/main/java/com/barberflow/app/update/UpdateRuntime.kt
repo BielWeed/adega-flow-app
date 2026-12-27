@@ -280,12 +280,14 @@ object UpdateRuntime {
             } else {
                 // Só retira o que a leitura PROVA retirado (K3b): a abertura que leu o manifesto velho enquanto o vigia anunciava o novo
                 // não apaga a oferta, o cache nem o APK dele.
+                var abandonedSession = -1
                 synchronized(scopeLock) {
                     if (admitReading(appContext, readingStamp)) {
-                        applyNoUpdateAvailable(appContext, nowMs, readingStamp)
+                        abandonedSession = applyNoUpdateAvailableLocked(appContext, nowMs, readingStamp)
                         clearCachedOfferIfWithdrawn(appContext, readingStamp)
                     }
                 }
+                abandonSessionOutsideLock(appContext, abandonedSession)
                 // A consulta deu certo e o canal não oferece versão válida: o aviso da versão retirada sai da bandeja, como no
                 // vigia. Sem isto a consulta gravava `last_check`, o vigia pulava a rede e o aviso ficava até 1 h a mais.
                 clearWithdrawnNotice(appContext, readingStamp)
@@ -325,49 +327,76 @@ object UpdateRuntime {
      * diálogo do sistema aberto: a sessão é abandonada (como em [checkForUpdates]), então o diálogo não instala mais nada e o botão da
      * tela não reabre a confirmação. Só se chega aqui com uma consulta que DEU CERTO (falha de rede nunca chama isto), e uma operação
      * em curso (baixando, conferindo) não é interrompida: ela termina e a próxima consulta decide.
+     *
+     * Deve ser chamado com [scopeLock] adquirido; devolve o `sessionId` para abandonar fora da trava.
      */
-    private fun applyNoUpdateAvailable(context: Context?, nowMs: Long, readingIssuedAt: Long) {
+    private fun applyNoUpdateAvailableLocked(context: Context?, nowMs: Long, readingIssuedAt: Long): Int {
         val targetContext = context ?: lastAppContext
         var sessionToAbandon = -1
-        synchronized(scopeLock) {
-            if (!isOperationRunningLocked()) {
-                val current = _state.value
-                // K3b: uma leitura MAIS VELHA que o manifesto que trouxe a oferta (CDN atrasado, consulta que começou antes de o vigia
-                // anunciar a versão) não prova que o canal a retirou: a oferta, o APK e a sessão do instalador ficam.
-                val onScreen = offerOnScreen(current) ?: _availableBannerUpdate.value
-                if (onScreen != null && !ManifestReading.provesWithdrawal(offerIssuedAtLocked(storeFor(context), onScreen), readingIssuedAt)) return
-                _availableBannerUpdate.value = null
-                when (current) {
-                    is UpdateCheckState.Available -> {
-                        awaitingPermissionSettingsReturn = false
-                        discardWithdrawnOffer(context, current.update)
-                        _state.value = UpdateCheckState.UpToDate
-                    }
-                    is UpdateCheckState.NeedsPermission -> {
-                        awaitingPermissionSettingsReturn = false
-                        discardWithdrawnOffer(context, current.update)
-                        _state.value = if (isUpdateExpired(current.update, nowMs)) {
-                            UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
-                        } else {
-                            UpdateCheckState.UpToDate
-                        }
-                    }
-                    // Falha que o "Tentar de novo" resolve repetindo o MESMO APK ou a mesma URL (fora de [refetchReasons]). As de
-                    // [refetchReasons] ficam na tela com o erro: o botão delas apaga o APK e consulta o canal, então não instala nada.
-                    is UpdateCheckState.InstallFailed -> if (current.reason !in refetchReasons) {
-                        discardWithdrawnOffer(context, current.update)
-                        _state.value = UpdateCheckState.UpToDate
-                    }
-                    is UpdateCheckState.AwaitingConfirmation -> {
-                        sessionToAbandon = detachActiveSessionLocked(targetContext)
-                        discardWithdrawnOffer(context, current.update)
-                        _state.value = UpdateCheckState.UpToDate
-                    }
-                    else -> Unit
+        if (!isOperationRunningLocked()) {
+            val current = _state.value
+            // K3b: uma leitura MAIS VELHA que o manifesto que trouxe a oferta (CDN atrasado, consulta que começou antes de o vigia
+            // anunciar a versão) não prova que o canal a retirou: a oferta, o APK e a sessão do instalador ficam.
+            val onScreen = offerOnScreen(current) ?: _availableBannerUpdate.value
+            if (onScreen != null && !ManifestReading.provesWithdrawal(offerIssuedAtLocked(storeFor(context), onScreen), readingIssuedAt)) {
+                return -1
+            }
+            _availableBannerUpdate.value = null
+            when (current) {
+                is UpdateCheckState.Available -> {
+                    awaitingPermissionSettingsReturn = false
+                    sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
+                    discardWithdrawnOffer(context, current.update)
+                    _state.value = UpdateCheckState.UpToDate
                 }
+                is UpdateCheckState.NeedsPermission -> {
+                    awaitingPermissionSettingsReturn = false
+                    sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
+                    discardWithdrawnOffer(context, current.update)
+                    _state.value = if (isUpdateExpired(current.update, nowMs)) {
+                        UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                    } else {
+                        UpdateCheckState.UpToDate
+                    }
+                }
+                // Falha que o "Tentar de novo" resolve repetindo o MESMO APK ou a mesma URL (fora de [refetchReasons]). As de
+                // [refetchReasons] ficam na tela com o erro: o botão delas apaga o APK e consulta o canal, então não instala nada.
+                is UpdateCheckState.InstallFailed -> if (current.reason !in refetchReasons) {
+                    sessionToAbandon = detachWithdrawnActiveSessionLocked(context, targetContext, readingIssuedAt, current.update)
+                    discardWithdrawnOffer(context, current.update)
+                    _state.value = UpdateCheckState.UpToDate
+                }
+                is UpdateCheckState.AwaitingConfirmation -> {
+                    sessionToAbandon = detachActiveSessionLocked(targetContext)
+                    discardWithdrawnOffer(context, current.update)
+                    _state.value = UpdateCheckState.UpToDate
+                }
+                else -> Unit
             }
         }
-        abandonSessionOutsideLock(targetContext, sessionToAbandon)
+        return sessionToAbandon
+    }
+
+    /**
+     * Solta a sessão ativa (ex.: reidratada após Process Death enquanto a tela voltou para `Available`)
+     * quando ela pertence à oferta retirada ou quando a leitura também prova a retirada da versão dela
+     * com carimbo conhecido. Nunca abandona uma sessão de outra versão sem prova. Sempre sob [scopeLock].
+     */
+    private fun detachWithdrawnActiveSessionLocked(
+        context: Context?,
+        targetContext: Context?,
+        readingIssuedAt: Long,
+        withdrawnOffer: VerifiedUpdate,
+    ): Int {
+        if (activeSessionId == -1) return -1
+        val activeUpdate = activeInstallUpdate
+        val matchesWithdrawn = activeUpdate != null && activeUpdate.versionCode == withdrawnOffer.versionCode
+        val activeStamp = activeUpdate?.let { offerIssuedAtLocked(storeFor(context), it) }
+            ?: ManifestReading.UNKNOWN_ISSUED_AT
+        val provenWithdrawn = activeStamp > ManifestReading.UNKNOWN_ISSUED_AT &&
+            ManifestReading.provesWithdrawal(activeStamp, readingIssuedAt)
+        if (!matchesWithdrawn && !provenWithdrawn) return -1
+        return detachActiveSessionLocked(targetContext)
     }
 
     /** A oferta que o estado da tela carrega, se carrega uma. */
@@ -591,11 +620,13 @@ object UpdateRuntime {
         if (!selfUpdateEnabled()) return false
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
+        var abandonedSession = -1
         synchronized(scopeLock) {
             if (!admitReading(appContext, readingIssuedAt)) return false
-            applyNoUpdateAvailable(appContext, clockMillis(), readingIssuedAt)
+            abandonedSession = applyNoUpdateAvailableLocked(appContext, clockMillis(), readingIssuedAt)
             clearCachedOfferIfWithdrawn(appContext, readingIssuedAt)
         }
+        abandonSessionOutsideLock(appContext, abandonedSession)
         return true
     }
 
@@ -716,8 +747,8 @@ object UpdateRuntime {
 
     /**
      * Versão Play instalada por cima do APK (mesma chave): apaga o alarme de ~4 h, o aviso de versão nova,
-     * a oferta guardada em cache e a pasta `filesDir/updates/` inteira que o atualizador antigo deixou.
-     * Sem efeito onde o atualizador próprio vale.
+     * a oferta guardada em cache, eventual sessão de instalação persistida e a pasta `filesDir/updates/`
+     * inteira que o atualizador antigo deixou. Sem efeito onde o atualizador próprio vale.
      */
     fun clearInheritedUpdaterIfDisabled(context: Context) {
         if (selfUpdateEnabled()) return
@@ -725,6 +756,7 @@ object UpdateRuntime {
         UpdateBackgroundCheck.cancelAlarm(appContext)
         runCatching { UpdateNotification(appContext).clear() }
         runCatching { SharedPrefsUpdateCheckStore(appContext).writeCachedUpdate(null) }
+        runCatching { SharedPrefsUpdateCheckStore(appContext).clearActiveInstallSession() }
         runCatching { UpdateCleanup.updatesDir(appContext).deleteRecursively() }
     }
 
@@ -1503,6 +1535,9 @@ object UpdateRuntime {
 
     /** Costura de teste: segura a trava da tela, como a retirada de uma oferta em andamento. */
     internal fun <T> withScopeLockForTest(block: () -> T): T = synchronized(scopeLock) { block() }
+
+    /** Costura de teste: informa se a thread atual retém [scopeLock]. */
+    internal fun holdsScopeLockForTest(): Boolean = Thread.holdsLock(scopeLock)
 
     internal fun resetForTest() {
         synchronized(scopeLock) {
