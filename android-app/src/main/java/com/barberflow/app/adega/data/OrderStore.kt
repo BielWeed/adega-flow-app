@@ -25,6 +25,7 @@ import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.summarizeOrders
 import com.barberflow.app.adega.ui.OrderMessages
 import com.barberflow.app.clientes.phonesMatchForComparison
+import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -252,7 +253,7 @@ class OrderStore(
             OrderStatus.CANCELLED -> current.copy(
                 status = to,
                 cancelledAt = now,
-                cancelReason = cancelReason?.trim()?.take(240),
+                cancelReason = cancelReason?.trim()?.let { takeCodePointsSafe(it, 240).trimEnd() },
             ) to "ORDER_CANCELLED"
             OrderStatus.NEW -> return@withTransaction StatusChangeResult.NotAllowed(from = current.status, to = to)
         }

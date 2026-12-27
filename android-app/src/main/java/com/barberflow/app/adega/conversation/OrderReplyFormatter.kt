@@ -90,21 +90,23 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.ChooseProduct -> {
+            val opts = options(reply)
             val header = if (reply.outOfStockItem != null) {
-                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta. Confira a lista atualizada:"
+                formatChooseProductOutOfStockHeader(reply.outOfStockItem, opts.length + 2)
             } else {
                 "*${safe(reply.categoryName)}*"
             }
-            joinBlocks(header, options(reply))
+            joinBlocks(header, opts)
         }
 
         is OrderReply.ChooseVariant -> {
+            val opts = options(reply)
             val header = if (reply.outOfStockItem != null) {
-                "*${safe(reply.outOfStockItem)}* acabou de ficar em falta. Confira as embalagens disponíveis de *${safe(reply.productName)}*:"
+                formatChooseVariantOutOfStockHeader(reply.outOfStockItem, reply.productName, opts.length + 2)
             } else {
                 "*${safe(reply.productName)}* — qual embalagem?"
             }
-            joinBlocks(header, options(reply))
+            joinBlocks(header, opts)
         }
 
         is OrderReply.ChooseTemperature -> {
@@ -114,11 +116,16 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.CartSummary -> formatCartSummary(reply)
 
-        is OrderReply.CartEmptied -> joinBlocks(
-            "*${safe(reply.removedItem)}* foi removido e seu carrinho ficou vazio.",
-            "Escolha uma categoria para continuar:",
-            options(reply),
-        )
+        is OrderReply.CartEmptied -> {
+            val prompt = "Escolha uma categoria para continuar:"
+            val opts = options(reply)
+            val restLength = prompt.length + opts.length + 4
+            joinBlocks(
+                formatCartEmptiedHeader(reply.removedItem, restLength),
+                prompt,
+                opts,
+            )
+        }
 
         is OrderReply.AskQuantity -> {
             val stockSuffix = reply.remainingStock?.let { " (restam $it)" }.orEmpty()
@@ -642,19 +649,6 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     }
 
     private fun formatCartSummary(reply: OrderReply.CartSummary): String {
-        val header = when (reply.variant) {
-            CartVariant.NORMAL, CartVariant.CUTOFF ->
-                if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${safe(reply.feedback)}*" else ""
-
-            CartVariant.REPEAT_PARTIAL -> joinBands(
-                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
-                bullets(reply.removedItems),
-                if (reply.feedback.isNotBlank()) "*${safe(reply.feedback)}*" else "",
-            )
-
-            CartVariant.OUT_OF_STOCK_CONFIRM ->
-                "${prefix("⚠️ ")}*${safe(joinInline(reply.removedItems))}* ficou em falta e saiu do seu carrinho."
-        }
         val cartTitle = when (reply.variant) {
             CartVariant.NORMAL -> "*Seu carrinho:*"
             CartVariant.REPEAT_PARTIAL -> "*No seu carrinho agora:*"
@@ -667,7 +661,115 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "*Subtotal:* ${Brl.format(subtotalCents)}",
             minOrderNotice(reply.minOrderCents, reply.minOrderMissingCents),
         )
-        return joinBlocks(header, cartBlock, options(reply))
+        val opts = options(reply)
+        val header = when (reply.variant) {
+            CartVariant.NORMAL, CartVariant.CUTOFF ->
+                if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${safe(reply.feedback)}*" else ""
+
+            CartVariant.REPEAT_PARTIAL -> joinBands(
+                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
+                bullets(reply.removedItems),
+                if (reply.feedback.isNotBlank()) "*${safe(reply.feedback)}*" else "",
+            )
+
+            CartVariant.OUT_OF_STOCK_CONFIRM -> {
+                val restLength = cartBlock.length + opts.length + 4
+                formatOutOfStockConfirmHeader(reply.removedItems, restLength)
+            }
+        }
+        return joinBlocks(header, cartBlock, opts)
+    }
+
+    private fun formatChooseProductOutOfStockHeader(outOfStockItem: String, restLength: Int): String {
+        val fallback = "Um item acabou de ficar em falta. Confira a lista atualizada:"
+        val cleaned = safe(cleanMenuPart(outOfStockItem)).trim()
+        if (cleaned.isEmpty()) return fallback
+        val headerPrefix = "*"
+        val headerSuffix = "* acabou de ficar em falta. Confira a lista atualizada:"
+        val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+            headerPrefix.length - headerSuffix.length - restLength
+        val itemBudget = minOf(MAX_MENU_LINE_LENGTH, remainingBudget)
+        if (itemBudget < 2) return fallback
+        return "$headerPrefix${truncateWithEllipsis(cleaned, itemBudget)}$headerSuffix"
+    }
+
+    private fun formatChooseVariantOutOfStockHeader(
+        outOfStockItem: String,
+        productName: String,
+        restLength: Int,
+    ): String {
+        val cleanedProduct = safe(cleanMenuPart(productName)).trim()
+        val cleanedItem = safe(cleanMenuPart(outOfStockItem)).trim()
+        if (cleanedItem.isEmpty() || cleanedProduct.isEmpty()) {
+            if (cleanedProduct.isNotEmpty()) {
+                val basePrefix = "Um item acabou de ficar em falta. Confira as embalagens disponíveis de *"
+                val baseSuffix = "*:"
+                val pBudget = minOf(
+                    MAX_MENU_LINE_LENGTH,
+                    MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+                        basePrefix.length - baseSuffix.length - restLength,
+                )
+                if (pBudget >= 2) {
+                    return "$basePrefix${truncateWithEllipsis(cleanedProduct, pBudget)}$baseSuffix"
+                }
+            }
+            return "Um item acabou de ficar em falta. Confira as embalagens disponíveis:"
+        }
+        val headerPrefix = "*"
+        val headerMid = "* acabou de ficar em falta. Confira as embalagens disponíveis de *"
+        val headerSuffix = "*:"
+        val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+            headerPrefix.length - headerMid.length - headerSuffix.length - restLength
+        val pBudget = minOf(MAX_MENU_LINE_LENGTH, (remainingBudget / 2).coerceAtLeast(0))
+        val iBudget = minOf(MAX_MENU_LINE_LENGTH, remainingBudget - minOf(cleanedProduct.length, pBudget))
+        if (pBudget < 2 || iBudget < 2) {
+            return "Um item acabou de ficar em falta. Confira as embalagens disponíveis:"
+        }
+        val finalProduct = truncateWithEllipsis(cleanedProduct, pBudget)
+        val finalItem = truncateWithEllipsis(cleanedItem, iBudget)
+        return "$headerPrefix$finalItem$headerMid$finalProduct$headerSuffix"
+    }
+
+    private fun formatCartEmptiedHeader(removedItem: String, restLength: Int): String {
+        val fallback = "O item foi removido e seu carrinho ficou vazio."
+        val cleaned = safe(cleanMenuPart(removedItem)).trim()
+        if (cleaned.isEmpty()) return fallback
+        val headerPrefix = "*"
+        val headerSuffix = "* foi removido e seu carrinho ficou vazio."
+        val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+            headerPrefix.length - headerSuffix.length - restLength
+        val itemsBudget = minOf(MAX_INLINE_SUMMARY_LENGTH, remainingBudget)
+        if (itemsBudget < 20) return fallback
+        val parts = cleaned.split(", ")
+            .map { truncateWithEllipsis(it.trim(), MAX_MENU_LINE_LENGTH) }
+            .filter { it.isNotBlank() }
+        if (parts.isEmpty()) return fallback
+        val summary = when {
+            parts.size == 1 -> truncateWithEllipsis(parts[0], itemsBudget)
+            cleaned.length <= itemsBudget -> cleaned
+            else -> summarizeInline(parts, maxChars = itemsBudget, useAndForLast = true)
+        }
+        return "$headerPrefix$summary$headerSuffix"
+    }
+
+    private fun formatOutOfStockConfirmHeader(removedItems: List<String>, restLength: Int): String {
+        val fallback = if (removedItems.size == 1) {
+            "${prefix("⚠️ ")}Um item ficou em falta e saiu do seu carrinho."
+        } else {
+            "${prefix("⚠️ ")}Alguns itens ficaram em falta e saíram do seu carrinho."
+        }
+        val cleaned = removedItems
+            .map { truncateWithEllipsis(safe(cleanMenuPart(it)).trim(), MAX_MENU_LINE_LENGTH) }
+            .filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) return fallback
+        val headerPrefix = "${prefix("⚠️ ")}*"
+        val headerSuffix = "* ficou em falta e saiu do seu carrinho."
+        val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
+            headerPrefix.length - headerSuffix.length - restLength
+        val itemsBudget = minOf(MAX_INLINE_SUMMARY_LENGTH, remainingBudget)
+        if (itemsBudget < 20) return fallback
+        val summary = summarizeInline(cleaned, maxChars = itemsBudget, useAndForLast = true)
+        return "$headerPrefix$summary$headerSuffix"
     }
 
     private fun formatMinOrderNotMet(reply: OrderReply.MinOrderNotMet): String {

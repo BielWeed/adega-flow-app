@@ -204,9 +204,8 @@ internal object BancoDanificado {
             val atual = ler(app) ?: return@synchronized null
             if (!mesmaMarca(atual, vista)) return@synchronized null
             val marcado = atual.copy(limpezaTitulo = titulo, limpezaTexto = texto)
-            if (gravar(app, marcado)) {
-                estado.value = marcado
-            }
+            if (!gravar(app, marcado)) return@synchronized null
+            estado.value = marcado
             marcado
         }
     }
