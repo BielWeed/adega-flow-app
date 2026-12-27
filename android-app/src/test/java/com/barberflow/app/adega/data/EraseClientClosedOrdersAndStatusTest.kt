@@ -365,6 +365,29 @@ class EraseClientClosedOrdersAndStatusTest {
         assertEquals(EraseResult.NotFound, missing.result)
         assertTrue(missing.boundConversationIds.isEmpty())
         assertTrue(missing.exclusiveConversationIds.isEmpty())
+        assertTrue(missing.orderIds.isEmpty())
+    }
+
+    @Test
+    fun `eraseClientByOwnerWithConversations returns open and closed orderIds only for erased client and empty on repeat`() = runBlocking {
+        seedClients()
+        db.orders().insertOrder(orderRow("ord-m-open", 1, "cli-maria", chatMaria, "NEW"))
+        db.orders().insertOrder(orderRow("ord-m-delivered", 2, "cli-maria", chatDetached, "DELIVERED"))
+        db.orders().insertOrder(orderRow("ord-m-cancelled", 3, "cli-maria", chatRelinked, "CANCELLED"))
+        db.orders().insertOrder(orderRow("ord-j-open", 4, "cli-joao", chatMaria, "NEW"))
+
+        val repo = RoomCustomerRepository(db)
+        val outcome = repo.eraseClientByOwnerWithConversations("cli-maria", 5_000L)
+        assertTrue(outcome.result is EraseResult.Erased)
+        assertEquals(setOf("ord-m-open", "ord-m-delivered", "ord-m-cancelled"), outcome.orderIds.toSet())
+
+        val repeated = repo.eraseClientByOwnerWithConversations("cli-maria", 6_000L)
+        assertTrue(repeated.result is EraseResult.Erased)
+        assertTrue(repeated.orderIds.isEmpty())
+
+        val missing = repo.eraseClientByOwnerWithConversations("inexistente", 6_000L)
+        assertEquals(EraseResult.NotFound, missing.result)
+        assertTrue(missing.orderIds.isEmpty())
     }
 
     @Test

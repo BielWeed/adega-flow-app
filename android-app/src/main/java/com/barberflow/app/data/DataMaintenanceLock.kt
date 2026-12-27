@@ -119,6 +119,18 @@ object DataMaintenanceLock {
     }
 
     /**
+     * Como [withProcessingIfIdle], mas quando a corrotina já segura [processingMutex] (ex.: lote
+     * já comitado entregando alerta pós-commit), conclui [block] mesmo se uma manutenção passou a
+     * aguardar a trava — evita perder alerta de pedido novo se a manutenção falhar antes de gravar.
+     */
+    suspend fun <T> withProcessingIfIdleOrReentrant(block: suspend () -> T): T? {
+        if (coroutineContext[ProcessingContextKey] != null) {
+            return block()
+        }
+        return withProcessingIfIdle(block)
+    }
+
+    /**
      * Executa [block] sob [processingMutex], sem ligar [isMaintenanceActive] e sem disparar
      * [notifyMaintenanceReset]. Usado para serializar ações pontuais da UI (ex.: apagar dados de
      * um cliente) com os lotes do robô e com a limpeza pós-commit de avisos sem descartar lotes

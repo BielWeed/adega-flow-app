@@ -316,6 +316,9 @@ interface OrderDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertEventIgnore(value: OrderEventEntity): Long
 
+    @Query("SELECT id FROM orders WHERE clientId = :clientId")
+    suspend fun allOrderIdsForClient(clientId: String): List<String>
+
     @Query("SELECT id FROM orders WHERE clientId = :clientId AND status IN ('DELIVERED', 'CANCELLED')")
     suspend fun closedOrderIdsForClient(clientId: String): List<String>
 

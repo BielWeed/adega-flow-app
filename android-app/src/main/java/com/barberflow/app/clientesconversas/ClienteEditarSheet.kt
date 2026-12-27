@@ -76,6 +76,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.OrderAlerts
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.screens.ScreenHost
@@ -517,6 +518,7 @@ internal fun ClienteEditarSheet(
                                     // A espera acabou junto com a sessão, e o aviso na bandeja ainda traria o nome de quem foi apagado.
                                     if (outcome.result is EraseResult.Erased) {
                                         outcome.boundConversationIds.forEach { StoreRequestAlerts(appContext).ownerReturned(it) }
+                                        OrderAlerts.cancelForOrders(appContext, outcome.orderIds)
                                         BlindWindowNotice(appContext).removeConversations(outcome.exclusiveConversationIds)
                                         try {
                                             MessagingSettings(appContext).clearErasedClientData(

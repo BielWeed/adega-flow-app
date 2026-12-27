@@ -92,6 +92,8 @@ data class OrderTurnOutcome(
     val erased: Boolean = false,
     /** Conversas exclusivas do cliente apagado (`APAGAR`) para limpeza pós-commit de avisos na bandeja (LGPD). */
     val erasedExclusiveConversationIds: List<String> = emptyList(),
+    /** Todos os pedidos do cliente apagado (`APAGAR`) para limpeza pós-commit de `OrderAlerts` (LGPD). */
+    val erasedOrderIds: List<String> = emptyList(),
 )
 
 /**
@@ -201,6 +203,7 @@ class OrderTurnRunner(
 
         var erased = false
         var erasedExclusiveConversationIds: List<String> = emptyList()
+        var erasedOrderIds: List<String> = emptyList()
         var finalReply = replyDecision.reply
         for (effect in replyDecision.effects) {
             when (effect) {
@@ -214,9 +217,14 @@ class OrderTurnRunner(
                     if (customers is RoomCustomerRepository) {
                         val eraseOutcome = customers.eraseClientWithConversations(clientId, now)
                         eraseResult = eraseOutcome.result
-                        if (eraseResult is EraseResult.Erased && eraseOutcome.exclusiveConversationIds.isNotEmpty()) {
-                            erasedExclusiveConversationIds =
-                                (erasedExclusiveConversationIds + eraseOutcome.exclusiveConversationIds).distinct()
+                        if (eraseResult is EraseResult.Erased) {
+                            if (eraseOutcome.exclusiveConversationIds.isNotEmpty()) {
+                                erasedExclusiveConversationIds =
+                                    (erasedExclusiveConversationIds + eraseOutcome.exclusiveConversationIds).distinct()
+                            }
+                            if (eraseOutcome.orderIds.isNotEmpty()) {
+                                erasedOrderIds = (erasedOrderIds + eraseOutcome.orderIds).distinct()
+                            }
                         }
                     } else {
                         eraseResult = customers.eraseClient(clientId, now)
@@ -259,6 +267,7 @@ class OrderTurnRunner(
             },
             erased = erased,
             erasedExclusiveConversationIds = erasedExclusiveConversationIds,
+            erasedOrderIds = erasedOrderIds,
         )
     }
 

@@ -18,6 +18,7 @@ import com.barberflow.app.adega.ui.AdegaMoney
 import com.barberflow.app.clientesconversas.horaCurta
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.ui.shell.MainTab
 import kotlinx.coroutines.CancellationException
 
@@ -124,27 +125,34 @@ internal object OwnerNoticeDelivery {
     }
 
     private suspend fun deliverOrder(context: Context, db: AppDatabase, orderId: String, kind: OrderNoticeKind) {
-        val orderWithItems = OrderStore(db).order(orderId) ?: return
-        val order = orderWithItems.order
-        // O pedido pode ter mudado de novo entre a gravação e agora: avisa só o estado que ainda é verdade.
-        val expected = if (kind == OrderNoticeKind.CANCELLED) OrderStatus.CANCELLED else OrderStatus.NEW
-        if (order.status != expected) return
-        val soldOutItems = if (kind == OrderNoticeKind.CREATED) {
-            soldOutLabelsForOrder(db, orderWithItems.items)
-        } else {
-            emptyList()
+        // Serializa com APAGAR / "Apagar dados" e restauração; se já estiver sob processingMutex
+        // (lote comitado), conclui mesmo se uma manutenção entrou em espera para não perder alerta.
+        DataMaintenanceLock.withProcessingIfIdleOrReentrant {
+            val orderWithItems = OrderStore(db).order(orderId) ?: return@withProcessingIfIdleOrReentrant
+            val order = orderWithItems.order
+            // Cliente apagado (LGPD): pedidos abertos mantêm `clientId` e nome real no banco, mas nunca vão para a bandeja.
+            val clientId = order.clientId
+            if (clientId != null && db.adegaCustomers().client(clientId)?.anonymizedAt != null) return@withProcessingIfIdleOrReentrant
+            // O pedido pode ter mudado de novo entre a gravação e agora: avisa só o estado que ainda é verdade.
+            val expected = if (kind == OrderNoticeKind.CANCELLED) OrderStatus.CANCELLED else OrderStatus.NEW
+            if (order.status != expected) return@withProcessingIfIdleOrReentrant
+            val soldOutItems = if (kind == OrderNoticeKind.CREATED) {
+                soldOutLabelsForOrder(db, orderWithItems.items)
+            } else {
+                emptyList()
+            }
+            OrderAlerts(context).raise(
+                OrderNotice(
+                    kind = kind,
+                    orderId = order.id,
+                    orderNumber = order.orderNumber,
+                    clientName = order.customerNameSnapshot.trim().ifBlank { "Cliente" },
+                    totalCents = order.totalCents,
+                    neighborhoodName = order.neighborhoodName.trim(),
+                    soldOutItems = soldOutItems,
+                ),
+            )
         }
-        OrderAlerts(context).raise(
-            OrderNotice(
-                kind = kind,
-                orderId = order.id,
-                orderNumber = order.orderNumber,
-                clientName = order.customerNameSnapshot.trim().ifBlank { "Cliente" },
-                totalCents = order.totalCents,
-                neighborhoodName = order.neighborhoodName.trim(),
-                soldOutItems = soldOutItems,
-            ),
-        )
     }
 
     private suspend fun soldOutLabelsForOrder(db: AppDatabase, items: List<OrderItem>): List<String> {
@@ -286,9 +294,40 @@ internal class OrderAlerts(
         const val CHANNEL_NAME = "Pedidos da adega"
         const val NOTIFICATION_ID = 7106
 
-        fun tagFor(notice: OrderNotice): String = when (notice.kind) {
-            OrderNoticeKind.CREATED -> "novo:${notice.orderId}"
-            OrderNoticeKind.CANCELLED -> "cancelado:${notice.orderId}"
+        fun tagFor(notice: OrderNotice): String = tagFor(notice.kind, notice.orderId)
+
+        fun tagFor(kind: OrderNoticeKind, orderId: String): String = when (kind) {
+            OrderNoticeKind.CREATED -> "novo:$orderId"
+            OrderNoticeKind.CANCELLED -> "cancelado:$orderId"
+        }
+
+        /** Tira da bandeja os avisos `novo:<id>` e `cancelado:<id>` dos pedidos dados (id 7106). Nunca lança. */
+        fun cancelForOrders(context: Context, orderIds: Collection<String>) {
+            val ids = orderIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+            if (ids.isEmpty()) return
+            val appContext = context.applicationContext ?: context
+            val manager = try {
+                appContext.getSystemService(NotificationManager::class.java)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "não consegui limpar os avisos de pedido: ${error.javaClass.simpleName}")
+                return
+            } ?: return
+            for (orderId in ids) {
+                cancelTag(manager, tagFor(OrderNoticeKind.CREATED, orderId))
+                cancelTag(manager, tagFor(OrderNoticeKind.CANCELLED, orderId))
+            }
+        }
+
+        private fun cancelTag(manager: NotificationManager, tag: String) {
+            try {
+                manager.cancel(tag, NOTIFICATION_ID)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "não consegui limpar o aviso de pedido: ${error.javaClass.simpleName}")
+            }
         }
 
         /** Dinheiro sempre do mesmo jeito que o resto do app ([AdegaMoney]): centavos inteiros, "R$ 1.284,90". */

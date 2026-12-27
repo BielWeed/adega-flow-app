@@ -786,6 +786,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
         onClientErasedConversations = { conversationIds ->
             BlindWindowNotice(applicationContext).removeConversations(conversationIds, now = clock())
         },
+        onClientErasedOrders = { orderIds ->
+            OrderAlerts.cancelForOrders(applicationContext, orderIds)
+        },
     )
 
     private fun replyOutboxIds(batch: OperationalBatch): Set<String> =
@@ -1015,6 +1018,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             },
             onClientErasedConversations = { conversationIds ->
                 BlindWindowNotice(applicationContext).removeConversations(conversationIds, now = clock())
+            },
+            onClientErasedOrders = { orderIds ->
+                OrderAlerts.cancelForOrders(applicationContext, orderIds)
             },
         )
         val result = processor.process(batch, effectiveReceivedAt, work.carriedOwnEvents)
