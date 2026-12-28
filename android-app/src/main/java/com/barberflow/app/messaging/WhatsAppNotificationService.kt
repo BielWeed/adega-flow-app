@@ -928,6 +928,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val notificationKey = work.notificationKey
         // A bandeja que não pôde ser lida (nula/exceção/IPC) NÃO é notificação dispensada: a resposta ainda vale e tenta de novo.
         val trayUnreadableSeen = AtomicBoolean(false)
+        val lastLookupUnreadable = AtomicBoolean(false)
         fun lookupCurrentWithTray(): Pair<TrayNotificationLookup, Array<StatusBarNotification>?> {
             var active: Array<StatusBarNotification>? = null
             val lookup = lookupTrayNotification(
@@ -942,8 +943,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
             ).also { if (it === TrayNotificationLookup.Unreadable) trayUnreadableSeen.set(true) }
             return lookup to active
         }
-        fun currentNotification(): StatusBarNotification? =
-            (lookupCurrentWithTray().first as? TrayNotificationLookup.Found)?.notification
+        fun currentNotification(): StatusBarNotification? {
+            val lookup = lookupCurrentWithTray().first
+            lastLookupUnreadable.set(lookup === TrayNotificationLookup.Unreadable)
+            return (lookup as? TrayNotificationLookup.Found)?.notification
+        }
         fun matchesLookup(lookup: TrayNotificationLookup): Boolean? = try {
             when (lookup) {
                 TrayNotificationLookup.Unreadable -> null
@@ -1054,7 +1058,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             recordOwnerSpeechOfStaleWork(work)
             val retry = closeLostConfirmations()
             if (retry == null && trayUnreadableSeen.get() && authorized()) {
-                scheduleTraySweep()
+                scheduleTraySweep(closeOrphans = true)
             }
             return retry
         }
@@ -1096,6 +1100,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             blindFrom = blindFrom,
             blindUntil = blindUntil,
             onTrayUnreadable = { trayUnreadableSeen.set(true) },
+            wasLastLookupUnreadable = { lastLookupUnreadable.get() },
         )
         // O MESMO motor decide o que o processador atende e o que o reenvio considera.
         val engine = ProductionOrderEngine
@@ -1155,7 +1160,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                             )
                     )
                 if (stillNeedsLateSweep && authorized()) {
-                    scheduleTraySweep()
+                    scheduleTraySweep(closeOrphans = true)
                 }
             }
             return retry

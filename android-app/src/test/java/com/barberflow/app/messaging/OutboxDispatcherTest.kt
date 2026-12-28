@@ -400,10 +400,26 @@ class OutboxDispatcherTest {
         val confAfter = requireNotNull(db.dao().outboxMessage("conf-ipc"))
         assertEquals("PENDING", mainAfter.state)
         assertEquals("PENDING", confAfter.state)
+        assertEquals("Resposta IPC", mainAfter.body)
         assertEquals(2, mainAfter.attempts)
         assertEquals(2, confAfter.attempts)
         assertEquals(6_000L, mainAfter.nextAttemptAt)
         assertEquals(6_000L, confAfter.nextAttemptAt)
+
+        // trayUnreadable = true com SendResult.Sent segue normalmente e grava SENT.
+        db.dao().enqueue(OutboxEntity("main-sent", "chat", "Resposta enviada", "reply:main-sent"))
+        val sentWithFlag = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                currentCoroutineContext()[OutboxSend]?.trayUnreadable = true
+                return SendResult.Sent
+            }
+        }
+        assertEquals(
+            SendResult.Sent,
+            OutboxDispatcher(db, sentWithFlag, retryUnavailable = true, now = { 5_000L }).dispatch("main-sent"),
+        )
+        assertEquals("SENT", db.dao().outboxMessage("main-sent")?.state)
+        assertEquals(1, db.dao().outboxMessage("main-sent")?.attempts)
 
         // Controle negativo: Unavailable sem trayUnreadable com attempts == 2 encerra como FAILED.
         db.dao().enqueue(OutboxEntity("main-fail", "chat", "Sem IPC", "reply:main-fail", attempts = 2))

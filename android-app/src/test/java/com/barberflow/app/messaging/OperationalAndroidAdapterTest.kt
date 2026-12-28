@@ -8,8 +8,10 @@ import android.content.Intent
 import android.os.BadParcelableException
 import android.os.Process
 import android.service.notification.StatusBarNotification
+import com.barberflow.app.conversation.OutboxSend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -243,5 +245,52 @@ class OperationalAndroidAdapterTest {
             settings.setListenerConnected(false)
             settings.clearLocalData()
         }
+    }
+
+    @Test fun `lookup unreadable marks OutboxSend trayUnreadable while missing leaves it false`() = runBlocking {
+        val current = notification()
+        val batch = OperationalNotificationParser.parse(current.packageName, 7, current.notification)!!
+
+        val unreadableCallbacks = java.util.concurrent.atomic.AtomicInteger(0)
+        val unreadableAdapter = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { null },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { effect -> effect() },
+            now = { 2000 },
+            onTrayUnreadable = { unreadableCallbacks.incrementAndGet() },
+            wasLastLookupUnreadable = { true },
+        )
+        val unreadableSend = OutboxSend("reply:unreadable")
+        val unreadableResult = withContext(unreadableSend) {
+            unreadableAdapter.send(batch.identityHash, "Resposta")
+        }
+        assertEquals(SendResult.Unavailable("Notificação indisponível"), unreadableResult)
+        assertTrue("Unreadable deve marcar OutboxSend.trayUnreadable", unreadableSend.trayUnreadable)
+        assertEquals(1, unreadableCallbacks.get())
+
+        val missingCallbacks = java.util.concurrent.atomic.AtomicInteger(0)
+        val missingAdapter = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { null },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { effect -> effect() },
+            now = { 2000 },
+            onTrayUnreadable = { missingCallbacks.incrementAndGet() },
+            wasLastLookupUnreadable = { false },
+        )
+        val missingSend = OutboxSend("reply:missing")
+        val missingResult = withContext(missingSend) {
+            missingAdapter.send(batch.identityHash, "Resposta")
+        }
+        assertEquals(SendResult.Unavailable("Notificação indisponível"), missingResult)
+        assertFalse("Missing nao deve marcar OutboxSend.trayUnreadable", missingSend.trayUnreadable)
+        assertEquals(0, missingCallbacks.get())
     }
 }

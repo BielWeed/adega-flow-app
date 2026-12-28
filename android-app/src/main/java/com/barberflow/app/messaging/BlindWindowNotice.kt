@@ -139,8 +139,8 @@ internal class BlindWindowNotice internal constructor(
                 deliveryGeneration += 1L
                 clearGeneration += 1L
                 cancelNotification()
-                preferences.edit().clear().commit()
-                return@synchronized true
+                val cleared = preferences.edit().clear().commit()
+                return@synchronized cleared
             }
             val entries = (readResult as ParseEntriesResult.Loaded).items
             if (entries.isEmpty()) return@synchronized false

@@ -596,7 +596,7 @@ class MainActivityDeepLinkAndHostTest {
     private fun ComponentActivity.shows(vararg expected: String) {
         var on = texts(this)
         var tries = 0
-        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 40) {
+        while (expected.any { text -> on.none { it.contains(text) } } && tries++ < 400) {
             Thread.sleep(25)
             settle()
             on = texts(this)

@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger
 abstract class ClientesTelaHarness : ClientesSheetHarness() {
     internal var dados by mutableStateOf<AppData?>(null)
     protected var robo by mutableStateOf<RobotStatus?>(robotLigado())
-    protected val avisosDoTopo = CopyOnWriteArrayList<String>()
     protected val destinos = CopyOnWriteArrayList<Destination>()
     protected var escopoTela = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

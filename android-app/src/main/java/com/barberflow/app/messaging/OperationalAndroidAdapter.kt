@@ -23,6 +23,7 @@ class OperationalAndroidAdapter(
     private val blindFrom: Long = 0L,
     private val blindUntil: Long = 0L,
     private val onTrayUnreadable: () -> Unit = {},
+    private val wasLastLookupUnreadable: () -> Boolean = { false },
 ) : MessagingAdapter {
     private val applicationContext = context.applicationContext
     override suspend fun send(conversationId: String, body: String): SendResult {
@@ -61,7 +62,12 @@ class OperationalAndroidAdapter(
             return SendResult.Unavailable("Notificação indisponível")
         }
         val action = try {
-            val current = currentNotification() ?: return SendResult.Unavailable("Notificação indisponível")
+            val current = currentNotification()
+                ?: return if (wasLastLookupUnreadable()) {
+                    markTrayUnreadable()
+                } else {
+                    SendResult.Unavailable("Notificação indisponível")
+                }
             if (current.key != notificationKey) return SendResult.Unavailable("Notificação substituída")
             val serial = profileSerial(current.user)
             if (serial < 0L) return markTrayUnreadable()
