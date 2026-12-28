@@ -1297,11 +1297,15 @@ class SalaoWaIpcAndAlertsGuardTest {
         val pendingShadow = Shadow.extract<IpcGuardPendingIntentShadow05101>(sbn.notification.actions[0].actionIntent)
         try {
             val now = System.currentTimeMillis()
+            service.databaseProvider = { db }
+            service.profileSerialProvider = { 7L }
+            service.activeNotificationsProvider = { emptyArray() }
+            // Registra activeInstance = service para isCurrentConnectedInstance() liberar scheduleTraySweep().
+            service.onListenerConnected()
+
             val (_, outboxId) = seedPendingOrderConfirmation(sbn, "c-ipc-sw", "Marina Lopes", "ord-ipc-sw", 57, now - 1_000L)
 
             val pacingCalls = AtomicInteger(0)
-            service.databaseProvider = { db }
-            service.profileSerialProvider = { 7L }
             service.activeNotificationsProvider = { arrayOf(sbn) }
             service.reconnectSweepRetryDelaysMs = listOf(1_200L, 60_000L)
             service.replyPacing = ReplyPacing {
@@ -1314,7 +1318,6 @@ class SalaoWaIpcAndAlertsGuardTest {
                     null
                 }
             }
-            settings.setListenerConnected(true)
 
             service.onNotificationPosted(sbn)
 

@@ -370,8 +370,19 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
         conferirTopoRespeitado("ProductEditSheet", "Editar produto", topoEsperadoDp = 44)
 
         clicar("Lata")
-        esperar("esperava VariantSheet aberta") { temTextoNaJanelaDeCima("QUAL EMBALAGEM?") }
+        esperar("esperava VariantSheet aberta") {
+            ShadowDialog.getShownDialogs().count { it.isShowing } >= 2 &&
+                temTextoNaJanelaDeCima("QUAL EMBALAGEM?") &&
+                tituloNaFolha("QUAL EMBALAGEM?").boundsInRoot.height > 0f &&
+                temTextoNaJanelaDeCima("Lata") &&
+                tituloNaFolha("Lata").boundsInRoot.height > 0f
+        }
         aplicarInsetsTopo(statusDp = 32, cutoutDp = 44)
-        conferirTopoRespeitado("VariantSheet", "QUAL EMBALAGEM?", topoEsperadoDp = 44)
+        conferirTopoRespeitado("VariantSheet", "Lata", topoEsperadoDp = 44)
+        val qualEmbalagemBounds = tituloNaFolha("QUAL EMBALAGEM?").boundsInRoot
+        assertTrue(
+            "[VariantSheet] 'QUAL EMBALAGEM?' invadiu o topo: bounds=$qualEmbalagemBounds topoEsperado=${44 * density}",
+            qualEmbalagemBounds.top >= 44 * density - 0.5f,
+        )
     }
 }
