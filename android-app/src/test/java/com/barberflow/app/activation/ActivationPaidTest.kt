@@ -730,12 +730,16 @@ class ActivationPaidTest {
         assertNotNull("salto pendente deve ser persistido", clockStore.pendingJump)
         assertEquals(4, clockStore.pendingJump?.bootCount)
 
-        // Novo processo no mesmo boot após 3h: preserva o início do salto (não zera contagem de 6h).
+        // Novo processo no mesmo boot após 3h: acumula as 3h e reancora no instante atual (não zera contagem de 6h).
         pass(Duration.ofHours(3))
         val reopened = bootedPhone()
         reopened.initialize()
         assertFalse("com apenas 3h ainda aguarda confirmação", reopened.view().automationAllowed)
-        assertEquals(10_000L + Duration.ofDays(31).toMillis(), clockStore.pendingJump?.uptimeMs)
+        assertEquals(Duration.ofHours(3).toMillis(), clockStore.pendingJump?.accumulatedUptimeMs)
+        assertEquals(
+            10_000L + Duration.ofDays(31).toMillis() + Duration.ofHours(3).toMillis(),
+            clockStore.pendingJump?.uptimeMs,
+        )
 
         // Mais 3h no mesmo boot (total 6h): confirma vencimento e atrasar relógio não devolve dias.
         pass(Duration.ofHours(3))
@@ -945,11 +949,12 @@ class ActivationPaidTest {
 
         now = t0.plus(Duration.ofDays(31))
         c.checkpointClock()
-        val initialJump = requireNotNull(clockStore.pendingJump)
+        assertNotNull(clockStore.pendingJump)
 
         pass(Duration.ofHours(5))
         c.checkpointClock()
-        assertEquals(initialJump, clockStore.pendingJump)
+        assertEquals(Duration.ofHours(5).toMillis(), clockStore.pendingJump?.accumulatedUptimeMs)
+        assertEquals(uptimeMs, clockStore.pendingJump?.uptimeMs)
 
         // Deriva de +3 min so no relogio de parede (acima de JUMP_DRIFT_MS = 2 min) reinicia a contagem.
         now = now.plus(Duration.ofMinutes(3))
@@ -957,6 +962,7 @@ class ActivationPaidTest {
         val restartedJump = requireNotNull(clockStore.pendingJump)
         assertEquals(now.toEpochMilli(), restartedJump.wallMs)
         assertEquals(uptimeMs, restartedJump.uptimeMs)
+        assertEquals(0L, restartedJump.accumulatedUptimeMs)
 
         // Somaria 6 h desde o primeiro salto, mas so 1 h desde a deriva: ainda nao confirma.
         pass(Duration.ofHours(1))

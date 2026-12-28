@@ -215,14 +215,38 @@ class ActivationStoreTest {
 
         assertNull(clock.readPendingJump())
 
-        val withBoot = PendingClockJump(wallMs = 1_770_000_000_000L, uptimeMs = 45_000L, bootCount = 7)
+        val withBoot = PendingClockJump(
+            wallMs = 1_770_000_000_000L,
+            uptimeMs = 45_000L,
+            accumulatedUptimeMs = 123_456L,
+            bootCount = 7,
+        )
         clock.writePendingJump(withBoot)
+        assertEquals("1770000000000:45000:123456:7", jumpFile.readText(Charsets.US_ASCII))
         assertEquals(withBoot, FileActivationClockStore(clockFile).readPendingJump())
         assertEquals("salto pendente não corrompe activation-clock.v1", moment, FileActivationClockStore(clockFile).read())
 
-        val withoutBoot = PendingClockJump(wallMs = 1_770_000_123_000L, uptimeMs = 99_000L, bootCount = null)
+        val withoutBoot = PendingClockJump(
+            wallMs = 1_770_000_123_000L,
+            uptimeMs = 99_000L,
+            accumulatedUptimeMs = 67_890L,
+            bootCount = null,
+        )
         clock.writePendingJump(withoutBoot)
+        assertEquals("1770000123000:99000:67890:", jumpFile.readText(Charsets.US_ASCII))
         assertEquals(withoutBoot, FileActivationClockStore(clockFile).readPendingJump())
+
+        // Formato legado Adega 0.4.49 (3 campos: wallMs:uptimeMs:bootCountOrEmpty) continua legível com acumulado 0.
+        jumpFile.writeText("1770000000000:45000:7", Charsets.US_ASCII)
+        assertEquals(
+            PendingClockJump(wallMs = 1_770_000_000_000L, uptimeMs = 45_000L, accumulatedUptimeMs = 0L, bootCount = 7),
+            FileActivationClockStore(clockFile).readPendingJump(),
+        )
+        jumpFile.writeText("1770000000000:45000:", Charsets.US_ASCII)
+        assertEquals(
+            PendingClockJump(wallMs = 1_770_000_000_000L, uptimeMs = 45_000L, accumulatedUptimeMs = 0L, bootCount = null),
+            FileActivationClockStore(clockFile).readPendingJump(),
+        )
 
         val corrupted = listOf(
             "lixo",
@@ -230,6 +254,11 @@ class ActivationStoreTest {
             "0:10:1",
             "100:-1:1",
             "100:10:-2",
+            "100:10:-1:1",
+            "100:10:0:-1",
+            "100:10:0:abc",
+            "100:10::1",
+            "100:10:0:1:2",
             "999999999999999999999:10:1",
             "x".repeat(200),
         )
@@ -244,7 +273,7 @@ class ActivationStoreTest {
         assertFalse(jumpFile.exists())
         // Sobrou .jump.new de queda em API 30+: writePendingJump(null) também remove.
         val jumpNewFile = File(temporary.root, "activation-clock.v1.jump.new")
-        jumpNewFile.writeText("123:456:1", Charsets.US_ASCII)
+        jumpNewFile.writeText("123:456:0:1", Charsets.US_ASCII)
         clock.writePendingJump(null)
         assertFalse(jumpNewFile.exists())
         // Idempotente quando o arquivo já não existe.
@@ -253,6 +282,8 @@ class ActivationStoreTest {
         val invalid = listOf(
             PendingClockJump(wallMs = 0L, uptimeMs = 10L, bootCount = 1),
             PendingClockJump(wallMs = 100L, uptimeMs = -1L, bootCount = 1),
+            PendingClockJump(wallMs = 100L, uptimeMs = 10L, accumulatedUptimeMs = -1L, bootCount = 1),
+            PendingClockJump(wallMs = 100L, uptimeMs = 10L, accumulatedUptimeMs = 253_402_300_800_000L, bootCount = 1),
             PendingClockJump(wallMs = 100L, uptimeMs = 10L, bootCount = -1),
         )
         for (bad in invalid) {
