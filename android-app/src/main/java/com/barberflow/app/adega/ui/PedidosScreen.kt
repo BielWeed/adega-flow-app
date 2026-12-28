@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -99,7 +102,9 @@ import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.RapidTapGuard
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.tryAcquireTapWindow
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.TabHeader
@@ -115,8 +120,15 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicLong
 
-private const val CLOCK_REFRESH_MS = 30_000L
+private const val MINUTE_MS = 60_000L
+private const val MIN_CLOCK_REFRESH_MS = 1_000L
+
+internal fun millisUntilNextMinute(nowEpochMs: Long): Long {
+    val intoMinute = Math.floorMod(nowEpochMs, MINUTE_MS)
+    return (MINUTE_MS - intoMinute).coerceAtLeast(MIN_CLOCK_REFRESH_MS)
+}
 private val DarkCardDivider = Color(0xFF34373C)
 private const val CASHIER_COUNT_WEIGHT = 0.9f
 private const val CASHIER_TOTAL_WEIGHT = 1.2f
@@ -167,8 +179,9 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                nowEpochMs = pedidosNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
+                val now = pedidosNowEpochMs()
+                nowEpochMs = now
+                delay(millisUntilNextMinute(now))
             }
         }
     }
@@ -255,6 +268,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var showClosedToday by rememberSaveable { mutableStateOf(false) }
     var selectedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
     val tapGuard = remember { RapidTapGuard() }
+    val shareCodeTapGuard = remember { AtomicLong(-1L) }
     var rejectCandidateId by rememberSaveable { mutableStateOf<String?>(null) }
     var rejectCandidateNumber by rememberSaveable { mutableIntStateOf(0) }
 
@@ -322,10 +336,12 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         text = banner.text,
                         actionLabel = banner.actionLabel,
                         onClick = {
-                            val code = robotStatus?.deviceCode
-                            // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
-                            if (banner.sharesDeviceCode && code != null && shareDeviceCode(context, code)) Unit
-                            else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                            if (tryAcquireTapWindow(shareCodeTapGuard, SystemClock.elapsedRealtime())) {
+                                val code = robotStatus?.deviceCode
+                                // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
+                                if (banner.sharesDeviceCode && code != null && shareDeviceCode(context, code)) Unit
+                                else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                            }
                         },
                     )
                 }
@@ -546,7 +562,14 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 }
             },
             title = { Text("Recusar o pedido #$rejectCandidateNumber?") },
-            text = { Text("O cliente não é avisado sozinho.") },
+            text = {
+                Text(
+                    text = "O cliente não é avisado sozinho.",
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !host.busy,
@@ -1004,34 +1027,67 @@ private fun OrdersSectionHeader(
     showClosedToday: Boolean,
     onToggleClosedToday: () -> Unit,
 ) {
-    Row(
+    val title = "Novos · $newCount"
+    val toggleLabel = if (showClosedToday) "Só em andamento" else "Ver todos"
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val titleStyle = MaterialTheme.typography.titleLarge
+    val toggleStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val titleWidthPx = remember(title, titleStyle, density, measurer) {
+        measurer.measure(title, titleStyle).size.width
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "Novos · $newCount",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
-        Box(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .widthIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.small)
-                .clickable(role = Role.Button, onClick = onToggleClosedToday)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (showClosedToday) "Só em andamento" else "Ver todos",
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
+        val maxWidthPx = constraints.maxWidth
+        val toggleHorizontalPadPx = with(density) { 16.dp.roundToPx() }
+        val fittedTitleStyle = remember(title, titleStyle, maxWidthPx, measurer) {
+            estiloSemPartirPalavra(title, titleStyle, maxWidthPx, measurer)
+        }
+        val fittedToggleStyle = remember(toggleLabel, toggleStyle, maxWidthPx, toggleHorizontalPadPx, measurer) {
+            estiloSemPartirPalavra(
+                toggleLabel,
+                toggleStyle,
+                (maxWidthPx - toggleHorizontalPadPx).coerceAtLeast(0),
+                measurer,
             )
         }
+        // Quando "Novos · N" e "Ver todos"/"Só em andamento" não cabem juntos sem apertar, o botão desce.
+        AoLadoOuEmbaixo(
+            principal = {
+                Text(
+                    text = title,
+                    style = fittedTitleStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
+            lateral = {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClick = onToggleClosedToday)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = toggleLabel,
+                        style = fittedToggleStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            larguraMinima = minOf(titleWidthPx, maxWidthPx),
+            vao = 12.dp,
+            vaoEmbaixo = 2.dp,
+            recuoEmbaixo = 0.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

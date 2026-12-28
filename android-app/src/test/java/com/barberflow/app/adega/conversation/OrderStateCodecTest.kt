@@ -376,4 +376,23 @@ class OrderStateCodecTest {
         assertNull(decoded.addressPromptOutboxId)
         assertFalse(decoded.priceUpdatePending)
     }
+
+    @Test
+    fun `returnToPaymentAfterBottle round trips when true and omits key when false`() {
+        val defaultState = OrderConversationState(
+            step = OrderStep.RETURNABLE_BOTTLE,
+            orderKey = "k-ret-default",
+            addressLocked = true,
+        )
+        val defaultJson = JSONObject(OrderStateCodec.encode(defaultState))
+        assertFalse(defaultJson.has("returnToPaymentAfterBottle"))
+        val decodedDefault = OrderStateCodec.decode(defaultJson.toString()) { "unused" }
+        assertTrue(decodedDefault.addressLocked)
+        assertFalse(decodedDefault.returnToPaymentAfterBottle)
+
+        val flaggedState = defaultState.copy(addressLocked = false, returnToPaymentAfterBottle = true)
+        val flaggedJson = JSONObject(OrderStateCodec.encode(flaggedState))
+        assertTrue(flaggedJson.getBoolean("returnToPaymentAfterBottle"))
+        assertEquals(flaggedState, OrderStateCodec.decode(flaggedJson.toString()) { "unused" })
+    }
 }

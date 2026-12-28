@@ -213,8 +213,10 @@ class OrderDetailBlockTest : ShellHarness() {
         val bindingAnaBlocked = bindingAna.copy(blocked = true, paused = true)
 
         val bindingAnaOutro = MessagingBindingEntity(chatAnaOutro, "Ana 2º celular", "cli-ana", paused = false, lastSeenAt = fixedNow)
-        // Só a conversa EXATA do pedido conta; nunca outra conversa do mesmo cliente.
-        assertEquals(bindingAna, resolveOrderConversationBinding(sampleOrder(null, chatAna), listOf(bindingAna)))
+        // Só a conversa EXATA do pedido e vinculada ao mesmo cliente conta; nunca outra conversa nem outro cliente.
+        assertNull(resolveOrderConversationBinding(sampleOrder(null, chatAna), listOf(bindingAna)))
+        assertNull(resolveOrderConversationBinding(sampleOrder("cli-ana", chatAna), listOf(bindingAna.copy(clientId = "cli-marcos"))))
+        assertNull(resolveOrderConversationBinding(sampleOrder("cli-ana", chatAna), listOf(bindingAna.copy(clientId = null))))
         assertNull(resolveOrderConversationBinding(sampleOrder("cli-ana", chatAna), listOf(bindingMarcos, bindingAnaOutro)))
         assertNull(resolveOrderConversationBinding(sampleOrder("cli-ana", null), listOf(bindingMarcos, bindingAna)))
         assertEquals(
@@ -224,6 +226,38 @@ class OrderDetailBlockTest : ShellHarness() {
         assertEquals(
             bindingAnaBlocked,
             resolveOrderConversationBinding(sampleOrder("cli-ana", chatAna), listOf(bindingAnaBlocked)),
+        )
+
+        assertEquals(
+            ORDER_CONVERSATION_NOT_FOUND,
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", null), listOf(bindingAna), clientAnonymizedOrMissing = false),
+        )
+        assertEquals(
+            ORDER_CONVERSATION_NOT_FOUND,
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", chatAna), listOf(bindingMarcos), clientAnonymizedOrMissing = false),
+        )
+        assertEquals(
+            ORDER_CONVERSATION_RELINKED_MESSAGE,
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", chatAna), listOf(bindingAna.copy(clientId = "cli-marcos")), clientAnonymizedOrMissing = true),
+        )
+        assertEquals(
+            ORDER_CONVERSATION_RELINKED_MESSAGE,
+            orderBlockUnavailableMessage(sampleOrder(null, chatAna), listOf(bindingAna), clientAnonymizedOrMissing = true),
+        )
+        assertEquals(
+            ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE,
+            orderBlockUnavailableMessage(sampleOrder(null, chatAna), listOf(bindingAna.copy(clientId = null)), clientAnonymizedOrMissing = true),
+        )
+        assertEquals(
+            ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE,
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", chatAna), listOf(bindingAna.copy(clientId = null)), clientAnonymizedOrMissing = true),
+        )
+        assertEquals(
+            ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE,
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", chatAna), listOf(bindingAna), clientAnonymizedOrMissing = true),
+        )
+        assertNull(
+            orderBlockUnavailableMessage(sampleOrder("cli-ana", chatAna), listOf(bindingAna), clientAnonymizedOrMissing = false),
         )
     }
 
@@ -605,5 +639,121 @@ class OrderDetailBlockTest : ShellHarness() {
         activity.click("Aceitar")
         val accepted = awaitDb({ OrderStore(db).order(created.order.id) }) { it?.order?.status == OrderStatus.ACCEPTED }
         assertEquals("um toque de verdade aceita o pedido", OrderStatus.ACCEPTED, accepted?.order?.status)
+    }
+
+    @Test
+    fun `relinked conversation after erase refuses to block another client and shows clear notice`() {
+        runBlocking {
+            createOrderFor("ord-ana-relink", "cli-ana", conversationId = chatAna)
+            val ana = requireNotNull(db.dao().client("cli-ana"))
+            db.dao().saveClient(ana.copy(name = "Cliente removido", anonymizedAt = fixedNow - 10_000L))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Marcos Zap",
+                    clientId = "cli-marcos",
+                    paused = false,
+                    lastSeenAt = fixedNow,
+                    blocked = false,
+                ),
+            )
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
+        activity.click("Bloquear número")
+        activity.shows(ORDER_CONVERSATION_RELINKED_MESSAGE)
+        activity.doesNotShow("Bloquear Ana Paula?")
+        val bindingAfter = runBlocking { db.dao().messagingBinding(chatAna) }
+        assertFalse("conversa religada ao novo cliente não pode ser bloqueada", bindingAfter?.blocked == true)
+        assertFalse(bindingAfter?.paused == true)
+    }
+
+    @Test
+    fun `relinked blocked conversation does not show numero bloqueado for old client order`() {
+        runBlocking {
+            createOrderFor("ord-ana-relink-blk", "cli-ana", conversationId = chatAna)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Marcos Zap",
+                    clientId = "cli-marcos",
+                    paused = true,
+                    lastSeenAt = fixedNow,
+                    blocked = true,
+                ),
+            )
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.shows("Bloquear número")
+        activity.doesNotShow("Número bloqueado")
+    }
+
+    @Test
+    fun `erased client order refuses to block even while binding still points to erased client`() {
+        runBlocking {
+            createOrderFor("ord-ana-erased", "cli-ana", conversationId = chatAna)
+            val ana = requireNotNull(db.dao().client("cli-ana"))
+            db.dao().saveClient(ana.copy(name = "Cliente removido", anonymizedAt = fixedNow - 10_000L))
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Ana Zap",
+                    clientId = "cli-ana",
+                    paused = false,
+                    lastSeenAt = fixedNow,
+                    blocked = false,
+                ),
+            )
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
+        activity.click("Bloquear número")
+        activity.shows(ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE)
+        activity.doesNotShow("Bloquear Ana Paula?")
+        val bindingAfter = runBlocking { db.dao().messagingBinding(chatAna) }
+        assertFalse(bindingAfter?.blocked == true)
+        assertFalse(bindingAfter?.paused == true)
+    }
+
+    @Test
+    fun `erasing client while confirm block dialog is open dismisses dialog and never blocks`() {
+        runBlocking {
+            createOrderFor("ord-ana-race-erase", "cli-ana", conversationId = chatAna)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    conversationId = chatAna,
+                    displayLabel = "Ana Zap",
+                    clientId = "cli-ana",
+                    paused = false,
+                    lastSeenAt = fixedNow,
+                    blocked = false,
+                ),
+            )
+        }
+
+        val activity = launch(null)
+        activity.shows("#1", "Ana Paula")
+        activity.click("Ana Paula")
+        activity.awaitEnabled("Bloquear número")
+        activity.click("Bloquear número")
+        activity.shows("Bloquear Ana Paula?", "Bloquear")
+
+        runBlocking {
+            val ana = requireNotNull(db.dao().client("cli-ana"))
+            db.dao().saveClient(ana.copy(name = "Cliente removido", anonymizedAt = fixedNow))
+        }
+        waitForAnyWrite()
+        activity.doesNotShow("Bloquear Ana Paula?")
+        val bindingAfter = runBlocking { db.dao().messagingBinding(chatAna) }
+        assertFalse(bindingAfter?.blocked == true)
     }
 }

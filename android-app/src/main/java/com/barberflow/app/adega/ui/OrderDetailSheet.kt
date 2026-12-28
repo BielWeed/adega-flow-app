@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +90,7 @@ import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
@@ -112,14 +115,52 @@ internal fun resolveOrderConversationBinding(
     order: Order,
     bindings: List<MessagingBindingEntity>,
 ): MessagingBindingEntity? {
-    // Só a conversa EXATA do pedido: bloquear outro número do mesmo cliente (o 2º celular dele) é
-    // pior que não bloquear — a dona perderia um cliente sem saber.
+    // Só a conversa EXATA do pedido e ainda vinculada ao mesmo cliente: bloquear outra conversa do
+    // mesmo cliente, ou uma conversa religada a outro cliente após APAGAR, é pior que não bloquear.
     val orderConversationId = order.conversationId ?: return null
-    return bindings.firstOrNull { it.conversationId == orderConversationId }
+    val orderClientId = order.clientId ?: return null
+    return bindings.firstOrNull {
+        it.conversationId == orderConversationId && it.clientId == orderClientId
+    }
 }
 
 /** Aviso quando a conversa do pedido não está mais entre as conversas do aparelho. */
 internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste pedido. Bloqueie pelo WhatsApp."
+
+/** Aviso quando a conversa do pedido foi religada a outro cliente depois do pedido. */
+internal const val ORDER_CONVERSATION_RELINKED_MESSAGE =
+    "Esta conversa está ligada a outro cliente. Não bloqueamos por aqui para não bloquear a pessoa errada."
+
+/** Aviso quando o cliente do pedido foi apagado (APAGAR) ou não existe mais. */
+internal const val ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE =
+    "Este cliente foi apagado. Não bloqueamos a conversa por aqui."
+
+internal fun orderBlockUnavailableMessage(
+    order: Order,
+    bindings: List<MessagingBindingEntity>,
+    clientAnonymizedOrMissing: Boolean,
+): String? {
+    val orderConversationId = order.conversationId ?: return ORDER_CONVERSATION_NOT_FOUND
+    val rawBinding = bindings.firstOrNull { it.conversationId == orderConversationId }
+        ?: return ORDER_CONVERSATION_NOT_FOUND
+    val orderClientId = order.clientId
+        ?: return if (rawBinding.clientId != null) {
+            ORDER_CONVERSATION_RELINKED_MESSAGE
+        } else {
+            ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
+        }
+    if (rawBinding.clientId != orderClientId) {
+        return if (rawBinding.clientId == null && clientAnonymizedOrMissing) {
+            ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
+        } else {
+            ORDER_CONVERSATION_RELINKED_MESSAGE
+        }
+    }
+    if (clientAnonymizedOrMissing) {
+        return ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
+    }
+    return null
+}
 
 /** Aviso quando a leitura das conversas do aparelho falha na folha do pedido. */
 internal const val ORDER_BINDINGS_READ_FAILED_MESSAGE =
@@ -143,12 +184,27 @@ internal data class LoadedBindings(
     val items: List<MessagingBindingEntity>,
 )
 
+internal data class LoadedOrderClient(
+    val seq: Int,
+    val exists: Boolean,
+    val anonymized: Boolean,
+) {
+    val erasedOrMissing: Boolean get() = !exists || anonymized
+}
+
 internal fun activeBindingsForRetry(
     loaded: LoadedBindings?,
     currentRetry: Int,
     readFailed: Boolean,
 ): List<MessagingBindingEntity>? =
     if (readFailed) null else loaded?.takeIf { it.seq == currentRetry }?.items
+
+internal fun activeOrderClientForRetry(
+    loaded: LoadedOrderClient?,
+    currentRetry: Int,
+    readFailed: Boolean,
+): LoadedOrderClient? =
+    if (readFailed) null else loaded?.takeIf { it.seq == currentRetry }
 
 internal fun orderBlockButtonBorder(
     enabled: Boolean,
@@ -184,6 +240,8 @@ internal fun OrderDetailSheet(
     var loadedOrder by remember(orderId) { mutableStateOf<OrderWithItems?>(null) }
     var loadCompleted by remember(orderId) { mutableStateOf(false) }
     var loadError by remember(orderId) { mutableStateOf<String?>(null) }
+    var loadErrorTick by remember(orderId) { mutableIntStateOf(0) }
+    var isLoadingOrder by remember(orderId) { mutableStateOf(false) }
     var reloadTick by remember(orderId) { mutableIntStateOf(0) }
     var sheetNotice by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var sheetNoticeIsWarning by rememberSaveable(orderId) { mutableStateOf(false) }
@@ -228,6 +286,7 @@ internal fun OrderDetailSheet(
         activeBindingsForRetry(loadedBindings, bindingsRetry, bindingsReadFailed)
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
+        isLoadingOrder = true
         val result = withContext(Dispatchers.IO) {
             try {
                 OrderLoadResult.Loaded(orderStore.order(orderId))
@@ -241,18 +300,23 @@ internal fun OrderDetailSheet(
             is OrderLoadResult.Loaded -> {
                 loadedOrder = result.order
                 loadError = null
+                loadErrorTick = 0
                 loadCompleted = true
             }
             OrderLoadResult.Failed -> {
                 // Mantém o último loadedOrder válido para não apagar itens nem fechar a folha calado.
-                loadError = if (loadedOrder == null) {
+                val baseMessage = if (loadedOrder == null) {
                     ORDER_LOAD_FAILED_MESSAGE
                 } else {
                     ORDER_RELOAD_FAILED_MESSAGE
                 }
+                // Alterna o caractere invisível a cada falha repetida para o leitor de tela reanunciar.
+                loadErrorTick += 1
+                loadError = baseMessage + if (loadErrorTick % 2 == 0) "\u200B" else ""
                 loadCompleted = true
             }
         }
+        isLoadingOrder = false
     }
 
     val currentOrder = remember(loadedOrder, liveOrder) {
@@ -265,6 +329,7 @@ internal fun OrderDetailSheet(
             OrderLoadErrorSheet(
                 message = errorMessage,
                 busy = host.busy,
+                retrying = isLoadingOrder,
                 onRetry = { reloadTick += 1 },
                 onDismiss = onDismiss,
             )
@@ -275,6 +340,39 @@ internal fun OrderDetailSheet(
     }
 
     val order = currentOrder.order
+    val orderClientId = order.clientId
+    var clientReadFailed by remember(db, orderClientId) { mutableStateOf(false) }
+    val loadedOrderClient: LoadedOrderClient? by remember(db, orderClientId, bindingsRetry) {
+        val seq = bindingsRetry
+        if (orderClientId == null) {
+            flowOf(LoadedOrderClient(seq = seq, exists = false, anonymized = true))
+        } else {
+            safeDatabaseFlow(
+                create = {
+                    db.dao().clients()
+                        .map { clients ->
+                            val match = clients.firstOrNull { it.id == orderClientId }
+                            LoadedOrderClient(
+                                seq = seq,
+                                exists = match != null,
+                                anonymized = match?.anonymizedAt != null,
+                            )
+                        }
+                        .onEach {
+                            if (seq == bindingsRetry) {
+                                clientReadFailed = false
+                            }
+                        }
+                },
+                onFailure = {
+                    if (seq == bindingsRetry) {
+                        clientReadFailed = true
+                    }
+                },
+            )
+        }
+    }.collectAsState(initial = null)
+    val activeOrderClient = activeOrderClientForRetry(loadedOrderClient, bindingsRetry, clientReadFailed)
     val orderBinding = remember(order, allBindings) {
         allBindings?.let { resolveOrderConversationBinding(order, it) }
     }
@@ -283,8 +381,19 @@ internal fun OrderDetailSheet(
             confirmCancel = false
         }
     }
-    LaunchedEffect(bindingsReadFailed, allBindings != null, orderBinding?.conversationId, orderBinding?.blocked) {
-        if (bindingsReadFailed || (allBindings != null && (orderBinding == null || orderBinding.blocked))) {
+    LaunchedEffect(
+        bindingsReadFailed,
+        clientReadFailed,
+        allBindings != null,
+        orderBinding?.conversationId,
+        orderBinding?.blocked,
+        activeOrderClient?.erasedOrMissing,
+    ) {
+        if (bindingsReadFailed ||
+            clientReadFailed ||
+            activeOrderClient?.erasedOrMissing == true ||
+            (allBindings != null && (orderBinding == null || orderBinding.blocked))
+        ) {
             confirmBlock = false
         }
     }
@@ -400,7 +509,7 @@ internal fun OrderDetailSheet(
                         } else {
                             val atualizou = updateScreenAfterSave {
                                 clearPendingAction()
-                                loadedOrder = currentOrder.copy(order = result.order)
+                                loadedOrder = loadedOrder?.copy(order = result.order)
                                 reloadTick += 1
                                 showNotice(successText, isWarning = false)
                             }
@@ -419,7 +528,7 @@ internal fun OrderDetailSheet(
                         } else {
                             updateScreenAfterSave {
                                 clearPendingAction()
-                                loadedOrder = currentOrder.copy(order = result.order)
+                                loadedOrder = loadedOrder?.copy(order = result.order)
                                 reloadTick += 1
                                 clearNotice()
                             }
@@ -598,6 +707,7 @@ internal fun OrderDetailSheet(
                 OrderReadErrorCard(
                     message = errorMessage,
                     busy = host.busy,
+                    retrying = isLoadingOrder,
                     onRetry = { reloadTick += 1 },
                 )
             }
@@ -866,7 +976,7 @@ internal fun OrderDetailSheet(
             }
 
             if (order.conversationId != null) {
-                if (bindingsReadFailed) {
+                if (bindingsReadFailed || clientReadFailed) {
                     OrderReadErrorCard(
                         message = ORDER_BINDINGS_READ_FAILED_MESSAGE,
                         busy = host.busy,
@@ -890,12 +1000,23 @@ internal fun OrderDetailSheet(
                         )
                     }
                 } else {
-                    val canBlock = !host.busy && !bindingsReadFailed && allBindings != null
+                    val canBlock = !host.busy &&
+                        !bindingsReadFailed &&
+                        !clientReadFailed &&
+                        allBindings != null &&
+                        activeOrderClient != null
                     OutlinedButton(
                         onClick = {
-                            if (allBindings == null || bindingsReadFailed) return@OutlinedButton
-                            if (orderBinding == null) {
-                                showNotice(ORDER_CONVERSATION_NOT_FOUND, isWarning = true)
+                            val bindingsSnapshot = allBindings ?: return@OutlinedButton
+                            val clientSnapshot = activeOrderClient ?: return@OutlinedButton
+                            if (bindingsReadFailed || clientReadFailed) return@OutlinedButton
+                            val unavailable = orderBlockUnavailableMessage(
+                                order = order,
+                                bindings = bindingsSnapshot,
+                                clientAnonymizedOrMissing = clientSnapshot.erasedOrMissing,
+                            )
+                            if (unavailable != null) {
+                                showNotice(unavailable, isWarning = true)
                             } else {
                                 // Evita que o segundo toque confirme "Bloquear" no diálogo que acabou de abrir.
                                 tapGuard.screenChanged()
@@ -964,7 +1085,14 @@ internal fun OrderDetailSheet(
         AlertDialog(
             onDismissRequest = { if (!host.busy) confirmCancel = false },
             title = { Text("Cancelar o pedido #${order.orderNumber}?") },
-            text = { Text("O cliente não é avisado sozinho.") },
+            text = {
+                Text(
+                    text = "O cliente não é avisado sozinho.",
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(
                     enabled = !host.busy,
@@ -994,8 +1122,16 @@ internal fun OrderDetailSheet(
         )
     }
 
-    if (confirmBlock && !bindingsReadFailed && orderBinding != null && !orderBinding.blocked) {
+    if (confirmBlock &&
+        !bindingsReadFailed &&
+        !clientReadFailed &&
+        orderBinding != null &&
+        !orderBinding.blocked &&
+        activeOrderClient != null &&
+        !activeOrderClient.erasedOrMissing
+    ) {
         val conversationIdToBlock = orderBinding.conversationId
+        val expectedClientId = order.clientId
         BlockConfirmationDialog(
             name = sheet.card.customerName,
             busy = host.busy,
@@ -1012,12 +1148,37 @@ internal fun OrderDetailSheet(
                                 showNotice(message, isWarning = true)
                             },
                         ) {
+                            val freshBinding = db.dao().messagingBinding(conversationIdToBlock)
+                                ?: throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
+                            val clientId = expectedClientId
+                                ?: throw FeedbackNotice(
+                                    if (freshBinding.clientId != null) {
+                                        ORDER_CONVERSATION_RELINKED_MESSAGE
+                                    } else {
+                                        ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
+                                    },
+                                )
+                            val freshClient = db.dao().client(clientId)
+                            if (freshBinding.clientId != clientId) {
+                                throw FeedbackNotice(
+                                    if (freshBinding.clientId == null &&
+                                        (freshClient == null || freshClient.anonymizedAt != null)
+                                    ) {
+                                        ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
+                                    } else {
+                                        ORDER_CONVERSATION_RELINKED_MESSAGE
+                                    },
+                                )
+                            }
+                            if (freshClient == null || freshClient.anonymizedAt != null) {
+                                throw FeedbackNotice(ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE)
+                            }
                             val blocked = finishDespiteRotation {
                                 ConversationBindings(
                                     db,
                                     onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
-                                    onLabelBlockedConfirmations = { clientId, confirmations ->
-                                        recordUnsentConfirmationWarning(db, messagingSettings, clientId, confirmations)
+                                    onLabelBlockedConfirmations = { blockedClientId, confirmations ->
+                                        recordUnsentConfirmationWarning(db, messagingSettings, blockedClientId, confirmations)
                                     },
                                 ).block(conversationIdToBlock)
                             }
@@ -1134,6 +1295,7 @@ private fun OrderStepPill(
 private fun OrderLoadErrorSheet(
     message: String,
     busy: Boolean,
+    retrying: Boolean,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1172,6 +1334,7 @@ private fun OrderLoadErrorSheet(
             OrderReadErrorCard(
                 message = message,
                 busy = busy,
+                retrying = retrying,
                 onRetry = onRetry,
             )
             TextButton(
@@ -1191,8 +1354,10 @@ private fun OrderLoadErrorSheet(
 private fun OrderReadErrorCard(
     message: String,
     busy: Boolean,
+    retrying: Boolean = false,
     onRetry: () -> Unit,
 ) {
+    val retryEnabled = !busy && !retrying
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.errorContainer,
@@ -1212,22 +1377,40 @@ private fun OrderReadErrorCard(
             )
             OutlinedButton(
                 onClick = onRetry,
-                enabled = !busy,
+                enabled = retryEnabled,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-                border = ButtonDefaults.outlinedButtonBorder(enabled = !busy),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = retryEnabled),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     disabledContainerColor = MaterialTheme.colorScheme.surface,
                 ),
             ) {
-                Text(
-                    text = "Tentar de novo",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+                if (retrying) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Carregando…",
+                            style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Tentar de novo",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }
