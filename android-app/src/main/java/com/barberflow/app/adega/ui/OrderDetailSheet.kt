@@ -83,6 +83,7 @@ import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.topoLivreDaFolha
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import kotlinx.coroutines.CancellationException
@@ -444,9 +445,11 @@ internal fun OrderDetailSheet(
         sheetState = sheetState,
         podeFechar = !host.busy,
         onFechar = { if (!busyNow) onDismiss() },
+        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -864,44 +867,11 @@ internal fun OrderDetailSheet(
 
             if (order.conversationId != null) {
                 if (bindingsReadFailed) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = ORDER_BINDINGS_READ_FAILED_MESSAGE,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            )
-                            OutlinedButton(
-                                onClick = { bindingsRetry += 1 },
-                                enabled = !host.busy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                border = ButtonDefaults.outlinedButtonBorder(enabled = !host.busy),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surface,
-                                ),
-                            ) {
-                                Text(
-                                    text = "Tentar de novo",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
+                    OrderReadErrorCard(
+                        message = ORDER_BINDINGS_READ_FAILED_MESSAGE,
+                        busy = host.busy,
+                        onRetry = { bindingsRetry += 1 },
+                    )
                 }
                 if (orderBinding?.blocked == true) {
                     Surface(
@@ -1167,6 +1137,7 @@ private fun OrderLoadErrorSheet(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val executionState = LocalOperationalExecutionState.current
     val busyNow by rememberUpdatedState(busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -1176,9 +1147,11 @@ private fun OrderLoadErrorSheet(
         sheetState = sheetState,
         podeFechar = !busy,
         onFechar = { if (!busyNow) onDismiss() },
+        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
