@@ -79,6 +79,24 @@ internal suspend fun runInsideOverlay(
     onError: (String) -> Unit,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     block: suspend () -> String,
+): String = runInsideOverlayOrHost(
+    onError = { message ->
+        onError(message)
+        true
+    },
+    mainDispatcher = mainDispatcher,
+    block = block,
+)
+
+/**
+ * Variante de [runInsideOverlay] para folhas que podem desmontar enquanto a ação roda (ex.: cliente
+ * anonimizado ou removido em paralelo): [onError] devolve `true` quando a folha realmente exibiu o
+ * erro; se devolver `false` (folha desmontada ou alvo encerrado), a falha original é relançada ao host.
+ */
+internal suspend fun runInsideOverlayOrHost(
+    onError: (String) -> Boolean,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    block: suspend () -> String,
 ): String = try {
     block()
 } catch (cancelled: CancellationException) {
@@ -92,16 +110,15 @@ internal suspend fun runInsideOverlay(
 private suspend fun deliverOverlayErrorOrRethrow(
     failure: Exception,
     message: String,
-    onError: (String) -> Unit,
+    onError: (String) -> Boolean,
     mainDispatcher: CoroutineDispatcher,
 ): String {
     var delivered = false
     val showInHost = try {
         withContext(mainDispatcher) {
-            onError(message)
-            delivered = true
+            delivered = onError(message)
         }
-        false
+        !delivered
     } catch (_: CancellationException) {
         // Só devolve ao host se a folha foi descartada antes de receber; se já recebeu, evita duplicar.
         !delivered

@@ -33,10 +33,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -79,6 +81,8 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.OrderAlerts
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.ui.theme.BarberColors
+import com.barberflow.app.screens.ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE
+import com.barberflow.app.screens.MISSING_CLIENT_EDIT_REFUSED_MESSAGE
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
 import com.barberflow.app.screens.clientesNowEpochMs
@@ -88,12 +92,13 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
-import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.runInsideOverlayOrHost
 import com.barberflow.app.ui.updateScreenAfterSave
 import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** O que a folha de editar diz no lugar do link "Remover cliente" quando não dá para remover. Nulo: pode remover. */
 internal fun textoRemocaoRecusada(motivo: PodeRemover): String? = when (motivo) {
@@ -134,6 +139,11 @@ internal fun ClienteEditarSheet(
     onUsarCliente: (String) -> Unit,
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val folhaMontada = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        folhaMontada.set(true)
+        onDispose { folhaMontada.set(false) }
+    }
     val appContext = LocalContext.current.applicationContext
     val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
@@ -226,6 +236,24 @@ internal fun ClienteEditarSheet(
         }
     }
 
+    fun entregarErro(mensagem: String): Boolean {
+        if (!folhaMontada.get()) return false
+        salvandoAcao = null
+        salvandoAlvoId = null
+        val alvoEncerrado =
+            mensagem == ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE ||
+                mensagem == MISSING_CLIENT_EDIT_REFUSED_MESSAGE ||
+                mensagem == ClientesTextos.CLIENTE_APAGADO
+        if (alvoEncerrado) {
+            // O banco já confirmou que o cliente sumiu ou foi anonimizado: mesmo se o Flow atrasar
+            // um quadro para desmontar a folha, fecha agora e devolve o aviso ao banner do host.
+            onFechar()
+            return false
+        }
+        erro = mensagem
+        return true
+    }
+
     fun salvar() {
         val nomeLimpo = nome.trim()
         val telefoneLimpo = telefone.trim()
@@ -245,12 +273,8 @@ internal fun ClienteEditarSheet(
         salvandoTelefone = telefoneLimpo
         salvandoSemMudanca = cliente != null && cliente.name == nomeLimpo && cliente.phone == telefoneLimpo
         host.execute {
-            runInsideOverlay(
-                onError = {
-                    salvandoAcao = null
-                    salvandoAlvoId = null
-                    erro = it
-                },
+            runInsideOverlayOrHost(
+                onError = { entregarErro(it) },
             ) {
                 finishDespiteRotation {
                     // Cliente apagado ou anonimizado enquanto a folha estava aberta: saveAdegaClient recusa, na própria transação.
@@ -497,12 +521,8 @@ internal fun ClienteEditarSheet(
                 salvandoAcao = "apagar"
                 salvandoAlvoId = cliente.id
                 host.execute {
-                    runInsideOverlay(
-                        onError = {
-                            salvandoAcao = null
-                            salvandoAlvoId = null
-                            erro = it
-                        },
+                    runInsideOverlayOrHost(
+                        onError = { entregarErro(it) },
                     ) {
                         val resultado = finishDespiteRotation {
                             // Ordem canônica: processingMutex -> db.withTransaction (dentro do repositório) ->
@@ -581,12 +601,8 @@ internal fun ClienteEditarSheet(
                 salvandoAcao = "remover"
                 salvandoAlvoId = cliente.id
                 host.execute {
-                    runInsideOverlay(
-                        onError = {
-                            salvandoAcao = null
-                            salvandoAlvoId = null
-                            erro = it
-                        },
+                    runInsideOverlayOrHost(
+                        onError = { entregarErro(it) },
                     ) {
                         when (val r = finishDespiteRotation { acoes.removerCliente(cliente.id, clientesNowEpochMs()) }) {
                             ResultadoRemocao.Removido -> {
@@ -600,12 +616,19 @@ internal fun ClienteEditarSheet(
                             }
                             is ResultadoRemocao.Recusado -> {
                                 val texto = textoRemocaoRecusada(r.motivo)
-                                val atualizou = updateScreenAfterSave {
-                                    salvandoAcao = null
-                                    salvandoAlvoId = null
-                                    recusaAgora = texto
+                                if (r.motivo == PodeRemover.NaoExiste && !texto.isNullOrBlank()) {
+                                    throw FeedbackNotice(texto)
                                 }
-                                if (!atualizou && !texto.isNullOrBlank()) throw FeedbackNotice(texto)
+                                var entregueNaFolha = false
+                                updateScreenAfterSave {
+                                    if (folhaMontada.get()) {
+                                        salvandoAcao = null
+                                        salvandoAlvoId = null
+                                        recusaAgora = texto
+                                        entregueNaFolha = true
+                                    }
+                                }
+                                if (!entregueNaFolha && !texto.isNullOrBlank()) throw FeedbackNotice(texto)
                                 ""
                             }
                         }

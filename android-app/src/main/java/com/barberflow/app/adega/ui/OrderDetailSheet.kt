@@ -124,6 +124,19 @@ internal const val ORDER_CONVERSATION_NOT_FOUND = "Não achei a conversa deste p
 internal const val ORDER_BINDINGS_READ_FAILED_MESSAGE =
     "Não foi possível conferir se este número está bloqueado."
 
+/** Aviso quando a primeira carga dos detalhes/itens do pedido falha. */
+internal const val ORDER_LOAD_FAILED_MESSAGE =
+    "Não foi possível carregar os detalhes deste pedido."
+
+/** Aviso quando a recarga dos detalhes/itens do pedido falha após já ter carregado. */
+internal const val ORDER_RELOAD_FAILED_MESSAGE =
+    "Não foi possível atualizar os detalhes deste pedido. Mostrando os últimos dados carregados."
+
+private sealed interface OrderLoadResult {
+    data class Loaded(val order: OrderWithItems?) : OrderLoadResult
+    data object Failed : OrderLoadResult
+}
+
 internal data class LoadedBindings(
     val seq: Int,
     val items: List<MessagingBindingEntity>,
@@ -169,6 +182,7 @@ internal fun OrderDetailSheet(
     val orderStore = remember(db) { OrderStore(db) }
     var loadedOrder by remember(orderId) { mutableStateOf<OrderWithItems?>(null) }
     var loadCompleted by remember(orderId) { mutableStateOf(false) }
+    var loadError by remember(orderId) { mutableStateOf<String?>(null) }
     var reloadTick by remember(orderId) { mutableIntStateOf(0) }
     var sheetNotice by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     var sheetNoticeIsWarning by rememberSaveable(orderId) { mutableStateOf(false) }
@@ -213,17 +227,31 @@ internal fun OrderDetailSheet(
         activeBindingsForRetry(loadedBindings, bindingsRetry, bindingsReadFailed)
 
     LaunchedEffect(orderId, liveOrder, reloadTick) {
-        val fetched = withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.IO) {
             try {
-                orderStore.order(orderId)
+                OrderLoadResult.Loaded(orderStore.order(orderId))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                null
+                OrderLoadResult.Failed
             }
         }
-        loadedOrder = fetched
-        loadCompleted = true
+        when (result) {
+            is OrderLoadResult.Loaded -> {
+                loadedOrder = result.order
+                loadError = null
+                loadCompleted = true
+            }
+            OrderLoadResult.Failed -> {
+                // Mantém o último loadedOrder válido para não apagar itens nem fechar a folha calado.
+                loadError = if (loadedOrder == null) {
+                    ORDER_LOAD_FAILED_MESSAGE
+                } else {
+                    ORDER_RELOAD_FAILED_MESSAGE
+                }
+                loadCompleted = true
+            }
+        }
     }
 
     val currentOrder = remember(loadedOrder, liveOrder) {
@@ -231,7 +259,15 @@ internal fun OrderDetailSheet(
     }
 
     if (currentOrder == null) {
-        if (loadCompleted) {
+        val errorMessage = loadError
+        if (errorMessage != null) {
+            OrderLoadErrorSheet(
+                message = errorMessage,
+                busy = host.busy,
+                onRetry = { reloadTick += 1 },
+                onDismiss = onDismiss,
+            )
+        } else if (loadCompleted) {
             LaunchedEffect(orderId) { onDismiss() }
         }
         return
@@ -553,6 +589,14 @@ internal fun OrderDetailSheet(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+            }
+
+            loadError?.let { errorMessage ->
+                OrderReadErrorCard(
+                    message = errorMessage,
+                    busy = host.busy,
+                    onRetry = { reloadTick += 1 },
+                )
             }
 
             // Endereço em linhas (rua + referência / bairro / localização na conversa).
@@ -1112,5 +1156,106 @@ private fun OrderStepPill(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OrderLoadErrorSheet(
+    message: String,
+    busy: Boolean,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val busyNow by rememberUpdatedState(busy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+    )
+    val fechamento = rememberFechamentoDaFolha(
+        sheetState = sheetState,
+        podeFechar = !busy,
+        onFechar = { if (!busyNow) onDismiss() },
+    )
+    ModalBottomSheet(
+        onDismissRequest = fechamento.aoDispensar,
+        sheetState = sheetState,
+        properties = FolhaSemVoltarProprio,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant) },
+    ) {
+        VoltarDaFolha(fechamento)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            OrderReadErrorCard(
+                message = message,
+                busy = busy,
+                onRetry = onRetry,
+            )
+            TextButton(
+                onClick = { if (!busyNow) onDismiss() },
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text("Fechar", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrderReadErrorCard(
+    message: String,
+    busy: Boolean,
+    onRetry: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                enabled = !busy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = ButtonDefaults.outlinedButtonBorder(enabled = !busy),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    disabledContainerColor = MaterialTheme.colorScheme.surface,
+                ),
+            ) {
+                Text(
+                    text = "Tentar de novo",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
     }
 }

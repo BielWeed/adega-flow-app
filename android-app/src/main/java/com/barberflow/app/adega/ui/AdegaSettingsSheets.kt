@@ -1761,24 +1761,31 @@ internal fun AdegaStoreNameSheet(
             enabled = !busy,
             onClick = {
                 val trimmed = nameText.trim()
-                if (trimmed.length > 60) {
-                    nameError = "Use no máximo 60 caracteres."
-                    sheetError = null
-                } else {
-                    nameError = null
-                    sheetError = null
-                    tracker.arm()
-                    onSaveSettings(
-                        "Nome da adega salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
-                    ) { current -> current.copy(storeName = trimmed) }
+                when {
+                    trimmed.isEmpty() -> {
+                        nameError = "Informe o nome da adega."
+                        sheetError = null
+                    }
+                    trimmed.length > 60 -> {
+                        nameError = "Use no máximo 60 caracteres."
+                        sheetError = null
+                    }
+                    else -> {
+                        nameError = null
+                        sheetError = null
+                        tracker.arm()
+                        onSaveSettings(
+                            "Nome da adega salvo.",
+                            {
+                                tracker.clear()
+                                sheetError = it
+                            },
+                            {
+                                tracker.clear()
+                                onDismiss()
+                            },
+                        ) { current -> current.copy(storeName = trimmed) }
+                    }
                 }
             },
         )
