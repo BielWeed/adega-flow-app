@@ -228,13 +228,14 @@ class ConversationBindings(
             committedValue as T
         }
         if (ready && needsPostCommit(result)) {
-            if (primaryCancellation != null) {
-                try {
-                    withContext(NonCancellable) {
+            val cancellation = primaryCancellation
+            if (cancellation != null) {
+                withContext(NonCancellable) {
+                    try {
                         postCommit(result)
+                    } catch (postError: Throwable) {
+                        if (postError !== cancellation) cancellation.addSuppressed(postError)
                     }
-                } catch (postError: Throwable) {
-                    if (postError !== primaryCancellation) primaryCancellation.addSuppressed(postError)
                 }
             } else {
                 withContext(NonCancellable) {
