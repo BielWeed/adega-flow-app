@@ -109,11 +109,11 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         runBlocking { db.clientesDao().deleteMessagingBinding(conversaBruno.conversationId) }
 
         clicar("Devolver ao robô")
-        esperar("o motivo aparece na folha") { texts().contains("Não foi possível devolver ao robô.") }
+        esperar("o motivo aparece na folha") { texts().contains("Não foi possível devolver ao robô. Tente de novo.") }
         // Era o teste L3 da tela Conversas: o motivo da recusa é anunciado na hora pelo leitor de tela.
         assertEquals(
             androidx.compose.ui.semantics.LiveRegionMode.Assertive,
-            nodeWithText("Não foi possível devolver ao robô.").config.getOrNull(SemanticsProperties.LiveRegion),
+            nodeWithText("Não foi possível devolver ao robô. Tente de novo.").config.getOrNull(SemanticsProperties.LiveRegion),
         )
         assertTrue("a folha continua aberta", aberta)
         assertTrue("nada foi dito no topo como se desse certo", mensagens.all { it.isEmpty() })

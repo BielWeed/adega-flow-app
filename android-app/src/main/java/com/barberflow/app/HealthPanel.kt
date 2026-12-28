@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -19,9 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.ViewModel
@@ -38,7 +41,9 @@ import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotDiary
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.tryAcquireTapWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +53,7 @@ import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE =
     "Não foi possível abrir o seletor de arquivos neste celular para salvar o diagnóstico."
@@ -319,11 +325,17 @@ fun HealthPanel(
     var feedback by rememberSaveable { mutableStateOf("") }
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
     var preserveFeedbackOnLoad by rememberSaveable { mutableStateOf(false) }
+    fun clearFeedback() {
+        feedback = ""
+        feedbackIsError = false
+        preserveFeedbackOnLoad = false
+    }
     var manualRefresh by rememberSaveable { mutableIntStateOf(0) }
     var lastExternalRefreshSeen by rememberSaveable { mutableIntStateOf(externalRefreshKey) }
     var postActionReload by remember { mutableIntStateOf(0) }
     var unrestrictedBattery by remember { mutableStateOf<Boolean?>(null) }
     var diaryLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    val batteryTapGuard = remember { AtomicLong(-1L) }
     val isBusy = loading || actionState.inFlight
     val currentOnAcknowledged by rememberUpdatedState(onAcknowledged)
 
@@ -371,7 +383,7 @@ fun HealthPanel(
                 MessagingSettings(appContext).dismissedConfirmationWarnings
             }
             diagnosticNowMs = System.currentTimeMillis()
-            unrestrictedBattery = appContext.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(appContext.packageName)
+            unrestrictedBattery = readIgnoringBatteryOptimizations(appContext)
             diaryLines = withContext(Dispatchers.IO) { RobotDiary(appContext).report(RobotWatchState(appContext)) }
             if (!preserveFeedbackOnLoad) {
                 feedback = "Estado atualizado localmente."
@@ -469,10 +481,21 @@ fun HealthPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (report.outbox.uncertain > 0) {
-                            Text(
-                                text = "Confira as conversas com resultado incerto. Elas não serão repetidas automaticamente.",
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val text = "Confira as conversas com resultado incerto. Elas não serão repetidas automaticamente."
+                                val density = LocalDensity.current
+                                val measurer = rememberTextMeasurer()
+                                val baseStyle = MaterialTheme.typography.bodyMedium
+                                val availablePx = constraints.maxWidth
+                                val textStyle = remember(text, baseStyle, availablePx, density, measurer) {
+                                    estiloSemPartirPalavra(text, baseStyle, availablePx, measurer)
+                                }
+                                Text(
+                                    text = text,
+                                    style = textStyle,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
                         }
                         dismissedWarnings.forEach { warning ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -557,10 +580,14 @@ fun HealthPanel(
             manualRefresh++
         }) { Text("Atualizar diagnóstico") }
         OutlinedButton(onClick = {
-            if (!openBatterySettingsFromHealth(context)) {
-                feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow."
-                feedbackIsError = true
-                preserveFeedbackOnLoad = true
+            if (tryAcquireTapWindow(batteryTapGuard, SystemClock.elapsedRealtime())) {
+                if (openBatterySettingsFromHealth(context)) {
+                    clearFeedback()
+                } else {
+                    feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow."
+                    feedbackIsError = true
+                    preserveFeedbackOnLoad = true
+                }
             }
         }) { Text("Conferir configurações de bateria") }
         Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
@@ -580,6 +607,12 @@ fun HealthPanel(
         ) { Text("Salvar diagnóstico sem dados pessoais") }
     }
 }
+
+internal suspend fun readIgnoringBatteryOptimizations(context: Context): Boolean? =
+    withContext(Dispatchers.IO) {
+        context.getSystemService(PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName)
+    }
 
 internal fun openBatterySettingsFromHealth(
     context: Context,
