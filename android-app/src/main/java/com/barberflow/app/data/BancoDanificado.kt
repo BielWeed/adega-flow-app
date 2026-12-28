@@ -48,6 +48,13 @@ internal object BancoDanificado {
     private val trava = Any()
     private val estado = MutableStateFlow<DanoNoBanco?>(null)
     private val reinicioPendenteState = MutableStateFlow(false)
+
+    /**
+     * Verdadeiro quando [estado] já reflete o disco. Com ele, [observar] (chamado na Main Thread ao compor a tela)
+     * não espera a [trava] enquanto [guardar] ou [prepararRecuperacao] copiam um `.db` grande. Só se escreve com a
+     * [trava] na mão; a leitura sem trava é a via rápida (double-checked locking).
+     */
+    @Volatile private var inicializado = false
     // Conexões já guardadas: um segundo aviso atrasado da mesma conexão não pode levar embora o arquivo novo.
     private val tratadas = Collections.newSetFromMap(WeakHashMap<SupportSQLiteDatabase, Boolean>())
 
@@ -145,6 +152,7 @@ internal object BancoDanificado {
     /** Só para teste: devolve o singleton ao estado inicial para não vazar entre classes na mesma JVM. */
     internal fun resetForTest() = synchronized(trava) {
         estado.value = null
+        inicializado = false
         reinicioPendenteState.value = false
         trocadoEmUso = false
         tratadas.clear()
@@ -160,11 +168,17 @@ internal object BancoDanificado {
 
     /** A marca para a tela: acende também se o dano aparecer com o app aberto. */
     fun observar(context: Context): StateFlow<DanoNoBanco?> {
+        if (inicializado) return estado // Via rápida: sem trava, a Main Thread não espera uma cópia de `.db` em andamento.
         val app = context.applicationContext ?: context
-        synchronized(trava) {
-            if (estado.value == null) estado.value = ler(app)
-        }
+        synchronized(trava) { garantirInicializado(app) }
         return estado
+    }
+
+    /** Traz [estado] do disco na primeira vez. Chamar só com a [trava] na mão. */
+    private fun garantirInicializado(app: Context) {
+        if (inicializado) return
+        if (estado.value == null) estado.value = ler(app)
+        inicializado = true
     }
 
     /** Há uma marca durável pendente no disco (sem abrir o banco)? Usado no caminho de boot para repor o aviso. */
@@ -206,6 +220,7 @@ internal object BancoDanificado {
             val marcado = atual.copy(limpezaTitulo = titulo, limpezaTexto = texto)
             if (!gravar(app, marcado)) return@synchronized null
             estado.value = marcado
+            inicializado = true
             marcado
         }
     }
@@ -266,6 +281,8 @@ internal object BancoDanificado {
                 (principal.exists() || ladosExistentes.isNotEmpty())
             if (!ladosOrfaos && !pendentePrincipal) return@synchronized atual
 
+            // Antes da cópia longa: quem chegar em observar() a partir daqui não espera a trava.
+            garantirInicializado(app)
             val estavaAberta = db.isOpen
             runCatching { db.openHelper.close() }
             if (ladosOrfaos && destinoOriginalExiste && destinoOriginal != null) {
@@ -413,6 +430,8 @@ internal object BancoDanificado {
         val horaArquivo = proximaHoraLivre(principal)
         val destino = File(principal.path + SUFIXO + horaArquivo)
         val anterior = ler(app)
+        // Antes de fechar e mover o arquivo (cópia longa): quem chegar em observar() daqui em diante não espera a trava.
+        garantirInicializado(app)
         // Se um dano anterior não tinha conseguido guardar o arquivo (disco cheio), mantém a mesma hora ao concluir agora.
         val horaMarca = if (anterior != null && !anterior.guardado) anterior.hora else horaArquivo
         val origem = anterior?.origem.orEmpty()
@@ -447,6 +466,7 @@ internal object BancoDanificado {
             // Não volta atrás na marca nem deixa o robô desligado sem explicação; o original não foi apagado.
             reinicioPendenteState.value = false
             estado.value = danoPendente
+            inicializado = true
             RobotAlerts(app).raiseDataDamaged()
             throw falha
         }
@@ -455,6 +475,7 @@ internal object BancoDanificado {
         val marcaFinal = if (gravar(app, danoGuardado)) danoGuardado else danoPendente
         reinicioPendenteState.value = false
         estado.value = marcaFinal
+        inicializado = true
         RobotAlerts(app).raiseDataDamaged()
         val prefixo = principal.name + SUFIXO
         val chaveOrigem = danoGuardado.origem.removePrefix(prefixo)
