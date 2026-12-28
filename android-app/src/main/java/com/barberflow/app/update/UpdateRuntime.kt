@@ -808,6 +808,30 @@ object UpdateRuntime {
             if (isWithdrawnByWatermark(stamp, watermark)) {
                 discardWithdrawnOffer(appContext, cached)
                 abandonedSession = clearWithdrawnOnScreenLocked(appContext, cached)
+                // Espelha o ramo `cached == null`: a oferta em tela de OUTRA versão (processo quente) não pode sobreviver só porque o
+                // cache retirado era de uma versão diferente. Vencida ou com carimbo conhecido abaixo da marca, ela também sai; sem
+                // carimbo (0L) ou ainda válida no canal, fica (K4e/K4m), e uma falha de [refetchReasons] segue na tela.
+                val onScreen = offerOnScreen(_state.value)
+                if (abandonedSession == -1 && onScreen != null && onScreen.versionCode != cached.versionCode) {
+                    if (isUpdateExpired(onScreen, nowMs) && _state.value !is UpdateCheckState.NeedsPermission) {
+                        awaitingPermissionSettingsReturn = false
+                        if (activeInstallUpdate?.versionCode == onScreen.versionCode || _state.value is UpdateCheckState.AwaitingConfirmation) {
+                            abandonedSession = detachActiveSessionLocked(appContext)
+                        }
+                        if (_availableBannerUpdate.value?.versionCode == onScreen.versionCode) {
+                            _availableBannerUpdate.value = null
+                        }
+                        deleteCachedApk(appContext, onScreen.versionCode)
+                        offerStamps.remove(onScreen.versionCode)
+                        _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                    } else {
+                        val onScreenStamp = offerIssuedAtLocked(store, onScreen)
+                        if (isWithdrawnByWatermark(onScreenStamp, watermark)) {
+                            discardWithdrawnOffer(appContext, onScreen)
+                            abandonedSession = clearWithdrawnOnScreenLocked(appContext, onScreen)
+                        }
+                    }
+                }
                 withdrawnWatermark = watermark
                 return@synchronized
             }
