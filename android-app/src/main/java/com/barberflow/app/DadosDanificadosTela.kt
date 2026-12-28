@@ -130,6 +130,8 @@ internal fun DadosDanificadosTela(
 
     fun concluirSaida(vista: DanoNoBanco) {
         if (EstadoSaidaDoDano.emCurso) return
+        confirmarParaArquivo = null
+        confirmarParaHora = null
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -179,6 +181,8 @@ internal fun DadosDanificadosTela(
         falha: (Throwable?) -> String,
     ) {
         if (EstadoSaidaDoDano.emCurso) return
+        confirmarParaArquivo = null
+        confirmarParaHora = null
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         val vista = dano
@@ -234,8 +238,9 @@ internal fun DadosDanificadosTela(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (erro: Throwable) {
+                val marcaDaFalha = BancoDanificado.observar(context).value?.takeIf { it.hora == vista.hora } ?: vistaAtual
                 atualizarFalha = true
-                falhaFinal = vistaAtual to falha(erro)
+                falhaFinal = marcaDaFalha to falha(erro)
             } finally {
                 // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
                 withContext(NonCancellable + Dispatchers.Main.immediate) {

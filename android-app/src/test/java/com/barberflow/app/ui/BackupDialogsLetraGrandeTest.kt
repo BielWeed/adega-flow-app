@@ -66,6 +66,27 @@ class BackupDialogsLetraGrandeTest : ClientesHarness() {
         }
     }
 
+    private fun assertScrollLimited(node: SemanticsNode?, label: String) {
+        assertNotNull("$label precisa ter rolagem vertical em 320dp 2.0x", node)
+        val height = node!!.heightDp()
+        assertTrue("$label precisa ter altura positiva (veio ${height}dp)", height > 0f)
+        assertTrue("$label não pode passar de 320dp (veio ${height}dp)", height <= 320f + 1f)
+    }
+
+    private fun assertButtonInsideDialog(label: String) {
+        val dialogBounds = roots().last().boundsInRoot
+        val button = clickableWithText(label)
+        val bounds = button.boundsInRoot
+        assertTrue("botão '$label' precisa ter área positiva ($bounds)", bounds.width > 0f && bounds.height > 0f)
+        assertTrue(
+            "botão '$label' ($bounds) saiu da janela do diálogo ($dialogBounds)",
+            bounds.left >= dialogBounds.left - 1f &&
+                bounds.top >= dialogBounds.top - 1f &&
+                bounds.right <= dialogBounds.right + 1f &&
+                bounds.bottom <= dialogBounds.bottom + 1f,
+        )
+    }
+
     @Test(timeout = 30_000)
     fun `dados danificados confirmation dialog limits text height and stays usable at 320dp 2_0x`() {
         val database = openInMemoryDb()
@@ -78,12 +99,9 @@ class BackupDialogsLetraGrandeTest : ClientesHarness() {
         mostra("Começar do zero?")
         assertTrue("diálogo precisa abrir em janela própria", roots().size >= 2)
 
-        val scrollable = dialogScrollableNode()
-        assertNotNull("texto de confirmação precisa ter rolagem vertical em 320dp 2.0x", scrollable)
-        assertTrue(
-            "altura do texto não pode passar de 320dp (veio ${scrollable!!.heightDp()}dp)",
-            scrollable.heightDp() <= 320f + 1f,
-        )
+        assertScrollLimited(dialogScrollableNode(), "texto de confirmação")
+        assertButtonInsideDialog("Sim, começar do zero")
+        assertButtonInsideDialog("Voltar")
         assertTrue("confirmar precisa estar habilitado", clickableWithText("Sim, começar do zero").isEnabled())
         assertTrue("voltar precisa estar habilitado", clickableWithText("Voltar").isEnabled())
     }
@@ -110,12 +128,9 @@ class BackupDialogsLetraGrandeTest : ClientesHarness() {
 
         clicar("Apagar dados do aparelho")
         mostra("Apagar dados deste aparelho?")
-        val eraseScroll = dialogScrollableNode()
-        assertNotNull("diálogo de apagar precisa ter rolagem vertical em 320dp 2.0x", eraseScroll)
-        assertTrue(
-            "texto de apagar não pode passar de 320dp (veio ${eraseScroll!!.heightDp()}dp)",
-            eraseScroll.heightDp() <= 320f + 1f,
-        )
+        assertScrollLimited(dialogScrollableNode(), "diálogo de apagar")
+        assertButtonInsideDialog("Apagar dados")
+        assertButtonInsideDialog("Cancelar")
         assertTrue(clickableWithText("Apagar dados").isEnabled())
         assertTrue(clickableWithText("Cancelar").isEnabled())
 
@@ -125,16 +140,14 @@ class BackupDialogsLetraGrandeTest : ClientesHarness() {
         assertFalse(clickableWithText("Cancelar").isEnabled())
 
         busyState.value = false
+        settle()
         clicar("Cancelar")
         restoreUriState.value = Uri.parse("content://adegaflow/copia.json")
         settle()
         mostra("Restaurar substitui os dados atuais da adega. Continuar?")
-        val restoreScroll = dialogScrollableNode()
-        assertNotNull("diálogo de restaurar precisa ter rolagem vertical em 320dp 2.0x", restoreScroll)
-        assertTrue(
-            "texto de restaurar não pode passar de 320dp (veio ${restoreScroll!!.heightDp()}dp)",
-            restoreScroll.heightDp() <= 320f + 1f,
-        )
+        assertScrollLimited(dialogScrollableNode(), "diálogo de restaurar")
+        assertButtonInsideDialog("Restaurar")
+        assertButtonInsideDialog("Cancelar")
         assertTrue(clickableWithText("Restaurar").isEnabled())
         assertTrue(clickableWithText("Cancelar").isEnabled())
     }
@@ -152,12 +165,9 @@ class BackupDialogsLetraGrandeTest : ClientesHarness() {
         }
 
         mostra(BLOCK_CONFIRMATION_MESSAGE)
-        val scrollable = dialogScrollableNode()
-        assertNotNull("texto de bloqueio precisa ter rolagem vertical em 320dp 2.0x", scrollable)
-        assertTrue(
-            "texto de bloqueio não pode passar de 320dp (veio ${scrollable!!.heightDp()}dp)",
-            scrollable.heightDp() <= 320f + 1f,
-        )
+        assertScrollLimited(dialogScrollableNode(), "texto de bloqueio")
+        assertButtonInsideDialog("Bloquear")
+        assertButtonInsideDialog("Cancelar")
         assertTrue(clickableWithText("Bloquear").isEnabled())
         assertTrue(clickableWithText("Cancelar").isEnabled())
 

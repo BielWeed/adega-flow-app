@@ -832,8 +832,10 @@ class DadosDanificadosTelaTest {
             marca.all.isEmpty() && !EstadoSaidaDoDano.emCurso
         }
         assertFalse("wal residual foi guardado", walResidual.exists())
-        val guardados = arquivosGuardados().filterNot { it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal") }
-        assertTrue("precisa existir o arquivo danificado guardado em novo nome", guardados.size == 1)
+        val guardados = arquivosGuardados()
+            .filterNot { it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal") }
+            .filter { File(principal.parentFile, it).isFile }
+        assertEquals("precisa existir o arquivo danificado guardado em novo nome", 1, guardados.size)
         assertArrayEquals(estragado, File(principal.parentFile, guardados.single()).readBytes())
         assertTrue(clientes(db).isEmpty())
     }
@@ -915,5 +917,45 @@ class DadosDanificadosTelaTest {
             it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal")
         }
         assertTrue("novo nome livre diferente do original deve existir", guardadosPrincipais.any { it != original.arquivo })
+    }
+
+    @Test fun `erro ao gravar danoFinal pos mover em prepararRecuperacao mantem aviso visivel na tela`() {
+        semear()
+        val estragado = estragarCabecalho()
+        BancoDanificado.renomear = { _, para ->
+            File(para, "ocupado").apply { parentFile!!.mkdirs() }.createNewFile()
+            false
+        }
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        val vistaOriginal = requireNotNull(BancoDanificado.observar(context).value)
+        assertFalse(vistaOriginal.guardado)
+        assertEquals("", vistaOriginal.arquivo)
+
+        val disco = BrokenDisk(marca)
+        var quebrou = false
+        BancoDanificado.renomear = { de, para ->
+            if (!quebrou) {
+                quebrou = true
+                disco.breakIt()
+            }
+            de.renameTo(para)
+        }
+        var chamouZerar = false
+        try {
+            val tela = telaComSaidas(db, zerar = { chamouZerar = true; RestoreCompletion.COMPLETE })
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+
+            tela.mostra("Não deu para começar do zero. Tente de novo.")
+            assertFalse("zerar não pode rodar quando gravar(danoFinal) falhou", chamouZerar)
+            val atual = requireNotNull(BancoDanificado.observar(context).value)
+            assertEquals("mesma hora preservada", vistaOriginal.hora, atual.hora)
+            assertTrue("estado ficou em danoPendente com nome preenchido", atual.arquivo.isNotEmpty())
+            assertFalse("guardado continua false enquanto disco recusar", atual.guardado)
+            assertArrayEquals(estragado, File(principal.parentFile, atual.arquivo).readBytes())
+        } finally {
+            disco.heal()
+        }
     }
 }
