@@ -220,15 +220,15 @@ internal object ClientesTextos {
 
     // ---- O que as ações dizem no topo da tela (os mesmos textos do painel antigo)
     const val DEVOLVIDA = "Conversa devolvida ao robô."
-    const val DEVOLVER_FALHOU = "Não foi possível devolver ao robô."
+    const val DEVOLVER_FALHOU = "Não foi possível devolver ao robô. Tente de novo."
     const val DESBLOQUEADA = "Conversa desbloqueada."
     const val DESBLOQUEADA_COM_MARCADOR =
         "Conversa desbloqueada. Ainda há um bloqueio ligado a ela em Bloqueados. Se for da mesma pessoa, desbloqueie lá também."
-    const val CONVERSA_NAO_ENCONTRADA = "Conversa não encontrada."
+    const val CONVERSA_NAO_ENCONTRADA = "Conversa não encontrada. Feche e confira a lista."
     const val CLIENTE_ATUALIZADO = "Cliente da conversa atualizado."
-    const val TROCAR_FALHOU = "Não foi possível trocar o cliente."
+    const val TROCAR_FALHOU = "Não foi possível trocar o cliente. Tente de novo."
     const val CONVERSA_SEPARADA = "Conversa separada do cliente."
-    const val SEPARAR_FALHOU = "Não foi possível separar do cliente."
+    const val SEPARAR_FALHOU = "Não foi possível separar do cliente. Tente de novo."
     const val CLIENTE_SALVO = "Cliente salvo."
     const val CLIENTE_REMOVIDO = "Cliente removido."
 
