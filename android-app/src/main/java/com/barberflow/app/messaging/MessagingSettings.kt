@@ -646,18 +646,24 @@ class MessagingSettings internal constructor(
     }
 
     /** Claim before dispatch. An uncertain send is never retried: RemoteInput has no delivery receipt. */
-    internal fun claim(message: IncomingMessage, now: Long): Boolean {
+    internal fun claim(message: IncomingMessage, now: Long): Boolean = synchronized(operationalLock) {
         val eventKey = "event_${NotificationParser.digest(message.eventKey)}"
-        if (preferences.contains(eventKey)) return false
+        if (preferences.contains(eventKey)) return@synchronized false
         val chatKey = "chat_${NotificationParser.digest(message.conversationId)}"
         val previous = preferences.getLong(chatKey, Long.MIN_VALUE)
-        if (previous != Long.MIN_VALUE && now - previous < 60_000) return false
+        // Recuo pequeno do relógio (ajuste NTP, até CLOCK_BACK_SLACK_MS) mantém o cooldown; recuo maior deixa de bloquear.
+        val inCooldown = previous != Long.MIN_VALUE &&
+            (if (now >= previous) now - previous < 60_000 else previous - now <= CLOCK_BACK_SLACK_MS)
+        if (inCooldown) return@synchronized false
         val entries = preferences.all.filterKeys { it.startsWith("event_") || it.startsWith("chat_") }
-        val retained = entries.filterValues { it is Long && now - it <= 600_000 }
-        if (retained.size >= 2048) return false
+        // Chave "do futuro" só é retida dentro da folga; além dela o relógio recuou de verdade e a chave é podada.
+        val retained = entries.filterValues {
+            it is Long && (if (now >= it) now - it <= 600_000 else it - now <= CLOCK_BACK_SLACK_MS)
+        }
+        if (retained.size >= 2048) return@synchronized false
         val editor = preferences.edit()
         (entries.keys - retained.keys).forEach { editor.remove(it) }
-        return editor.putLong(eventKey, now).putLong(chatKey, now).commit()
+        editor.putLong(eventKey, now).putLong(chatKey, now).commit()
     }
 
     internal fun recordResult(result: SendResult) {
@@ -699,10 +705,34 @@ class MessagingSettings internal constructor(
         now: Long,
         generation: Long? = null,
     ): OperationalQuotaResult = synchronized(operationalLock) {
+        checkNotNull(claimOperationalReplyOutcomeLocked(conversationId, now, generation, requireActive = false))
+    }
+
+    /**
+     * Como [claimOperationalReplyOutcome], mas confere `operational`, `paused` (gravado, sem liberar pausa horária)
+     * e `connected` sob [operationalLock] antes de avaliar ou commitar cota. Devolve `null` sem `.commit()` se inativo.
+     */
+    internal fun claimOperationalReplyOutcomeIfActive(
+        conversationId: String,
+        now: Long,
+        generation: Long? = null,
+    ): OperationalQuotaResult? = synchronized(operationalLock) {
+        claimOperationalReplyOutcomeLocked(conversationId, now, generation, requireActive = true)
+    }
+
+    private fun claimOperationalReplyOutcomeLocked(
+        conversationId: String,
+        now: Long,
+        generation: Long?,
+        requireActive: Boolean,
+    ): OperationalQuotaResult? {
+        if (requireActive && (!preferences.getBoolean("operational", false) || preferences.getBoolean("paused", true) || !connected)) {
+            return null
+        }
         val evaluated = evaluateOperationalQuota(conversationId, now, generation)
         when (evaluated.result) {
             OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
-                if (isPausedByOtherReason()) return@synchronized OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
+                if (isPausedByOtherReason()) return OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
                 val currentTime = this.now()
                 val resumeAt = computeHourlyLimitResumeAt(clockNow = currentTime, claimNow = now)
                 check(
@@ -718,14 +748,14 @@ class MessagingSettings internal constructor(
                         .putString(KEY_ALERT_SIGNAL, "$SIGNAL_HOURLY_PREFIX$resumeAt")
                         .commit(),
                 )
-                return@synchronized OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
+                return OperationalQuotaResult.GLOBAL_HOURLY_LIMIT
             }
             OperationalQuotaResult.CONVERSATION_MINUTE_LIMIT,
             OperationalQuotaResult.CONVERSATION_HOURLY_LIMIT -> {
                 writeConversationPauseReason(conversationId, evaluated.result, generation)
-                return@synchronized evaluated.result
+                return evaluated.result
             }
-            OperationalQuotaResult.REJECTED -> return@synchronized OperationalQuotaResult.REJECTED
+            OperationalQuotaResult.REJECTED -> return OperationalQuotaResult.REJECTED
             OperationalQuotaResult.ALLOWED -> Unit
         }
         val editor = preferences.edit()
@@ -736,7 +766,7 @@ class MessagingSettings internal constructor(
             editor.remove(it).remove(it.replace(KEY_CHAT_MIN_WINDOW_PREFIX, KEY_CHAT_MIN_COUNT_PREFIX))
         }
         if (!preferences.contains(evaluated.minKey) && minuteWindows.size - expiredMinute.size >= 2048) {
-            return@synchronized OperationalQuotaResult.REJECTED
+            return OperationalQuotaResult.REJECTED
         }
         val chatHourWindows = all.filterKeys { it.startsWith(KEY_CHAT_HOUR_WINDOW_PREFIX) }
         val expiredChatHour = chatHourWindows.filterValues { it is Long && now >= it && now - it >= HOUR_WINDOW_MS }.keys
@@ -745,7 +775,7 @@ class MessagingSettings internal constructor(
             editor.remove(key).remove("$KEY_CHAT_HOUR_COUNT_PREFIX$digest").remove("$KEY_CHAT_GEN_PREFIX$digest")
         }
         if (!preferences.contains(evaluated.chatHourKey) && chatHourWindows.size - expiredChatHour.size >= 2048) {
-            return@synchronized OperationalQuotaResult.REJECTED
+            return OperationalQuotaResult.REJECTED
         }
         editor.putLong(evaluated.minKey, if (evaluated.inMinWindow) evaluated.minStart else now)
             .putInt(evaluated.minCountKey, evaluated.minCount + 1)
@@ -756,7 +786,7 @@ class MessagingSettings internal constructor(
             .remove(evaluated.pauseReasonKey)
         if (generation != null) editor.putLong(evaluated.genKey, generation)
         check(editor.commit())
-        OperationalQuotaResult.ALLOWED
+        return OperationalQuotaResult.ALLOWED
     }
 
     /**
@@ -768,8 +798,8 @@ class MessagingSettings internal constructor(
     internal fun alertStillApplies(kind: RobotAlertKind, resumeAt: Long? = null): Boolean = synchronized(operationalLock) {
         if (!preferences.getBoolean("operational", false)) return@synchronized false
         when (kind) {
-            // Parada por segurança (falhas, erro fatal, fila indisponível): vale enquanto o robô segue parado.
-            RobotAlertKind.FALHAS -> preferences.getBoolean("paused", true)
+            // Parada por segurança (falhas, erro fatal, fila indisponível): só vale se continua parado por segurança.
+            RobotAlertKind.FALHAS -> stoppedForSafety()
             RobotAlertKind.PAUSA_HORA -> {
                 val expected = resumeAt ?: return@synchronized false
                 preferences.getBoolean("paused", true) &&
