@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +25,7 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.RobotWatchdog
+import com.barberflow.app.messaging.notificationSettingsOpener
 import com.barberflow.app.ui.FreshSandboxRunner
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -56,6 +58,7 @@ class UpdateAndActivationR7UiTest {
     private val alarmManager: AlarmManager get() = context.getSystemService(AlarmManager::class.java)
     private val notifications: NotificationManager get() = context.getSystemService(NotificationManager::class.java)
     private val originalRebinder = AppStartup.listenerRebinder
+    private val originalNotificationSettingsOpener = notificationSettingsOpener
     private var controller: ActivityController<MainActivity>? = null
 
     private fun testConfig(): UpdateConfiguration {
@@ -108,6 +111,7 @@ class UpdateAndActivationR7UiTest {
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         AppStartup.listenerRebinder = originalRebinder
+        notificationSettingsOpener = originalNotificationSettingsOpener
     }
 
     @Test(timeout = 30_000)
@@ -278,6 +282,52 @@ class UpdateAndActivationR7UiTest {
         settle(activity)
 
         doesNotShow(activity, UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_ACTION_LABEL)
+    }
+
+    @Test(timeout = 30_000)
+    fun `UpdatePanel shows assertive inline error when notification settings cannot open and resets after alerts return`() {
+        notifications.createNotificationChannel(
+            NotificationChannel(
+                UpdateNotification.CHANNEL_ID,
+                UpdateNotification.CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_NONE,
+            ),
+        )
+        notificationSettingsOpener = { false }
+
+        val started = Robolectric.buildActivity(MainActivity::class.java, MainActivity.openUpdatesIntent(context)).setup()
+        controller = started
+        val activity = started.get()
+
+        shows(activity, "Atualizações", UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_ACTION_LABEL)
+        doesNotShow(activity, UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT)
+
+        click(activity, UPDATE_ALERTS_ACTION_LABEL)
+        shows(activity, UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT)
+        val errorNode = requireNotNull(rootNode(activity)).walk().firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                it.text == UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT
+            }
+        }
+        assertNotNull(errorNode)
+        assertEquals(
+            LiveRegionMode.Assertive,
+            errorNode!!.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+
+        // Volta com o canal ainda bloqueado: erro continua visível.
+        started.pause()
+        started.resume()
+        settle(activity)
+        shows(activity, UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT)
+
+        // Religa o canal e retoma: erro e bloco de aviso somem.
+        notifications.deleteNotificationChannel(UpdateNotification.CHANNEL_ID)
+        assertTrue(UpdateNotification.areAlertsEnabled(context))
+        started.pause()
+        started.resume()
+        settle(activity)
+        doesNotShow(activity, UPDATE_ALERTS_OFF_TEXT, UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT)
     }
 
     @Test(timeout = 30_000)

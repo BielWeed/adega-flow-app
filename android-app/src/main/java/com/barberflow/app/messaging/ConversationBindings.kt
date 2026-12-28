@@ -454,8 +454,7 @@ class ConversationBindings(
         id: String,
         requireWaitingForStore: Boolean = false,
         now: Long = System.currentTimeMillis(),
-    ): ReturnToRobotResult {
-        if (requireWaitingForStore && DataMaintenanceLock.isMaintenanceActive) return ReturnToRobotResult.MAINTENANCE
+    ): ReturnToRobotResult = DataMaintenanceLock.withProcessingIfIdle {
         val (result, cancelled) = db.withTransaction {
             val current = get(id)
             if (requireWaitingForStore) {
@@ -480,8 +479,8 @@ class ConversationBindings(
             onLeftWaiting(id)
             notifyCancelledConfirmations(cancelled.clientId, cancelled.confirmations)
         }
-        return result
-    }
+        result
+    } ?: ReturnToRobotResult.MAINTENANCE
 
     /**
      * Retoma a conversa DENTRO da transação do chamador se a pausa ou a parada por anti-laço já passou de 1 hora

@@ -20,6 +20,10 @@ import com.barberflow.app.data.*
 import com.barberflow.app.instalacao.FuncionamentoStatusTone
 import com.barberflow.app.instalacao.buildFuncionamentoStatusLines
 import com.barberflow.app.testOrderEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -1609,5 +1613,59 @@ class ConversationBindingsTest {
             assertNull("aviso limpo em $action", after.attentionReason)
             assertNull("data do aviso limpa em $action", after.attentionAt)
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `returnToRobot returns MAINTENANCE for both safe and conversations paths while maintenance lock is held`() = runBlocking {
+        val leftWaiting = mutableListOf<String>()
+        val withCallback = ConversationBindings(db, onLeftWaiting = { leftWaiting += it })
+        withCallback.observe(id, "Maria", 10L)
+        assertTrue(withCallback.link(id, "c1"))
+        db.dao().saveMessagingBinding(requireNotNull(withCallback.get(id)).copy(paused = true, attentionReason = "HUMAN", attentionAt = 10L))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 10L, "ord-1"))
+        db.dao().enqueue(OutboxEntity("pend-maint", id, "oi", "pend-maint"))
+
+        val safeResult = DataMaintenanceLock.withMaintenance {
+            withCallback.returnToRobot(id, requireWaitingForStore = true, now = 20L)
+        }
+        val manualResult = DataMaintenanceLock.withMaintenance {
+            withCallback.returnToRobot(id, requireWaitingForStore = false, now = 20L)
+        }
+
+        assertEquals(ReturnToRobotResult.MAINTENANCE, safeResult)
+        assertEquals(ReturnToRobotResult.MAINTENANCE, manualResult)
+        assertTrue("onLeftWaiting não pode disparar sob manutenção", leftWaiting.isEmpty())
+        assertTrue(requireNotNull(withCallback.get(id)).paused)
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+        assertEquals("PENDING", db.dao().outboxMessage("pend-maint")?.state)
+    }
+
+    @Test(timeout = 30_000)
+    fun `returnToRobot serializes with processingMutex instead of racing active processing`() = runBlocking {
+        val lockEntered = CompletableDeferred<Unit>()
+        val releaseLock = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<ReturnToRobotResult>()
+
+        bindings.observe(id, "Maria", 10L)
+        assertTrue(bindings.link(id, "c1"))
+        db.dao().saveMessagingBinding(requireNotNull(bindings.get(id)).copy(paused = true))
+
+        val holder = launch(Dispatchers.Default) {
+            DataMaintenanceLock.withProcessingLock {
+                lockEntered.complete(Unit)
+                releaseLock.await()
+            }
+        }
+        lockEntered.await()
+        val caller = launch(Dispatchers.Default) {
+            returned.complete(bindings.returnToRobot(id, requireWaitingForStore = false, now = 20L))
+        }
+        delay(150L)
+        assertFalse("returnToRobot precisa aguardar processingMutex", returned.isCompleted)
+        releaseLock.complete(Unit)
+        holder.join()
+        caller.join()
+        assertEquals(ReturnToRobotResult.RETURNED, returned.await())
+        assertFalse(requireNotNull(bindings.get(id)).paused)
     }
 }
