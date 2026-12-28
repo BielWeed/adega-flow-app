@@ -1257,4 +1257,65 @@ class SalaoWaIpcAndAlertsGuardTest {
             keysDir.deleteRecursively()
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `transient IPC failure inside adapter send on MAX_RETRIES keeps confirmation PENDING and schedules tray sweep`() = runBlocking {
+        val keysDir = activateDevice()
+        val settings = MessagingSettings(context).apply {
+            setListenerConnected(false)
+            clearLocalData()
+            operationalEnabled = true
+            paused = false
+        }
+        val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
+        val service = controller.get()
+        val (sbn, _) = replySbn(38, "adapter-ipc-sweep", body = "1", at = System.currentTimeMillis() - 1_000L)
+        val pendingShadow = Shadow.extract<IpcGuardPendingIntentShadow05101>(sbn.notification.actions[0].actionIntent)
+        try {
+            val now = System.currentTimeMillis()
+            val (_, outboxId) = seedPendingOrderConfirmation(sbn, "c-ipc-sw", "Marina Lopes", "ord-ipc-sw", 57, now - 1_000L)
+
+            val pacingCalls = AtomicInteger(0)
+            service.databaseProvider = { db }
+            service.profileSerialProvider = { 7L }
+            service.activeNotificationsProvider = { arrayOf(sbn) }
+            service.reconnectSweepRetryDelaysMs = listOf(400L, 60_000L)
+            service.replyPacing = ReplyPacing {
+                val call = pacingCalls.incrementAndGet()
+                // Tentativas 0, 1 e 2 (MAX_RETRIES) falham apenas dentro de adapter.send();
+                // a 4a chamada so ocorre quando scheduleTraySweep(closeOrphans = true) reenfileira.
+                pendingShadow.creatorPackageError = if (call <= OperationalEventDispatcher.MAX_RETRIES + 1) {
+                    DeadObjectException("PendingIntent IPC transitorio")
+                } else {
+                    null
+                }
+            }
+            settings.setListenerConnected(true)
+
+            service.onNotificationPosted(sbn)
+
+            waitUntil("aguarda esgotar MAX_RETRIES (3 tentativas) em adapter.send") {
+                pacingCalls.get() >= OperationalEventDispatcher.MAX_RETRIES + 1
+            }
+            delay(150L)
+            val afterMaxRetries = requireNotNull(db.dao().outboxMessage(outboxId))
+            assertEquals("PENDING", afterMaxRetries.state)
+            assertEquals(0, afterMaxRetries.attempts)
+            assertTrue("nao pode avisar falso 'nao enviada' antes do sweep", settings.dismissedConfirmationWarnings.isEmpty())
+            assertFalse(settings.paused)
+            assertEquals(0, shadowOf(app).broadcastIntents.size)
+
+            waitUntil("sweep tardio agendado deve reprocessar e enviar a confirmacao") {
+                db.dao().outboxMessage(outboxId)?.state == "SENT"
+            }
+            assertTrue("sweep tardio deve ter disparado nova passada", pacingCalls.get() >= OperationalEventDispatcher.MAX_RETRIES + 2)
+            assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
+            assertFalse(settings.paused)
+            assertEquals(1, shadowOf(app).broadcastIntents.size)
+        } finally {
+            pendingShadow.creatorPackageError = null
+            controller.destroy()
+            keysDir.deleteRecursively()
+        }
+    }
 }

@@ -926,8 +926,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
         val batch = work.batch
         val notificationKey = work.notificationKey
-        // A bandeja que não pôde ser lida (nula/exceção/IPC) NÃO é notificação dispensada: a resposta ainda vale e tenta de novo.
-        val trayUnreadableSeen = AtomicBoolean(false)
+        // Separa bandeja ilegível (`activeNotifications`/parser/serial na leitura inicial ou no fechamento — preserva contrato
+        // de StuckConfirmationServiceTest ao esgotar MAX_RETRIES) de IPC transitório dentro de `OperationalAndroidAdapter.send()`
+        // (onde OutboxDispatcher devolve a linha para PENDING e nunca deve ser encerrada como "não enviada").
+        val trayLookupUnreadable = AtomicBoolean(false)
+        val adapterIpcUnreadable = AtomicBoolean(false)
         val lastLookupUnreadable = AtomicBoolean(false)
         fun lookupCurrentWithTray(): Pair<TrayNotificationLookup, Array<StatusBarNotification>?> {
             var active: Array<StatusBarNotification>? = null
@@ -940,7 +943,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 onUnreadable = {
                     settings.diagnostic("Notificações do Android indisponíveis no momento.")
                 },
-            ).also { if (it === TrayNotificationLookup.Unreadable) trayUnreadableSeen.set(true) }
+            ).also { if (it === TrayNotificationLookup.Unreadable) trayLookupUnreadable.set(true) }
             return lookup to active
         }
         fun currentNotification(): StatusBarNotification? {
@@ -959,7 +962,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                     } else {
                         val userSerial = serial(current.user)
                         if (userSerial < 0L) {
-                            trayUnreadableSeen.set(true)
+                            trayLookupUnreadable.set(true)
                             settings.diagnostic("Notificações do Android indisponíveis no momento.")
                             null
                         } else {
@@ -972,11 +975,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RemoteException) {
-            trayUnreadableSeen.set(true)
+            trayLookupUnreadable.set(true)
             settings.diagnostic("Notificações do Android indisponíveis no momento.")
             null
         } catch (_: RuntimeException) {
-            trayUnreadableSeen.set(true)
+            trayLookupUnreadable.set(true)
             settings.diagnostic(TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC)
             null
         }
@@ -987,7 +990,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 false -> false
                 null -> {
                     if (active != null) {
-                        trayUnreadableSeen.set(true)
+                        trayLookupUnreadable.set(true)
                         settings.diagnostic("Notificações do Android indisponíveis no momento.")
                     }
                     true
@@ -1015,11 +1018,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (!settings.listenerConnected) return null
             val closer = offlineProcessor()
             fun newerQueued() = operationalDispatcher?.hasNewerSnapshot(batch.identityHash) == true
-            val initiallyGone = !trayUnreadableSeen.get() &&
+            val anyUnreadable = trayLookupUnreadable.get() || adapterIpcUnreadable.get()
+            val initiallyGone = !anyUnreadable &&
                 !newerQueued() &&
                 closer.hasUnsentConfirmation(batch.identityHash, null) &&
                 goneFromTray()
-            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized()) {
+            if (anyUnreadable && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized()) {
                 return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
             if (initiallyGone) {
@@ -1033,9 +1037,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
             var retryForUnreadable = false
             closer.closeUnsentConfirmations(batch.identityHash, null) {
                 if (newerQueued()) return@closeUnsentConfirmations false
-                if (trayUnreadableSeen.get()) return@closeUnsentConfirmations true
+                if (trayLookupUnreadable.get()) return@closeUnsentConfirmations true
+                if (adapterIpcUnreadable.get()) return@closeUnsentConfirmations false
                 val gone = goneFromTray()
-                if (!gone && trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
+                if (!gone && trayLookupUnreadable.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
                     retryForUnreadable = true
                 }
                 gone
@@ -1050,14 +1055,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Bandeja ilegível por um instante (não "sumiu"): nada foi gravado ainda, relê em 1 s (o despachante limita as tentativas).
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco.
-            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
+            if (trayLookupUnreadable.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
                 return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
             val retry = closeLostConfirmations()
-            if (retry == null && trayUnreadableSeen.get() && authorized()) {
+            if (retry == null && trayLookupUnreadable.get() && authorized()) {
                 scheduleTraySweep(closeOrphans = true)
             }
             return retry
@@ -1099,7 +1104,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             eventReceivedAt = effectiveReceivedAt,
             blindFrom = blindFrom,
             blindUntil = blindUntil,
-            onTrayUnreadable = { trayUnreadableSeen.set(true) },
+            onTrayUnreadable = { adapterIpcUnreadable.set(true) },
             wasLastLookupUnreadable = { lastLookupUnreadable.get() },
         )
         // O MESMO motor decide o que o processador atende e o que o reenvio considera.
@@ -1134,7 +1139,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             result = result,
             work = work,
             settings = settings,
-            canRetry = { authorized() && (currentMatches() || trayUnreadableSeen.get()) },
+            canRetry = { authorized() && (currentMatches() || trayLookupUnreadable.get() || adapterIpcUnreadable.get()) },
             findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) },
             futureSkewRetryAt = processor.futureSkewRetryAt,
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
@@ -1144,13 +1149,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
         if (directive == null && processor.futureSkewRetryAt == null &&
             (result == null || !MessagingSettings.isQuotaUnavailable(result))
         ) {
-            if (trayUnreadableSeen.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized() &&
+            val anyUnreadable = trayLookupUnreadable.get() || adapterIpcUnreadable.get()
+            if (anyUnreadable && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized() &&
                 (result == null || processor.hasUnsentConfirmation(batch.identityHash, null))
             ) {
                 return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
             }
             val retry = closeLostConfirmations()
-            if (retry == null && trayUnreadableSeen.get() && settings.listenerConnected) {
+            if (retry == null && anyUnreadable && settings.listenerConnected) {
                 val stillNeedsLateSweep = result == null || (
                     result is SendResult.Unavailable &&
                         !MessagingSettings.isQuotaUnavailable(result) &&
