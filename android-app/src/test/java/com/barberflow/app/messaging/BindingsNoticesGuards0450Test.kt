@@ -192,6 +192,7 @@ class BindingsNoticesGuards0450Test {
     private suspend fun seedActiveChatWithConfirmation(
         outboxId: String,
         orderId: String = "ord-${outboxId.substringAfter(":")}",
+        orderNumber: Int = 1,
         clientId: String = "c1",
         clientName: String = "Joao Silva",
         step: String = "HANDOFF",
@@ -224,7 +225,7 @@ class BindingsNoticesGuards0450Test {
         db.orders().insertOrder(
             testOrderEntity(
                 id = orderId,
-                orderNumber = 1,
+                orderNumber = orderNumber,
                 clientId = clientId,
                 status = "NEW",
                 createdAt = clock - 1_000L,
@@ -234,6 +235,7 @@ class BindingsNoticesGuards0450Test {
     }
 
     private suspend fun runExpectingPostCommitCancel(
+        cancelCause: CancellationException? = null,
         onLeftWaitingHook: (String) -> Unit = {},
         action: suspend (ConversationBindings) -> Unit,
     ): Triple<List<String>, List<Pair<String?, List<String>>>, CancellationException> = coroutineScope {
@@ -259,7 +261,7 @@ class BindingsNoticesGuards0450Test {
                 throw cancelled
             }
         }
-        afterCommitOnce.set { job.cancel() }
+        afterCommitOnce.set { if (cancelCause != null) job.cancel(cancelCause) else job.cancel() }
         job.start()
         job.join()
 
@@ -332,20 +334,24 @@ class BindingsNoticesGuards0450Test {
 
     @Test(timeout = 30_000)
     fun `postCommit error under post-commit cancellation is attached as suppressed instead of masking cancellation`() = runBlocking {
-        seedActiveChatWithConfirmation("reply:sup-1")
+        for ((idx, cancelCause) in listOf(null, CancellationException("cancelado pos-commit")).withIndex()) {
+            seedActiveChatWithConfirmation("reply:sup-$idx", orderId = "ord-sup-$idx", orderNumber = idx + 1)
+            val (leftWaiting, _, cancellation) = runExpectingPostCommitCancel(
+                cancelCause = cancelCause,
+                onLeftWaitingHook = { throw IllegalStateException("falha pos-commit") },
+            ) { bindings ->
+                bindings.blockIfOwnedBy(chat, "c1")
+            }
 
-        val (leftWaiting, _, cancellation) = runExpectingPostCommitCancel(
-            onLeftWaitingHook = { throw IllegalStateException("falha pos-commit") },
-        ) { bindings ->
-            bindings.blockIfOwnedBy(chat, "c1")
+            assertTrue(requireNotNull(db.dao().messagingBinding(chat)).blocked)
+            assertEquals(listOf(chat), leftWaiting)
+            val chain = generateSequence<Throwable>(cancellation) { it.cause }.toList()
+            val suppressed = chain.flatMap { it.suppressed.asSequence() }.toList()
+            assertTrue(
+                "erro no postCommit deve ficar como suppressed na CancellationException (cause=${cancelCause?.message}, chain=${chain.map { "${it.javaClass.simpleName}:${it.message}:${it.suppressed.toList()}" }})",
+                suppressed.any { it is IllegalStateException && it.message == "falha pos-commit" },
+            )
         }
-
-        assertTrue(requireNotNull(db.dao().messagingBinding(chat)).blocked)
-        assertEquals(listOf(chat), leftWaiting)
-        assertTrue(
-            "erro no postCommit deve ficar como suppressed na CancellationException",
-            cancellation.suppressedExceptions.any { it is IllegalStateException && it.message == "falha pos-commit" },
-        )
     }
 
     @Test(timeout = 30_000)

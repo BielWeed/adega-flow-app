@@ -7,6 +7,7 @@ import com.barberflow.app.messaging.MAX_OUTBOUND_BODY_LENGTH
 import com.barberflow.app.messaging.MessagingAdapter
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.SendResult
+import com.barberflow.app.messaging.addSuppressedToSameClassRoot
 import com.barberflow.app.messaging.isLegacyHumanStep
 import com.barberflow.app.messaging.isWaitingForStoreNow
 import com.barberflow.app.messaging.truncateOutboundBody
@@ -200,7 +201,7 @@ class OutboxDispatcher(
                 if (safeToUnclaimBeforeSend) {
                     try {
                         unclaimGroup(partners) { unclaimError ->
-                            if (unclaimError !== cancelled) cancelled.addSuppressed(unclaimError)
+                            addSuppressedToSameClassRoot(cancelled, unclaimError)
                         }
                     } catch (_: CancellationException) {
                         // Na saída de withContext(NonCancellable), o stack-trace recovery pode relançar um clone do cancelamento.
