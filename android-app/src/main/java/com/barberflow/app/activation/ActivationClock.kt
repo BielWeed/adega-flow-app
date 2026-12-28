@@ -13,10 +13,19 @@ import java.time.Instant
  * de verdade (ilegível = ausente = `null`); `write` lança [ActivationStorageException] se não conseguir gravar, e
  * quem chama trata como "não gravei desta vez".
  */
-/** Começo de um salto grande do relógio ainda aguardando confirmação. */
+/**
+ * Começo de um salto grande do relógio ainda aguardando confirmação.
+ *
+ * [wallMs]: hora do celular no início deste trecho (ms desde 1970).
+ * [uptimeMs]: `elapsedRealtime` no início deste trecho (ms desde que o celular ligou).
+ * [accumulatedUptimeMs]: tempo já confirmado em trechos anteriores do mesmo salto (a espera sobrevive a reinício do app
+ * e a reboot do aparelho com a data ainda adiantada).
+ * [bootCount]: `Settings.Global.BOOT_COUNT` do trecho (`null` = indisponível ou registro antigo sem o campo).
+ */
 data class PendingClockJump(
     val wallMs: Long,
     val uptimeMs: Long,
+    val accumulatedUptimeMs: Long = 0L,
     val bootCount: Int? = null,
 )
 
@@ -68,11 +77,19 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
         try {
             val raw = readAtomicAscii(jumpFile, MAX_JUMP_FILE_BYTES) ?: return@synchronized null
             val parts = raw.trim().split(':')
-            if (parts.size != 3) return@synchronized null
+            // 4 campos (0.4.50): `wallMs:uptimeMs:acumuladoMs:bootCount`. 3 campos é o formato LEGADO da 0.4.49
+            // (`wallMs:uptimeMs:bootCount`, sem acumulado): ali o 3º campo é o bootCount, nunca o acumulado.
+            if (parts.size != 3 && parts.size != 4) return@synchronized null
             val wallMs = parts[0].toLong()
             val uptimeMs = parts[1].toLong()
-            val bootCount = if (parts[2].isEmpty()) null else parts[2].toInt().takeIf { it >= 0 } ?: return@synchronized null
-            if (wallMs !in 1..MAX_MILLIS || uptimeMs < 0L) null else PendingClockJump(wallMs, uptimeMs, bootCount)
+            val accumulatedUptimeMs = if (parts.size == 4) parts[2].toLong() else 0L
+            val rawBoot = if (parts.size == 4) parts[3] else parts[2]
+            val bootCount = if (rawBoot.isEmpty()) null else rawBoot.toInt().takeIf { it >= 0 } ?: return@synchronized null
+            if (wallMs !in 1..MAX_MILLIS || uptimeMs < 0L || accumulatedUptimeMs !in 0L..MAX_MILLIS) {
+                null
+            } else {
+                PendingClockJump(wallMs, uptimeMs, accumulatedUptimeMs, bootCount)
+            }
         } catch (_: Exception) {
             null
         }
@@ -94,10 +111,15 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
             }
             return@synchronized
         }
-        if (jump.wallMs !in 1..MAX_MILLIS || jump.uptimeMs < 0L || (jump.bootCount != null && jump.bootCount < 0)) {
+        if (
+            jump.wallMs !in 1..MAX_MILLIS || jump.uptimeMs < 0L ||
+            jump.accumulatedUptimeMs !in 0L..MAX_MILLIS ||
+            (jump.bootCount != null && jump.bootCount < 0)
+        ) {
             throw ActivationStorageException()
         }
-        val text = "${jump.wallMs}:${jump.uptimeMs}:${jump.bootCount?.toString().orEmpty()}"
+        // Sempre 4 campos (o 4º vazio se o bootCount é desconhecido): quem lê distingue o legado de 3 pelo tamanho.
+        val text = "${jump.wallMs}:${jump.uptimeMs}:${jump.accumulatedUptimeMs}:${jump.bootCount?.toString().orEmpty()}"
         writeAtomicAscii(jumpFile, text.toByteArray(Charsets.US_ASCII))
     }
 
@@ -137,8 +159,8 @@ class FileActivationClockStore(private val file: File) : ActivationClockStore {
     companion object {
         /** `Long.MAX_VALUE` em texto tem 19 caracteres; o limite folgado barra lixo grande sem ler tudo. */
         private const val MAX_FILE_BYTES = 32
-        /** `wallMs:uptimeMs:bootCount` em texto ASCII cabe com folga em 64 bytes. */
-        private const val MAX_JUMP_FILE_BYTES = 64
+        /** `wallMs:uptimeMs:acumuladoMs:bootCount` no pior caso (15 + 19 + 15 + 10 dígitos + 3 `:`) tem 62 bytes. */
+        private const val MAX_JUMP_FILE_BYTES = 80
         /** Ano 9999: acima disso o número não é um instante que este app tenha gravado. */
         private const val MAX_MILLIS = 253_402_300_799_999L
         private const val JUMP_SUFFIX = ".jump"
