@@ -100,6 +100,7 @@ import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.topoLivreDaFolha
@@ -794,6 +795,7 @@ internal fun ProductEditSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = SHEET_VERTICAL_PADDING),
@@ -2012,6 +2014,7 @@ private fun VariantSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),

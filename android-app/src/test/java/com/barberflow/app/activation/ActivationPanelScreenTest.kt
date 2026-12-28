@@ -593,6 +593,15 @@ class ActivationPanelScreenTest {
             LiveRegionMode.Polite,
             loadingBar!!.config.getOrNull(SemanticsProperties.LiveRegion),
         )
+        val loadingTextNodes = roots(activity).flatMap { it.walk().toList() }.filter { node ->
+            node.config.getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .any { it.text == "Lendo a ativação deste aparelho…" }
+        }
+        assertTrue(
+            "texto visual de carregamento inicial deve ficar oculto da acessibilidade para evitar anúncio duplicado",
+            loadingTextNodes.isEmpty(),
+        )
 
         settle()
         awaitLoaded(activity)

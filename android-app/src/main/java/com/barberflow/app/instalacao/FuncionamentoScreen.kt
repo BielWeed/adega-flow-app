@@ -329,10 +329,16 @@ internal fun FuncionamentoPanel(
     var timezoneFailureSeq by rememberSaveable { mutableIntStateOf(0) }
     var timezoneCommitSeq by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(executionState, busy, savingZoneId, timezoneFailureSeq, executionFailureSeq) {
-        if (executionState == null || savingZoneId == null || busy) return@LaunchedEffect
+    LaunchedEffect(executionState, busy, savingZoneId, zone.id, timezoneFailureSeq, executionFailureSeq) {
+        val alvo = savingZoneId ?: return@LaunchedEffect
+        if (executionState == null || busy) return@LaunchedEffect
         if (executionFailureSeq < timezoneFailureSeq) {
             timezoneFailureSeq = executionFailureSeq
+            savingZoneId = null
+            if (zone.id == alvo) {
+                timezoneTouched = false
+                selectedZoneId = zone.id
+            }
         } else if (executionFailureSeq != timezoneFailureSeq) {
             savingZoneId = null
         }
@@ -354,8 +360,12 @@ internal fun FuncionamentoPanel(
             if (executionFailureSeq != timezoneFailureSeq) return@LaunchedEffect
             if (executionCommitSeq < timezoneCommitSeq) {
                 timezoneCommitSeq = executionCommitSeq
-            }
-            if (executionCommitSeq != timezoneCommitSeq || zone.id == alvo) {
+                savingZoneId = null
+                if (zone.id == alvo) {
+                    timezoneTouched = false
+                    selectedZoneId = zone.id
+                }
+            } else if (executionCommitSeq != timezoneCommitSeq || zone.id == alvo) {
                 savingZoneId = null
                 timezoneTouched = false
                 selectedZoneId = if (zone.id != zoneIdAtSaveStart && zone.id != alvo) zone.id else alvo

@@ -563,6 +563,7 @@ internal fun ClienteDetalheSheet(
                                     ClientesTextos.DEVOLVIDA
                                 }
                                 ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE -> throw FeedbackNotice(CLIENT_LINKED_ELSEWHERE_MESSAGE)
+                                ReturnToRobotResult.MAINTENANCE -> throw FeedbackNotice(ClientesTextos.AGUARDE_COPIA)
                                 else -> throw FeedbackNotice(ClientesTextos.DEVOLVER_FALHOU)
                             }
                         }

@@ -350,6 +350,27 @@ class SheetNavBars0449Test : ClientesSheetHarness() {
 
         assertTrue("esperava ao menos 9 chamadas a ModalBottomSheet em src/main; encontrou: $chamadas", chamadas.size >= 9)
         assertTrue("ModalBottomSheet sem topoLivreDaFolha() (ficaria com barra invisível no tema escuro): $semHelper", semHelper.isEmpty())
+
+        val corrigirSheet = fontes.first { it.name == "CorrigirConversaSheet.kt" }.readText()
+        assertTrue(
+            "EscolherClienteConteudo em CorrigirConversaSheet.kt deve usar .ladosLivres()",
+            corrigirSheet.contains(".ladosLivres()"),
+        )
+        val semLados = fontes
+            .mapNotNull { arquivo ->
+                val texto = arquivo.readText()
+                val qtdFolhas = extrairArgumentosDeChamadas(texto, "ModalBottomSheet").size
+                if (qtdFolhas == 0) {
+                    null
+                } else {
+                    val qtdLados = Regex("""\.ladosLivres\(\)""").findAll(texto).count()
+                    if (qtdLados < qtdFolhas) "${arquivo.name} (folhas=$qtdFolhas, ladosLivres=$qtdLados)" else null
+                }
+            }
+        assertTrue(
+            "ModalBottomSheet sem .ladosLivres() correspondente no arquivo: $semLados",
+            semLados.isEmpty(),
+        )
     }
 
     private fun extrairArgumentosDeChamadas(codigo: String, nomeFuncao: String): List<Pair<Int, String>> {

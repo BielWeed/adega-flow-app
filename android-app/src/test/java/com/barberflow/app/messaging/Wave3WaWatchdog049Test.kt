@@ -234,6 +234,17 @@ class Wave3WaWatchdog049Test {
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals("aviso vivo na bandeja nao pode ser esquecido por BOOT_COMPLETED tardio", RobotAlertKind.FALHAS.name, state.activeAlertKind)
 
+        // 3b) Mesmo após o aviso vivo sair da bandeja, outro BOOT_COMPLETED no mesmo processo não apaga aviso novo.
+        manager.cancelAll()
+        assertTrue(RobotAlerts(context).raise(RobotAlertKind.DESCONECTADO))
+        manager.cancelAll()
+        RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(
+            "BOOT_COMPLETED repetido apos alerta vivo na bandeja nao pode limpar aviso novo",
+            RobotAlertKind.DESCONECTADO.name,
+            state.activeAlertKind,
+        )
+
         // 4) StoppedWithoutWarning já executou forgetAfterReboot no boot/update: BOOT_COMPLETED tardio não apaga aviso novo.
         manager.cancelAll()
         RobotAlerts.resetBootAlertClearedForTest()

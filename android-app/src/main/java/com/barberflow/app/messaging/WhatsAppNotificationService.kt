@@ -814,16 +814,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
 
     /**
      * Entrega o aviso que a trava de segurança deixou gravado (3 falhas, limite da hora, fim da pausa) FORA dela.
-     * Nunca lança e nunca faz I/O de banco na thread do callback: para pausa da hora, resolve o fuso em [scope].
+     * Nunca lança e nunca faz I/O de banco na thread do callback: checa sem consumir e só retira dentro de [scope].
      */
     private fun deliverPendingAlert() {
         if (serviceDestroyed) return
         try {
-            val signal = settings.takeAlertSignal() ?: return
-            if (signal is AlertSignal.HourlyPause) {
-                scope.launch { deliverSignalWithZone(signal) }
-            } else {
-                RobotAlerts(applicationContext).deliverSignal(settings, signal)
+            if (settings.hasAlertSignal) {
+                scope.launch { deliverPendingAlertSuspend() }
             }
         } catch (error: RuntimeException) {
             Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")

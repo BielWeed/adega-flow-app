@@ -139,7 +139,10 @@ internal class RobotAlerts(
      */
     fun forgetAfterRebootOnce() = synchronized(LOCK) {
         if (bootAlertCleared) return@synchronized
-        if (hasLiveTrayAlert()) return@synchronized
+        if (hasLiveTrayAlert()) {
+            bootAlertCleared = true
+            return@synchronized
+        }
         state.activeAlertKind = null
         state.activeAlertResumeAt = 0L
         bootAlertCleared = true

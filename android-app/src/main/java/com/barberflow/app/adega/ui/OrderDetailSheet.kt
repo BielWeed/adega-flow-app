@@ -71,6 +71,7 @@ import com.barberflow.app.adega.domain.StatusChangeResult
 import com.barberflow.app.conversas.BlockConfirmationDialog
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.MessagingBindingEntity
+import com.barberflow.app.messaging.BlockResult
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.StoreRequestAlerts
@@ -83,6 +84,7 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.topoLivreDaFolha
@@ -576,6 +578,7 @@ internal fun OrderDetailSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
+                .ladosLivres()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
@@ -1147,25 +1150,23 @@ internal fun OrderDetailSheet(
                                 showNotice(message, isWarning = true)
                             },
                         ) {
-                            val freshBinding = db.dao().messagingBinding(conversationIdToBlock)
-                                ?: throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
-                            val freshClient = expectedClientId?.let { db.dao().client(it) }
-                            orderBlockUnavailableMessage(
-                                order = order.copy(conversationId = conversationIdToBlock, clientId = expectedClientId),
-                                bindings = listOf(freshBinding),
-                                clientAnonymizedOrMissing = freshClient == null || freshClient.anonymizedAt != null,
-                            )?.let { throw FeedbackNotice(it) }
-                            val blocked = finishDespiteRotation {
+                            val clientIdToMatch = expectedClientId
+                                ?: throw FeedbackNotice(ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE)
+                            val blockResult = finishDespiteRotation {
                                 ConversationBindings(
                                     db,
                                     onLeftWaiting = { StoreRequestAlerts(appContext).ownerReturned(it) },
                                     onLabelBlockedConfirmations = { blockedClientId, confirmations ->
                                         recordUnsentConfirmationWarning(db, messagingSettings, blockedClientId, confirmations)
                                     },
-                                ).block(conversationIdToBlock)
+                                ).blockIfOwnedBy(conversationIdToBlock, clientIdToMatch)
                             }
-                            if (!blocked) {
-                                throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
+                            when (blockResult) {
+                                BlockResult.BLOCKED -> Unit
+                                BlockResult.NOT_FOUND -> throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
+                                BlockResult.RELINKED -> throw FeedbackNotice(ORDER_CONVERSATION_RELINKED_MESSAGE)
+                                BlockResult.CLIENT_ERASED -> throw FeedbackNotice(ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE)
+                                BlockResult.MAINTENANCE -> throw FeedbackNotice(ORDER_MAINTENANCE_MESSAGE)
                             }
                             executionState?.markCommitted()
                             val aviso = "Conversa bloqueada. Para desbloquear, abra Clientes › Bloqueados."
@@ -1308,6 +1309,7 @@ private fun OrderLoadErrorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
