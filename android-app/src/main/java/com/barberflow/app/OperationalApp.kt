@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -64,6 +65,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
@@ -137,6 +139,179 @@ internal fun <T> safeDatabaseFlow(
     if (error is CancellationException) throw error
     if (error !is Exception) throw error
     onFailure()
+}
+
+internal fun <T> distinctSafeDatabaseFlow(
+    create: () -> Flow<T>,
+    onFailure: () -> Unit = {},
+): Flow<T> = safeDatabaseFlow(
+    create = { create().distinctUntilChanged() },
+    onFailure = onFailure,
+)
+
+internal enum class OpenRequestChannel {
+    UPDATES,
+    ACTIVATION,
+    ROBO_GUIA,
+    BATERIA,
+    TAB,
+}
+
+internal data class OpenRequestTrackerState(
+    val nextOrder: Int = 0,
+    val seenUpdates: Int = 0,
+    val orderUpdates: Int = 0,
+    val seenActivation: Int = 0,
+    val orderActivation: Int = 0,
+    val seenRoboGuia: Int = 0,
+    val orderRoboGuia: Int = 0,
+    val seenBateria: Int = 0,
+    val orderBateria: Int = 0,
+    val seenTab: Int = 0,
+    val orderTab: Int = 0,
+) {
+    fun observe(
+        openUpdatesRequest: Int,
+        openActivationRequest: Int,
+        openRoboGuiaRequest: Int,
+        openBateriaRequest: Int,
+        openTabRequest: Int,
+    ): OpenRequestTrackerState {
+        val newlySeen = buildList {
+            if (openUpdatesRequest > seenUpdates) add(OpenRequestChannel.UPDATES to openUpdatesRequest)
+            if (openActivationRequest > seenActivation) add(OpenRequestChannel.ACTIVATION to openActivationRequest)
+            if (openRoboGuiaRequest > seenRoboGuia) add(OpenRequestChannel.ROBO_GUIA to openRoboGuiaRequest)
+            if (openBateriaRequest > seenBateria) add(OpenRequestChannel.BATERIA to openBateriaRequest)
+            if (openTabRequest > seenTab) add(OpenRequestChannel.TAB to openTabRequest)
+        }.sortedBy { it.second }
+        if (newlySeen.isEmpty()) return this
+        var next = nextOrder
+        var sUpdates = seenUpdates
+        var oUpdates = orderUpdates
+        var sActivation = seenActivation
+        var oActivation = orderActivation
+        var sRoboGuia = seenRoboGuia
+        var oRoboGuia = orderRoboGuia
+        var sBateria = seenBateria
+        var oBateria = orderBateria
+        var sTab = seenTab
+        var oTab = orderTab
+        for ((channel, value) in newlySeen) {
+            next += 1
+            when (channel) {
+                OpenRequestChannel.UPDATES -> {
+                    sUpdates = value
+                    oUpdates = next
+                }
+                OpenRequestChannel.ACTIVATION -> {
+                    sActivation = value
+                    oActivation = next
+                }
+                OpenRequestChannel.ROBO_GUIA -> {
+                    sRoboGuia = value
+                    oRoboGuia = next
+                }
+                OpenRequestChannel.BATERIA -> {
+                    sBateria = value
+                    oBateria = next
+                }
+                OpenRequestChannel.TAB -> {
+                    sTab = value
+                    oTab = next
+                }
+            }
+        }
+        return OpenRequestTrackerState(
+            nextOrder = next,
+            seenUpdates = sUpdates,
+            orderUpdates = oUpdates,
+            seenActivation = sActivation,
+            orderActivation = oActivation,
+            seenRoboGuia = sRoboGuia,
+            orderRoboGuia = oRoboGuia,
+            seenBateria = sBateria,
+            orderBateria = oBateria,
+            seenTab = sTab,
+            orderTab = oTab,
+        )
+    }
+
+    fun latestPendingDestination(
+        openUpdatesRequest: Int,
+        handledOpenUpdatesRequest: Int,
+        openActivationRequest: Int,
+        handledOpenActivationRequest: Int,
+        openRoboGuiaRequest: Int,
+        handledOpenRoboGuiaRequest: Int,
+        openBateriaRequest: Int,
+        handledOpenBateriaRequest: Int,
+        openTabRequest: Int,
+        handledOpenTabRequest: Int,
+        openTab: MainTab?,
+    ): Destination? {
+        var winningOrder = Int.MIN_VALUE
+        var winningDestination: Destination? = null
+        fun consider(order: Int, destination: Destination) {
+            if (order >= winningOrder) {
+                winningOrder = order
+                winningDestination = destination
+            }
+        }
+        if (openUpdatesRequest > handledOpenUpdatesRequest) {
+            consider(orderUpdates, Destination.InstalacaoItem(InstallItem.ATUALIZACOES))
+        }
+        if (openActivationRequest > handledOpenActivationRequest) {
+            consider(orderActivation, Destination.InstalacaoItem(InstallItem.ATIVACAO))
+        }
+        if (openRoboGuiaRequest > handledOpenRoboGuiaRequest) {
+            consider(orderRoboGuia, Destination.RoboGuia)
+        }
+        if (openBateriaRequest > handledOpenBateriaRequest) {
+            consider(orderBateria, Destination.Bateria)
+        }
+        if (openTabRequest > handledOpenTabRequest && openTab != null) {
+            consider(orderTab, Destination.Tab(openTab))
+        }
+        return winningDestination
+    }
+
+    fun encode(): IntArray = intArrayOf(
+        nextOrder,
+        seenUpdates,
+        orderUpdates,
+        seenActivation,
+        orderActivation,
+        seenRoboGuia,
+        orderRoboGuia,
+        seenBateria,
+        orderBateria,
+        seenTab,
+        orderTab,
+    )
+
+    companion object {
+        fun decode(raw: IntArray?): OpenRequestTrackerState {
+            if (raw == null || raw.size != 11) return OpenRequestTrackerState()
+            return OpenRequestTrackerState(
+                nextOrder = raw[0],
+                seenUpdates = raw[1],
+                orderUpdates = raw[2],
+                seenActivation = raw[3],
+                orderActivation = raw[4],
+                seenRoboGuia = raw[5],
+                orderRoboGuia = raw[6],
+                seenBateria = raw[7],
+                orderBateria = raw[8],
+                seenTab = raw[9],
+                orderTab = raw[10],
+            )
+        }
+
+        val Saver: Saver<OpenRequestTrackerState, IntArray> = Saver(
+            save = { it.encode() },
+            restore = { decode(it) },
+        )
+    }
 }
 
 internal class OperationalDataFlows(
@@ -225,8 +400,8 @@ internal fun OperationalApp(
     var dbReadFailed by remember(db, dataFlows) { mutableStateOf(false) }
     var dbRetry by remember(db, dataFlows) { mutableIntStateOf(0) }
     val onDbFailure: () -> Unit = { dbReadFailed = true }
-    val clientsOrNull: List<ClientEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.clients, onDbFailure) }.collectAsState(initial = null)
-    val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { safeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
+    val clientsOrNull: List<ClientEntity>? by remember(dataFlows, dbRetry) { distinctSafeDatabaseFlow(dataFlows.clients, onDbFailure) }.collectAsState(initial = null)
+    val messagingBindingsOrNull: List<MessagingBindingEntity>? by remember(dataFlows, dbRetry) { distinctSafeDatabaseFlow(dataFlows.messagingBindings, onDbFailure) }.collectAsState(initial = null)
     // Leitura OPCIONAL (só alimenta o cartão "Esperando atendimento"): se a tabela das conversas falhar, o cartão some e o
     // app segue, em vez de virar a tela cheia de "Não deu para abrir seus dados". Só esta leitura falha em silêncio de propósito,
     // mas Clientes avisa: o estado de cada conversa vem dela, e a lista sem ele não seria confiável.
@@ -246,13 +421,13 @@ internal fun OperationalApp(
     val conversationsOrNull: List<ConversationSessionEntity>? by remember(dataFlows, dbRetry) {
         val seq = retrySeq
         safeDatabaseFlow(
-            create = { dataFlows.conversations().onEach { conversationsFailed = false; retryAnswered = seq } },
+            create = { dataFlows.conversations().distinctUntilChanged().onEach { conversationsFailed = false; retryAnswered = seq } },
             onFailure = { conversationsFailed = true; retryAnswered = seq },
         )
     }.collectAsState(initial = null)
     val botSettingsState: LoadedBotSettings by remember(dataFlows, dbRetry) {
         safeDatabaseFlow(
-            { dataFlows.settings().map { entity -> LoadedBotSettings(loaded = true, entity = entity) } },
+            { dataFlows.settings().distinctUntilChanged().map { entity -> LoadedBotSettings(loaded = true, entity = entity) } },
             onDbFailure,
         )
     }.collectAsState(initial = LoadedBotSettings(loaded = false, entity = null))
@@ -329,9 +504,35 @@ internal fun OperationalApp(
             executionState.detach(compositionTelaId)
         }
     }
+    var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenActivationRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenRoboGuiaRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenBateriaRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledOpenTabRequest by rememberSaveable { mutableIntStateOf(0) }
+    var openRequestTracker by rememberSaveable(stateSaver = OpenRequestTrackerState.Saver) {
+        mutableStateOf(OpenRequestTrackerState())
+    }
+    // Se a notificação chegou durante uma gravação, preserva o aviso de erro/atenção que nascer dela ao navegar.
+    var deferredNotificationFeedbackSeq by rememberSaveable { mutableIntStateOf(-1) }
+    fun hasPendingOpenRequest(): Boolean =
+        openUpdatesRequest > handledOpenUpdatesRequest ||
+            openActivationRequest > handledOpenActivationRequest ||
+            openRoboGuiaRequest > handledOpenRoboGuiaRequest ||
+            openBateriaRequest > handledOpenBateriaRequest ||
+            openTabRequest > handledOpenTabRequest
+    fun hasPendingNotificationNavigation(): Boolean =
+        openUpdatesRequest > handledOpenUpdatesRequest ||
+            openActivationRequest > handledOpenActivationRequest ||
+            openRoboGuiaRequest > handledOpenRoboGuiaRequest ||
+            openBateriaRequest > handledOpenBateriaRequest ||
+            (openTabRequest > handledOpenTabRequest && openTab != null)
     LaunchedEffect(executionState, executionState.pendingFeedback, hostStarted) {
         if (!hostStarted) return@LaunchedEffect
         executionState.consumePendingFeedback()?.let { (message, kind) ->
+            // Se o erro pendente chega junto de um aviso aguardando navegação, marca antes de subir feedbackSeq.
+            if (hasPendingNotificationNavigation() && deferredNotificationFeedbackSeq < 0) {
+                deferredNotificationFeedbackSeq = feedbackSeq
+            }
             currentShowFeedback(message, kind)
         }
     }
@@ -405,42 +606,69 @@ internal fun OperationalApp(
         nav = next
         clearFeedback()
     }
-    // Toque na notificação "versão nova" (MainActivity): abre a tela de atualizar uma vez por toque.
-    var handledOpenUpdatesRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(openUpdatesRequest) {
-        if (openUpdatesRequest > handledOpenUpdatesRequest) {
-            handledOpenUpdatesRequest = openUpdatesRequest
-            go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)))
+    fun applyNotificationNavigation(target: AppNavigationState) {
+        restoreUriText = null
+        val keepErrorFeedback = deferredNotificationFeedbackSeq >= 0 &&
+            feedbackSeq > deferredNotificationFeedbackSeq &&
+            feedback.isNotEmpty() &&
+            feedbackKind != FeedbackKind.SUCCESS
+        if (!hasPendingOpenRequest()) {
+            deferredNotificationFeedbackSeq = -1
+        }
+        if (keepErrorFeedback) {
+            nav = target
+        } else {
+            go(target)
         }
     }
-    var handledOpenActivationRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(openActivationRequest) {
-        if (openActivationRequest > handledOpenActivationRequest) {
-            handledOpenActivationRequest = openActivationRequest
-            go(nav.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)))
+    // Toques em notificações (MainActivity): preserva ordem monotônica de chegada enquanto gravação/aviso está pendente.
+    val waitingForNotification = busy || executionState.pendingFeedback != null
+    LaunchedEffect(
+        openUpdatesRequest,
+        openActivationRequest,
+        openRoboGuiaRequest,
+        openBateriaRequest,
+        openTabRequest,
+        openTab,
+        waitingForNotification,
+    ) {
+        val updatedTracker = openRequestTracker.observe(
+            openUpdatesRequest = openUpdatesRequest,
+            openActivationRequest = openActivationRequest,
+            openRoboGuiaRequest = openRoboGuiaRequest,
+            openBateriaRequest = openBateriaRequest,
+            openTabRequest = openTabRequest,
+        )
+        if (updatedTracker != openRequestTracker) {
+            openRequestTracker = updatedTracker
         }
-    }
-    var handledOpenRoboGuiaRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(openRoboGuiaRequest) {
-        if (openRoboGuiaRequest > handledOpenRoboGuiaRequest) {
-            handledOpenRoboGuiaRequest = openRoboGuiaRequest
-            go(nav.navigate(Destination.RoboGuia))
+        if (!hasPendingOpenRequest()) return@LaunchedEffect
+        if (waitingForNotification) {
+            if (deferredNotificationFeedbackSeq < 0) deferredNotificationFeedbackSeq = feedbackSeq
+            return@LaunchedEffect
         }
-    }
-    var handledOpenBateriaRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(openBateriaRequest) {
-        if (openBateriaRequest > handledOpenBateriaRequest) {
-            handledOpenBateriaRequest = openBateriaRequest
-            go(nav.navigate(Destination.Bateria))
-        }
-    }
-    // Toque na notificação de cliente ou de pedido (MainActivity): abre a aba pedida, uma vez por toque.
-    var handledOpenTabRequest by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(openTabRequest) {
-        if (openTabRequest > handledOpenTabRequest) {
-            handledOpenTabRequest = openTabRequest
-            val tab = openTab
-            if (tab != null) go(nav.navigate(Destination.Tab(tab)))
+        val target = updatedTracker.latestPendingDestination(
+            openUpdatesRequest = openUpdatesRequest,
+            handledOpenUpdatesRequest = handledOpenUpdatesRequest,
+            openActivationRequest = openActivationRequest,
+            handledOpenActivationRequest = handledOpenActivationRequest,
+            openRoboGuiaRequest = openRoboGuiaRequest,
+            handledOpenRoboGuiaRequest = handledOpenRoboGuiaRequest,
+            openBateriaRequest = openBateriaRequest,
+            handledOpenBateriaRequest = handledOpenBateriaRequest,
+            openTabRequest = openTabRequest,
+            handledOpenTabRequest = handledOpenTabRequest,
+            openTab = openTab,
+        )
+        if (openUpdatesRequest > handledOpenUpdatesRequest) handledOpenUpdatesRequest = openUpdatesRequest
+        if (openActivationRequest > handledOpenActivationRequest) handledOpenActivationRequest = openActivationRequest
+        if (openRoboGuiaRequest > handledOpenRoboGuiaRequest) handledOpenRoboGuiaRequest = openRoboGuiaRequest
+        if (openBateriaRequest > handledOpenBateriaRequest) handledOpenBateriaRequest = openBateriaRequest
+        if (openTabRequest > handledOpenTabRequest) handledOpenTabRequest = openTabRequest
+        if (target != null) {
+            applyNotificationNavigation(nav.navigate(target))
+        } else if (!hasPendingOpenRequest()) {
+            deferredNotificationFeedbackSeq = -1
         }
     }
     val navigate: (Destination) -> Unit = { go(nav.navigate(it)) }
@@ -675,11 +903,13 @@ private const val EXPORT_COPY_BUFFER_BYTES = 16 * 1024
 private const val EXPORT_TEMP_PREFIX = "barber-flow-export-"
 private const val EXPORT_TEMP_SUFFIX = ".json.tmp"
 internal const val EXPORT_TEMP_MAX_AGE_MS = 60L * 60L * 1_000L
+internal const val FUTURE_EXPORT_TEMP_TOLERANCE_MS = 5L * 60L * 1_000L
 
 internal fun purgeStaleExportTempFiles(
     cacheDir: File,
     nowMs: Long = System.currentTimeMillis(),
     maxAgeMs: Long = EXPORT_TEMP_MAX_AGE_MS,
+    futureToleranceMs: Long = FUTURE_EXPORT_TEMP_TOLERANCE_MS,
 ) {
     val entries = runCatching { cacheDir.listFiles() }.getOrNull() ?: return
     for (entry in entries) {
@@ -690,7 +920,10 @@ internal fun purgeStaleExportTempFiles(
         }.getOrDefault(false)
         if (!isExportTemp) continue
         val lastModified = runCatching { entry.lastModified() }.getOrDefault(0L)
-        if (lastModified > 0L && nowMs > lastModified && nowMs - lastModified > maxAgeMs) {
+        if (lastModified <= 0L) continue
+        val tooOld = nowMs > lastModified && nowMs - lastModified > maxAgeMs
+        val tooFarInFuture = lastModified > nowMs && lastModified - nowMs > futureToleranceMs
+        if (tooOld || tooFarInFuture) {
             runCatching { entry.delete() }
         }
     }

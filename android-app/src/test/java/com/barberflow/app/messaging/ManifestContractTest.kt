@@ -256,6 +256,71 @@ class ManifestContractTest {
         assertTrue("device-transfer deve excluir domain=root path=.", hasRootExclude("device-transfer"))
     }
 
+    @Test fun `strings xml defines Adega Flow app and notification listener labels`() {
+        val stringsFile = File(moduleDir, "src/main/res/values/strings.xml")
+        assertTrue("falta android-app/src/main/res/values/strings.xml", stringsFile.isFile)
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val doc = factory.newDocumentBuilder().parse(stringsFile)
+        val stringNodes = doc.getElementsByTagName("string")
+        val stringElements = (0 until stringNodes.length).map { stringNodes.item(it) as Element }
+        val names = stringElements.map { it.getAttribute("name") }
+        assertEquals("nomes duplicados em strings.xml", names.size, names.toSet().size)
+        val strings = stringElements.associate { it.getAttribute("name") to it.textContent }
+        assertEquals("Adega Flow", strings["app_name"])
+        assertEquals("Adega Flow — mensagens", strings["notification_listener_label"])
+    }
+
+    @Test fun `styles xml and values v31 use Adega Flow theme colors and splash screen background`() {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+
+        fun themeItems(file: File): Map<String, Element> {
+            assertTrue("falta ${file.path}", file.isFile)
+            val doc = factory.newDocumentBuilder().parse(file)
+            val styles = doc.getElementsByTagName("style")
+            val theme = (0 until styles.length)
+                .map { styles.item(it) as Element }
+                .firstOrNull { it.getAttribute("name") == "Theme.BarberFlow" }
+                ?: error("Theme.BarberFlow não está em ${file.path}")
+            assertEquals("android:style/Theme.Material.Light.NoActionBar", theme.getAttribute("parent"))
+            val itemNodes = theme.getElementsByTagName("item")
+            return (0 until itemNodes.length)
+                .map { itemNodes.item(it) as Element }
+                .associateBy { it.getAttribute("name") }
+        }
+
+        val baseItems = themeItems(File(moduleDir, "src/main/res/values/styles.xml"))
+        assertEquals("sans", baseItems.getValue("android:fontFamily").textContent.trim())
+        assertEquals("#8E2A3B", baseItems.getValue("android:colorAccent").textContent.trim())
+        assertEquals("#F7F5F1", baseItems.getValue("android:windowBackground").textContent.trim())
+        val forceDark = baseItems.getValue("android:forceDarkAllowed")
+        assertEquals("false", forceDark.textContent.trim())
+        assertEquals("29", forceDark.getAttributeNS(TOOLS_NS, "targetApi"))
+
+        val v31Items = themeItems(File(moduleDir, "src/main/res/values-v31/styles.xml"))
+        assertEquals("sans", v31Items.getValue("android:fontFamily").textContent.trim())
+        assertEquals("#8E2A3B", v31Items.getValue("android:colorAccent").textContent.trim())
+        assertEquals("#F7F5F1", v31Items.getValue("android:windowBackground").textContent.trim())
+        assertEquals("false", v31Items.getValue("android:forceDarkAllowed").textContent.trim())
+        assertEquals("#F7F5F1", v31Items.getValue("android:windowSplashScreenBackground").textContent.trim())
+    }
+
+    @Test fun `manifest references string labels disables fullBackupContent and disables predictive back`() {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val manifestDoc = factory.newDocumentBuilder().parse(File(moduleDir, "src/main/AndroidManifest.xml"))
+        val app = manifestDoc.getElementsByTagName("application").item(0) as Element
+        assertEquals("false", app.getAttributeNS(ANDROID_NS, "allowBackup"))
+        assertEquals("false", app.getAttributeNS(ANDROID_NS, "fullBackupContent"))
+        assertEquals("false", app.getAttributeNS(ANDROID_NS, "enableOnBackInvokedCallback"))
+        assertEquals("@string/app_name", app.getAttributeNS(ANDROID_NS, "label"))
+        assertEquals("@drawable/ic_adega_flow", app.getAttributeNS(ANDROID_NS, "icon"))
+        val services = manifestDoc.getElementsByTagName("service")
+        val listener = (0 until services.length)
+            .map { services.item(it) as Element }
+            .firstOrNull { it.getAttributeNS(ANDROID_NS, "name") == ".messaging.WhatsAppNotificationService" }
+            ?: error("WhatsAppNotificationService não está no manifesto")
+        assertEquals("@string/notification_listener_label", listener.getAttributeNS(ANDROID_NS, "label"))
+    }
+
     companion object {
         private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
         private const val TOOLS_NS = "http://schemas.android.com/tools"
