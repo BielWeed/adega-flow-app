@@ -58,7 +58,6 @@ internal class AndroidKeyStoreSecretBox(
     private val prefix: String = MessagingSettings.DISMISSED_ENCRYPTED_PREFIX,
 ) : SecretBox, ByteSecretBox {
     private val aadBytes = aad.toByteArray(Charsets.UTF_8)
-    @Volatile private var testOnlyEphemeralKey: SecretKey? = null
 
     override fun encrypt(plaintext: String): String? {
         return try {
@@ -151,7 +150,7 @@ internal class AndroidKeyStoreSecretBox(
             keyStore.getKey(keyAlias, null) as? SecretKey
         } catch (error: Exception) {
             if (isRobolectricTestRuntime) {
-                testOnlyEphemeralKey
+                testOnlyEphemeralKeys[keyAlias]
             } else {
                 throw error
             }
@@ -178,9 +177,9 @@ internal class AndroidKeyStoreSecretBox(
     }
 
     private fun getOrCreateTestOnlyKey(): SecretKey {
-        testOnlyEphemeralKey?.let { return it }
+        testOnlyEphemeralKeys[keyAlias]?.let { return it }
         return KeyGenerator.getInstance("AES").apply { init(256, secureRandom) }.generateKey()
-            .also { testOnlyEphemeralKey = it }
+            .also { testOnlyEphemeralKeys[keyAlias] = it }
     }
 
     companion object {
@@ -192,6 +191,7 @@ internal class AndroidKeyStoreSecretBox(
         // Trava folha: nunca adquire operationalLock nem BlindWindowNotice.LOCK.
         private val keyLock = Any()
         private val secureRandom = SecureRandom()
+        private val testOnlyEphemeralKeys = HashMap<String, SecretKey>()
 
         // Robolectric 4.14 não inclui provedor AndroidKeyStore (chegou no 4.19); em testes JVM usa chave AES-256-GCM
         // efêmera em memória (nunca texto claro em disco). Em APK de produção a classe RuntimeEnvironment não existe.
@@ -550,7 +550,9 @@ class MessagingSettings internal constructor(
         val cleanConversationIds = conversationIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         if (cleanClientIds.isEmpty() && cleanConversationIds.isEmpty()) return@synchronized 0
 
-        val existing = readDismissedConfirmationWarnings()
+        val readResult = readDismissedConfirmationWarningsResult()
+        val decryptFailed = readResult is ReadDismissedWarningsResult.DecryptFailed
+        val existing = (readResult as? ReadDismissedWarningsResult.Loaded)?.items.orEmpty()
         val (removedWarnings, remainingWarnings) = existing.partition { warning ->
             (warning.clientId != null && warning.clientId in cleanClientIds) ||
                 (warning.conversationId != null && warning.conversationId in cleanConversationIds)
@@ -561,10 +563,14 @@ class MessagingSettings internal constructor(
         val removeDiagnostic = (diagnosticClientId != null && diagnosticClientId in cleanClientIds) ||
             (diagnosticConversationId != null && diagnosticConversationId in cleanConversationIds)
 
-        if (removedWarnings.isEmpty() && !removeDiagnostic) return@synchronized 0
+        if (!decryptFailed && removedWarnings.isEmpty() && !removeDiagnostic) return@synchronized 0
 
         val editor = preferences.edit()
-        if (removedWarnings.isNotEmpty()) {
+        if (decryptFailed) {
+            // LGPD (fail-closed): não é possível confirmar se o conteúdo cifrado ilegível pertence ao cliente apagado.
+            Log.w(TAG, "avisos de confirmação ilegíveis removidos durante apagamento LGPD")
+            editor.remove(KEY_DISMISSED_CONFIRMATIONS)
+        } else if (removedWarnings.isNotEmpty()) {
             if (remainingWarnings.isEmpty()) {
                 editor.remove(KEY_DISMISSED_CONFIRMATIONS)
             } else {
@@ -582,7 +588,8 @@ class MessagingSettings internal constructor(
             clearDiagnostic(editor)
         }
         check(editor.commit())
-        removedWarnings.size + if (removeDiagnostic) 1 else 0
+        val removedCount = if (decryptFailed) 1 else removedWarnings.size
+        removedCount + if (removeDiagnostic) 1 else 0
     }
 
     private fun clearDiagnostic(editor: SharedPreferences.Editor): SharedPreferences.Editor =
@@ -1050,15 +1057,25 @@ class MessagingSettings internal constructor(
         check(editor.commit())
     }
 
-    private fun readDismissedConfirmationWarnings(): List<DismissedConfirmationWarning> {
-        val raw = preferences.getString(KEY_DISMISSED_CONFIRMATIONS, null) ?: return emptyList()
-        if (raw.isBlank()) return emptyList()
-        val jsonText = if (raw.startsWith(DISMISSED_ENCRYPTED_PREFIX)) {
+    private sealed interface ReadDismissedWarningsResult {
+        data class Loaded(val items: List<DismissedConfirmationWarning>) : ReadDismissedWarningsResult
+        data object DecryptFailed : ReadDismissedWarningsResult
+    }
+
+    private fun readDismissedConfirmationWarnings(): List<DismissedConfirmationWarning> =
+        (readDismissedConfirmationWarningsResult() as? ReadDismissedWarningsResult.Loaded)?.items.orEmpty()
+
+    private fun readDismissedConfirmationWarningsResult(): ReadDismissedWarningsResult {
+        val raw = preferences.getString(KEY_DISMISSED_CONFIRMATIONS, null)
+            ?: return ReadDismissedWarningsResult.Loaded(emptyList())
+        if (raw.isBlank()) return ReadDismissedWarningsResult.Loaded(emptyList())
+        val isEncrypted = raw.startsWith(DISMISSED_ENCRYPTED_PREFIX)
+        val jsonText = if (isEncrypted) {
             try {
                 secretBox.decrypt(raw)
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui decifrar avisos de confirmação: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-                return emptyList()
+                return ReadDismissedWarningsResult.DecryptFailed
             }
         } else {
             // Legado em texto claro: leitura transparente para migração; a próxima escrita regrava cifrado.
@@ -1066,7 +1083,7 @@ class MessagingSettings internal constructor(
         }
         return try {
             val array = JSONArray(jsonText)
-            buildList(array.length()) {
+            val items = buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
                     val message = obj.optString("message", "").trim()
@@ -1105,9 +1122,14 @@ class MessagingSettings internal constructor(
                     }
                 }
             }
+            ReadDismissedWarningsResult.Loaded(items)
         } catch (error: Exception) {
             Log.w(TAG, "não consegui ler avisos de confirmação: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-            emptyList()
+            if (isEncrypted) {
+                ReadDismissedWarningsResult.DecryptFailed
+            } else {
+                ReadDismissedWarningsResult.Loaded(emptyList())
+            }
         }
     }
 

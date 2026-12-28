@@ -454,9 +454,11 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         runBlocking { db.dao().saveClient(clienteNoBanco(bruno.id)!!.copy(name = "Cliente removido", phone = "", anonymizedAt = agora - 1)) }
         digitar("Nome", "Bruno de Volta")
         clicar("Salvar cliente")
-        esperar("a recusa aparece") { texts().contains("Este cliente teve os dados apagados e não pode ser editado.") }
+        esperar("a folha fechou e a recusa chegou ao host") { !aberta && avisosDoTopo.isNotEmpty() }
+        assertEquals(listOf("Este cliente teve os dados apagados e não pode ser editado."), avisosDoTopo.toList())
+        assertTrue("a recusa não deve virar sucesso em mensagens", mensagens.isEmpty())
         assertEquals("Cliente removido", clienteNoBanco(bruno.id)?.name)
-        assertTrue(aberta)
+        assertFalse(aberta)
     }
 
     @Test

@@ -58,6 +58,7 @@ set "FROM_BUILD="
 if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
 if not exist "%ROOT%gradlew.bat" goto :tool_check_dist
 if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_rebuild
+if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_rebuild
 set "AF_ROOT=%ROOT%"
 set "AF_REPO_JAR=%REPO_TOOL%\lib\license-tool.jar"
 set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

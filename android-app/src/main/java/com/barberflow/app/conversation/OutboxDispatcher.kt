@@ -26,6 +26,7 @@ import kotlin.coroutines.CoroutineContext
 class OutboxSend(
     val outboxId: String,
     val partnerIds: List<String> = emptyList(),
+    @Volatile var trayUnreadable: Boolean = false,
 ) : AbstractCoroutineContextElement(OutboxSend) {
     companion object Key : CoroutineContext.Key<OutboxSend>
 }
@@ -139,10 +140,12 @@ class OutboxDispatcher(
             // o estado real (SENT etc.) e só depois devolve o cancelamento. Sem resultado, segue incerto como antes.
             var delivered: SendResult? = null
             var cancelledAfterResult: CancellationException? = null
-            val result = try { withContext(OutboxSend(id, partners.map { it.id })) { adapter.send(message.conversationId, body).also { delivered = it } } }
+            val outboxSend = OutboxSend(id, partners.map { it.id })
+            val result = try { withContext(outboxSend) { adapter.send(message.conversationId, body).also { delivered = it } } }
             catch (cancelled: CancellationException) { cancelledAfterResult = cancelled; delivered ?: throw cancelled }
             catch (_: Exception) { return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.") }
             val quotaBlocked = MessagingSettings.isQuotaUnavailable(result)
+            val trayUnreadable = outboxSend.trayUnreadable && result is SendResult.Unavailable && !quotaBlocked
             val canRetryUnavailable = retryUnavailable && !quotaBlocked && !cancelOnUnavailable && result is SendResult.Unavailable
             // Não nulo: uma parceira caiu no meio do envio; tentar já de novo com estas que sobraram.
             val survivingPartners: List<String>? = withContext(NonCancellable) {
@@ -161,6 +164,15 @@ class OutboxDispatcher(
                             partner.id.takeIf { dao.unclaimOutboxForRetry(it, 0L) == 1 }
                         }
                         survived.takeIf { mainBack && it.size < partners.size }
+                    } else if (trayUnreadable && retryUnavailable && !cancelOnUnavailable) {
+                        // Falha transitória de IPC dentro de `adapter.send`: devolve sem queimar tentativa nem virar FAILED.
+                        val next = Math.addExact(now(), 1_000L)
+                        if (bodyOverwritten) dao.setClaimedOutboxBody(id, message.body)
+                        dao.unclaimOutboxForRetry(id, next)
+                        for (partner in partners) {
+                            dao.unclaimOutboxForRetry(partner.id, next)
+                        }
+                        null
                     } else if (canRetryUnavailable && (message.attempts < 2 || partners.any { it.attempts < 2 })) {
                         // Avalia tentativa por linha: uma confirmação parceira esgotada vira FAILED sem encerrar
                         // a linha principal (ex.: aviso `handoff:`) que ainda tem tentativas disponíveis.

@@ -504,8 +504,12 @@ class EraseClientClosedOrdersAndStatusTest {
         assertNull("aviso dispensado nao pode renotificar", shadowOf(notificationManager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
         assertFalse(blindPrefs.getBoolean("post_pending", true))
         val remainingEntries = blindPrefs.getString("entries", "").orEmpty()
-        assertTrue(remainingEntries.contains(chatJoao))
-        assertFalse(remainingEntries.contains(chatMaria))
+        val remainingIds = notice.readEntries().map { it.first }
+        assertTrue(remainingIds.contains(chatJoao))
+        assertFalse(remainingIds.contains(chatMaria))
+        if (remainingEntries.isNotEmpty()) {
+            assertTrue(remainingEntries.startsWith(BlindWindowNotice.ENCRYPTED_PREFIX))
+        }
 
         // Aviso ativo porem fora de PENDING_MAX_AGE_MS: cancela Maria e nao renotifica.
         assertTrue(notice.record(windowFrom, chatMaria, "Maria Teste"))

@@ -1095,6 +1095,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             eventReceivedAt = effectiveReceivedAt,
             blindFrom = blindFrom,
             blindUntil = blindUntil,
+            onTrayUnreadable = { trayUnreadableSeen.set(true) },
         )
         // O MESMO motor decide o que o processador atende e o que o reenvio considera.
         val engine = ProductionOrderEngine
@@ -1148,7 +1149,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 val stillNeedsLateSweep = result == null || (
                     result is SendResult.Unavailable &&
                         !MessagingSettings.isQuotaUnavailable(result) &&
-                        findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) != null
+                        (
+                            findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) != null ||
+                                processor.hasUnsentConfirmation(batch.identityHash, null)
+                            )
                     )
                 if (stillNeedsLateSweep && authorized()) {
                     scheduleTraySweep()

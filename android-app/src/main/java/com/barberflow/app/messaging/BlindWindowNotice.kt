@@ -131,7 +131,18 @@ internal class BlindWindowNotice internal constructor(
         try {
             val ids = conversationIds.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             if (ids.isEmpty()) return@synchronized false
-            val entries = readEntries()
+            val readResult = readEntriesResult()
+            if (readResult is ParseEntriesResult.DecryptFailed) {
+                // LGPD (fail-closed): não é possível provar que o blob cifrado ilegível não contém o cliente apagado.
+                Log.w(TAG, "aviso de clientes sem resposta ilegível limpo durante apagamento LGPD")
+                cancelScheduledPostLocked()
+                deliveryGeneration += 1L
+                clearGeneration += 1L
+                cancelNotification()
+                preferences.edit().clear().commit()
+                return@synchronized true
+            }
+            val entries = (readResult as ParseEntriesResult.Loaded).items
             if (entries.isEmpty()) return@synchronized false
             val remaining = entries.filterNot { it.first in ids }
             if (remaining.size == entries.size) return@synchronized false
@@ -327,17 +338,29 @@ internal class BlindWindowNotice internal constructor(
         )
     }
 
-    internal fun readEntries(): List<Pair<String, String>> =
-        parseEntries(preferences.getString(KEY_ENTRIES, null))
+    private sealed interface ParseEntriesResult {
+        data class Loaded(val items: List<Pair<String, String>>) : ParseEntriesResult
+        data object DecryptFailed : ParseEntriesResult
+    }
 
-    private fun parseEntries(raw: String?): List<Pair<String, String>> {
-        if (raw.isNullOrBlank()) return emptyList()
-        val jsonText = if (raw.startsWith(ENCRYPTED_PREFIX)) {
+    internal fun readEntries(): List<Pair<String, String>> =
+        (readEntriesResult() as? ParseEntriesResult.Loaded)?.items.orEmpty()
+
+    private fun readEntriesResult(): ParseEntriesResult =
+        parseEntriesResult(preferences.getString(KEY_ENTRIES, null))
+
+    private fun parseEntries(raw: String?): List<Pair<String, String>> =
+        (parseEntriesResult(raw) as? ParseEntriesResult.Loaded)?.items.orEmpty()
+
+    private fun parseEntriesResult(raw: String?): ParseEntriesResult {
+        if (raw.isNullOrBlank()) return ParseEntriesResult.Loaded(emptyList())
+        val isEncrypted = raw.startsWith(ENCRYPTED_PREFIX)
+        val jsonText = if (isEncrypted) {
             try {
                 secretBox.decrypt(raw)
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui decifrar aviso de clientes sem resposta: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-                return emptyList()
+                return ParseEntriesResult.DecryptFailed
             }
         } else {
             // Legado em texto claro: leitura transparente para migração; a próxima escrita regrava cifrado.
@@ -345,7 +368,7 @@ internal class BlindWindowNotice internal constructor(
         }
         return try {
             val array = JSONArray(jsonText)
-            buildList(array.length()) {
+            val items = buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
                     val id = obj.optString("id", "").trim()
@@ -353,9 +376,14 @@ internal class BlindWindowNotice internal constructor(
                     if (id.isNotEmpty()) add(id to name)
                 }
             }
+            ParseEntriesResult.Loaded(items)
         } catch (error: Exception) {
             Log.w(TAG, "não consegui ler aviso de clientes sem resposta: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-            emptyList()
+            if (isEncrypted) {
+                ParseEntriesResult.DecryptFailed
+            } else {
+                ParseEntriesResult.Loaded(emptyList())
+            }
         }
     }
 

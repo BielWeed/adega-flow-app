@@ -7,12 +7,14 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.conversation.OutboxDispatcher
+import com.barberflow.app.conversation.OutboxSend
 import com.barberflow.app.data.OutboxEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -378,5 +380,39 @@ class OutboxDispatcherTest {
         assertEquals("PENDING", db.dao().outboxMessage("conf-2")?.state)
         assertEquals(0, db.dao().outboxMessage("main-2")?.attempts)
         assertEquals(0, db.dao().outboxMessage("conf-2")?.attempts)
+    }
+
+    @Test fun `trayUnreadable signal on OutboxSend keeps main and partner pending without burning attempts`() = runBlocking {
+        db.dao().enqueue(OutboxEntity("main-ipc", "chat", "Resposta IPC", "reply:main-ipc", attempts = 2))
+        db.dao().enqueue(OutboxEntity("conf-ipc", "chat", "Pedido #2", "confirm:k2|o:o2", attempts = 2))
+        val transientAdapter = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult {
+                currentCoroutineContext()[OutboxSend]?.trayUnreadable = true
+                return SendResult.Unavailable("Notificação indisponível")
+            }
+        }
+        val dispatcher = OutboxDispatcher(db, transientAdapter, retryUnavailable = true, now = { 5_000L })
+        assertEquals(
+            SendResult.Unavailable("Notificação indisponível"),
+            dispatcher.dispatch("main-ipc", withConfirmations = listOf("conf-ipc")),
+        )
+        val mainAfter = requireNotNull(db.dao().outboxMessage("main-ipc"))
+        val confAfter = requireNotNull(db.dao().outboxMessage("conf-ipc"))
+        assertEquals("PENDING", mainAfter.state)
+        assertEquals("PENDING", confAfter.state)
+        assertEquals(2, mainAfter.attempts)
+        assertEquals(2, confAfter.attempts)
+        assertEquals(6_000L, mainAfter.nextAttemptAt)
+        assertEquals(6_000L, confAfter.nextAttemptAt)
+
+        // Controle negativo: Unavailable sem trayUnreadable com attempts == 2 encerra como FAILED.
+        db.dao().enqueue(OutboxEntity("main-fail", "chat", "Sem IPC", "reply:main-fail", attempts = 2))
+        val regularUnavailable = object : MessagingAdapter {
+            override suspend fun send(conversationId: String, body: String): SendResult =
+                SendResult.Unavailable("Sem ação de resposta compatível")
+        }
+        OutboxDispatcher(db, regularUnavailable, retryUnavailable = true, now = { 5_000L }).dispatch("main-fail")
+        assertEquals("FAILED", db.dao().outboxMessage("main-fail")?.state)
+        assertEquals(3, db.dao().outboxMessage("main-fail")?.attempts)
     }
 }

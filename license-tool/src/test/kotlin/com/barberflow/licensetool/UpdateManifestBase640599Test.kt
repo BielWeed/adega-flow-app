@@ -32,6 +32,8 @@ class UpdateManifestBase640599Test {
         "AA_A",
         "A",
         "AA==A",
+        "AAA",
+        "AB==",
     )
 
     private fun validPayloadBase64(): String {

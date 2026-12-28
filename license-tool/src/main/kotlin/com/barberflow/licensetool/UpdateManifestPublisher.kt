@@ -264,7 +264,11 @@ object UpdateManifestValidator {
     }
 
     private fun decodeBase64Strict(value: String, field: String, label: String): ByteArray = try {
-        Base64.getDecoder().decode(value)
+        val decoded = Base64.getDecoder().decode(value)
+        if (Base64.getEncoder().encodeToString(decoded) != value) {
+            throw IllegalArgumentException("Base64 não canônico.")
+        }
+        decoded
     } catch (_: IllegalArgumentException) {
         throw IllegalArgumentException("Campo '$field' em Base64 inválido no $label.")
     }

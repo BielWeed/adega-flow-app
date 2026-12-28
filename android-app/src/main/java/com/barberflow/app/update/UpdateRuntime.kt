@@ -582,8 +582,14 @@ object UpdateRuntime {
         runCatching { store?.writeCachedUpdate(candidate, readingIssuedAt) }
         if (isOperationRunningLocked()) return true
         // Apaga APKs órfãos de qualquer versão substituída (maior OU menor que a nova), preservando a oferta aceita e sessão/instalação ativa.
-        val protectedInstallVersion = activeInstallUpdate?.versionCode
-        for (replacedCode in listOfNotNull(current?.versionCode, previousCachedCode).distinct()) {
+        val protectedInstallVersion = activeInstallUpdate
+            ?.takeUnless { abandonAwaitingSession || detachActiveSession }
+            ?.versionCode
+        for (replacedCode in listOfNotNull(
+            current?.versionCode,
+            previousCachedCode,
+            activeSessionUpdate?.takeIf { detachActiveSession }?.versionCode,
+        ).distinct()) {
             if (replacedCode != candidate.versionCode &&
                 replacedCode != keptAwaitingSessionVersion &&
                 replacedCode != keptActiveSessionVersion &&
@@ -597,8 +603,9 @@ object UpdateRuntime {
         if (abandonAwaitingSession && awaitingSession != null) {
             onSessionDetached(detachActiveSessionLocked(appContext))
             discardWithdrawnOffer(appContext, awaitingSession)
-        } else if (detachActiveSession) {
+        } else if (detachActiveSession && activeSessionUpdate != null) {
             onSessionDetached(detachActiveSessionLocked(appContext))
+            discardWithdrawnOffer(appContext, activeSessionUpdate)
         }
         when (val state = _state.value) {
             is UpdateCheckState.NotConfigured,

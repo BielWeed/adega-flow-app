@@ -27,6 +27,7 @@ import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.testOrderEntity
 import com.barberflow.app.screens.clientesNowEpochMs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +60,7 @@ abstract class ClientesSheetHarness : ClientesHarness() {
     protected lateinit var bindings: ConversationBindings
     protected val saiuDaEspera = CopyOnWriteArrayList<String>()
     protected val mensagens = CopyOnWriteArrayList<String>()
+    protected val avisosDoTopo = CopyOnWriteArrayList<String>()
     private var escopo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Liga o "gravando": os botões que gravam ficam desligados e a folha não fecha por arrasto. */
@@ -90,7 +92,16 @@ abstract class ClientesSheetHarness : ClientesHarness() {
 
     internal fun hostAgora(): ScreenHost = ScreenHost(
         busy = ocupado,
-        execute = { bloco -> escopo.launch { mensagens += bloco() } },
+        execute = { bloco ->
+            escopo.launch {
+                runCatching { bloco() }
+                    .onSuccess { mensagens += it }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        avisosDoTopo += it.message.orEmpty()
+                    }
+            }
+        },
         navigate = {},
     )
 

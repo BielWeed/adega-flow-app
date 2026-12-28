@@ -292,15 +292,7 @@ object OperationalNotificationParser {
         else -> 0
     }
 
-    private fun takeSafe(text: String, maxChars: Int): String {
-        if (maxChars <= 0) return ""
-        if (text.length <= maxChars) return text
-        var end = maxChars
-        if (end > 0 && text[end - 1].isHighSurrogate()) {
-            end -= 1
-        }
-        return text.substring(0, end)
-    }
+    private fun takeSafe(text: String, maxChars: Int): String = safeTake(text, maxChars)
 
     private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean, own: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT

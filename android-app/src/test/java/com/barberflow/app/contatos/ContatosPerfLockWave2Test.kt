@@ -479,4 +479,62 @@ internal class ContatosPerfLockWave2Test : ClientesHarness() {
         assertFalse(dao.messagingBinding("wa:6")!!.blocked)
         assertFalse(dao.messagingBinding("wa:extra-40")!!.blocked)
     }
+
+    @Test(timeout = 30_000)
+    fun `desfazerConversasPorGrupo merges two existing groups via small-to-large union and keeps bridge remapping`() = runBlocking {
+        for (c in listOf(
+            cliente("c-m1", "Cli M1", "(34) 99300-0001"),
+            cliente("c-m2", "Cli M2", "(34) 99300-0002"),
+            cliente("c-iso", "Cli Iso", "(34) 99300-0003"),
+        )) {
+            dao.saveClient(c)
+        }
+
+        val fotoM1 = conversa("wa:m1", "Nome M1", "c-m1", bloqueada = false, automationSince = 10L)
+        val fotoM2 = conversa("wa:m2", "Nome M2", "c-m2", bloqueada = false, automationSince = 10L)
+        val fotoM3 = conversa("wa:m3", "Nome M3", "c-m2", bloqueada = false, automationSince = 10L)
+        val fotoM4 = conversa("wa:m4", "Nome M4", "c-m1", bloqueada = false, automationSince = 10L)
+        val fotoIso = conversa("wa:iso", "Nome Isolado", "c-iso", bloqueada = false, automationSince = 10L)
+
+        // wa:m4 mudou automationSince após o bloqueio -> após fundir Grupo 1 (menor) no Grupo 2 (maior)
+        // e remapear c-m1 para Grupo 2, todo o componente unido deve permanecer bloqueado.
+        dao.saveMessagingBinding(fotoM1.copy(blocked = true, paused = true))
+        dao.saveMessagingBinding(fotoM2.copy(blocked = true, paused = true))
+        dao.saveMessagingBinding(fotoM3.copy(blocked = true, paused = true))
+        dao.saveMessagingBinding(fotoM4.copy(blocked = true, paused = true, automationSince = 999L))
+        dao.saveMessagingBinding(fotoIso.copy(blocked = true, paused = true))
+
+        val recibo = ReciboImportacao(
+            linhas = listOf(
+                LinhaImportacao.Bloqueado("Nome M1", jaEstava = false),
+                LinhaImportacao.Bloqueado("Nome M2", jaEstava = false),
+                LinhaImportacao.Bloqueado("Nome M3", jaEstava = false),
+                LinhaImportacao.Bloqueado("Nome Ponte", jaEstava = false),
+                LinhaImportacao.Bloqueado("Nome M4", jaEstava = false),
+                LinhaImportacao.Bloqueado("Nome Isolado", jaEstava = false),
+            ),
+            bloqueios = listOf(
+                BloqueioGravado("Nome M1", FotoBloqueio(fotoM1, null)),
+                BloqueioGravado("Nome M2", FotoBloqueio(fotoM2, null)),
+                BloqueioGravado("Nome M3", FotoBloqueio(fotoM3, null)),
+                // Ponte com fotos de c-m1 e c-m2 produz ligados.size == 2 (Grupo 1 size 2 + Grupo 2 size 3).
+                BloqueioGravado("Nome Ponte", FotoBloqueio(fotoM1, null)),
+                BloqueioGravado("Nome Ponte", FotoBloqueio(fotoM2, null)),
+                BloqueioGravado("Nome M4", FotoBloqueio(fotoM4, null)),
+                BloqueioGravado("Nome Isolado", FotoBloqueio(fotoIso, null)),
+            ),
+        )
+
+        val previa = importacao.preverDesfazer(recibo)
+        assertEquals(listOf("Nome M1", "Nome M2", "Nome M3", "Nome Ponte", "Nome M4"), previa.seguemBloqueados)
+        assertEquals(listOf("Nome Isolado"), previa.desbloqueados)
+
+        val desfeito = (importacao.desfazer(recibo) as ResultadoDesfazer.Desfeito).efeito
+        assertEquals(previa, desfeito)
+        assertTrue(dao.messagingBinding("wa:m1")!!.blocked)
+        assertTrue(dao.messagingBinding("wa:m2")!!.blocked)
+        assertTrue(dao.messagingBinding("wa:m3")!!.blocked)
+        assertTrue(dao.messagingBinding("wa:m4")!!.blocked)
+        assertFalse(dao.messagingBinding("wa:iso")!!.blocked)
+    }
 }

@@ -32,6 +32,8 @@ import com.barberflow.app.testOrderEntity
 import com.barberflow.licensing.DeviceCode
 import java.io.File
 import java.time.Instant
+import java.util.Collections
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -100,7 +102,7 @@ class SalaoWaIpcAndAlertsGuardTest {
     private val safetyPrefs: SharedPreferences
         get() = context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE)
     private val watchPrefs: SharedPreferences
-        get() = context.getSharedPreferences(RobotWatchState.FILE, Context.MODE_PRIVATE)
+        get() = context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
 
     private val originalKeepAliveEnabled = KeepAlive.enabled
     private val originalKeepAliveStarter = KeepAlive.starter
@@ -731,10 +733,10 @@ class SalaoWaIpcAndAlertsGuardTest {
             val (sbn, _) = replySbn(23, "ipc-handle-posted", body = "oi", at = now - 1_000L)
             service.databaseProvider = { db }
 
-            val cases: List<() -> Long> = listOf(
-                { -1L },
-                { throw DeadObjectException("UserManager indisponivel") },
-                { throw RuntimeException("binder transitorio") },
+            val cases: List<(UserHandle) -> Long> = listOf(
+                { _ -> -1L },
+                { _ -> throw DeadObjectException("UserManager indisponivel") },
+                { _ -> throw RuntimeException("binder transitorio") },
             )
             for (provider in cases) {
                 settings.diagnostic("Nenhum evento")
@@ -1136,7 +1138,7 @@ class SalaoWaIpcAndAlertsGuardTest {
             service.activeNotificationsProvider = { arrayOf(sbnOver25, sbnOtherKeySameChat) }
 
             service.onNotificationPosted(sbn)
-            delay(1_500L)
+            delay(2_600L)
 
             assertEquals("PENDING", db.dao().outboxMessage(outboxId)?.state)
             assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
@@ -1189,9 +1191,16 @@ class SalaoWaIpcAndAlertsGuardTest {
             settings.setListenerConnected(true)
 
             val reads = AtomicInteger(0)
+            val readTimesMs = Collections.synchronizedList(mutableListOf<Long>())
+            val sawUnreadableDiag = AtomicBoolean(false)
             service.activeNotificationsProvider = {
+                val n = reads.incrementAndGet()
+                readTimesMs += TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
+                if (n >= 2 && settings.lastDiagnostic == TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC) {
+                    sawUnreadableDiag.set(true)
+                }
                 // Tentativas 0 e 1 veem BadParcelableException (matchesLookup retorna null); tentativa 2 recupera.
-                if (reads.incrementAndGet() <= OperationalEventDispatcher.MAX_RETRIES) {
+                if (n <= OperationalEventDispatcher.MAX_RETRIES) {
                     arrayOf(sbnBroken)
                 } else {
                     arrayOf(sbn)
@@ -1202,6 +1211,12 @@ class SalaoWaIpcAndAlertsGuardTest {
             waitUntil("apos recuperar de BadParcelableException a confirmacao deve ser enviada") {
                 db.dao().outboxMessage(outboxId)?.state == "SENT"
             }
+            assertTrue("deve ter repetido apos BadParcelableException", reads.get() > OperationalEventDispatcher.MAX_RETRIES)
+            assertTrue("deve registrar diagnostico de bandeja ilegivel", sawUnreadableDiag.get())
+            assertTrue(
+                "intervalo entre read 1 e read 2 deve respeitar o retry (>= 800 ms): $readTimesMs",
+                readTimesMs.size >= 2 && readTimesMs[1] - readTimesMs[0] >= 800L,
+            )
             assertTrue("dismissedConfirmationWarnings deve permanecer vazio", settings.dismissedConfirmationWarnings.isEmpty())
             assertFalse(settings.paused)
             assertEquals(1, shadowOf(app).broadcastIntents.size)

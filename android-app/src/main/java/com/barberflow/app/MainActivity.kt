@@ -250,9 +250,15 @@ class MainActivity : ComponentActivity() {
             val nonce: String?,
         ) {
             val key: String
-                get() = hashNotificationKey(
-                    "u=$openUpdates|a=$openActivation|r=$openRoboGuia|b=$openBateria|t=${openTab?.name.orEmpty()}|d=${dataString.orEmpty()}|n=${nonce.orEmpty()}",
-                )
+                get() {
+                    val tab = openTab?.name.orEmpty()
+                    val data = dataString.orEmpty()
+                    val deliveryNonce = nonce.orEmpty()
+                    return hashNotificationKey(
+                        "u=$openUpdates|a=$openActivation|r=$openRoboGuia|b=$openBateria|" +
+                            "t=${tab.length}:$tab|d=${data.length}:$data|n=${deliveryNonce.length}:$deliveryNonce",
+                    )
+                }
         }
 
         private fun decodeInitialDestination(request: NotificationRequest): Destination? = when {

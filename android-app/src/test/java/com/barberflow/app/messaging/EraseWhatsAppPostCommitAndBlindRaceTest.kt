@@ -312,7 +312,14 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         val rawEntries = context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE)
             .getString("entries", null)
             .orEmpty()
-        assertTrue("aviso de janela cega deve preservar Ana após rollback", rawEntries.contains("Ana"))
+        assertTrue(
+            "aviso de janela cega deve permanecer cifrado em repouso",
+            rawEntries.startsWith(BlindWindowNotice.ENCRYPTED_PREFIX),
+        )
+        assertTrue(
+            "aviso de janela cega deve preservar Ana após rollback",
+            BlindWindowNotice(context).readEntries().any { it.second == "Ana" },
+        )
     }
 
     @Test

@@ -27,6 +27,7 @@ internal fun normalizeSearchText(value: String): String {
 private fun isInvisibleFormatMark(ch: Char, preserveZwj: Boolean): Boolean =
     ch == '\u00AD' ||
         ch == '\u061C' ||
+        ch == '\u180E' ||
         ch == '\u200B' ||
         ch == '\u200C' ||
         (!preserveZwj && ch == '\u200D') ||
@@ -34,7 +35,7 @@ private fun isInvisibleFormatMark(ch: Char, preserveZwj: Boolean): Boolean =
         ch == '\u200F' ||
         ch in '\u202A'..'\u202E' ||
         ch == '\u2060' ||
-        ch == '\u2063' ||
+        ch in '\u2061'..'\u2064' ||
         ch in '\u2066'..'\u2069' ||
         ch == '\uFEFF'
 
@@ -46,8 +47,8 @@ private fun isDisallowedControlChar(ch: Char): Boolean =
         ch in '\u0086'..'\u009F'
 
 /**
- * Remove marcas invisíveis e controles bidi (`\u00AD`, `\u061C`, `\u200B-\u200F`, `\u202A-\u202E`,
- * `\u2060`, `\u2063`, `\u2066-\u2069`, `\uFEFF`). Por padrão remove também ZWJ (`\u200D`, adequado
+ * Remove marcas invisíveis e controles bidi (`\u00AD`, `\u061C`, `\u180E`, `\u200B-\u200F`, `\u202A-\u202E`,
+ * `\u2060`, `\u2061-\u2064`, `\u2066-\u2069`, `\uFEFF`). Por padrão remove também ZWJ (`\u200D`, adequado
  * para telefones); passe [preserveZwj] = true para preservar emojis compostos em nomes.
  */
 internal fun stripInvisibleFormatMarks(raw: String, preserveZwj: Boolean = false): String {

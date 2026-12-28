@@ -377,7 +377,7 @@ jobs:
                 fi
               fi
             fi
-            # Sem .gitleaks.toml/.gitleaksignore no repo, evita falsos positivos legados quando HEAD == origin/main.
+            # Sem .gitleaks.toml no repo (.gitleaksignore existe), evita falsos positivos legados quando HEAD == origin/main.
             LOG_OPTS="-n 1"
             COMMIT_COUNT="1"
           }
@@ -407,8 +407,7 @@ jobs:
                   LOG_OPTS="$range"
                   COMMIT_COUNT="$count"
                 else
-                  LOG_OPTS="-n 1"
-                  COMMIT_COUNT="1"
+                  resolve_against_main
                 fi
               else
                 resolve_against_main

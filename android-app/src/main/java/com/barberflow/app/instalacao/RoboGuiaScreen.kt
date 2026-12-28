@@ -181,14 +181,14 @@ fun RoboGuiaScreen(
     val settings = remember(context) { MessagingSettings(appContext) }
 
     var termoAceito by remember(context) { mutableStateOf(settings.operationalEnabled) }
-    var notificacoesLiberadas by remember(context) { mutableStateOf(false) }
+    var notificacoesLiberadas by rememberSaveable { mutableStateOf(false) }
     var servicoConectado by remember(context) { mutableStateOf(settings.listenerConnected) }
     // Último valor gravado, sem o getter: `settings.paused` pode soltar uma pausa vencida (dois commit() síncronos), e aqui é a thread
     // principal. A leitura de verdade vem logo depois, fora dela, em `atualizarEstados` (caça K3e).
     var pausado by remember(context) { mutableStateOf(settings.pausedAsStored) }
     var licencaAtiva by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var whatsappBusinessInstalado by remember(context) { mutableStateOf<Boolean?>(null) }
-    var lojaCadastrada by remember(db) { mutableStateOf<Boolean?>(null) }
+    var whatsappBusinessInstalado by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var lojaCadastrada by rememberSaveable { mutableStateOf<Boolean?>(null) }
     // `avisosLigados` nasce false sem IPC; `acaoAvisos` mantem a leitura pontual no primeiro quadro (contrato CacaK4i).
     var avisosLigados by remember(context) { mutableStateOf(false) }
     var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }

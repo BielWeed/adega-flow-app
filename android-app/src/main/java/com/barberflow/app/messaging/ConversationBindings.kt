@@ -95,9 +95,9 @@ internal fun parkedWithoutDeadline(binding: ConversationBinding?, session: Conve
  */
 internal fun pausedConversationReason(binding: ConversationBinding): String =
     if (binding.pausedAt > 0) {
-        "Conversa com o dono; o robô volta 1 hora depois da sua última mensagem, ou quando você devolver"
+        "Conversa com você; o robô volta 1 hora depois da sua última mensagem, ou quando você devolver"
     } else {
-        "Conversa com o dono; o robô não responde até você devolver"
+        "Conversa com você; o robô não responde até você devolver"
     }
 
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =

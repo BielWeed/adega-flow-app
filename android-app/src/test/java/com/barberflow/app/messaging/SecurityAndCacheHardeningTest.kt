@@ -33,6 +33,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -40,6 +41,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -67,12 +69,14 @@ class SecurityAndCacheHardeningTest {
     private class FakeSecretBox(
         private val prefix: String = "enc1:",
         var failEncrypt: Boolean = false,
+        var failDecrypt: Boolean = false,
     ) : SecretBox {
         override fun encrypt(plaintext: String): String? =
             if (failEncrypt) null
             else prefix + Base64.getEncoder().encodeToString(plaintext.reversed().toByteArray(Charsets.UTF_8))
 
         override fun decrypt(ciphertext: String): String {
+            if (failDecrypt) throw IllegalStateException("decifra indisponível")
             require(ciphertext.startsWith(prefix))
             return String(Base64.getDecoder().decode(ciphertext.removePrefix(prefix)), Charsets.UTF_8).reversed()
         }
@@ -187,6 +191,14 @@ class SecurityAndCacheHardeningTest {
         val removed = settings.clearErasedClientData(listOf("cli-ana"), emptyList())
         assertEquals(1, removed)
         assertFalse("chave deve sumir quando falha cifrar após apagamento LGPD", safetyPrefs.contains("op_dismissed_confirmations"))
+
+        // LGPD (fail-closed): se decifrar enc1: falhar durante APAGAR, remove a chave mesmo sem conseguir ler os IDs.
+        box.failEncrypt = false
+        assertTrue(settings.recordDismissedConfirmationWarning("Ana", 1_000L, clientId = "cli-ana"))
+        box.failDecrypt = true
+        assertEquals(1, settings.clearErasedClientData(listOf("cli-ana"), emptyList()))
+        assertFalse("chave ilegível deve sumir durante apagamento LGPD", safetyPrefs.contains("op_dismissed_confirmations"))
+        box.failDecrypt = false
     }
 
     @Test
@@ -233,9 +245,9 @@ class SecurityAndCacheHardeningTest {
         assertArrayEquals(plain, box.decryptBytes(wrapped))
 
         val tampered = wrapped.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0xFF).toByte() }
-        assertTrue(runCatching { box.decryptBytes(tampered) }.isFailure)
-        assertTrue(runCatching { box.decryptBytes(ByteArray(10)) }.isFailure)
-        assertTrue(runCatching { otherAadBox.decryptBytes(wrapped) }.isFailure)
+        assertThrows(AEADBadTagException::class.java) { box.decryptBytes(tampered) }
+        assertThrows(IllegalArgumentException::class.java) { box.decryptBytes(ByteArray(10)) }
+        assertThrows(AEADBadTagException::class.java) { otherAadBox.decryptBytes(wrapped) }
     }
 
     @Test
@@ -274,11 +286,23 @@ class SecurityAndCacheHardeningTest {
         // LGPD: removeConversations com cifra falhando limpa prefs para nunca reter o nome apagado.
         toggleNotice.clear()
         toggleBox.failEncrypt = false
+        toggleBox.failDecrypt = false
         assertTrue(toggleNotice.record(1_800_000_000_000L, "wa:old", "Cliente Apagado"))
         assertTrue(toggleNotice.record(1_800_000_000_000L, "wa:keep", "Cliente Mantido"))
         toggleBox.failEncrypt = true
         assertTrue(toggleNotice.removeConversations(listOf("wa:old"), now = 1_800_000_000_000L))
         assertTrue(blindPrefs.all.isEmpty())
+
+        // LGPD (fail-closed): se decifrar enc1: falhar durante APAGAR, limpa prefs e cancela a notificação ativa.
+        toggleBox.failEncrypt = false
+        assertTrue(toggleNotice.record(1_800_000_000_000L, "wa:old", "Cliente Apagado"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(BlindWindowNotice.POST_DELAY_MS))
+        assertNotNull(shadowOf(manager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        toggleBox.failDecrypt = true
+        assertTrue(toggleNotice.removeConversations(listOf("wa:old"), now = 1_800_000_000_000L))
+        assertTrue(blindPrefs.all.isEmpty())
+        assertNull(shadowOf(manager).getNotification(BlindWindowNotice.NOTIFICATION_ID))
+        toggleBox.failDecrypt = false
     }
 
     @Test

@@ -343,4 +343,36 @@ class UpdateRuntimeRace0599Test {
         assertEquals(listOf(sessionId), abandoned)
         assertFalse("sessionAbandoner não pode rodar segurando scopeLock", heldScopeLock.get())
     }
+
+    @Test(timeout = 30_000)
+    fun `acceptReadingOfferLocked deletes apk of detached active session when higher offer arrives`() {
+        val (apk6, v6) = writeApk(6)
+        val (apk7, v7) = writeApk(7)
+        val sessionId = app.packageManager.packageInstaller.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL),
+        )
+        val abandoned = Collections.synchronizedList(mutableListOf<Int>())
+
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        assertTrue(store.writeActiveInstallSession(sessionId, v6))
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.clockMillis = { nowMs }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.sessionAbandoner = { _, id -> abandoned += id }
+
+        UpdateRuntime.ensureStartupCleanup(app)
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(v6, UpdateRuntime.activeInstallUpdateForTest())
+        assertTrue("pré-condição: 6.apk existe antes da substituição", apk6.exists())
+
+        assertTrue(UpdateRuntime.publishBackgroundUpdate(app, v7, manifestIssuedAt = 3_000L))
+        assertEquals(UpdateCheckState.Available(v7), UpdateRuntime.state.value)
+        assertNull(UpdateRuntime.activeInstallUpdateForTest())
+        assertEquals(listOf(sessionId), abandoned)
+        assertFalse("6.apk da sessão retirada deve ser apagado", apk6.exists())
+        assertTrue("7.apk da nova oferta deve ser mantido", apk7.exists())
+    }
 }

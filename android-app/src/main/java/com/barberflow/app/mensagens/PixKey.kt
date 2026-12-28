@@ -143,7 +143,7 @@ internal fun isUnpayableSavedPhone(key: String): Boolean {
  */
 internal fun mayBeMissing55(key: String): Boolean {
     val cleaned = cleanPixKey(key)
-    return cleaned.startsWith("+") && !cleaned.startsWith("+55") && normalizePixKey(key) == null
+    return cleaned.startsWith("+") && !cleaned.startsWith("+55") && normalizePixKey(cleaned) == null
 }
 
 /** Pode ser certo (dono de fora), mas quase sempre é erro de digitação: a tela precisa dizer isso ANTES de salvar. */

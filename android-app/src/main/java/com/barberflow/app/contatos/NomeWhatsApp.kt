@@ -17,7 +17,8 @@ private const val NOME_MAX = 120
 private fun marcaInvisivel(c: Char): Boolean =
     c == '\u200B' || c == '\u200C' || c == '\u200E' || c == '\u200F' ||
         c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' ||
-        c == '\u2060' || c == '\u2063' || c == '\u00AD' || c == '\u061C' || c == '\u034F' ||
+        c == '\u2060' || c in '\u2061'..'\u2064' || c == '\u180E' ||
+        c == '\u00AD' || c == '\u061C' || c == '\u034F' ||
         c == '\uFEFF'
 
 /**
