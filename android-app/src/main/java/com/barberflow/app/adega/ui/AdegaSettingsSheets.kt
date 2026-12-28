@@ -87,6 +87,7 @@ import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.topoLivreDaFolha
 import com.barberflow.app.ui.theme.BarberColors
@@ -241,6 +242,7 @@ private fun SettingsModalSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),

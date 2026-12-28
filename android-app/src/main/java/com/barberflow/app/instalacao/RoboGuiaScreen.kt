@@ -2,12 +2,14 @@ package com.barberflow.app.instalacao
 
 import com.barberflow.app.ui.safeBottomBarPadding
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -60,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.AppStartup
@@ -85,6 +89,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.coroutines.resume
 
 private const val POLL_INTERVAL_MS = 1_500L
@@ -160,6 +165,10 @@ internal fun <T> lerOuManter(atual: T, read: () -> T): T = try {
     atual
 }
 
+/** Gancho só para testes simularem demora/falha antes de ligar o robô (rotação durante `finishDespiteRotation`). */
+@Volatile
+internal var roboGuiaAntesDeLigarHook: () -> Unit = {}
+
 /**
  * Tela "Ligar o robô do WhatsApp": passo a passo de 3 etapas no mesmo modelo visual de [BateriaScreen]
  * (aceitar o termo, liberar acesso às notificações e confirmar a conexão do serviço).
@@ -192,9 +201,10 @@ fun RoboGuiaScreen(
     // `avisosLigados` nasce false sem IPC; `acaoAvisos` mantem a leitura pontual no primeiro quadro (contrato CacaK4i).
     var avisosLigados by remember(context) { mutableStateOf(false) }
     var acaoAvisos by remember(context) { mutableStateOf(currentAlertsAction(context, avisosLigados)) }
-    var salvandoTermo by remember { mutableStateOf(false) }
-    var ligandoRobo by remember { mutableStateOf(false) }
-    val backBlocked = salvandoTermo || ligandoRobo
+    val actionState = rememberRoboGuiaActionState()
+    // Identifica esta visita à tela: sobrevive à rotação (mesmo id), muda ao sair com Voltar e reabrir.
+    val visitId = rememberSaveable { UUID.randomUUID().toString() }
+    val backBlocked = actionState.salvandoTermo || actionState.ligandoRobo
     BackHandler { if (!backBlocked) onBack() }
     var demorandoConectar by remember { mutableStateOf(false) }
     // A instrução fica na tela ao girar o celular e ao voltar das configurações: só sai quando o passo muda ou o atalho abre.
@@ -323,6 +333,49 @@ fun RoboGuiaScreen(
         }
     }
 
+    LaunchedEffect(actionState.resultadoTermo, visitId) {
+        val entrega = actionState.resultadoTermo ?: return@LaunchedEffect
+        actionState.resultadoTermo = null
+        if (entrega.visitId != visitId) return@LaunchedEffect
+        termoAceito = entrega.value.first
+        pausado = entrega.value.second
+        erroPasso = null
+    }
+
+    LaunchedEffect(actionState.erroTermo, visitId) {
+        val entrega = actionState.erroTermo ?: return@LaunchedEffect
+        actionState.erroTermo = null
+        if (entrega.visitId != visitId) return@LaunchedEffect
+        if (progresso.passoAtual == entrega.value.second) {
+            erroPasso = entrega.value.first
+            passoDoErro = entrega.value.second
+        }
+    }
+
+    LaunchedEffect(actionState.resultadoLigar, visitId) {
+        val entrega = actionState.resultadoLigar ?: return@LaunchedEffect
+        actionState.resultadoLigar = null
+        if (entrega.visitId != visitId) return@LaunchedEffect
+        val resultado = entrega.value
+        termoAceito = resultado.termo
+        notificacoesLiberadas = resultado.notificacoes
+        servicoConectado = resultado.servico
+        pausado = resultado.pausado
+        licencaAtiva = resultado.licencaAtiva
+        whatsappBusinessInstalado = resultado.whatsappBusinessInstalado
+        lojaCadastrada = resultado.lojaCadastrada
+        erroLigar = resultado.erro
+    }
+
+    LaunchedEffect(actionState.erroLigar, visitId) {
+        val entrega = actionState.erroLigar ?: return@LaunchedEffect
+        actionState.erroLigar = null
+        if (entrega.visitId != visitId) return@LaunchedEffect
+        if (progresso.estadoFinal == EstadoFinalRoboGuia.PRONTO_PARA_LIGAR) {
+            erroLigar = entrega.value
+        }
+    }
+
     LaunchedEffect(progresso.passoAtual, androidSuportado) {
         if (passoDoErro != progresso.passoAtual) erroPasso = null
         if (androidSuportado && progresso.passoAtual == 3) {
@@ -356,11 +409,14 @@ fun RoboGuiaScreen(
 
     // Liga o robô (depois da pergunta de avisos, se houve). Roda a partir do botão ou da resposta da janela de permissão.
     val ligarRobo: () -> Unit = ligar@{
-        if (ligandoRobo) return@ligar
-        ligandoRobo = true
+        if (actionState.ligandoRobo) return@ligar
+        val token = actionState.nextLigarToken()
+        actionState.ligandoRobo = true
+        actionState.resultadoLigar = null
+        actionState.erroLigar = null
         erroLigar = null
         try {
-            scope.launch {
+            val job = scope.launch {
                 try {
                     val resultado = finishDespiteRotation {
                         withContext(Dispatchers.IO) {
@@ -379,6 +435,7 @@ fun RoboGuiaScreen(
                                 androidSuportado = suportado,
                             )
                             if (podeLigarRobo(termo, permissao, licenca, whatsappBusiness, suportado) && cadastrada) {
+                                roboGuiaAntesDeLigarHook()
                                 settings.setPausedByOwner(appContext, false)
                                 RobotWatchdog.ensureArmed(appContext)
                                 KeepAlive.start(appContext)
@@ -417,6 +474,7 @@ fun RoboGuiaScreen(
                             }
                         }
                     }
+                    actionState.resultadoLigar = RoboGuiaVisitDelivery(visitId, resultado)
                     termoAceito = resultado.termo
                     notificacoesLiberadas = resultado.notificacoes
                     servicoConectado = resultado.servico
@@ -428,13 +486,16 @@ fun RoboGuiaScreen(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    erroLigar = "Não foi possível ligar agora. Tente de novo."
+                    val mensagem = "Não foi possível ligar agora. Tente de novo."
+                    actionState.erroLigar = RoboGuiaVisitDelivery(visitId, mensagem)
+                    erroLigar = mensagem
                 } finally {
-                    ligandoRobo = false
+                    actionState.releaseLigar(token)
                 }
             }
+            job.invokeOnCompletion { actionState.releaseLigar(token) }
         } catch (failure: Throwable) {
-            ligandoRobo = false
+            actionState.releaseLigar(token)
             throw failure
         }
     }
@@ -567,12 +628,15 @@ fun RoboGuiaScreen(
                         actionContent = {
                             GuiaPrimaryStepButton(
                                 label = "Aceito",
-                                enabled = !salvandoTermo,
+                                enabled = !actionState.salvandoTermo,
                                 onClick = aceito@{
-                                    if (salvandoTermo) return@aceito
-                                    salvandoTermo = true
+                                    if (actionState.salvandoTermo) return@aceito
+                                    val token = actionState.nextTermoToken()
+                                    actionState.salvandoTermo = true
+                                    actionState.resultadoTermo = null
+                                    actionState.erroTermo = null
                                     try {
-                                        scope.launch {
+                                        val job = scope.launch {
                                             try {
                                                 val (atualizado, pausadoAgora) = finishDespiteRotation {
                                                     withContext(Dispatchers.IO) {
@@ -580,20 +644,24 @@ fun RoboGuiaScreen(
                                                         settings.operationalEnabled to settings.paused
                                                     }
                                                 }
+                                                actionState.resultadoTermo = RoboGuiaVisitDelivery(visitId, atualizado to pausadoAgora)
                                                 termoAceito = atualizado
                                                 pausado = pausadoAgora
                                                 erroPasso = null
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (_: Exception) {
-                                                erroPasso = "Não foi possível salvar agora. Tente de novo."
+                                                val mensagem = "Não foi possível salvar agora. Tente de novo."
+                                                actionState.erroTermo = RoboGuiaVisitDelivery(visitId, mensagem to progresso.passoAtual)
+                                                erroPasso = mensagem
                                                 passoDoErro = progresso.passoAtual
                                             } finally {
-                                                salvandoTermo = false
+                                                actionState.releaseTermo(token)
                                             }
                                         }
+                                        job.invokeOnCompletion { actionState.releaseTermo(token) }
                                     } catch (failure: Throwable) {
-                                        salvandoTermo = false
+                                        actionState.releaseTermo(token)
                                         throw failure
                                     }
                                 },
@@ -749,11 +817,11 @@ fun RoboGuiaScreen(
                                 explicacao = "Os 3 passos estão prontos, mas o robô ainda está pausado. Toque abaixo para começar a responder quem escrever no WhatsApp Business.",
                                 erro = erroLigar,
                                 rotuloBotao = "Ligar o robô agora",
-                                botaoHabilitado = !ligandoRobo && !perguntandoAvisos,
+                                botaoHabilitado = !actionState.ligandoRobo && !perguntandoAvisos,
                                 avisoAntesDoBotao = if (acaoAvisos == AlertsAction.ASK) AVISO_PERGUNTA_NOTIFICACAO else null,
                                 onClick = {
-                                    if (perguntandoAvisos || (aguardandoAvisos && acaoAvisos == AlertsAction.ASK)) {
-                                        // Segundo toque ou ON_RESUME antes de onAnswered: não dispara de novo nem gasta permissionRequests.
+                                    if (actionState.ligandoRobo || perguntandoAvisos || (aguardandoAvisos && acaoAvisos == AlertsAction.ASK)) {
+                                        // Segundo toque, ação em voo ou ON_RESUME antes de onAnswered: não dispara de novo nem gasta permissionRequests.
                                     } else if (acaoAvisos == AlertsAction.ASK) {
                                         // O celular vai perguntar. Liga o robô qualquer que seja a resposta (veja `perguntarAvisos`).
                                         aguardandoAvisos = true
@@ -810,7 +878,7 @@ fun RoboGuiaScreen(
     }
 }
 
-private data class LigarRoboResultado(
+internal data class LigarRoboResultado(
     val termo: Boolean,
     val notificacoes: Boolean,
     val servico: Boolean,
@@ -820,6 +888,95 @@ private data class LigarRoboResultado(
     val lojaCadastrada: Boolean,
     val erro: String?,
 )
+
+internal data class RoboGuiaVisitDelivery<T>(
+    val visitId: String,
+    val value: T,
+)
+
+/**
+ * Estado em memória das ações assíncronas de [RoboGuiaScreen], mantido num [ViewModel] da [ComponentActivity].
+ * Assim, girar durante `finishDespiteRotation` segura o botão enquanto a gravação corre, mas garante volta a `false`
+ * e entrega do resultado/erro assim que ela termina — e nunca nasce preso após morte de processo.
+ * As entregas carregam o `visitId` da tela para que Voltar + reabrir nunca exiba resultado ou erro da visita anterior.
+ */
+internal class RoboGuiaActionState {
+    var salvandoTermo: Boolean by mutableStateOf(false)
+    var ligandoRobo: Boolean by mutableStateOf(false)
+    var resultadoTermo: RoboGuiaVisitDelivery<Pair<Boolean, Boolean>>? by mutableStateOf(null)
+    var erroTermo: RoboGuiaVisitDelivery<Pair<String, Int?>>? by mutableStateOf(null)
+    var resultadoLigar: RoboGuiaVisitDelivery<LigarRoboResultado>? by mutableStateOf(null)
+    var erroLigar: RoboGuiaVisitDelivery<String>? by mutableStateOf(null)
+
+    private val lock = Any()
+    private var termoToken: Long = 0L
+    private var ligarToken: Long = 0L
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    fun nextTermoToken(): Long = synchronized(lock) { ++termoToken }
+
+    fun nextLigarToken(): Long = synchronized(lock) { ++ligarToken }
+
+    fun releaseTermo(token: Long) {
+        runOnMain {
+            val matches = synchronized(lock) { termoToken == token }
+            if (matches && salvandoTermo) salvandoTermo = false
+        }
+    }
+
+    fun releaseLigar(token: Long) {
+        runOnMain {
+            val matches = synchronized(lock) { ligarToken == token }
+            if (matches && ligandoRobo) ligandoRobo = false
+        }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+}
+
+internal class RoboGuiaActionViewModel : ViewModel() {
+    val state: RoboGuiaActionState = RoboGuiaActionState()
+}
+
+private val roboGuiaActionViewModelFactory = object : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass == RoboGuiaActionViewModel::class.java) {
+            return RoboGuiaActionViewModel() as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class: $modelClass")
+    }
+}
+
+private fun Context.findRoboGuiaActivity(): ComponentActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is ComponentActivity) return current
+        val base = current.baseContext
+        if (base === current) break
+        current = base
+    }
+    return current as? ComponentActivity
+}
+
+@Composable
+private fun rememberRoboGuiaActionState(): RoboGuiaActionState {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findRoboGuiaActivity() }
+    return remember(activity) {
+        if (activity != null) {
+            ViewModelProvider(activity, roboGuiaActionViewModelFactory)[RoboGuiaActionViewModel::class.java].state
+        } else {
+            RoboGuiaActionState()
+        }
+    }
+}
 
 /** O cuidado do dia a dia com o WhatsApp Business (spec E): a frase aprovada, sem acréscimo. */
 @Composable

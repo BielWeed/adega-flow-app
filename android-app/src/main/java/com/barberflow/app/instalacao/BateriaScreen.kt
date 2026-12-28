@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -56,6 +57,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.barberflow.app.BuildConfig
+import com.barberflow.app.ui.tryAcquireTapWindow
+import java.util.concurrent.atomic.AtomicLong
 
 private val IllustrationStripBackground = Color(0xFFECE8E2)
 private val IllustrationSideBackground = Color(0xFFE6E1D9)
@@ -100,6 +103,9 @@ fun BateriaScreen(
     var telaAbertaPasso2Name by rememberSaveable { mutableStateOf<String?>(null) }
     var erroPasso1 by rememberSaveable { mutableStateOf<String?>(null) }
     var erroPasso2 by rememberSaveable { mutableStateOf<String?>(null) }
+    val liberarTapGuard = remember { AtomicLong(-1L) }
+    val abrirAjusteTapGuard = remember { AtomicLong(-1L) }
+    val abrirDeNovoTapGuard = remember { AtomicLong(-1L) }
 
     val telaAbertaPasso2 = telaAbertaPasso2Name?.let { name ->
         runCatching { TelaAjustePasso2.valueOf(name) }.getOrNull()
@@ -206,8 +212,10 @@ fun BateriaScreen(
                             GuiaPrimaryStepButton(
                                 label = "Liberar",
                                 onClick = {
-                                    val abriu = abrirLiberacaoBateria(context)
-                                    erroPasso1 = if (abriu) null else ERRO_ABRIR_AJUSTE_BATERIA
+                                    if (tryAcquireTapWindow(liberarTapGuard, SystemClock.elapsedRealtime())) {
+                                        val abriu = abrirLiberacaoBateria(context)
+                                        erroPasso1 = if (abriu) null else ERRO_ABRIR_AJUSTE_BATERIA
+                                    }
                                 },
                             )
                         },
@@ -232,8 +240,10 @@ fun BateriaScreen(
                                     )
                                     TextButton(
                                         onClick = {
-                                            val resultado = abrirAjustePasso2(context, marca)
-                                            aplicarEstadoPasso2(aoTentarAbrirPasso2(lerEstadoPasso2(), resultado))
+                                            if (tryAcquireTapWindow(abrirDeNovoTapGuard, SystemClock.elapsedRealtime())) {
+                                                val resultado = abrirAjustePasso2(context, marca)
+                                                aplicarEstadoPasso2(aoTentarAbrirPasso2(lerEstadoPasso2(), resultado))
+                                            }
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -250,8 +260,10 @@ fun BateriaScreen(
                                 GuiaPrimaryStepButton(
                                     label = "Abrir ajuste",
                                     onClick = {
-                                        val resultado = abrirAjustePasso2(context, marca)
-                                        aplicarEstadoPasso2(aoTentarAbrirPasso2(lerEstadoPasso2(), resultado))
+                                        if (tryAcquireTapWindow(abrirAjusteTapGuard, SystemClock.elapsedRealtime())) {
+                                            val resultado = abrirAjustePasso2(context, marca)
+                                            aplicarEstadoPasso2(aoTentarAbrirPasso2(lerEstadoPasso2(), resultado))
+                                        }
                                     },
                                 )
                             }
