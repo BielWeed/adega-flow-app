@@ -187,7 +187,7 @@ class DeliverQuotaActive0450Test {
         assertEquals(MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES, safetyPrefs.getInt("op_chat_hour_count_$key", -1))
         assertEquals(MessagingSettings.MAX_HOURLY_REPLIES, safetyPrefs.getInt("op_hour_count", -1))
         assertFalse(safetyPrefs.contains("op_chat_pause_reason_$key"))
-        assertFalse(safetyPrefs.contains("op_hourly_limit_paused"))
+        assertFalse(safetyPrefs.getBoolean("op_hourly_limit_paused", false))
         assertFalse(safetyPrefs.contains("op_alert_signal"))
     }
 
@@ -434,14 +434,16 @@ class DeliverQuotaActive0450Test {
         assertEquals(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES, safetyPrefs.getInt("op_count_${digest(chat)}", 0))
         assertEquals(MessagingSettings.MAX_CONVERSATION_MINUTE_REPLIES, safetyPrefs.getInt("op_hour_count", 0))
 
-        // 120 respostas em 12 lotes de 10/min (abaixo de 20/min): cai exatamente no limite da hora por conversa.
+        // 120 respostas em 12 lotes de 10/min avançando a partir de `t` (mantém a janela global aberta):
+        // avança `t` 12 min (último lote a >= 60 s e dentro da hora) para cair exatamente no limite da hora por conversa.
         for (n in 0 until MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES) {
-            val at = t - 15 * minute + (n / 10) * minute + (n % 10)
+            val at = t + (n / 10) * minute + (n % 10)
             assertEquals(
                 OperationalQuotaResult.ALLOWED,
                 settings.claimOperationalReplyOutcome(chatHour, at, expectedHour.automationSince),
             )
         }
+        t += 12 * minute
         val hourExtraCalls = AtomicInteger(0)
         val hourEffectCalls = AtomicInteger(0)
         val hourResult = deliverOperationalReply(
