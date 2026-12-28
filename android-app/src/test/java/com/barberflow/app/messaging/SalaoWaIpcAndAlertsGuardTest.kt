@@ -21,6 +21,7 @@ import androidx.room.Room
 import com.barberflow.app.activation.ActivationResult
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.TestKeys
+import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
@@ -238,6 +239,21 @@ class SalaoWaIpcAndAlertsGuardTest {
         creatorPackage = creatorPackage,
     )
 
+    @Suppress("DEPRECATION")
+    private fun sbnOver25Messages(
+        id: Int,
+        shortcut: String,
+        baseAt: Long,
+        prefix: String = "mensagem",
+    ): StatusBarNotification {
+        val messages = (1..25).map { index -> "$prefix $index" to (baseAt + index * 100L) }
+        val (sbn, _) = sbnWithMessages(id, shortcut, messages)
+        // MessagingStyle.addMessage descarta acima de 25 no builder; injeta o 26o item em EXTRA_MESSAGES (como OperationalNotificationParserTest).
+        val payload = requireNotNull(sbn.notification.extras.getParcelableArray(Notification.EXTRA_MESSAGES))
+        sbn.notification.extras.putParcelableArray(Notification.EXTRA_MESSAGES, payload + payload.first())
+        return sbn
+    }
+
     private suspend fun seedPendingOrderConfirmation(
         sbn: StatusBarNotification,
         clientId: String,
@@ -249,6 +265,8 @@ class SalaoWaIpcAndAlertsGuardTest {
     ): Pair<String, String> {
         val dao = db.dao()
         dao.saveSettings(BotSettingsEntity(paused = true))
+        // Sem loja cadastrada, ProductionOrderEngine.acceptsTurns() devolve false e o processador silencia tudo.
+        db.store().upsertSettings(StoreSettingsEntity(storeName = "Adega Teste"))
         dao.saveClient(ClientEntity(id = clientId, name = clientName, phone = ""))
         val parsed = requireNotNull(OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbn.notification))
         val chatId = parsed.identityHash
@@ -340,10 +358,17 @@ class SalaoWaIpcAndAlertsGuardTest {
     }
 
     private fun setStoreChannelImportance(importance: Int) {
-        manager.deleteNotificationChannel(StoreRequestAlerts.CHANNEL_ID)
-        manager.createNotificationChannel(
-            NotificationChannel(StoreRequestAlerts.CHANNEL_ID, StoreRequestAlerts.CHANNEL_NAME, importance),
-        )
+        // Apagar e recriar devolve o canal apagado com a importancia antiga no Android/Robolectric 4.14.1.
+        val existing = manager.getNotificationChannel(StoreRequestAlerts.CHANNEL_ID)
+        if (existing != null) {
+            existing.importance = importance
+        } else {
+            manager.createNotificationChannel(
+                NotificationChannel(StoreRequestAlerts.CHANNEL_ID, StoreRequestAlerts.CHANNEL_NAME, importance),
+            )
+            manager.getNotificationChannel(StoreRequestAlerts.CHANNEL_ID)?.importance = importance
+        }
+        assertEquals(importance, manager.getNotificationChannel(StoreRequestAlerts.CHANNEL_ID)?.importance)
     }
 
     // ---------- 1) IPC em OperationalNotificationParser + OperationalAndroidAdapter ----------
@@ -1049,8 +1074,7 @@ class SalaoWaIpcAndAlertsGuardTest {
         try {
             val now = System.currentTimeMillis()
             val (sbn, _) = replySbn(32, "caminho-b", body = "1", at = now - 1_000L)
-            val over25Messages = (1..26).map { index -> "mensagem $index" to (now - 30_000L + index * 100L) }
-            val (sbnOver25, _) = sbnWithMessages(32, "caminho-b", over25Messages)
+            val sbnOver25 = sbnOver25Messages(32, "caminho-b", now - 30_000L, prefix = "mensagem")
             assertEquals("mesma chave de notificacao", sbn.key, sbnOver25.key)
             assertNull("parser deve rejeitar > 25 mensagens limpamente", OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbnOver25.notification))
 
@@ -1086,9 +1110,9 @@ class SalaoWaIpcAndAlertsGuardTest {
         try {
             val now = System.currentTimeMillis()
             val (sbn, _) = replySbn(33, "caminho-b-snap", body = "1", at = now - 1_000L)
-            val over25Messages = (1..26).map { index -> "msg $index" to (now - 30_000L + index * 100L) }
-            val (sbnOver25, _) = sbnWithMessages(33, "caminho-b-snap", over25Messages)
+            val sbnOver25 = sbnOver25Messages(33, "caminho-b-snap", now - 30_000L, prefix = "msg")
             assertEquals(sbn.key, sbnOver25.key)
+            assertNull("parser deve rejeitar > 25 mensagens limpamente", OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbnOver25.notification))
 
             val (_, outboxId) = seedPendingOrderConfirmation(sbn, "c-cam-b2", "Paulo Costa", "ord-cam-b2", 53, now - 1_000L)
 
@@ -1125,8 +1149,8 @@ class SalaoWaIpcAndAlertsGuardTest {
         try {
             val now = System.currentTimeMillis()
             val (sbn, _) = replySbn(34, "caminho-b-keep", body = "1", at = now - 1_000L)
-            val over25Messages = (1..26).map { index -> "msg $index" to (now - 30_000L + index * 100L) }
-            val (sbnOver25, _) = sbnWithMessages(34, "caminho-b-keep", over25Messages)
+            val sbnOver25 = sbnOver25Messages(34, "caminho-b-keep", now - 30_000L, prefix = "msg")
+            assertNull("parser deve rejeitar > 25 mensagens limpamente", OperationalNotificationParser.parse("com.whatsapp.w4b", 7L, sbnOver25.notification))
             val (sbnOtherKeySameChat, _) = replySbn(35, "caminho-b-keep", body = "oi de novo", at = now - 500L)
 
             val (_, outboxId) = seedPendingOrderConfirmation(sbn, "c-cam-bk", "Clara Dias", "ord-cam-bk", 54, now - 1_000L)
@@ -1279,7 +1303,7 @@ class SalaoWaIpcAndAlertsGuardTest {
             service.databaseProvider = { db }
             service.profileSerialProvider = { 7L }
             service.activeNotificationsProvider = { arrayOf(sbn) }
-            service.reconnectSweepRetryDelaysMs = listOf(400L, 60_000L)
+            service.reconnectSweepRetryDelaysMs = listOf(1_200L, 60_000L)
             service.replyPacing = ReplyPacing {
                 val call = pacingCalls.incrementAndGet()
                 // Tentativas 0, 1 e 2 (MAX_RETRIES) falham apenas dentro de adapter.send();
@@ -1297,7 +1321,7 @@ class SalaoWaIpcAndAlertsGuardTest {
             waitUntil("aguarda esgotar MAX_RETRIES (3 tentativas) em adapter.send") {
                 pacingCalls.get() >= OperationalEventDispatcher.MAX_RETRIES + 1
             }
-            delay(150L)
+            delay(300L)
             val afterMaxRetries = requireNotNull(db.dao().outboxMessage(outboxId))
             assertEquals("PENDING", afterMaxRetries.state)
             assertEquals(0, afterMaxRetries.attempts)

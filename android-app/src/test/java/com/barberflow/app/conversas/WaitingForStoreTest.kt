@@ -140,11 +140,11 @@ class WaitingForStoreTest {
         val validNewer = now - 2 * 60_000L
 
         val bindings = listOf(
-            binding("pre2020", "c1", label = "Zeca", askedAt = pre2020),
-            binding("farFuture", "c1", label = "Amanda", askedAt = farFuture),
-            binding("border", "c1", label = "Bruno", askedAt = borderFuture),
-            binding("fallback", "c1", label = "Carla", askedAt = farFuture),
-            binding("older", "c1", label = "Davi", askedAt = validOlder),
+            binding("pre2020", null, label = "Zeca", askedAt = pre2020),
+            binding("farFuture", null, label = "Amanda", askedAt = farFuture),
+            binding("border", null, label = "Bruno", askedAt = borderFuture),
+            binding("fallback", null, label = "Carla", askedAt = farFuture),
+            binding("older", null, label = "Davi", askedAt = validOlder),
         )
         val sessions = listOf(
             session("pre2020", at = pre2020),
