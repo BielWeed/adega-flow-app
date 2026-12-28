@@ -100,6 +100,7 @@ import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.topoLivreDaFolha
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.Locale
@@ -774,11 +775,13 @@ internal fun ProductEditSheet(
         sheetState = sheetState,
         podeFechar = !host.busy,
         onFechar = { if (!busyNow) onDismiss() },
+        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
     )
     val stackActionButtons = LocalDensity.current.fontScale > 1.3f
 
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1977,6 +1980,7 @@ private fun VariantSheet(
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val executionState = LocalOperationalExecutionState.current
     val enabledNow by rememberUpdatedState(enabled)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -1986,9 +1990,11 @@ private fun VariantSheet(
         sheetState = sheetState,
         podeFechar = enabled,
         onFechar = { if (enabledNow) onDismiss() },
+        podeFecharAoVivo = { enabledNow && executionState?.busy != true },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,

@@ -440,9 +440,12 @@ internal fun ClientesTela(
     }
     LaunchedEffect(carregando, detalheChave, linhaDoDetalhe == null) {
         // A pessoa sumiu (outra tela mexeu, ou o robô apagou o cadastro provisório): a folha fecha em vez de mostrar fantasma.
+        // Se houver ação em voo, runInsideOverlayOrHost relança o erro ao banner do host em vez de engoli-lo.
         if (!carregando && detalheChave != null && linhaDoDetalhe == null) detalheChave = null
     }
-    val clienteEmEdicao = editarClienteId?.let { id -> data.clients.firstOrNull { it.id == id } }
+    val clienteEmEdicao = editarClienteId?.let { id ->
+        data.clients.firstOrNull { it.id == id && it.anonymizedAt == null }
+    }
     // "Remover cliente" ou "Tem pedidos": lido AO VIVO só do cliente da folha aberta (a Adega não carrega todos os pedidos aqui). Cliente novo
     // não tem pedido e abre na hora; o existente espera a primeira leitura (uma contagem, instantânea) para a folha nascer com a resposta certa.
     val remocaoEmEdicao by remember(db, editarAberto, editarClienteId) {
@@ -453,6 +456,8 @@ internal fun ClientesTela(
     val bairros by remember(db) { safeDatabaseFlow({ db.store().neighborhoodsFlow() }) }.collectAsState(initial = emptyList())
     val nomesDosBairros = remember(bairros) { neighborhoodLabelsById(bairros) }
     LaunchedEffect(carregando, editarAberto, editarClienteId, clienteEmEdicao == null) {
+        // Se o cliente foi apagado/anonimizado enquanto uma gravação está em voo, fecha a folha imediatamente e
+        // runInsideOverlayOrHost relança o erro ao banner do host em vez de engoli-lo.
         if (!carregando && editarAberto && editarClienteId != null && clienteEmEdicao == null) {
             editarAberto = false
             editarClienteId = null
@@ -758,7 +763,7 @@ internal fun ClientesTela(
                 clients = data.clients,
                 bindings = data.messagingBindings,
                 sessions = data.conversations,
-                    now = nowEpochMs,
+                now = nowEpochMs,
                 zone = data.zone,
                 robo = roboAgora,
                 conversasLidas = conversasLidas,

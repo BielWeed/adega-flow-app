@@ -80,13 +80,16 @@ class ClientesAdegaScreenTest : ShellHarness() {
         return value
     }
 
-    private fun ShellTestActivity.findTextField(label: String): SemanticsNode =
+    private fun ShellTestActivity.findTextFieldOrNull(label: String): SemanticsNode? =
         roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
             node.config.contains(SemanticsActions.SetText) &&
                 node.walk().any { child ->
                     child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
                 }
-        } ?: error("nenhum campo '$label' na tela; textos: ${texts(this)}")
+        }
+
+    private fun ShellTestActivity.findTextField(label: String): SemanticsNode =
+        findTextFieldOrNull(label) ?: error("nenhum campo '$label' na tela; textos: ${texts(this)}")
 
     private fun ShellTestActivity.setText(label: String, value: String) {
         val node = findTextField(label)
@@ -344,21 +347,19 @@ class ClientesAdegaScreenTest : ShellHarness() {
         val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
         activity.shows("Ana Paula")
 
-        // Abre a folha e, enquanto ela está aberta, o cliente envia APAGAR no WhatsApp.
+        // Abre a folha e, enquanto ela está aberta (sem gravação em voo), o cliente envia APAGAR no WhatsApp.
         activity.abrirEdicao("Ana Paula")
         activity.shows("Salvar cliente")
         runBlocking { RoomCustomerRepository(db).eraseClient("cli-ana", fixedNow) }
         settle()
 
-        activity.setText("Nome", "Tentativa de Edição")
-        activity.setText("Telefone", "(34) 97777-6666")
-        activity.click("Salvar cliente")
-
-        activity.shows(ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE)
-        val afterUiAttempt = runBlocking { db.adegaCustomers().client("cli-ana") }
-        assertEquals("Cliente removido", afterUiAttempt?.name)
-        assertEquals("", afterUiAttempt?.phone)
-        assertEquals(fixedNow, afterUiAttempt?.anonymizedAt)
+        // Como clienteEmEdicao filtra anonymizedAt == null e host.busy == false, a folha fecha em vez de editar fantasma.
+        awaitDb({ activity.findTextFieldOrNull("Nome") }) { it == null }
+        activity.doesNotShow("Editar cliente", "Salvar cliente", "Ana Paula", "Cliente removido")
+        val afterErase = runBlocking { db.adegaCustomers().client("cli-ana") }
+        assertEquals("Cliente removido", afterErase?.name)
+        assertEquals("", afterErase?.phone)
+        assertEquals(fixedNow, afterErase?.anonymizedAt)
 
         // Mesmo chamando a transação diretamente, editar cliente anonimizado é recusado sem gravar.
         try {

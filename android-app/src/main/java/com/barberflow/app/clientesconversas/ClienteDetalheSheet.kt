@@ -35,10 +35,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -84,11 +86,13 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.rememberFechamentoDaFolha
-import com.barberflow.app.ui.runInsideOverlay
+import com.barberflow.app.ui.runInsideOverlayOrHost
+import com.barberflow.app.ui.topoLivreDaFolha
 import com.barberflow.app.ui.updateScreenAfterSave
 import com.barberflow.app.ui.theme.BarberColors
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 
 // =====================================================================================================================
 // O QUE A FOLHA MOSTRA (lógica pura: o que cada pessoa oferece e diz)
@@ -402,6 +406,11 @@ internal fun ClienteDetalheSheet(
     onBloquearAntes: ((clientId: String, nomeNoWhatsApp: String) -> Unit)? = null,
 ) {
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val folhaMontada = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        folhaMontada.set(true)
+        onDispose { folhaMontada.set(false) }
+    }
     val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
@@ -461,10 +470,18 @@ internal fun ClienteDetalheSheet(
         commitSeqAoIniciar = executionState?.commitSeq ?: 0
         acaoEmCurso = acao
         host.execute {
-            runInsideOverlay(
-                onError = {
+            runInsideOverlayOrHost(
+                onError = { mensagem ->
+                    if (!folhaMontada.get()) return@runInsideOverlayOrHost false
                     acaoEmCurso = null
-                    erro = it
+                    if (mensagem == ClientesTextos.CONVERSA_NAO_ENCONTRADA) {
+                        // A conversa sumiu do banco: mesmo se o Flow atrasar um quadro para desmontar a
+                        // folha, fecha agora e devolve o aviso ao banner do host em vez de engoli-lo.
+                        onFechar()
+                        return@runInsideOverlayOrHost false
+                    }
+                    erro = mensagem
+                    true
                 },
                 block = bloco,
             )
@@ -495,9 +512,11 @@ internal fun ClienteDetalheSheet(
         sheetState = sheetState,
         podeFechar = canDismissClientesSheet(host.busy),
         onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
+        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionState?.busy == true) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,

@@ -88,6 +88,7 @@ import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.rememberFechamentoDaFolha
+import com.barberflow.app.ui.topoLivreDaFolha
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
 
@@ -215,6 +216,7 @@ private fun SettingsModalSheet(
     passoAnterior: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val executionState = LocalOperationalExecutionState.current
     val busyNow by rememberUpdatedState(busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -224,9 +226,11 @@ private fun SettingsModalSheet(
         sheetState = sheetState,
         podeFechar = !busy,
         onFechar = { if (!busyNow) onDismiss() },
+        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
+        modifier = Modifier.topoLivreDaFolha(),
         sheetState = sheetState,
         properties = FolhaSemVoltarProprio,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1761,24 +1765,31 @@ internal fun AdegaStoreNameSheet(
             enabled = !busy,
             onClick = {
                 val trimmed = nameText.trim()
-                if (trimmed.length > 60) {
-                    nameError = "Use no máximo 60 caracteres."
-                    sheetError = null
-                } else {
-                    nameError = null
-                    sheetError = null
-                    tracker.arm()
-                    onSaveSettings(
-                        "Nome da adega salvo.",
-                        {
-                            tracker.clear()
-                            sheetError = it
-                        },
-                        {
-                            tracker.clear()
-                            onDismiss()
-                        },
-                    ) { current -> current.copy(storeName = trimmed) }
+                when {
+                    trimmed.isEmpty() -> {
+                        nameError = "Informe o nome da adega."
+                        sheetError = null
+                    }
+                    trimmed.length > 60 -> {
+                        nameError = "Use no máximo 60 caracteres."
+                        sheetError = null
+                    }
+                    else -> {
+                        nameError = null
+                        sheetError = null
+                        tracker.arm()
+                        onSaveSettings(
+                            "Nome da adega salvo.",
+                            {
+                                tracker.clear()
+                                sheetError = it
+                            },
+                            {
+                                tracker.clear()
+                                onDismiss()
+                            },
+                        ) { current -> current.copy(storeName = trimmed) }
+                    }
                 }
             },
         )
