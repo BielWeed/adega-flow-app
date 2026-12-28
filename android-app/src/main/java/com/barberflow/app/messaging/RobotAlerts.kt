@@ -356,6 +356,20 @@ internal class RobotAlerts(
             false
         }
 
+        /**
+         * O canal ainda pode tocar som (`importance >= IMPORTANCE_DEFAULT`)? Canal que ainda não existe, ou uma falha ao
+         * perguntar ao sistema, contam como audíveis: na dúvida, mantém a guarda de som como sempre manteve.
+         */
+        internal fun isChannelAudible(context: Context, channelId: String): Boolean = try {
+            context.getSystemService(NotificationManager::class.java)
+                ?.getNotificationChannel(channelId)
+                ?.importance
+                ?.let { it >= NotificationManager.IMPORTANCE_DEFAULT }
+                ?: true
+        } catch (_: Exception) {
+            true
+        }
+
         internal fun canPost(context: Context): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
