@@ -151,9 +151,11 @@ class OutboxDispatcher(
             var activeSend: OutboxSend? = null
             var enteredAdapter = false
             var finishDecisionStarted = false
+            var unclaimStarted = false
             val result = try {
                 // Consent/license may have changed while the durable claim was being committed.
                 if (DataMaintenanceLock.isMaintenanceActive) {
+                    unclaimStarted = true
                     unclaimGroup(claimedPartners, onError = null)
                     return null
                 }
@@ -165,6 +167,7 @@ class OutboxDispatcher(
                     return null
                 }
                 if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
+                    unclaimStarted = true
                     unclaimGroup(claimedPartners, onError = null)
                     return null
                 }
@@ -190,6 +193,7 @@ class OutboxDispatcher(
                 val sendStarted = activeSend?.sendStarted?.get() == true
                 val tracksSendStart = activeSend?.tracksSendStart?.get() == true
                 val safeToUnclaimBeforeSend = !finishDecisionStarted &&
+                    !unclaimStarted &&
                     delivered == null &&
                     !sendStarted &&
                     (!enteredAdapter || tracksSendStart)
@@ -206,8 +210,8 @@ class OutboxDispatcher(
                 delivered ?: throw cancelled
             } catch (error: Exception) {
                 if (!enteredAdapter) {
-                    // Antes de chamar o adaptador, nada saiu: desfaz o claim (salvo cancelamento já decidido) sem mascarar o erro.
-                    if (!finishDecisionStarted) {
+                    // Antes de chamar o adaptador, nada saiu: desfaz o claim (salvo cancelamento/unclaim já iniciado) sem mascarar o erro.
+                    if (!finishDecisionStarted && !unclaimStarted) {
                         try {
                             unclaimGroup(partners) { cleanupError ->
                                 if (cleanupError !== error) error.addSuppressed(cleanupError)

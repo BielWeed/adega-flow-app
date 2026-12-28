@@ -9,7 +9,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.Looper
 import android.provider.Settings
+import androidx.room.InvalidationTracker
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.activation.ActivationController
 import com.barberflow.app.activation.ActivationRuntime
@@ -39,6 +41,8 @@ import com.barberflow.app.messaging.readRobotStatus
 import com.barberflow.app.messaging.sharedClientIds
 import com.barberflow.licensing.DeviceCode
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
@@ -442,17 +446,46 @@ class EraseClientClosedOrdersAndStatusTest {
         assertEquals(listOf(chatRelinked), waiting.map { it.conversationId })
 
         // readRobotStatus com banco real: somente cliente anonimizado em 2 conversas nao infla needsAttention.
-        db.dao().saveMessagingBinding(anonA)
-        db.dao().saveMessagingBinding(anonB)
+        awaitInvalidation(arrayOf("messaging_bindings")) {
+            db.withTransaction {
+                db.dao().saveMessagingBinding(anonA)
+                db.dao().saveMessagingBinding(anonB)
+            }
+            db.invalidationTracker.refreshVersionsAsync()
+        }
         val onlyAnonStatus = readRobotStatus(context, db, now = now)
         assertEquals(0, onlyAnonStatus.pausedConversations)
         assertFalse(onlyAnonStatus.needsAttention)
 
-        db.dao().saveMessagingBinding(activeA)
-        db.dao().saveMessagingBinding(activeB)
+        awaitInvalidation(arrayOf("messaging_bindings")) {
+            db.withTransaction {
+                db.dao().saveMessagingBinding(activeA)
+                db.dao().saveMessagingBinding(activeB)
+            }
+            db.invalidationTracker.refreshVersionsAsync()
+        }
         val withActiveSharedStatus = readRobotStatus(context, db, now = now)
         assertEquals(2, withActiveSharedStatus.pausedConversations)
         assertTrue(withActiveSharedStatus.needsAttention)
+    }
+
+    private suspend fun awaitInvalidation(tables: Array<String>, write: suspend () -> Unit) {
+        val notified = CountDownLatch(1)
+        val observer = object : InvalidationTracker.Observer(tables) {
+            override fun onInvalidated(tables: Set<String>) {
+                notified.countDown()
+            }
+        }
+        db.invalidationTracker.addObserver(observer)
+        try {
+            write()
+            assertTrue(
+                "InvalidationTracker deve notificar alteração em ${tables.joinToString()}",
+                notified.await(5, TimeUnit.SECONDS),
+            )
+        } finally {
+            db.invalidationTracker.removeObserver(observer)
+        }
     }
 
     @Test

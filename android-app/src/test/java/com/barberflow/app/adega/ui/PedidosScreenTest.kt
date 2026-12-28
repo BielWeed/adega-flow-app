@@ -758,6 +758,11 @@ class PedidosScreenTest : ShellHarness() {
             val store = OrderStore(db)
             assertTrue(store.moveStatus(order.order.id, OrderStatus.ACCEPTED, fixedNow - 60_000L) is StatusChangeResult.Moved)
             assertTrue(store.moveStatus(order.order.id, OrderStatus.OUT_FOR_DELIVERY, fixedNow - 30_000L) is StatusChangeResult.Moved)
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(
+                    chatAna, "Ana Paula", "cli-ana", paused = false, lastSeenAt = fixedNow,
+                ),
+            )
             requireNotNull(store.order(order.order.id))
         }
 

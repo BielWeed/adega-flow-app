@@ -9,6 +9,7 @@ import android.net.Uri
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
 import com.barberflow.app.messaging.isWhatsAppBusinessInstalled
@@ -76,9 +77,13 @@ internal suspend fun notifyCustomerDetailed(
     // O aviso vai pelo compartilhar comum; o pedido em andamento ainda tem a conversa, mas o eco ficaria para sempre.
     val erased = isClientErased(db, order.order.clientId)
     val conversationId = order.order.conversationId.takeUnless { erased }
-    if (conversationId != null && isWhatsAppBusinessInstalled(context)) {
+    val binding = readConversationBinding(db, conversationId)
+    val ownedConversationId = conversationId?.takeIf {
+        order.order.clientId != null && binding?.clientId == order.order.clientId
+    }
+    if (ownedConversationId != null && isWhatsAppBusinessInstalled(context)) {
         try {
-            finishDespiteRotation { ManualNotifyEcho.record(db, conversationId, text) }
+            finishDespiteRotation { ManualNotifyEcho.record(db, ownedConversationId, text) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -90,7 +95,7 @@ internal suspend fun notifyCustomerDetailed(
     val digits = if (erased) {
         null
     } else {
-        conversationDigits(db, conversationId) ?: OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
+        conversationDigits(binding, order.order.clientId) ?: OrderMessages.waMeDigits(order.order.customerPhoneSnapshot)
     }
     val outcome = withContext(Dispatchers.Main.immediate) {
         openWhatsAppBusiness(context, digits, text)
@@ -101,17 +106,25 @@ internal suspend fun notifyCustomerDetailed(
     )
 }
 
-private suspend fun conversationDigits(db: AppDatabase, conversationId: String?): String? {
+private suspend fun readConversationBinding(db: AppDatabase, conversationId: String?): MessagingBindingEntity? {
     if (conversationId == null) return null
-    val detected = try {
-        db.dao().messagingBinding(conversationId)?.detectedPhone
+    return try {
+        db.dao().messagingBinding(conversationId)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        null // sem conseguir ler, vale o telefone gravado no pedido
+        null // sem conseguir ler, não grava eco em conversa desconhecida e vale o telefone gravado no pedido
     }
+}
+
+private fun conversationDigits(
+    binding: MessagingBindingEntity?,
+    expectedClientId: String?,
+): String? {
+    if (expectedClientId == null || binding == null || binding.clientId != expectedClientId) return null
+    val detected = binding.detectedPhone ?: return null
     // O número da conversa é guardado só em dígitos, já com o país: sem o "+", um dos EUA ganharia 55 na frente.
-    return detected?.let { OrderMessages.waMeDigits("+" + it.trimStart('+')) }
+    return OrderMessages.waMeDigits("+" + detected.trimStart('+'))
 }
 
 private suspend fun isClientErased(db: AppDatabase, clientId: String?): Boolean {
