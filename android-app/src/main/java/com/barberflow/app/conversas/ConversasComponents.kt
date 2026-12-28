@@ -1,6 +1,7 @@
 package com.barberflow.app.conversas
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -30,7 +31,14 @@ internal fun BlockConfirmationDialog(
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(blockConfirmationTitle(name)) },
-        text = { Text(BLOCK_CONFIRMATION_MESSAGE, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            Text(
+                BLOCK_CONFIRMATION_MESSAGE,
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(
                 enabled = !busy,

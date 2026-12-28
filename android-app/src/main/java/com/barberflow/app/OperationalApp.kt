@@ -53,6 +53,7 @@ import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.operationalExecute
 import com.barberflow.app.ui.parseFeedbackKind
+import com.barberflow.app.ui.rememberFilePickerGuard
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.AppShell
 import com.barberflow.app.ui.shell.Destination
@@ -542,57 +543,68 @@ internal fun OperationalApp(
             clearFeedback()
         }
     }
-    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreUriText = uri?.toString() }
+    val filePickerGuard = rememberFilePickerGuard()
+    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        try {
+            restoreUriText = uri?.toString()
+        } finally {
+            filePickerGuard.release()
+        }
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            if (!executeInFlight.compareAndSet(false, true)) {
-                showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
-            } else {
-                executionState.onBusyChange(true)
-                val job = try {
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        try {
-                            val summary = exportBackupToUri(appContext, db, uri)
-                            executionState.markCommitted()
-                            val exportZone = if (summary.ordersFromEpochMs != null) {
-                                try {
-                                    finishDespiteRotation {
-                                        withContext(Dispatchers.IO) { resolveStoreTimeZone(db) }
+        try {
+            if (uri != null) {
+                if (!executeInFlight.compareAndSet(false, true)) {
+                    showFeedback(EXPORT_ERROR_MESSAGE, FeedbackKind.ERROR)
+                } else {
+                    executionState.onBusyChange(true)
+                    val job = try {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                val summary = exportBackupToUri(appContext, db, uri)
+                                executionState.markCommitted()
+                                val exportZone = if (summary.ordersFromEpochMs != null) {
+                                    try {
+                                        finishDespiteRotation {
+                                            withContext(Dispatchers.IO) { resolveStoreTimeZone(db) }
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        zone
                                     }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
+                                } else {
                                     zone
                                 }
-                            } else {
-                                zone
-                            }
-                            val (message, kind) = exportBackupFeedback(summary, exportZone)
-                            executionState.deliverFeedback(compositionTelaId, message, kind)
-                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            throw cancelled
-                        } catch (oom: OutOfMemoryError) {
-                            executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(oom), FeedbackKind.ERROR)
-                        } catch (error: Exception) {
-                            executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(error), FeedbackKind.ERROR)
-                        } finally {
-                            if (executeInFlight.compareAndSet(true, false)) {
-                                executionState.onBusyChange(false)
+                                val (message, kind) = exportBackupFeedback(summary, exportZone)
+                                executionState.deliverFeedback(compositionTelaId, message, kind)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (oom: OutOfMemoryError) {
+                                executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(oom), FeedbackKind.ERROR)
+                            } catch (error: Exception) {
+                                executionState.deliverFeedback(compositionTelaId, exportBackupFailureMessage(error), FeedbackKind.ERROR)
+                            } finally {
+                                if (executeInFlight.compareAndSet(true, false)) {
+                                    executionState.onBusyChange(false)
+                                }
                             }
                         }
+                    } catch (failure: Throwable) {
+                        if (executeInFlight.compareAndSet(true, false)) {
+                            executionState.onBusyChange(false)
+                        }
+                        throw failure
                     }
-                } catch (failure: Throwable) {
-                    if (executeInFlight.compareAndSet(true, false)) {
-                        executionState.onBusyChange(false)
-                    }
-                    throw failure
-                }
-                job.invokeOnCompletion {
-                    if (executeInFlight.compareAndSet(true, false)) {
-                        executionState.onBusyChange(false)
+                    job.invokeOnCompletion {
+                        if (executeInFlight.compareAndSet(true, false)) {
+                            executionState.onBusyChange(false)
+                        }
                     }
                 }
             }
+        } finally {
+            filePickerGuard.release()
         }
     }
     val execute = operationalExecute(
@@ -701,17 +713,31 @@ internal fun OperationalApp(
     val copia = CopiaActions(
         restoreUri = restoreUriText?.let { android.net.Uri.parse(it) },
         onExport = {
-            launchDocumentPickerSafely(
-                onUnavailable = { showFeedback(EXPORT_PICKER_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
-            ) {
-                export.launch("adega-flow-dados.json")
+            if (!busy) {
+                filePickerGuard.launch(
+                    onFailure = { showFeedback(EXPORT_PICKER_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+                ) {
+                    val abriu = launchDocumentPickerSafely(
+                        onUnavailable = { showFeedback(EXPORT_PICKER_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+                    ) {
+                        export.launch("adega-flow-dados.json")
+                    }
+                    if (!abriu) filePickerGuard.release()
+                }
             }
         },
         onPickBackup = {
-            launchDocumentPickerSafely(
-                onUnavailable = { showFeedback(PICK_BACKUP_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
-            ) {
-                pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            if (!busy) {
+                filePickerGuard.launch(
+                    onFailure = { showFeedback(PICK_BACKUP_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+                ) {
+                    val abriu = launchDocumentPickerSafely(
+                        onUnavailable = { showFeedback(PICK_BACKUP_UNAVAILABLE_MESSAGE, FeedbackKind.ERROR) },
+                    ) {
+                        pickBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    }
+                    if (!abriu) filePickerGuard.release()
+                }
             }
         },
         onRestoreDismiss = { restoreUriText = null },
@@ -770,6 +796,7 @@ internal fun OperationalApp(
                 }
             }
         },
+        isFilePickerInFlight = { filePickerGuard.isInFlight },
     )
     val destination = nav.destination
     // Cada aba guarda o próprio estado (filtro, rolagem, folhas) quando o usuário sai para outra tela e volta.

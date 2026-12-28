@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -135,6 +136,12 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
     }
 
     val restoreUri = actions.restoreUri
+    var eraseDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(restoreUri) {
+        if (restoreUri != null && eraseDialog) {
+            eraseDialog = false
+        }
+    }
     if (restoreUri != null) {
         AlertDialog(
             onDismissRequest = { if (!busy) actions.onRestoreDismiss() },
@@ -166,7 +173,6 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
         )
     }
 
-    var eraseDialog by rememberSaveable { mutableStateOf(false) }
     InstalacaoCard {
         Column(
             modifier = Modifier
@@ -191,7 +197,11 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                onClick = { eraseDialog = true },
+                onClick = {
+                    if (!busy && actions.restoreUri == null && !actions.isFilePickerInFlight()) {
+                        eraseDialog = true
+                    }
+                },
             ) {
                 Text(
                     text = "Apagar dados do aparelho",
@@ -201,14 +211,16 @@ internal fun CopiaPanel(busy: Boolean, actions: CopiaActions) {
         }
     }
 
-    if (eraseDialog) {
+    if (eraseDialog && restoreUri == null) {
         AlertDialog(
             onDismissRequest = { if (!busy) eraseDialog = false },
             title = { Text("Apagar dados deste aparelho?") },
             text = {
                 Text(
                     text = "Clientes, cardápio, bairros, pedidos e configurações da adega serão apagados deste aparelho. Clientes que pediram exclusão continuam excluídos. Faça uma cópia antes se precisar guardar.",
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {

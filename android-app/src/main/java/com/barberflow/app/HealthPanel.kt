@@ -43,6 +43,7 @@ import com.barberflow.app.messaging.RobotWatchState
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.rememberFilePickerGuard
 import com.barberflow.app.ui.tryAcquireTapWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -398,49 +399,54 @@ fun HealthPanel(
         }
         finally { loading = false }
     }
+    val filePickerGuard = rememberFilePickerGuard()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null && actionState.tryStart(panelInstanceId)) {
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                var finished = false
-                var report: DiagnosticSnapshot? = null
-                var message = ""
-                var isError = false
-                try {
-                    report = writeDiagnosticReportToUri(
-                        context = appContext,
-                        uri = uri,
-                        capture = { captureFor(appContext) },
-                    )
-                    message = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
-                    isError = false
-                    finished = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: OutOfMemoryError) {
-                    message = "Arquivo não concluído. Escolha outro destino e tente novamente."
-                    isError = true
-                    finished = true
-                } catch (_: Exception) {
-                    message = "Arquivo não concluído. Escolha outro destino e tente novamente."
-                    isError = true
-                    finished = true
-                } finally {
-                    withContext(NonCancellable + Dispatchers.Main.immediate) {
-                        if (finished) {
-                            actionState.finish(
-                                ownerId = panelInstanceId,
-                                feedback = message,
-                                isError = isError,
-                                acknowledged = false,
-                                reload = false,
-                                snapshot = report,
-                            )
-                        } else {
-                            actionState.releaseIfStillRunning(panelInstanceId)
+        try {
+            if (uri != null && actionState.tryStart(panelInstanceId)) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    var finished = false
+                    var report: DiagnosticSnapshot? = null
+                    var message = ""
+                    var isError = false
+                    try {
+                        report = writeDiagnosticReportToUri(
+                            context = appContext,
+                            uri = uri,
+                            capture = { captureFor(appContext) },
+                        )
+                        message = "Diagnóstico salvo no destino escolhido. Nenhum arquivo foi enviado ao suporte."
+                        isError = false
+                        finished = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: OutOfMemoryError) {
+                        message = "Arquivo não concluído. Escolha outro destino e tente novamente."
+                        isError = true
+                        finished = true
+                    } catch (_: Exception) {
+                        message = "Arquivo não concluído. Escolha outro destino e tente novamente."
+                        isError = true
+                        finished = true
+                    } finally {
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            if (finished) {
+                                actionState.finish(
+                                    ownerId = panelInstanceId,
+                                    feedback = message,
+                                    isError = isError,
+                                    acknowledged = false,
+                                    reload = false,
+                                    snapshot = report,
+                                )
+                            } else {
+                                actionState.releaseIfStillRunning(panelInstanceId)
+                            }
                         }
                     }
                 }
             }
+        } finally {
+            filePickerGuard.release()
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -594,14 +600,25 @@ fun HealthPanel(
         Button(
             enabled = !isBusy,
             onClick = {
-                launchDocumentPickerSafely(
-                    onUnavailable = {
-                        feedback = DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE
-                        feedbackIsError = true
-                        preserveFeedbackOnLoad = true
-                    },
-                ) {
-                    export.launch("adega-flow-diagnostico.json")
+                if (!isBusy) {
+                    filePickerGuard.launch(
+                        onFailure = {
+                            feedback = DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE
+                            feedbackIsError = true
+                            preserveFeedbackOnLoad = true
+                        },
+                    ) {
+                        val abriu = launchDocumentPickerSafely(
+                            onUnavailable = {
+                                feedback = DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE
+                                feedbackIsError = true
+                                preserveFeedbackOnLoad = true
+                            },
+                        ) {
+                            export.launch("adega-flow-diagnostico.json")
+                        }
+                        if (!abriu) filePickerGuard.release()
+                    }
                 }
             },
         ) { Text("Salvar diagnóstico sem dados pessoais") }
