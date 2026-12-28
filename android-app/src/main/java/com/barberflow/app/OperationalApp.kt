@@ -801,8 +801,8 @@ internal fun OperationalApp(
     val destination = nav.destination
     // Cada aba guarda o próprio estado (filtro, rolagem, folhas) quando o usuário sai para outra tela e volta.
     val tabStates = rememberSaveableStateHolder()
-    // Exportar, restaurar ou apagar em andamento: o voltar (Android e seta) não tira o usuário da Cópia de segurança no meio.
-    val backBlocked = busy && destination == Destination.InstalacaoItem(InstallItem.COPIA)
+    // Exportar, restaurar, apagar ou gravações em Funcionamento em andamento: o voltar (Android e seta) não tira o usuário no meio.
+    val backBlocked = isBackBlocked(busy, destination)
     // A tela aberta pode ocupar o pé (a faixa Desfazer de Clientes): o aviso geral sobe esse tanto em vez de cobri-la.
     val feedbackBottomReserve = remember { mutableStateOf(0.dp) }
     CompositionLocalProvider(LocalOperationalExecutionState provides executionState) {
@@ -874,6 +874,12 @@ internal fun OperationalApp(
         }
     }
 }
+
+internal fun isBackBlocked(busy: Boolean, destination: Destination): Boolean =
+    busy && (
+        destination == Destination.InstalacaoItem(InstallItem.COPIA) ||
+            destination == Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)
+        )
 
 @Composable
 private fun DatabaseReadErrorScreen(onRetry: () -> Unit) {
