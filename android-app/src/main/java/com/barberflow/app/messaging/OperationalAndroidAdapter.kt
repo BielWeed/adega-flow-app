@@ -27,6 +27,10 @@ class OperationalAndroidAdapter(
 ) : MessagingAdapter {
     private val applicationContext = context.applicationContext
     override suspend fun send(conversationId: String, body: String): SendResult {
+        val outboxSend = currentCoroutineContext()[OutboxSend]
+        // Este adaptador marca `sendStarted` imediatamente antes do efeito externo; o despachante só desfaz o claim num
+        // cancelamento depois de entrar aqui se souber que a marca existe (adaptadores sem ela mantêm UNCERTAIN).
+        outboxSend?.tracksSendStart?.set(true)
         if (conversationId != expected.identityHash || !authorized()) return SendResult.Unavailable("Automação pausada")
         val customerEvents = expected.events.filter { !it.own }
         if (customerEvents.isEmpty()) return SendResult.Unavailable("Evento indisponível")
@@ -55,7 +59,6 @@ class OperationalAndroidAdapter(
                     )
             }
         ) return SendResult.Unavailable("Evento fora do prazo")
-        val outboxSend = currentCoroutineContext()[OutboxSend]
         fun markTrayUnreadable(): SendResult.Unavailable {
             outboxSend?.trayUnreadable = true
             onTrayUnreadable()
@@ -92,7 +95,10 @@ class OperationalAndroidAdapter(
             return SendResult.Unavailable("Falha ao ler a notificação")
         }
         if (!authorized()) return SendResult.Unavailable("Automação pausada")
-        val result = deliver { NotificationParser.reply(applicationContext, action.first, action.second, body) }
+        val result = deliver {
+            outboxSend?.sendStarted?.set(true)
+            NotificationParser.reply(applicationContext, action.first, action.second, body)
+        }
         // Diário: atraso entre a mensagem mais nova do cliente e a entrega da resposta. Medir nunca muda o resultado.
         val newest = customerEvents.maxOf { it.timestamp }
         if (result == SendResult.Sent && newest > 0L) RobotDiary(applicationContext, now).recordReply(now() - newest)

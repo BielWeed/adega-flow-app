@@ -293,4 +293,103 @@ class OperationalAndroidAdapterTest {
         assertFalse("Missing nao deve marcar OutboxSend.trayUnreadable", missingSend.trayUnreadable)
         assertEquals(0, missingCallbacks.get())
     }
+
+    @Test fun `tracksSendStart is on from the start of send and sendStarted only inside deliver right before effect`() = runBlocking {
+        val current = notification()
+        val batch = OperationalNotificationParser.parse(current.packageName, 7, current.notification)!!
+        val outboxSend = OutboxSend("reply:probe")
+        var startedWhenDeliverEntered: Boolean? = null
+        var startedAtEffect: Boolean? = null
+        val adapter = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { current },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { effect ->
+                startedWhenDeliverEntered = outboxSend.sendStarted.get()
+                effect().also { startedAtEffect = outboxSend.sendStarted.get() }
+            },
+            now = { 2000 },
+        )
+        assertFalse(outboxSend.tracksSendStart.get())
+
+        val result = withContext(outboxSend) { adapter.send(batch.identityHash, "Resposta local") }
+
+        assertEquals(SendResult.Sent, result)
+        assertTrue(outboxSend.tracksSendStart.get())
+        assertEquals("ao entrar no deliver o efeito ainda não começou", false, startedWhenDeliverEntered)
+        assertEquals("quando o efeito roda a marca já está ligada", true, startedAtEffect)
+        assertTrue(outboxSend.sendStarted.get())
+        assertEquals(1, shadowOf(context).broadcastIntents.size)
+    }
+
+    @Test fun `refusals before deliver track send start but never mark sendStarted`() = runBlocking {
+        val current = notification()
+        val batch = OperationalNotificationParser.parse(current.packageName, 7, current.notification)!!
+
+        val unauthorizedSend = OutboxSend("reply:unauthorized")
+        val unauthorized = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { current },
+            profileSerial = { 7 },
+            authorized = { false },
+            deliver = { effect -> effect() },
+            now = { 2000 },
+        )
+        assertTrue(withContext(unauthorizedSend) { unauthorized.send(batch.identityHash, "Resposta") } is SendResult.Unavailable)
+        assertTrue(unauthorizedSend.tracksSendStart.get())
+        assertFalse(unauthorizedSend.sendStarted.get())
+
+        val mismatchSend = OutboxSend("reply:mismatch")
+        val mismatch = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { current },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { effect -> effect() },
+            now = { 2000 },
+        )
+        assertTrue(withContext(mismatchSend) { mismatch.send("outra-conversa", "Resposta") } is SendResult.Unavailable)
+        assertTrue(mismatchSend.tracksSendStart.get())
+        assertFalse(mismatchSend.sendStarted.get())
+
+        val gatedSend = OutboxSend("reply:gated")
+        val gated = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { current },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { SendResult.Unavailable("porta fechada") },
+            now = { 2000 },
+        )
+        assertTrue(withContext(gatedSend) { gated.send(batch.identityHash, "Resposta") } is SendResult.Unavailable)
+        assertTrue(gatedSend.tracksSendStart.get())
+        assertFalse(gatedSend.sendStarted.get())
+        assertTrue(shadowOf(context).broadcastIntents.isEmpty())
+    }
+
+    @Test fun `send without OutboxSend in coroutine context still succeeds`() = runBlocking {
+        val current = notification()
+        val batch = OperationalNotificationParser.parse(current.packageName, 7, current.notification)!!
+        val adapter = OperationalAndroidAdapter(
+            context = context,
+            expected = batch,
+            notificationKey = current.key,
+            currentNotification = { current },
+            profileSerial = { 7 },
+            authorized = { true },
+            deliver = { effect -> effect() },
+            now = { 2000 },
+        )
+        assertEquals(SendResult.Sent, adapter.send(batch.identityHash, "Resposta local"))
+        assertEquals(1, shadowOf(context).broadcastIntents.size)
+    }
 }

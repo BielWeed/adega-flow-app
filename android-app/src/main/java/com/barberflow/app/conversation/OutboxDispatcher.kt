@@ -14,6 +14,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -28,6 +29,12 @@ class OutboxSend(
     val partnerIds: List<String> = emptyList(),
     @Volatile var trayUnreadable: Boolean = false,
 ) : AbstractCoroutineContextElement(OutboxSend) {
+    /** Marcado imediatamente antes do efeito externo irreversível (`PendingIntent.send()`): daqui em diante o envio pode ter saído. */
+    val sendStarted: AtomicBoolean = AtomicBoolean(false)
+
+    /** Marcado por adaptadores que controlam [sendStarted] de forma explícita (ex.: `OperationalAndroidAdapter`). */
+    val tracksSendStart: AtomicBoolean = AtomicBoolean(false)
+
     companion object Key : CoroutineContext.Key<OutboxSend>
 }
 
@@ -103,49 +110,121 @@ class OutboxDispatcher(
             } ?: return null
             val message = claim.message
             val claimedPartners = claim.partners
+            // Mudam dentro do `try` abaixo (só depois de a confirmação cancelada sair do grupo e do texto ser montado);
+            // o desfazer do claim e o fim do laço leem o valor corrente.
+            var partners: List<OutboxEntity> = claimedPartners
+            var bodyOverwritten = false
             suspend fun forGroup(action: suspend (String) -> Unit) {
                 action(id)
                 for (partner in claimedPartners) action(partner.id)
             }
-            // Consent/license may have changed while the durable claim was being committed.
-            if (DataMaintenanceLock.isMaintenanceActive) {
+            /**
+             * Devolve a linha e as parceiras à fila (PENDING, sem gastar tentativa), em transação própria e SEM cancelamento.
+             * O try/catch fica DENTRO do `withContext(NonCancellable)`: uma falha ao devolver nunca mascara o erro que levou
+             * a devolver. Com [onError] nulo a falha é relançada; com [onError] ela é entregue a quem chamou (que a anexa
+             * como `suppressed` do erro principal).
+             */
+            suspend fun unclaimGroup(
+                targetPartners: List<OutboxEntity>,
+                onError: ((Exception) -> Unit)?,
+            ) {
                 withContext(NonCancellable) {
-                    db.withTransaction { forGroup { db.dao().unclaimOutbox(it) } }
+                    try {
+                        db.withTransaction {
+                            val dao = db.dao()
+                            if (bodyOverwritten) dao.setClaimedOutboxBody(id, message.body)
+                            dao.unclaimOutbox(id)
+                            for (partner in targetPartners) dao.unclaimOutbox(partner.id)
+                        }
+                    } catch (error: Exception) {
+                        if (onError != null) onError(error) else throw error
+                    }
                 }
-                return null
             }
-            if (pauseGate(message.conversationId) || waitingBlocks(message.deduplicationKey, message.conversationId)) {
-                withContext(NonCancellable) {
-                    db.withTransaction { forGroup { db.dao().finishOutbox(it, "CANCELLED") } }
-                }
-                return null
-            }
-            if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
-                withContext(NonCancellable) {
-                    db.withTransaction { forGroup { db.dao().unclaimOutbox(it) } }
-                }
-                return null
-            }
-            if (db.dao().outboxMessage(id)?.state != "UNCERTAIN") {
-                return null
-            }
-            // Uma confirmação cancelada depois da reivindicação (o dono cancelou o pedido) não vai no texto.
-            val partners = claimedPartners.filter { db.dao().outboxMessage(it.id)?.state == "UNCERTAIN" }
-            val rawBody = if (partners.isEmpty()) message.body else HumanWaiting.withOrderConfirmations(partners.map { it.body }, message.body)
-            val body = truncateOutboundBody(rawBody)
-            val bodyOverwritten = body != message.body
-            if (bodyOverwritten) db.dao().setClaimedOutboxBody(id, body)
             // Claim before the external side effect. Process death or uncertain failure must never replay it.
             // withContext relança o cancelamento na saída mesmo quando o envio já voltou: guarda o resultado para gravar
-            // o estado real (SENT etc.) e só depois devolve o cancelamento. Sem resultado, segue incerto como antes.
+            // o estado real (SENT etc.) e só depois devolve o cancelamento. Antes de o efeito externo começar (nenhum
+            // adaptador chamado, ou adaptador que marca `sendStarted` e ainda não marcou), desfaz o claim em NonCancellable
+            // para a linha não ficar UNCERTAIN para sempre; depois de iniciado, ou com adaptador que não marca, segue incerto.
             var delivered: SendResult? = null
             var cancelledAfterResult: CancellationException? = null
-            val outboxSend = OutboxSend(id, partners.map { it.id })
-            val result = try { withContext(outboxSend) { adapter.send(message.conversationId, body).also { delivered = it } } }
-            catch (cancelled: CancellationException) { cancelledAfterResult = cancelled; delivered ?: throw cancelled }
-            catch (_: Exception) { return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.") }
+            var activeSend: OutboxSend? = null
+            var enteredAdapter = false
+            var finishDecisionStarted = false
+            val result = try {
+                // Consent/license may have changed while the durable claim was being committed.
+                if (DataMaintenanceLock.isMaintenanceActive) {
+                    unclaimGroup(claimedPartners, onError = null)
+                    return null
+                }
+                if (pauseGate(message.conversationId) || waitingBlocks(message.deduplicationKey, message.conversationId)) {
+                    finishDecisionStarted = true
+                    withContext(NonCancellable) {
+                        db.withTransaction { forGroup { db.dao().finishOutbox(it, "CANCELLED") } }
+                    }
+                    return null
+                }
+                if (deferGate(message.conversationId) || DataMaintenanceLock.isMaintenanceActive) {
+                    unclaimGroup(claimedPartners, onError = null)
+                    return null
+                }
+                if (db.dao().outboxMessage(id)?.state != "UNCERTAIN") {
+                    return null
+                }
+                // Uma confirmação cancelada depois da reivindicação (o dono cancelou o pedido) não vai no texto.
+                partners = claimedPartners.filter { db.dao().outboxMessage(it.id)?.state == "UNCERTAIN" }
+                val rawBody = if (partners.isEmpty()) message.body else HumanWaiting.withOrderConfirmations(partners.map { it.body }, message.body)
+                val body = truncateOutboundBody(rawBody)
+                bodyOverwritten = body != message.body
+                if (bodyOverwritten) db.dao().setClaimedOutboxBody(id, body)
+                val sendContext = OutboxSend(id, partners.map { it.id })
+                activeSend = sendContext
+                // `enteredAdapter` só liga de fato DENTRO do bloco: um cancelamento que `withContext` vê na entrada (antes de o
+                // adaptador rodar) ainda é "nada saiu" e desfaz o claim, em vez de deixar a linha UNCERTAIN para sempre.
+                withContext(sendContext) {
+                    enteredAdapter = true
+                    adapter.send(message.conversationId, body).also { delivered = it }
+                }
+            } catch (cancelled: CancellationException) {
+                cancelledAfterResult = cancelled
+                val sendStarted = activeSend?.sendStarted?.get() == true
+                val tracksSendStart = activeSend?.tracksSendStart?.get() == true
+                val safeToUnclaimBeforeSend = !finishDecisionStarted &&
+                    delivered == null &&
+                    !sendStarted &&
+                    (!enteredAdapter || tracksSendStart)
+                if (safeToUnclaimBeforeSend) {
+                    try {
+                        unclaimGroup(partners) { unclaimError ->
+                            if (unclaimError !== cancelled) cancelled.addSuppressed(unclaimError)
+                        }
+                    } catch (_: CancellationException) {
+                        // Na saída de withContext(NonCancellable), o stack-trace recovery pode relançar um clone do cancelamento.
+                    }
+                    throw cancelled
+                }
+                delivered ?: throw cancelled
+            } catch (error: Exception) {
+                if (!enteredAdapter) {
+                    // Antes de chamar o adaptador, nada saiu: desfaz o claim (salvo cancelamento já decidido) sem mascarar o erro.
+                    if (!finishDecisionStarted) {
+                        try {
+                            unclaimGroup(partners) { cleanupError ->
+                                if (cleanupError !== error) error.addSuppressed(cleanupError)
+                            }
+                        } catch (_: CancellationException) {
+                            // Não mascara o erro original se a corrotina cancelar concorrentemente durante o unclaim.
+                        }
+                    }
+                    throw error
+                }
+                return SendResult.Failed("Resultado incerto; verifique a conversa antes de qualquer novo envio.")
+            }
             val quotaBlocked = MessagingSettings.isQuotaUnavailable(result)
-            val trayUnreadable = outboxSend.trayUnreadable && result is SendResult.Unavailable && !quotaBlocked
+            // `sendStarted` ligado = o efeito externo já começou: nunca devolve para nova tentativa por "bandeja ilegível".
+            val trayUnreadable = activeSend?.let { it.trayUnreadable && !it.sendStarted.get() } == true &&
+                result is SendResult.Unavailable &&
+                !quotaBlocked
             val canRetryUnavailable = retryUnavailable && !quotaBlocked && !cancelOnUnavailable && result is SendResult.Unavailable
             // Não nulo: uma parceira caiu no meio do envio; tentar já de novo com estas que sobraram.
             val survivingPartners: List<String>? = withContext(NonCancellable) {
