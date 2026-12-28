@@ -825,9 +825,11 @@ class RobotWatchdogTest {
 
             var attempts = 0
             var refuse = true
-            KeepAlive.starter = { _, _ ->
+            var lastStartIntent: Intent? = null
+            KeepAlive.starter = { _, intent ->
                 attempts++
                 if (refuse) throw ForegroundServiceStartNotAllowedException("segundo plano")
+                lastStartIntent = intent
             }
 
             RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
@@ -857,7 +859,7 @@ class RobotWatchdogTest {
             assertNull("diagnóstico de falha limpo ao aceitar", state.keepAliveFailure)
             assertFalse("pedido aceito apaga keepAliveStartRefused", state.keepAliveStartRefused)
             assertFalse(state.keepAliveStoppedForLicense)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
             // Depois de aceito: rodada seguinte não chama KeepAlive.start de novo.
             RobotWatchdog.run(context)
@@ -899,7 +901,7 @@ class RobotWatchdogTest {
         assertEquals(1, starts.size)
         assertFalse("aceite no boot apaga keepAliveStartRefused", state.keepAliveStartRefused)
         assertFalse("aceite no boot mantém keepAliveStoppedForLicense apagada", state.keepAliveStoppedForLicense)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(starts.last().getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
         // Versão Play (modo desativado): não chama starter e limpa ambas as marcas no boot.
         starts.clear()
@@ -915,9 +917,11 @@ class RobotWatchdogTest {
         KeepAlive.enabled = { true }
         var attempts = 0
         var refuse = true
-        KeepAlive.starter = { _, _ ->
+        var lastStartIntent: Intent? = null
+        KeepAlive.starter = { _, intent ->
             attempts++
             if (refuse) throw ForegroundServiceStartNotAllowedException("segundo plano")
+            lastStartIntent = intent
         }
 
         settings.paused = true
@@ -927,7 +931,7 @@ class RobotWatchdogTest {
         RobotWatchdog.run(context)
         assertEquals("rodada seguinte com robô em pausa tenta ligar e aceita", 2, attempts)
         assertFalse(state.keepAliveStartRefused)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
         // Boot recusado ativo e pausado antes da rodada seguinte: ainda tenta ligar.
         settings.paused = false
@@ -939,7 +943,7 @@ class RobotWatchdogTest {
         RobotWatchdog.run(context)
         assertEquals("pausar o robô após recusa ainda religa o modo na rodada seguinte", 4, attempts)
         assertFalse(state.keepAliveStartRefused)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
         // Mudança de hora em pausa com recusa pendente: também tenta ligar.
         refuse = true
@@ -949,7 +953,7 @@ class RobotWatchdogTest {
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
         assertEquals("mudança de hora em pausa com recusa pendente tenta ligar", 6, attempts)
         assertFalse(state.keepAliveStartRefused)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
         // 3) Modo desativado depois de uma recusa: não tenta ligar e apaga a marca (rodada e mudança de hora).
         settings.paused = false
@@ -1026,7 +1030,7 @@ class RobotWatchdogTest {
         assertEquals("mudança de hora não aumenta disconnectedStrikes ao aceitar", 1, state.disconnectedStrikes)
         assertEquals("mudança de hora não roda recover", 1, rebinds)
         assertFalse("início aceito apaga keepAliveStartRefused", state.keepAliveStartRefused)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(starts.last().getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
         // 10 minutos depois: a rodada real do vigia conta e avisa desconexão como hoje.
         nowMs += RobotWatchdog.INTERVAL_MS

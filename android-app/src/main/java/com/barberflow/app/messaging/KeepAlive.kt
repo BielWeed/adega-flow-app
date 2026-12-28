@@ -9,7 +9,6 @@ import com.barberflow.app.BuildConfig
 import com.barberflow.app.activation.ActivationProblem
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.DataMaintenanceLock
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking
 
@@ -32,12 +31,11 @@ object KeepAlive {
     /** Costura de teste: relógio monotônico (não volta com ajuste de hora do celular). */
     @Volatile internal var clock: () -> Long = SystemClock::elapsedRealtime
 
-    /** Quantos pedidos de início o serviço ainda não atendeu (quem atende é [RoboLigadoService], com `startForeground`). */
-    private val pendingStarts = AtomicInteger(0)
+    /** Pedidos de início (token -> instante monotônico) que o serviço ainda não atendeu com `startForeground`. */
+    private val pendingStartTokens = LinkedHashMap<Long, Long>()
 
     /** Pedir e parar sob a MESMA trava: conferir "há início pendente?" e chamar `stopService` viram um passo só. */
     private val startStopLock = Any()
-    @Volatile private var lastStartAt = 0L
     /**
      * Sequência de pedidos de início: impede que a limpeza ao fim de [start] sobrescreva uma recusa ou falha
      * recém-registrada por [RoboLigadoService] no mesmo pedido.
@@ -46,30 +44,51 @@ object KeepAlive {
     @Volatile private var lastForegroundRefusedSequence = 0L
     @Volatile private var lastForegroundFailureSequence = 0L
 
+    /** O serviço em primeiro plano está ativo neste processo (só com a flag ligada)? */
+    internal fun isRunning(): Boolean = enabled() && RoboLigadoService.isRunning
+
+    private fun pruneExpiredPendingLocked(now: Long) {
+        val iterator = pendingStartTokens.entries.iterator()
+        while (iterator.hasNext()) {
+            val age = now - iterator.next().value
+            if (age !in 0 until PENDING_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        while (pendingStartTokens.size > MAX_PENDING_TOKENS) {
+            val oldest = pendingStartTokens.entries.iterator()
+            if (!oldest.hasNext()) break
+            oldest.next()
+            oldest.remove()
+        }
+    }
+
     /**
      * Há um `startForegroundService` que ainda não chegou ao `startForeground`? Parar o serviço NESSA janela derruba o
-     * processo no Android 10 e 11 ("did not then call Service.startForeground"). A marca vence sozinha depois de
+     * processo no Android 10 e 11 ("did not then call Service.startForeground"). Cada pedido vence sozinho depois de
      * [PENDING_TTL_MS] (o processo pode ter morrido entre pedir e o serviço subir; nada fica preso para sempre).
      */
-    internal fun isStartPending(): Boolean {
-        if (pendingStarts.get() <= 0) return false
-        val age = clock() - lastStartAt
-        return age in 0 until PENDING_TTL_MS
+    internal fun isStartPending(): Boolean = synchronized(startStopLock) {
+        pruneExpiredPendingLocked(clock())
+        pendingStartTokens.isNotEmpty()
     }
 
-    /** O serviço entrou em primeiro plano (ou desistiu): o início que ele atendia não está mais pendente. */
-    internal fun startHandled() {
-        pendingStarts.updateAndGet { (it - 1).coerceAtLeast(0) }
+    /** O serviço entrou em primeiro plano (ou desistiu): só remove o token válido de um pedido real (ignora `START_STICKY` sem extra). */
+    internal fun startHandled(token: Long?) {
+        if (token == null || token <= 0L) return
+        synchronized(startStopLock) {
+            pendingStartTokens.remove(token)
+        }
     }
 
-    /** Só para teste: esquece qualquer início pendente de um teste anterior. */
+    /** Só para teste: esquece qualquer início pendente e o estado em execução de um teste anterior. */
     internal fun resetPendingForTest() {
         synchronized(startStopLock) {
-            pendingStarts.set(0)
-            lastStartAt = 0L
+            pendingStartTokens.clear()
             lastForegroundRefusedSequence = 0L
             lastForegroundFailureSequence = 0L
         }
+        RoboLigadoService.setRunningForTest(false)
     }
 
     /**
@@ -114,15 +133,23 @@ object KeepAlive {
         var attempt = 0L
         var recorded = false
         val failure: Exception? = synchronized(startStopLock) {
+            val now = clock()
             attempt = startSequence.incrementAndGet()
+            pruneExpiredPendingLocked(now)
+            while (pendingStartTokens.size >= MAX_PENDING_TOKENS) {
+                val oldest = pendingStartTokens.entries.iterator()
+                if (!oldest.hasNext()) break
+                oldest.next()
+                oldest.remove()
+            }
             // Marca ANTES de pedir: um stop concorrente já enxerga o início a caminho.
-            pendingStarts.incrementAndGet()
-            lastStartAt = clock()
+            pendingStartTokens[attempt] = now
+            val intent = Intent(app, RoboLigadoService::class.java).putExtra(EXTRA_START_TOKEN, attempt)
             try {
-                starter(app, Intent(app, RoboLigadoService::class.java))
+                starter(app, intent)
                 null
             } catch (error: Exception) {
-                startHandled() // recusado: não vai haver `startForeground` para atender este pedido
+                pendingStartTokens.remove(attempt) // recusado: não vai haver `startForeground` para atender este pedido
                 // Atualiza sequências e grava a recusa na mesma trava: uma chamada concorrente mais antiga
                 // (attempt menor) nunca limpa esta falha/recusa, nem esta recusa atrasada sobrescreve um
                 // aceite mais novo.
@@ -198,8 +225,10 @@ object KeepAlive {
         }
     }
 
+    internal const val EXTRA_START_TOKEN = "com.adegaflow.app.extra.KEEP_ALIVE_START_TOKEN"
     private const val TAG = "KeepAlive"
     private const val PENDING_TTL_MS = 10_000L
+    private const val MAX_PENDING_TOKENS = 16
 }
 
 /**
@@ -247,7 +276,8 @@ internal fun licenseConfirmed(context: Context): Boolean {
             activation.initialize()
             activation.view().automationAllowed
         }
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        Log.w("KeepAlive", "não consegui confirmar a licença: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
         false
     }
 }

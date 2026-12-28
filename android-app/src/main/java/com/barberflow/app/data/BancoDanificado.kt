@@ -246,6 +246,94 @@ internal object BancoDanificado {
         return SaidaDoDano.LIBERADO
     }
 
+    /**
+     * Se a guarda anterior deixou arquivos residuais em [principal] (ou não conseguiu mover o arquivo e ficou com
+     * `guardado = false`), conclui a guarda antes de restaurar ou zerar. Não mexe em banco saudável cuja marca
+     * já foi guardada com sucesso. Devolve a marca corrente (atualizada se precisou escolher um nome livre).
+     */
+    internal fun prepararRecuperacao(context: Context, db: AppDatabase, vista: DanoNoBanco): DanoNoBanco {
+        val app = context.applicationContext ?: context
+        return synchronized(trava) {
+            val atual = ler(app) ?: return@synchronized vista
+            if (!mesmaMarca(atual, vista)) return@synchronized atual
+            val nome = db.openHelper.databaseName?.takeUnless { it == ":memory:" } ?: return@synchronized atual
+            val principal = app.getDatabasePath(nome)
+            val destinoOriginal = atual.arquivo.takeIf { it.isNotEmpty() }?.let { File(principal.parentFile, it) }
+            val destinoOriginalExiste = atual.guardado && destinoOriginal != null && destinoOriginal.isFile
+            val ladosExistentes = LADOS.filter { File(principal.path + it).exists() }
+            val ladosOrfaos = !principal.exists() && ladosExistentes.isNotEmpty()
+            val pendentePrincipal = (!atual.guardado || !destinoOriginalExiste) &&
+                (principal.exists() || ladosExistentes.isNotEmpty())
+            if (!ladosOrfaos && !pendentePrincipal) return@synchronized atual
+
+            val estavaAberta = db.isOpen
+            runCatching { db.openHelper.close() }
+            if (ladosOrfaos && destinoOriginalExiste && destinoOriginal != null) {
+                val destino = if (ladosExistentes.none { File(destinoOriginal.path + it).exists() }) {
+                    destinoOriginal
+                } else {
+                    File(principal.path + SUFIXO + proximaHoraLivre(principal))
+                }
+                mover(principal, destino)
+                if (estavaAberta) trocadoEmUso = true
+                return@synchronized atual
+            }
+
+            val destinoOriginalLivre = destinoOriginal != null &&
+                !destinoOriginal.exists() &&
+                LADOS.none { File(destinoOriginal.path + it).exists() }
+            val destino: File
+            val danoPendente: DanoNoBanco
+            val danoFinal: DanoNoBanco
+            if (destinoOriginalLivre && destinoOriginal != null) {
+                destino = destinoOriginal
+                danoPendente = atual.copy(guardado = false)
+                danoFinal = atual.copy(
+                    arquivo = destino.name,
+                    guardado = true,
+                    origem = atual.origem.ifEmpty { destino.name },
+                )
+            } else {
+                val horaArquivo = proximaHoraLivre(principal)
+                destino = File(principal.path + SUFIXO + horaArquivo)
+                danoPendente = atual.copy(arquivo = destino.name, guardado = false)
+                danoFinal = atual.copy(
+                    arquivo = destino.name,
+                    guardado = true,
+                    origem = atual.origem.ifEmpty { destino.name },
+                )
+            }
+            val mudouMarcaAntes = danoPendente != atual
+            if (mudouMarcaAntes) {
+                if (!gravar(app, danoPendente)) {
+                    throw SQLiteException("Não deu para registrar o arquivo danificado")
+                }
+                estado.value = danoPendente
+            }
+            try {
+                mover(principal, destino)
+            } catch (falha: Throwable) {
+                if (mudouMarcaAntes) {
+                    try {
+                        gravar(app, atual)
+                    } catch (rollbackFalha: Throwable) {
+                        falha.addSuppressed(rollbackFalha)
+                    }
+                    estado.value = atual
+                }
+                throw falha
+            }
+            if (estavaAberta) trocadoEmUso = true
+            if (danoFinal != danoPendente || mudouMarcaAntes) {
+                if (!gravar(app, danoFinal)) {
+                    throw SQLiteException("Não deu para atualizar o registro do arquivo danificado")
+                }
+                estado.value = danoFinal
+            }
+            danoFinal
+        }
+    }
+
     /** Arquivos já guardados ao lado do banco [nome]. */
     fun guardados(context: Context, nome: String): List<File> {
         val app = context.applicationContext ?: context
@@ -322,14 +410,7 @@ internal object BancoDanificado {
         if (!db.isOpen && ultimaAberta()?.isOpen == true) return
         val app = context.applicationContext ?: context
         val principal = File(requireNotNull(db.path))
-        // Celular que voltou de bateria zerada com data antiga: vale a última gravação, senão o prazo já nasceria vencido.
-        var horaArquivo = maxOf(relogio(), modificadoEm(principal), modificadoEm(File(principal.path + "-wal")))
-        while (
-            File(principal.path + SUFIXO + horaArquivo).exists() ||
-            LADOS.any { File(principal.path + SUFIXO + horaArquivo + it).exists() }
-        ) {
-            horaArquivo++
-        }
+        val horaArquivo = proximaHoraLivre(principal)
         val destino = File(principal.path + SUFIXO + horaArquivo)
         val anterior = ler(app)
         // Se um dano anterior não tinha conseguido guardar o arquivo (disco cheio), mantém a mesma hora ao concluir agora.
@@ -387,6 +468,19 @@ internal object BancoDanificado {
             )
             .drop(CONJUNTOS_GUARDADOS - 1)
             .forEach { conjunto -> conjunto.value.forEach { it.delete() } }
+    }
+
+    /** Escolhe um carimbo livre para guardar [principal] sem colidir com conjuntos já existentes. */
+    private fun proximaHoraLivre(principal: File): Long {
+        // Celular que voltou de bateria zerada com data antiga: vale a última gravação, senão o prazo já nasceria vencido.
+        var hora = maxOf(relogio(), modificadoEm(principal), modificadoEm(File(principal.path + "-wal")))
+        while (
+            File(principal.path + SUFIXO + hora).exists() ||
+            LADOS.any { File(principal.path + SUFIXO + hora + it).exists() }
+        ) {
+            hora++
+        }
+        return hora
     }
 
     /** Tudo ou nada: renomeia; o que não renomear é copiado e só some depois de TODAS as cópias darem certo. */

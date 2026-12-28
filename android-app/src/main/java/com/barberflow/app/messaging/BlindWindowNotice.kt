@@ -28,11 +28,16 @@ import org.json.JSONObject
  * - Toque abre o WhatsApp Business (`com.whatsapp.w4b`), com fallback para abrir o próprio app ([MainActivity]).
  * - Nunca lança: sem permissão, com canal bloqueado ou erro do sistema, não posta e segue.
  */
-internal class BlindWindowNotice(
+internal class BlindWindowNotice internal constructor(
     context: Context,
+    private val secretBox: SecretBox,
     /** Costura de teste: troca a entrega ao sistema (para simular `SecurityException` ou capturar postagens). */
     private val notifier: ((Int, Notification) -> Unit)? = null,
 ) {
+    constructor(
+        context: Context,
+        notifier: ((Int, Notification) -> Unit)? = null,
+    ) : this(context, DEFAULT_SECRET_BOX, notifier)
     private val context: Context = context.applicationContext ?: context
     private val preferences = this.context.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
 
@@ -65,7 +70,7 @@ internal class BlindWindowNotice(
             if (storedWindow != 0L && storedWindow != windowFrom) {
                 cancelNotification()
             }
-            saveEntries(windowFrom, entries)
+            if (!saveEntries(windowFrom, entries)) return@synchronized false
             deliveryGeneration += 1L
             schedulePostLocked()
         } catch (error: Exception) {
@@ -145,7 +150,14 @@ internal class BlindWindowNotice(
             val tooFarInFuture = now > 0L && windowFrom > now &&
                 windowFrom - now > FUTURE_GENERATION_TOLERANCE_MS
             val shouldRepost = (wasPending || hadActiveNotification) && !tooOld && !tooFarInFuture
-            saveEntriesEditor(windowFrom, remaining, postPending = shouldRepost).commit()
+            val editor = saveEntriesEditor(windowFrom, remaining, postPending = shouldRepost)
+            if (editor == null) {
+                // LGPD: nunca deixa o nome do cliente apagado no disco se a cifra falhar.
+                Log.w(TAG, "aviso de clientes sem resposta limpo durante apagamento LGPD: falha ao cifrar")
+                preferences.edit().clear().commit()
+                return@synchronized true
+            }
+            editor.commit()
             if (shouldRepost && RobotAlerts.canPost(context)) {
                 ensureChannel()
                 if (!RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
@@ -315,13 +327,24 @@ internal class BlindWindowNotice(
         )
     }
 
-    private fun readEntries(): List<Pair<String, String>> =
+    internal fun readEntries(): List<Pair<String, String>> =
         parseEntries(preferences.getString(KEY_ENTRIES, null))
 
     private fun parseEntries(raw: String?): List<Pair<String, String>> {
         if (raw.isNullOrBlank()) return emptyList()
+        val jsonText = if (raw.startsWith(ENCRYPTED_PREFIX)) {
+            try {
+                secretBox.decrypt(raw)
+            } catch (error: Exception) {
+                Log.w(TAG, "não consegui decifrar aviso de clientes sem resposta: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
+                return emptyList()
+            }
+        } else {
+            // Legado em texto claro: leitura transparente para migração; a próxima escrita regrava cifrado.
+            raw
+        }
         return try {
-            val array = JSONArray(raw)
+            val array = JSONArray(jsonText)
             buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
@@ -330,32 +353,46 @@ internal class BlindWindowNotice(
                     if (id.isNotEmpty()) add(id to name)
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.w(TAG, "não consegui ler aviso de clientes sem resposta: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
             emptyList()
         }
     }
 
-    private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>) {
-        saveEntriesEditor(windowFrom, entries).apply()
-    }
+    private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>): Boolean =
+        saveEntriesEditor(windowFrom, entries)?.commit() ?: false
 
     private fun saveEntriesEditor(
         windowFrom: Long,
         entries: List<Pair<String, String>>,
         postPending: Boolean = true,
-    ): android.content.SharedPreferences.Editor {
+    ): android.content.SharedPreferences.Editor? {
         val array = JSONArray()
         for ((id, name) in entries) {
             array.put(JSONObject().put("id", id).put("name", name))
         }
+        val encrypted = secretBox.encrypt(array.toString())
+        if (encrypted == null) {
+            Log.w(TAG, "aviso de clientes sem resposta não gravado: falha ao cifrar")
+            return null
+        }
         return preferences.edit()
             .putLong(KEY_WINDOW_FROM, windowFrom)
-            .putString(KEY_ENTRIES, array.toString())
+            .putString(KEY_ENTRIES, encrypted)
             .putBoolean(KEY_POST_PENDING, postPending)
     }
 
     companion object {
         private const val TAG = "BlindWindowNotice"
+        internal const val ENCRYPTED_PREFIX = MessagingSettings.DISMISSED_ENCRYPTED_PREFIX
+        private val DEFAULT_SECRET_BOX = AndroidKeyStoreSecretBox(
+            keyAlias = "adega_blind_window_notice_v1",
+            aad = "blind_window_notice_entries",
+            tag = TAG,
+            encryptFailureMessage = "não consegui cifrar aviso de clientes sem resposta",
+            keyStoreUnavailableMessage = "AndroidKeyStore indisponível ao cifrar aviso de clientes sem resposta",
+            prefix = ENCRYPTED_PREFIX,
+        )
         private val LOCK = Any()
         private var deliveryGeneration: Long = 0L
         private var clearGeneration: Long = 0L
