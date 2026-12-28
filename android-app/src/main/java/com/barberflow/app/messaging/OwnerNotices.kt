@@ -90,7 +90,7 @@ internal object OwnerNoticeDelivery {
         val binding = dao.messagingBinding(conversationId) ?: return
         // Devolvida ou bloqueada entre a gravação e agora: o aviso nasceria velho.
         if (!isWaitingForStore(binding, dao.conversation(conversationId))) return
-        post(context, db, binding, at, notUnderstoodReturnsAt = null)
+        post(context, db, binding, at, notUnderstoodReturnsAt = null, notUnderstoodReturnsAtEpochMs = null)
     }
 
     private suspend fun deliverRobotGaveUp(context: Context, db: AppDatabase, conversationId: String, at: Long) {
@@ -98,7 +98,15 @@ internal object OwnerNoticeDelivery {
         val binding = dao.messagingBinding(conversationId) ?: return
         // Devolvida, bloqueada ou já respondida pela loja entre a gravação e agora: o aviso nasceria velho.
         val returnsAt = notUnderstoodReturnsAt(binding, dao.conversation(conversationId)) ?: return
-        post(context, db, binding, at, notUnderstoodReturnsAt = horaCurta(returnsAt, resolveStoreTimeZone(db)))
+        post(
+            context,
+            db,
+            binding,
+            at,
+            notUnderstoodReturnsAt = horaCurta(returnsAt, resolveStoreTimeZone(db)),
+            // Hora real da volta: o aviso sai da bandeja sozinho quando o robô volta (ver [StoreRequestAlerts.raise]).
+            notUnderstoodReturnsAtEpochMs = returnsAt,
+        )
     }
 
     private suspend fun post(
@@ -107,6 +115,7 @@ internal object OwnerNoticeDelivery {
         binding: ConversationBinding,
         at: Long,
         notUnderstoodReturnsAt: String?,
+        notUnderstoodReturnsAtEpochMs: Long?,
     ) {
         val conversationId = binding.conversationId
         val client = binding.clientId?.let { db.dao().client(it) }
@@ -123,6 +132,8 @@ internal object OwnerNoticeDelivery {
             onPosted = {
                 if (rings) throttle.record(conversationId, at)
             },
+            notUnderstoodReturnsAtEpochMs = notUnderstoodReturnsAtEpochMs,
+            nowMs = at,
         )
     }
 

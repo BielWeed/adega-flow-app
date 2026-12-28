@@ -52,6 +52,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
             notification.bigText(),
         )
         assertEquals("pedido_loja", notification.channelId)
+        assertEquals(0L, notification.timeoutAfter)
         assertEquals(R.drawable.ic_stat_robo, notification.icon)
         val channel = requireNotNull(manager.getNotificationChannel("pedido_loja"))
         assertEquals("Cliente pediu a loja", channel.name.toString())
@@ -206,6 +207,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
         assertEquals("avisa uma vez só", 1, delivered)
         val notification = requireNotNull(storeRequestPosted())
         assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:00.", notification.bigText())
+        assertEquals(PAUSE_AUTO_RESUME_MS, notification.timeoutAfter)
         assertEquals("sem o botão de devolver", listOf("Ver conversa"), notification.actions.map { it.title.toString() })
         // E a rota segura recusa: não é um pedido de atendente.
         assertEquals(ReturnToRobotResult.NOT_WAITING, bindings.returnToRobot(chat, requireWaitingForStore = true))

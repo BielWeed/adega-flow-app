@@ -52,6 +52,8 @@ internal class StoreRequestAlerts(
         silent: Boolean = false,
         notUnderstoodReturnsAt: String? = null,
         onPosted: () -> Unit = {},
+        notUnderstoodReturnsAtEpochMs: Long? = null,
+        nowMs: Long = System.currentTimeMillis(),
     ): Boolean = try {
         if (!RobotAlerts.canPost(context)) {
             false
@@ -73,7 +75,15 @@ internal class StoreRequestAlerts(
                 }
                 deliver(
                     conversationId,
-                    build(conversationId, displayName, silent, notUnderstoodReturnsAt, onlyAlertOnce = !shouldRing),
+                    build(
+                        conversationId = conversationId,
+                        displayName = displayName,
+                        silent = silent,
+                        notUnderstoodReturnsAt = notUnderstoodReturnsAt,
+                        onlyAlertOnce = !shouldRing,
+                        notUnderstoodReturnsAtEpochMs = notUnderstoodReturnsAtEpochMs,
+                        nowMs = nowMs,
+                    ),
                 )
                 // Canal silenciado (IMPORTANCE_LOW/MIN), aviso silencioso ou falha ao substituir aviso ativo:
                 // posta na bandeja, mas não queima a guarda de som.
@@ -149,6 +159,8 @@ internal class StoreRequestAlerts(
         silent: Boolean,
         notUnderstoodReturnsAt: String?,
         onlyAlertOnce: Boolean,
+        notUnderstoodReturnsAtEpochMs: Long? = null,
+        nowMs: Long = System.currentTimeMillis(),
     ): Notification {
         // Sem nome de verdade (rótulo que o próprio app inventa, ou vazio): título genérico e "essa pessoa" no corpo.
         val named = !isPlaceholderName(displayName)
@@ -199,6 +211,9 @@ internal class StoreRequestAlerts(
         if (notUnderstoodReturnsAt == null) {
             // Desfaz o silêncio do robô naquela conversa: no Android 12+ pede o desbloqueio do celular antes.
             builder.addAction(NotificationCompat.Action.Builder(0, ACTION_GIVE_BACK, giveBack).setAuthenticationRequired(true).build())
+        } else {
+            // O aviso "não entendeu" some sozinho da bandeja na hora em que o robô volta (no máximo em 1 hora).
+            builder.setTimeoutAfter(notUnderstoodTimeoutMs(notUnderstoodReturnsAtEpochMs, nowMs))
         }
         return builder.build()
     }
@@ -251,6 +266,18 @@ internal class StoreRequestAlerts(
 
         private fun requestCode(conversationId: String): Int = NOTIFICATION_ID * 31 + conversationId.hashCode()
 
+        /**
+         * Tempo (ms) até o aviso "não entendeu" sair sozinho da bandeja: o que falta para o robô voltar. Sem hora de volta
+         * (ou `Long.MAX_VALUE`, que estouraria o agendador do Android) vale a 1 hora da pausa; já vencida vale 1 ms;
+         * nunca passa de [PAUSE_AUTO_RESUME_MS] (hora de volta gravada no futuro não prende o aviso por horas).
+         */
+        internal fun notUnderstoodTimeoutMs(returnsAtEpochMs: Long?, nowMs: Long): Long {
+            if (returnsAtEpochMs == null || returnsAtEpochMs == Long.MAX_VALUE) return PAUSE_AUTO_RESUME_MS
+            if (returnsAtEpochMs <= nowMs) return 1L
+            val remaining = returnsAtEpochMs - nowMs
+            return if (remaining <= 0L) PAUSE_AUTO_RESUME_MS else remaining.coerceAtMost(PAUSE_AUTO_RESUME_MS)
+        }
+
         /** Primeiro nome para a frase ("Lucas Teste" vira "Lucas"); `null` se o nome não tem nada legível. */
         private fun firstNameOf(displayName: String): String? =
             displayName.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotEmpty() }
@@ -277,7 +304,7 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
                 try {
                     runBlocking { withTimeout(TIMEOUT_MS) { handle(app, conversationId) } }
                 } catch (cancelled: CancellationException) {
-                    Log.w(TAG, "devolução ao robô demorou demais; nada foi feito")
+                    Log.w(TAG, "devolução ao robô demorou demais")
                 } catch (error: Exception) {
                     Log.w(TAG, "devolução ao robô não concluída: ${error.javaClass.simpleName}")
                 } finally {
