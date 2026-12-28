@@ -2,6 +2,7 @@ package com.barberflow.app
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -246,6 +247,8 @@ internal fun DadosDanificadosTela(
             )
         }
     }
+
+    BackHandler(enabled = ocupado) {}
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(

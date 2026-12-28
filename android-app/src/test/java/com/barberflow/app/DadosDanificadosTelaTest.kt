@@ -470,6 +470,33 @@ class DadosDanificadosTelaTest {
         esperar({ "dá para tentar de novo" }) { !desligado("Restaurar uma cópia") }
     }
 
+    @Test fun `voltar fisico e bloqueado durante a restauracao e volta a funcionar ao terminar`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        val tela = telaComSaidas(db, restaurar = { solta.await(); error("cópia ruim") })
+        try {
+            tela.escolherArquivo(ByteArray(1))
+            esperar({ "a restauração precisa entrar em curso" }) { EstadoSaidaDoDano.emCurso }
+
+            tela.onBackPressedDispatcher.onBackPressed()
+            assentar()
+
+            assertFalse("Voltar físico não pode fechar a Activity durante a restauração", tela.isFinishing)
+            assertTrue("a restauração segue em curso após Voltar", EstadoSaidaDoDano.emCurso)
+        } finally {
+            solta.complete(Unit)
+        }
+        tela.mostra("Não deu para restaurar essa cópia")
+        esperar({ "a restauração precisa terminar" }) { !EstadoSaidaDoDano.emCurso }
+
+        tela.onBackPressedDispatcher.onBackPressed()
+        assentar()
+        assertTrue("com a tela ainda aberta e livre, Voltar físico volta a fechar a Activity", tela.isFinishing)
+    }
+
     @Test fun `comecar do zero nao apaga dados restaurados se a marca saiu enquanto esperava a trava`() = runBlocking {
         semear()
         estragarCabecalho()

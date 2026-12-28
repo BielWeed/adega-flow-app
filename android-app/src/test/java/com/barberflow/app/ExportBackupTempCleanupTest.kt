@@ -135,4 +135,52 @@ class ExportBackupTempCleanupTest {
             db.close()
         }
     }
+
+    @Test(timeout = 30_000)
+    fun `purgeStaleExportTempFiles removes temps too far in the future after clock rollback and keeps recent ones`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tempRoot = File(context.cacheDir, "purge-clock-rollback-${System.nanoTime()}").apply { mkdirs() }
+        // Arredondado ao segundo para evitar truncamento de mtime em sistemas de arquivos com granularidade de 1s.
+        val nowMs = (System.currentTimeMillis() / 1_000L) * 1_000L
+
+        val stalePast = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val boundaryPast = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val recentPast = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val recentNow = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val recentFuture = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val boundaryFuture = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val farFuture = File.createTempFile("barber-flow-export-", ".json.tmp", tempRoot)
+        val unrelatedFuture = File(tempRoot, "other-export-${System.nanoTime()}.json.tmp")
+        val futureDir = File(tempRoot, "barber-flow-export-dir-${System.nanoTime()}.json.tmp")
+
+        try {
+            listOf(stalePast, boundaryPast, recentPast, recentNow, recentFuture, boundaryFuture, farFuture, unrelatedFuture)
+                .forEach { it.writeText("""{"tmp":true}""", Charsets.UTF_8) }
+            assertTrue(futureDir.mkdir())
+
+            assertTrue(stalePast.setLastModified(nowMs - EXPORT_TEMP_MAX_AGE_MS - 60_000L))
+            assertTrue(boundaryPast.setLastModified(nowMs - EXPORT_TEMP_MAX_AGE_MS))
+            assertTrue(recentPast.setLastModified(nowMs - 2 * 60_000L))
+            assertTrue(recentNow.setLastModified(nowMs))
+            assertTrue(recentFuture.setLastModified(nowMs + 2 * 60_000L))
+            assertTrue(boundaryFuture.setLastModified(nowMs + FUTURE_EXPORT_TEMP_TOLERANCE_MS))
+            assertTrue(farFuture.setLastModified(nowMs + FUTURE_EXPORT_TEMP_TOLERANCE_MS + 60_000L))
+            assertTrue(unrelatedFuture.setLastModified(nowMs + 3 * FUTURE_EXPORT_TEMP_TOLERANCE_MS))
+            assertTrue(futureDir.setLastModified(nowMs + 3 * FUTURE_EXPORT_TEMP_TOLERANCE_MS))
+
+            purgeStaleExportTempFiles(tempRoot, nowMs = nowMs)
+
+            assertFalse("temporário velho (> 1h) deve ser removido", stalePast.exists())
+            assertFalse("temporário gravado muito no futuro (> +5 min após recuo de relógio) deve ser removido", farFuture.exists())
+            assertTrue("temporário no limite exato de 1h no passado deve ser preservado", boundaryPast.exists())
+            assertTrue("temporário recente (-2 min) deve ser preservado", recentPast.exists())
+            assertTrue("temporário no instante atual deve ser preservado", recentNow.exists())
+            assertTrue("temporário recente (+2 min dentro da tolerância de 5 min) deve ser preservado", recentFuture.exists())
+            assertTrue("temporário no limite exato de +5 min deve ser preservado", boundaryFuture.exists())
+            assertTrue("arquivo com outro prefixo no futuro não pode ser apagado", unrelatedFuture.exists())
+            assertTrue("diretório com mesmo padrão no futuro não pode ser apagado", futureDir.exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
