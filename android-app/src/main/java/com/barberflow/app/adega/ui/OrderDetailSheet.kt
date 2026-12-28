@@ -349,9 +349,8 @@ internal fun OrderDetailSheet(
         } else {
             safeDatabaseFlow(
                 create = {
-                    db.dao().clients()
-                        .map { clients ->
-                            val match = clients.firstOrNull { it.id == orderClientId }
+                    db.dao().observeClient(orderClientId)
+                        .map { match ->
                             LoadedOrderClient(
                                 seq = seq,
                                 exists = match != null,
@@ -1150,29 +1149,12 @@ internal fun OrderDetailSheet(
                         ) {
                             val freshBinding = db.dao().messagingBinding(conversationIdToBlock)
                                 ?: throw FeedbackNotice(ORDER_CONVERSATION_NOT_FOUND)
-                            val clientId = expectedClientId
-                                ?: throw FeedbackNotice(
-                                    if (freshBinding.clientId != null) {
-                                        ORDER_CONVERSATION_RELINKED_MESSAGE
-                                    } else {
-                                        ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
-                                    },
-                                )
-                            val freshClient = db.dao().client(clientId)
-                            if (freshBinding.clientId != clientId) {
-                                throw FeedbackNotice(
-                                    if (freshBinding.clientId == null &&
-                                        (freshClient == null || freshClient.anonymizedAt != null)
-                                    ) {
-                                        ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE
-                                    } else {
-                                        ORDER_CONVERSATION_RELINKED_MESSAGE
-                                    },
-                                )
-                            }
-                            if (freshClient == null || freshClient.anonymizedAt != null) {
-                                throw FeedbackNotice(ORDER_CLIENT_ERASED_CANNOT_BLOCK_MESSAGE)
-                            }
+                            val freshClient = expectedClientId?.let { db.dao().client(it) }
+                            orderBlockUnavailableMessage(
+                                order = order.copy(conversationId = conversationIdToBlock, clientId = expectedClientId),
+                                bindings = listOf(freshBinding),
+                                clientAnonymizedOrMissing = freshClient == null || freshClient.anonymizedAt != null,
+                            )?.let { throw FeedbackNotice(it) }
                             val blocked = finishDespiteRotation {
                                 ConversationBindings(
                                     db,

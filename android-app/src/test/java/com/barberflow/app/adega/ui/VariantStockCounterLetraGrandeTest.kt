@@ -142,6 +142,11 @@ class VariantStockCounterLetraGrandeTest : ClientesSheetHarness() {
         mostra("Tirar do cardápio?", "Confirmar", "Voltar")
 
         val dialogRoot = roots().last()
+        val activityHeight = activity.window.decorView.height.toFloat()
+        assertTrue(
+            "diálogo não pode passar da altura da tela (${dialogRoot.boundsInRoot.bottom} <= $activityHeight)",
+            dialogRoot.boundsInRoot.bottom <= activityHeight + 1f,
+        )
         val maxBottom = dialogRoot.boundsInRoot.bottom
         for (label in listOf("Confirmar", "Voltar")) {
             val button = clickableWithText(label)

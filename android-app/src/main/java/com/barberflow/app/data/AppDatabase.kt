@@ -181,6 +181,7 @@ interface AppDao {
     )
     suspend fun hasAnyBusinessData(): Int
     @Query("SELECT * FROM clients ORDER BY name") fun clients(): Flow<List<ClientEntity>>
+    @Query("SELECT * FROM clients WHERE id=:id") fun observeClient(id: String): Flow<ClientEntity?>
     @Query("SELECT * FROM clients WHERE id=:id") suspend fun client(id: String): ClientEntity?
     @Upsert suspend fun saveClient(value: ClientEntity)
     @Query("SELECT * FROM conversation_sessions WHERE conversationId=:id") suspend fun conversation(id: String): ConversationSessionEntity?

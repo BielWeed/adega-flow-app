@@ -188,9 +188,10 @@ class PedidosSectionHeaderLetraGrandeTest : ShellHarness() {
     fun `section header with two digits never breaks words mid word in 320dp at fontScale 2f`() {
         ShellTestActivity.fontScale = 2f
         val activity = launch(null)
-        activity.shows("Novos · 12", "Ver todos")
+        activity.scrollUntilVisible("PEDIDOS HOJE")
         activity.scrollUntilVisible("Novos · 12")
         activity.scrollUntilVisible("Ver todos")
+        activity.shows("Novos · 12", "Ver todos")
 
         val titleNode = activity.unmergedText("Novos · 12")
         val verTodosNode = activity.unmergedText("Ver todos")
