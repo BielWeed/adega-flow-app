@@ -6,6 +6,7 @@ import com.barberflow.app.BuildConfig
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -128,6 +129,32 @@ class StoppedWithoutWarningTest {
         boot += 1
         StoppedWithoutWarning.onAppCreate(context, version, at + 1_000L)
         assertEquals(0, StoppedWithoutWarning.read(context).total)
+    }
+
+    @Test fun `a transient negative boot count preserves the last valid boot count without false reboot`() {
+        val state = RobotWatchState(context)
+        state.activeAlertKind = RobotAlertKind.DESCONECTADO.name
+
+        processDiesWhileConnected()
+        boot = -1
+        StoppedWithoutWarning.onAppCreate(context, version, at + 1_000L)
+        assertEquals(7, state.lastBootCount)
+        assertEquals(RobotAlertKind.DESCONECTADO.name, state.activeAlertKind)
+        assertEquals(1, StoppedWithoutWarning.read(context).total)
+
+        processDiesWhileConnected()
+        boot = 7
+        StoppedWithoutWarning.onAppCreate(context, version, at + 2_000L)
+        assertEquals(7, state.lastBootCount)
+        assertEquals(RobotAlertKind.DESCONECTADO.name, state.activeAlertKind)
+        assertEquals(2, StoppedWithoutWarning.read(context).total)
+
+        processDiesWhileConnected()
+        boot = 8
+        StoppedWithoutWarning.onAppCreate(context, version, at + 3_000L)
+        assertEquals(8, state.lastBootCount)
+        assertNull(state.activeAlertKind)
+        assertEquals(2, StoppedWithoutWarning.read(context).total)
     }
 
     @Test fun `the first run of this feature on an existing install is not counted`() {
