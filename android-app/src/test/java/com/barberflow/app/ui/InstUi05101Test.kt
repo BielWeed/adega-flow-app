@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -331,7 +333,12 @@ class InstUi05101Test : ClientesHarness() {
                 )
             }
             mostrar(fontScale = 2.0f) {
-                Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth(),
+                ) {
                     HealthPanel(db = db)
                 }
             }
@@ -341,6 +348,7 @@ class InstUi05101Test : ClientesHarness() {
                 Thread.sleep(25)
                 settle()
             }
+            rolarLista(2_000f)
             confereInteiro(textoSolto(expected), "aviso incertas 320dp 2.0x")
         } finally {
             MessagingSettings(context).clearLocalData()

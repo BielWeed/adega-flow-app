@@ -1843,7 +1843,9 @@ class RealPhoneServiceR6Test {
             val sent = shadowOf(context).broadcastIntents.filter { it.action == actionName }
             assertTrue("a mensagem já devia estar em inbound_events antes da releitura tardia", inboundBeforeSweep.get())
             assertEquals("a resposta devia estar PENDING no outbox antes da releitura tardia", "PENDING", outboxStateBeforeSweep.get())
-            assertEquals("a leitura que falhou no envio deixa attempts=1 antes da releitura tardia", 1, outboxAttemptsBeforeSweep.get())
+            // Com OutboxSend.trayUnreadable + unclaimOutboxForRetry, falha de leitura dentro de OperationalAndroidAdapter.send()
+            // devolve a linha para PENDING sem queimar tentativa (attempts permanece 0 antes da releitura tardia).
+            assertEquals("a leitura que falhou no envio deixa attempts=0 antes da releitura tardia", 0, outboxAttemptsBeforeSweep.get())
             assertTrue("a leitura dentro do envio precisa ter falhado", sendReadFailed.get())
             assertEquals("o cliente deve receber exatamente uma resposta", 1, sent.size)
             assertEquals("SENT", dao.outboxMessage("reply:$eventKey")?.state)

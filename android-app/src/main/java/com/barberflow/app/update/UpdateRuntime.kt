@@ -766,7 +766,7 @@ object UpdateRuntime {
                 if (!isOperationRunningLocked()) {
                     val onScreen = offerOnScreen(_state.value)
                     if (onScreen != null) {
-                        if (isUpdateExpired(onScreen, nowMs)) {
+                        if (isUpdateExpired(onScreen, nowMs) && _state.value !is UpdateCheckState.NeedsPermission) {
                             awaitingPermissionSettingsReturn = false
                             if (activeInstallUpdate?.versionCode == onScreen.versionCode || _state.value is UpdateCheckState.AwaitingConfirmation) {
                                 abandonedSession = detachActiveSessionLocked(appContext)
