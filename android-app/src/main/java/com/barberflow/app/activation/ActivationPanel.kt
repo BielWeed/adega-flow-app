@@ -248,18 +248,7 @@ fun ActivationPanel(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val state = view
         if (state == null || !state.initialized) {
-            LinearProgressIndicator(
-                Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "Lendo a ativação deste aparelho…"
-                        liveRegion = LiveRegionMode.Polite
-                    },
-            )
-            Text(
-                text = "Lendo a ativação deste aparelho…",
-                modifier = Modifier.clearAndSetSemantics {},
-            )
+            ActivationLoadingIndicator()
             return@Column
         }
         val activeLicenseKey = state.activeLicenseKey()
@@ -624,4 +613,21 @@ internal sealed interface ActivationAttemptPollResult {
     data class Completed(val snapshot: ActivationAttemptSnapshot) : ActivationAttemptPollResult
     data object InFlight : ActivationAttemptPollResult
     data object Missing : ActivationAttemptPollResult
+}
+
+/** Enquanto a leitura inicial não termina: anuncia a leitura uma vez (o texto visual fica fora da acessibilidade). */
+@Composable
+internal fun ActivationLoadingIndicator() {
+    LinearProgressIndicator(
+        Modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Lendo a ativação deste aparelho…"
+                liveRegion = LiveRegionMode.Polite
+            },
+    )
+    Text(
+        text = "Lendo a ativação deste aparelho…",
+        modifier = Modifier.clearAndSetSemantics {},
+    )
 }

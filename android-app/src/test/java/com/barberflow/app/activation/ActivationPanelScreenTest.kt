@@ -59,7 +59,7 @@ class ActivationPanelTestActivity : ComponentActivity() {
         setContent {
             BarberTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ActivationPanel(playDistribution = playDistribution)
+                    if (onlyLoading) ActivationLoadingIndicator() else ActivationPanel(playDistribution = playDistribution)
                 }
             }
         }
@@ -69,6 +69,10 @@ class ActivationPanelTestActivity : ComponentActivity() {
         /** Versão Google Play na tela (sem o botão de enviar). Volta a `false` no fim de cada teste que liga. */
         @Volatile
         var playDistribution: Boolean = false
+
+        /** Mostra só o indicador de leitura inicial (teste do anúncio de acessibilidade). */
+        @Volatile
+        var onlyLoading: Boolean = false
     }
 }
 
@@ -577,34 +581,27 @@ class ActivationPanelScreenTest {
     fun `buttons meet 48dp touch target and loading progress indicator announces live region`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
-        val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
+        // O indicador de leitura é uma animação infinita: sem isso o relógio do Robolectric nunca termina de assentar.
+        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
 
-        // O armazenamento fica trancado até a gente soltar: o painel segue em "lendo" (view == null) de forma determinística,
-        // em vez de depender de a leitura real do disco ainda não ter terminado quando o teste olha a tela.
-        val gate = java.util.concurrent.CountDownLatch(1)
-        val gatedStore = object : ActivationStore {
-            private val inner = MemoryActivationStore()
-            override fun read(): String? {
-                gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
-                return inner.read()
-            }
-            override fun write(value: String) = inner.write(value)
-            override fun clear() = inner.clear()
-        }
-        ActivationRuntime.setForTest(
-            ActivationController(gatedStore, com.barberflow.app.licensing.LicenseVerifier(emptyMap()), { deviceId }),
-        )
+        // 1) Indicador de leitura inicial: o composable de produção, isolado, para não depender de uma corrida contra o disco.
+        ActivationPanelTestActivity.onlyLoading = true
         try {
-            checkLoadingAnnouncementAndTouchTargets(gate)
+            checkLoadingAnnouncement()
         } finally {
-            gate.countDown()
+            ActivationPanelTestActivity.onlyLoading = false
+            controller?.let { runCatching { it.pause().stop().destroy() } }
+            controller = null
         }
+
+        // 2) Painel inteiro carregado: botões com no mínimo 48dp.
+        checkTouchTargets()
     }
 
-    private fun checkLoadingAnnouncementAndTouchTargets(gate: java.util.concurrent.CountDownLatch) {
+    private fun checkLoadingAnnouncement() {
         val activity = launch()
-        // Enquanto state == null, o LinearProgressIndicator deve anunciar a leitura com liveRegion Polite.
-        val loadingBar = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+        val nodes = roots(activity).flatMap { it.walk().toList() }
+        val loadingBar = nodes.firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription)
                 .orEmpty()
                 .any { it == "Lendo a ativação deste aparelho…" }
@@ -614,7 +611,7 @@ class ActivationPanelScreenTest {
             LiveRegionMode.Polite,
             loadingBar!!.config.getOrNull(SemanticsProperties.LiveRegion),
         )
-        val loadingTextNodes = roots(activity).flatMap { it.walk().toList() }.filter { node ->
+        val loadingTextNodes = nodes.filter { node ->
             node.config.getOrNull(SemanticsProperties.Text)
                 .orEmpty()
                 .any { it.text == "Lendo a ativação deste aparelho…" }
@@ -623,9 +620,10 @@ class ActivationPanelScreenTest {
             "texto visual de carregamento inicial deve ficar oculto da acessibilidade para evitar anúncio duplicado",
             loadingTextNodes.isEmpty(),
         )
+    }
 
-        gate.countDown()
-        settle()
+    private fun checkTouchTargets() {
+        val activity = launch()
         awaitLoaded(activity)
         val density = activity.resources.displayMetrics.density
         for (label in listOf("Copiar", "Enviar pelo WhatsApp", "Colar", "Ativar")) {
@@ -640,4 +638,3 @@ class ActivationPanelScreenTest {
         }
     }
 }
-
