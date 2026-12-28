@@ -176,6 +176,8 @@ class UpdateRuntimeLifecycleTest {
         UpdateInstallReceiver().onReceive(balBlockedContext, pendingBroadcast)
         assertEquals(UpdateCheckState.AwaitingConfirmation(v6), UpdateRuntime.state.value)
 
+        // Sessão 55 é sintética no disco (não existe no ShadowPackageInstaller).
+        UpdateRuntime.sessionInfoChecker = { _, id -> id == 55 }
         UpdateRuntime.onResumeInUpdatePanel(app)
         val launched = shadowOf(app).nextStartedActivity
         assertNotNull("ON_RESUME deve abrir o diálogo guardado após reidratação", launched)

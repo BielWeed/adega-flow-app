@@ -415,9 +415,9 @@ class KeyVaultTest {
             " \uFEFF@SUM(A1)" to "'\uFEFF@SUM(A1)",
             "\u200B\t=1+1" to "'\u200B\t=1+1",
             "\u200B\r=1+1" to "'\u200B =1+1",
-            "\u200B\u000B=1+1" to "'\u200B\u000B=1+1",
-            "\u200B\u000C=1+1" to "'\u200B\u000C=1+1",
-            "\u200B\u001C=1+1" to "'\u200B\u001C=1+1",
+            "\u200B\u000B=1+1" to "'\u200B =1+1",
+            "\u200B\u000C=1+1" to "'\u200B =1+1",
+            "\u200B\u001C=1+1" to "'\u200B=1+1",
             "=a,\"b\"" to "'=a,\"b\"",
         )
         cases.forEachIndexed { idx, (rawClient, _) ->

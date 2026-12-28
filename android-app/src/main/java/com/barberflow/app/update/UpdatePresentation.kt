@@ -204,7 +204,7 @@ internal fun formatDownloadProgress(bytesDownloaded: Long, totalBytes: Long?): P
 /** Formata falha de download/instalação no padrão "Não deu certo: <motivo simples>". */
 internal fun formatInstallFailureMessage(reason: UpdateFailureReason): String {
     val detail = when (reason) {
-        UpdateFailureReason.DOWNLOAD_NETWORK -> "a internet falhou durante o download."
+        UpdateFailureReason.DOWNLOAD_NETWORK -> "a internet falhou ao baixar a atualização."
         UpdateFailureReason.DOWNLOAD_UNAVAILABLE ->
             "o arquivo da atualização não está disponível agora. Toque em Tentar de novo para procurar outra vez."
         UpdateFailureReason.DOWNLOAD_TIMEOUT -> "demorou demais para baixar."
@@ -217,12 +217,14 @@ internal fun formatInstallFailureMessage(reason: UpdateFailureReason): String {
         UpdateFailureReason.INVALID_PACKAGE ->
             "o arquivo baixado não é do Adega Flow. Toque em Tentar de novo para procurar outra vez."
         UpdateFailureReason.INSTALL_CANCELLED -> "a instalação foi cancelada."
-        UpdateFailureReason.STORAGE_FULL -> "falta espaço livre no celular."
+        UpdateFailureReason.STORAGE_FULL ->
+            "falta espaço livre no celular. Libere espaço e tente de novo."
         UpdateFailureReason.INSTALL_BLOCKED ->
             "o celular bloqueou a instalação. Toque em Tentar de novo para procurar outra vez."
         UpdateFailureReason.INSTALL_INCOMPATIBLE ->
             "esta versão não funciona neste celular. Toque em Tentar de novo para procurar outra versão."
-        UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE -> "não foi possível abrir a tela de permissão."
+        UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE ->
+            "não foi possível abrir a tela de permissão. Abra Configurações › Apps › Adega Flow e ative 'Permitir desta fonte'."
         UpdateFailureReason.INSTALL_FAILED ->
             "o Android não conseguiu concluir a instalação. Toque em Tentar de novo para procurar outra vez."
     }
