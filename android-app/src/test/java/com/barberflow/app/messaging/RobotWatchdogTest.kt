@@ -67,6 +67,7 @@ class RobotWatchdogTest {
         context.getSharedPreferences("robot_diary", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(BatteryReminder.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         KeepAlive.resetPendingForTest()
+        RobotAlerts.resetBootAlertClearedForTest()
         MessagingSettings(context).apply { setListenerConnected(false); operationalEnabled = true; paused = false }
         robotLicenseProvider = { true }
         RobotWatchdog.background = { it.run() }
@@ -860,6 +861,7 @@ class RobotWatchdogTest {
             assertFalse("pedido aceito apaga keepAliveStartRefused", state.keepAliveStartRefused)
             assertFalse(state.keepAliveStoppedForLicense)
             KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
+            RoboLigadoService.setRunningForTest(true)
 
             // Depois de aceito: rodada seguinte não chama KeepAlive.start de novo.
             RobotWatchdog.run(context)
@@ -1031,6 +1033,7 @@ class RobotWatchdogTest {
         assertEquals("mudança de hora não roda recover", 1, rebinds)
         assertFalse("início aceito apaga keepAliveStartRefused", state.keepAliveStartRefused)
         KeepAlive.startHandled(starts.last().getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
+        RoboLigadoService.setRunningForTest(true)
 
         // 10 minutos depois: a rodada real do vigia conta e avisa desconexão como hoje.
         nowMs += RobotWatchdog.INTERVAL_MS

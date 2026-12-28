@@ -54,6 +54,7 @@ class RoboLigadoServiceTest {
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         KeepAlive.resetPendingForTest()
+        RobotAlerts.resetBootAlertClearedForTest()
         MessagingSettings(context).apply { operationalEnabled = true; paused = false }
         KeepAlive.enabled = { true }
         robotLicenseProvider = { true }
@@ -507,6 +508,7 @@ class RoboLigadoServiceTest {
         assertEquals("a rodada seguinte tenta de novo", 2, attempts)
         assertFalse(RobotWatchState(context).keepAliveStartRefused)
         KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
+        RoboLigadoService.setRunningForTest(true)
         RobotWatchdog.run(context)
         assertEquals("depois de aceito não repete", 2, attempts)
     }
@@ -731,6 +733,7 @@ class RoboLigadoServiceTest {
             }
 
             // Início antigo recusado quando já existe um mais novo não liga keepAliveStartRefused.
+            RoboLigadoService.setRunningForTest(true)
             state.keepAliveStartRefused = false
             assertEquals(Service.START_NOT_STICKY, service().onStartCommand(Intent(), 0, 1))
             RobotWatchdog.run(context)

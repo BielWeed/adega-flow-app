@@ -44,6 +44,7 @@ class AvisosComSomTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val saoPaulo = ZoneId.of("America/Sao_Paulo")
     private val sdkReal = Build.VERSION.SDK_INT
+    private val originalBlindWindowBackground = BlindWindowNotice.background
 
     // O Robolectric desta versão vai até o Android 15: o número do Android 16 é posto à mão.
     private fun android(sdk: Int) = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
@@ -52,6 +53,7 @@ class AvisosComSomTest {
         listOf("trial_reminder", "paid_reminder", "messaging_safety", "robot_watch", SharedPrefsUpdateCheckStore.PREFS_NAME).forEach {
             context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
         }
+        BlindWindowNotice.background = { it.run() }
         manager.cancelAll()
         shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(manager).setNotificationPolicyAccessGranted(true)
@@ -63,6 +65,7 @@ class AvisosComSomTest {
         android(sdkReal)
         manager.cancelAll()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBlindWindowBackground
     }
 
     private fun pedido(tipo: OrderNoticeKind = OrderNoticeKind.CREATED, id: String = "p1"): Notification {

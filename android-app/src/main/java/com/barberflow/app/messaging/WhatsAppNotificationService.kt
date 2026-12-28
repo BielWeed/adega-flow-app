@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.BuildConfig
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
+import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
@@ -23,12 +24,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -54,8 +60,15 @@ internal data class QueuedOperationalWork(
     val carriedOwnEvents: List<OperationalEvent> = emptyList(),
 )
 
-/** [skew] = a nova tentativa é por relógio adiantado (conta em `skewAttempt`, não em `attempt`). */
-internal data class RetryDirective(val nextAttemptAt: Long, val skew: Boolean = false)
+/**
+ * [skew] = a nova tentativa é por relógio adiantado (conta em `skewAttempt`, não em `attempt`).
+ * [preserveAttempt] = nova tentativa após recuo de relógio (`nextAttemptAt > now()`); conta em `skewAttempt`.
+ */
+internal data class RetryDirective(
+    val nextAttemptAt: Long,
+    val skew: Boolean = false,
+    val preserveAttempt: Boolean = false,
+)
 
 /**
  * Decouples operational notification consumption from per-conversation retry backoff so one
@@ -125,7 +138,7 @@ internal class OperationalEventDispatcher(
             try {
                 val retry = processAttempt(work)
                 if (retry != null && !closed.get()) {
-                    if (retry.skew) {
+                    if (retry.skew || retry.preserveAttempt) {
                         if (work.skewAttempt < MAX_SKEW_RETRIES) {
                             scheduleRetry(work.copy(skewAttempt = work.skewAttempt + 1), retry.nextAttemptAt)
                         }
@@ -316,15 +329,25 @@ internal class OperationalEventDispatcher(
 
     private fun scheduleRetry(nextWork: QueuedOperationalWork, retryAt: Long) {
         val conversationId = nextWork.batch.identityHash
-        val waitMs = (retryAt - now()).coerceIn(1L, MAX_RETRY_DELAY_MS)
+        val maxDelayMs = MAX_RETRY_DELAY_MS
+        val waitMs = (retryAt - now()).coerceIn(1L, maxDelayMs)
+        val maxExtraWaitMs = minOf(maxDelayMs, RETRY_WAKE_LOCK_BUFFER_MS)
         val retryJob = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
                 keepAwake(waitMs + RETRY_WAKE_LOCK_BUFFER_MS) {
                     delay(waitMs)
-                    // Guard against minor nanoTime vs wall-clock skew so claimOutbox sees now() >= nextAttemptAt.
-                    val remaining = retryAt - now()
-                    if (remaining in 1L..50L) delay(remaining)
+                    // Guard against nanoTime vs wall-clock skew or NTP step-back (> 50 ms) so claimOutbox sees now() >= nextAttemptAt.
+                    var extraWaited = 0L
+                    while (!closed.get()) {
+                        val remaining = retryAt - now()
+                        if (remaining <= 0L) break
+                        val budget = maxExtraWaitMs - extraWaited
+                        if (budget <= 0L) break
+                        val step = remaining.coerceAtMost(budget)
+                        delay(step)
+                        extraWaited += step
+                    }
                 }
                 if (!closed.get() && self != null) requeueRetry(nextWork, self)
             } finally {
@@ -443,6 +466,7 @@ internal suspend fun finalizeOperationalAttempt(
     findPendingRetryAt: suspend () -> Long?,
     futureSkewRetryAt: Long? = null,
     onFutureSkewExhausted: (suspend () -> Unit)? = null,
+    backoffRetryAt: Long? = null,
 ): RetryDirective? {
     // Lote recusado só por pequeno adiantamento do relógio: tenta de novo logo depois desse instante (até MAX_SKEW_RETRIES, contador próprio), sem
     // contar falha; o aviso só é gravado quando as tentativas esgotam (e se a notificação ainda vale, para canRetry).
@@ -462,6 +486,13 @@ internal suspend fun finalizeOperationalAttempt(
             }
         }
         return null
+    }
+    if (result == null && backoffRetryAt != null) {
+        return if (work.skewAttempt < OperationalEventDispatcher.MAX_SKEW_RETRIES && canRetry()) {
+            RetryDirective(backoffRetryAt, preserveAttempt = true)
+        } else {
+            null
+        }
     }
     val retry = if (
         result is SendResult.Unavailable &&
@@ -747,13 +778,53 @@ class WhatsAppNotificationService : NotificationListenerService() {
         return activation.view().automationAllowed
     }
 
+    private suspend fun resolveAlertZone(): ZoneId = try {
+        resolveStoreTimeZone(db)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        ZoneId.systemDefault()
+    }
+
+    private suspend fun deliverSignalWithZone(signal: AlertSignal) {
+        try {
+            val alertZone = if (signal is AlertSignal.HourlyPause) {
+                withContext(NonCancellable) { resolveAlertZone() }
+            } else {
+                ZoneId.systemDefault()
+            }
+            RobotAlerts(applicationContext, zone = { alertZone }).deliverSignal(settings, signal)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: RuntimeException) {
+            Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun deliverPendingAlertSuspend() {
+        if (!currentCoroutineContext().isActive) return
+        val signal = try {
+            settings.takeAlertSignal()
+        } catch (error: RuntimeException) {
+            Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")
+            null
+        } ?: return
+        deliverSignalWithZone(signal)
+    }
+
     /**
      * Entrega o aviso que a trava de segurança deixou gravado (3 falhas, limite da hora, fim da pausa) FORA dela.
-     * Nunca lança: o aviso é um extra e jamais pode derrubar o robô.
+     * Nunca lança e nunca faz I/O de banco na thread do callback: para pausa da hora, resolve o fuso em [scope].
      */
     private fun deliverPendingAlert() {
+        if (serviceDestroyed) return
         try {
-            RobotAlerts(applicationContext).drain(settings)
+            val signal = settings.takeAlertSignal() ?: return
+            if (signal is AlertSignal.HourlyPause) {
+                scope.launch { deliverSignalWithZone(signal) }
+            } else {
+                RobotAlerts(applicationContext).deliverSignal(settings, signal)
+            }
         } catch (error: RuntimeException) {
             Log.w("BarberFlow", "Aviso do robô não entregue: ${error.javaClass.simpleName}")
         }
@@ -764,7 +835,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             processOperationalAttemptCore(work)
         } finally {
             // A 3ª falha ou a 601ª resposta da hora acabaram de pausar o robô dentro da trava: agora, fora dela, avisa.
-            deliverPendingAlert()
+            deliverPendingAlertSuspend()
         }
 
     /** Grava a fala da dona de um item que a bandeja não confirma (ou que o ouvinte caído não deixa conferir). Nunca responde. */
@@ -1143,6 +1214,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             findPendingRetryAt = { findOperationalPendingRetryAt(db, batch, engine, processor.lastCarriedOutboxId) },
             futureSkewRetryAt = processor.futureSkewRetryAt,
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
+            backoffRetryAt = processor.pendingBackoffRetryAt,
         )
         // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou confirmação PENDING gravada
         // (deste lote ou de lote anterior): tenta de novo antes de encerrar. Reprocessar é seguro: o que saiu não está PENDING.
@@ -1465,9 +1537,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
     private fun robotIsBack() {
         try {
             RobotWatchState(applicationContext).disconnectedStrikes = 0
-            val alerts = RobotAlerts(applicationContext)
-            alerts.drain(settings)
-            alerts.clearIfRunning(settings)
+            deliverPendingAlert()
+            RobotAlerts(applicationContext).clearIfRunning(settings)
             if (settings.operationalEnabled && !DataMaintenanceLock.isMaintenanceActive) {
                 BlindWindowNotice(applicationContext).retryPending(clock())
             }
@@ -1488,7 +1559,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         synchronized(trayOrderLock) { handlePosted(sbn) }
         // Dreno de sinal pendente fora da Main Thread (evita commit() de takeAlertSignal e notify() na Main Thread).
         if (try { settings.hasAlertSignal } catch (_: RuntimeException) { false }) {
-            scope.launch { deliverPendingAlert() }
+            scope.launch { deliverPendingAlertSuspend() }
         }
     }
 

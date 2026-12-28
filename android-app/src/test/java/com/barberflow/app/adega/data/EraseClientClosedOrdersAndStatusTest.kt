@@ -80,6 +80,7 @@ class EraseClientClosedOrdersAndStatusTest {
 
     private val blindPrefs get() = context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE)
     private val notificationManager get() = context.getSystemService(NotificationManager::class.java)
+    private val originalBlindWindowBackground = BlindWindowNotice.background
 
     @Before
     fun setUp() {
@@ -88,6 +89,7 @@ class EraseClientClosedOrdersAndStatusTest {
             .allowMainThreadQueries()
             .build()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = { it.run() }
         blindPrefs.edit().clear().commit()
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -100,6 +102,7 @@ class EraseClientClosedOrdersAndStatusTest {
         context.getSharedPreferences("messaging_safety", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBlindWindowBackground
         blindPrefs.edit().clear().commit()
         db.close()
     }
