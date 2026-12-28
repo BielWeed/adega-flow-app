@@ -205,7 +205,7 @@ class RoboLigadoServiceTest {
     // ---------- parar enquanto um início está pendente (Gemini 5-A) ----------
 
     @Test fun `stop does not call stopService while a start is still waiting for startForeground, and the service stops itself later`() {
-        recordStarts()
+        val starts = recordStarts()
         KeepAlive.start(context)
         assertTrue(KeepAlive.isStartPending())
 
@@ -214,15 +214,15 @@ class RoboLigadoServiceTest {
         assertNull("stopService antes do startForeground derruba o processo no Android 10 e 11", shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
 
         val service = service()
-        service.onStartCommand(Intent(), 0, 1)
+        service.onStartCommand(starts.last(), 0, 1)
         assertFalse("o serviço entrou em primeiro plano: não há mais início pendente", KeepAlive.isStartPending())
         assertTrue("e ele mesmo se desliga porque a licença acabou", shadowOf(service).isStoppedBySelf)
     }
 
     @Test fun `stop works again once the service entered foreground`() {
-        recordStarts()
+        val starts = recordStarts()
         KeepAlive.start(context)
-        service().onStartCommand(Intent(), 0, 1)
+        service().onStartCommand(starts.last(), 0, 1)
         KeepAlive.stop(context)
         assertNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStoppedService)
     }
@@ -360,7 +360,7 @@ class RoboLigadoServiceTest {
         val starts = recordStarts()
         KeepAlive.reconcile(context)
         assertEquals(1, starts.size)
-        KeepAlive.startHandled() // o serviço subiu e entrou em primeiro plano (com início pendente, parar fica por conta dele)
+        KeepAlive.startHandled(starts.last().getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L)) // o serviço subiu e entrou em primeiro plano (com início pendente, parar fica por conta dele)
 
         robotLicenseProvider = { false }
         KeepAlive.reconcile(context)
@@ -492,9 +492,11 @@ class RoboLigadoServiceTest {
         MessagingSettings(context).setListenerConnected(true)
         var attempts = 0
         var refuse = true
-        KeepAlive.starter = { _, _ ->
+        var lastStartIntent: Intent? = null
+        KeepAlive.starter = { _, intent ->
             attempts++
             if (refuse) throw ForegroundServiceStartNotAllowedException("segundo plano")
+            lastStartIntent = intent
         }
 
         // Mesmo caminho do ouvinte que volta e da dona que liga o robô: chamam start() e ignoram o retorno.
@@ -504,7 +506,7 @@ class RoboLigadoServiceTest {
 
         assertEquals("a rodada seguinte tenta de novo", 2, attempts)
         assertFalse(RobotWatchState(context).keepAliveStartRefused)
-        KeepAlive.startHandled()
+        KeepAlive.startHandled(lastStartIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
         RobotWatchdog.run(context)
         assertEquals("depois de aceito não repete", 2, attempts)
     }
@@ -516,10 +518,11 @@ class RoboLigadoServiceTest {
 
             // 1) Início aceito diretamente por KeepAlive.start (ex.: abrir o app ou ligar o robô) apaga a recusa.
             state.keepAliveStartRefused = true
-            KeepAlive.starter = { _, _ -> }
+            var directIntent: Intent? = null
+            KeepAlive.starter = { _, intent -> directIntent = intent }
             assertTrue(KeepAlive.start(context))
             assertFalse("início aceito por qualquer caminho apaga keepAliveStartRefused", state.keepAliveStartRefused)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(directIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
             // Modo desativado ou robô desligado em KeepAlive.start também apagam a recusa.
             state.keepAliveStartRefused = true
@@ -565,12 +568,13 @@ class RoboLigadoServiceTest {
 
             robotLicenseProvider = { true }
             var retriedAfterReconcile = 0
-            KeepAlive.starter = { _, _ -> retriedAfterReconcile++ }
+            var retriedIntent: Intent? = null
+            KeepAlive.starter = { _, intent -> retriedAfterReconcile++; retriedIntent = intent }
             RobotWatchdog.run(context)
             assertEquals("com a marca preservada na corrida do reconcile, a rodada seguinte religa", 1, retriedAfterReconcile)
             assertTrue("início aceito em reconcile apaga keepAliveStartRefused", clearedRefusedAfterReconcile)
             assertTrue("reconcile não pode apagar keepAliveStoppedForLicense ligada pelo serviço na corrida", keptAfterReconcile)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(retriedIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
             // 4) Mesma corrida durante RobotWatchdog.onBootOrUpdate.
             state.keepAliveStoppedForLicense = true
@@ -587,12 +591,13 @@ class RoboLigadoServiceTest {
 
             robotLicenseProvider = { true }
             var retriedAfterBoot = 0
-            KeepAlive.starter = { _, _ -> retriedAfterBoot++ }
+            var retriedBootIntent: Intent? = null
+            KeepAlive.starter = { _, intent -> retriedAfterBoot++; retriedBootIntent = intent }
             RobotWatchdog.run(context)
             assertEquals("com a marca preservada na corrida do boot, a rodada seguinte religa", 1, retriedAfterBoot)
             assertTrue("início aceito no boot apaga keepAliveStartRefused", clearedRefusedAfterBoot)
             assertTrue("onBootOrUpdate não pode apagar keepAliveStoppedForLicense ligada pelo serviço na corrida", keptAfterBoot)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(retriedBootIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
         } finally {
             MessagingSettings(context).setListenerConnected(false)
             RobotWatchdog.cancel(context)
@@ -606,6 +611,7 @@ class RoboLigadoServiceTest {
         try {
             // 1) startForegroundService aceito, mas startForeground recusado depois no serviço: vigia tenta de novo.
             var watchAttempts = 0
+            var watchIntent: Intent? = null
             KeepAlive.starter = { _, _ -> }
             assertTrue(KeepAlive.start(context))
             assertFalse(state.keepAliveStartRefused)
@@ -616,12 +622,12 @@ class RoboLigadoServiceTest {
             assertEquals(Service.START_NOT_STICKY, service().onStartCommand(Intent(), 0, 1))
             assertTrue("recusa dentro do serviço marca keepAliveStartRefused", state.keepAliveStartRefused)
 
-            KeepAlive.starter = { _, _ -> watchAttempts++ }
+            KeepAlive.starter = { _, intent -> watchAttempts++; watchIntent = intent }
             RobotWatchdog.run(context)
             assertEquals("rodada seguinte do vigia tenta religar após recusa em startForeground", 1, watchAttempts)
             assertFalse("sucesso na tentativa limpa keepAliveStartRefused", state.keepAliveStartRefused)
             assertNull("sucesso na tentativa limpa diagnóstico", state.keepAliveFailure)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(watchIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
             // 2) Corrida síncrona: startForeground falha já dentro de KeepAlive.starter; KeepAlive.start não pode apagar a marca nem o diagnóstico.
             KeepAlive.starter = { _, intent -> service().onStartCommand(intent, 0, 2) }
@@ -631,10 +637,10 @@ class RoboLigadoServiceTest {
                 "retorno de KeepAlive.start não pode apagar keepAliveFailure recém-gravada",
                 state.keepAliveFailure.orEmpty().contains("ForegroundServiceStartNotAllowedException"),
             )
-            KeepAlive.starter = { _, _ -> watchAttempts++ }
+            KeepAlive.starter = { _, intent -> watchAttempts++; watchIntent = intent }
             RobotWatchdog.run(context)
             assertEquals("vigia tenta de novo após a corrida síncrona", 2, watchAttempts)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(watchIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
 
             // 3) Regra da Adega: com o robô pausado pela dona, recusa em startForeground AINDA marca para tentar de novo.
             settings.paused = true
@@ -644,7 +650,7 @@ class RoboLigadoServiceTest {
             RobotWatchdog.run(context)
             assertEquals("vigia tenta religar mesmo com o robô em pausa", 3, watchAttempts)
             assertFalse(state.keepAliveStartRefused)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(watchIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
         } finally {
             settings.setListenerConnected(false)
             RobotWatchdog.cancel(context)
@@ -657,12 +663,13 @@ class RoboLigadoServiceTest {
         settings.setListenerConnected(true)
         try {
             var watchAttempts = 0
+            var watchIntent: Intent? = null
 
             // 1) Falha ao montar a notificação (inclusive em corrida com KeepAlive.start): grava motivo e NÃO tenta de novo.
             RoboLigadoService.notificationBuilder = { throw RuntimeException("canal indisponível") }
             KeepAlive.starter = { _, intent -> service().onStartCommand(intent, 0, 1) }
             assertTrue(KeepAlive.start(context))
-            KeepAlive.starter = { _, _ -> watchAttempts++ }
+            KeepAlive.starter = { _, intent -> watchAttempts++; watchIntent = intent }
             RobotWatchdog.run(context)
             assertEquals("falha ao montar notificação nunca pode entrar em laço de tentativa", 0, watchAttempts)
             assertFalse(state.keepAliveStartRefused)
@@ -703,7 +710,7 @@ class RoboLigadoServiceTest {
             assertTrue("recusa passageira no MANIFEST permite tentar de novo", state.keepAliveStartRefused)
             RobotWatchdog.run(context)
             assertEquals("vigia tenta de novo quando o erro no MANIFEST não é IllegalArgumentException", 1, watchAttempts)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(watchIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
         } finally {
             settings.setListenerConnected(false)
             RobotWatchdog.cancel(context)
@@ -716,7 +723,8 @@ class RoboLigadoServiceTest {
         settings.setListenerConnected(true)
         try {
             var watchAttempts = 0
-            KeepAlive.starter = { _, _ -> watchAttempts++ }
+            var watchIntent: Intent? = null
+            KeepAlive.starter = { _, intent -> watchAttempts++; watchIntent = intent }
             RoboLigadoService.stopper = { _, _ -> false } // há um início mais novo na fila (!wasLatest)
             RoboLigadoService.foregroundStarter = { _, _, _, _ ->
                 throw ForegroundServiceStartNotAllowedException("segundo plano")
@@ -736,10 +744,47 @@ class RoboLigadoServiceTest {
             assertTrue("início obsoleto não pode sobrescrever a marca de um início mais novo", state.keepAliveStartRefused)
             RobotWatchdog.run(context)
             assertEquals("vigia ainda tenta religar pela marca do início mais novo", 1, watchAttempts)
-            KeepAlive.startHandled()
+            KeepAlive.startHandled(watchIntent?.getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L))
         } finally {
             settings.setListenerConnected(false)
             RobotWatchdog.cancel(context)
         }
+    }
+
+    @Test fun `START_STICKY null intent and invalid token do not consume a real pending start token`() {
+        val starts = recordStarts()
+        assertTrue(KeepAlive.start(context))
+        assertTrue(KeepAlive.isStartPending())
+        val realToken = starts.single().getLongExtra(KeepAlive.EXTRA_START_TOKEN, 0L)
+        assertTrue(realToken > 0L)
+
+        // Reinício START_STICKY (intent == null) ou token inválido/desconhecido nunca consomem o pedido pendente.
+        service().onStartCommand(null, 0, 10)
+        assertTrue("intent null (START_STICKY) não pode consumir início pendente", KeepAlive.isStartPending())
+        KeepAlive.startHandled(null)
+        KeepAlive.startHandled(0L)
+        KeepAlive.startHandled(-5L)
+        KeepAlive.startHandled(realToken + 999L)
+        assertTrue("tokens inválidos ou diferentes não consomem início pendente", KeepAlive.isStartPending())
+
+        // Só o token real remove a pendência.
+        service().onStartCommand(starts.single(), 0, 11)
+        assertFalse("token real remove a pendência", KeepAlive.isStartPending())
+    }
+
+    @Test fun `KeepAlive isRunning reflects active service lifecycle and build flag`() {
+        assertFalse(KeepAlive.isRunning())
+        val controller = Robolectric.buildService(RoboLigadoService::class.java).create()
+        val svc = controller.get()
+        svc.onStartCommand(Intent(), 0, 1)
+        assertTrue("serviço em primeiro plano marca isRunning = true", KeepAlive.isRunning())
+
+        KeepAlive.enabled = { false }
+        assertFalse("com flag desligada isRunning é sempre false", KeepAlive.isRunning())
+        KeepAlive.enabled = { true }
+        assertTrue(KeepAlive.isRunning())
+
+        controller.destroy()
+        assertFalse("onDestroy limpa isRunning", KeepAlive.isRunning())
     }
 }

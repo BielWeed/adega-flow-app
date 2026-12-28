@@ -105,6 +105,7 @@ internal object RobotWatchdog {
 
     private fun armLocked(app: Context, at: Long) {
         try {
+            if (!MessagingSettings(app).operationalEnabled) return
             val alarms = app.getSystemService(AlarmManager::class.java) ?: return
             val pending = pendingIntent(app, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
             alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
@@ -308,9 +309,10 @@ internal object RobotWatchdog {
         }
     }
 
-    private fun expiredByUnconfirmedClock(app: Context): Boolean = try {
+    internal fun expiredByUnconfirmedClock(app: Context): Boolean = try {
         ActivationRuntime.get(app).expiredByUnconfirmedClock()
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        Log.w(TAG, "não consegui checar vencimento por relógio não confirmado: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
         false
     }
 
@@ -337,17 +339,28 @@ internal object RobotWatchdog {
     }
 
     /** Fuso do negócio para o dia no lembrete; qualquer falha cai no padrão de São Paulo. */
-    private fun businessZone(app: Context): ZoneId = try {
+    internal fun businessZone(app: Context): ZoneId = try {
         runBlocking { resolveStoreTimeZone(AppDatabase.open(app)) }
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        Log.w(TAG, "não consegui ler fuso da adega para lembrete: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
         DEFAULT_STORE_ZONE
+    }
+
+    /** Fuso do negócio para o aviso de pausa da hora; falha ao ler o banco cai no fuso do aparelho. */
+    internal fun alertZone(app: Context): ZoneId = try {
+        runBlocking { resolveStoreTimeZone(AppDatabase.open(app)) }
+    } catch (error: Exception) {
+        Log.w(TAG, "não consegui ler fuso da adega para aviso: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
+        ZoneId.systemDefault()
     }
 
     private fun runRobotChecks(app: Context, licensed: Boolean, countsAsRound: Boolean) {
         val settings = MessagingSettings(app)
         val state = RobotWatchState(app)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
-        RobotAlerts(app).drain(settings)
+        RobotAlerts(app, zone = { alertZone(app) }).drain(settings)
+        // Reagenda aviso de clientes sem resposta que ficou pendente no disco após morte do processo ou falha.
+        BlindWindowNotice(app).retryPending(clock())
         // Parado por segurança: o sinal do aviso é consumido uma vez só e a bandeja some no reinício do celular, então um
         // aviso que não saiu (permissão ou canal bloqueados na hora) ou que se perdeu fica sem ninguém para refazê-lo.
         // `raise` não reposta o aviso que já está ativo, então isto só age quando ele de fato falta.

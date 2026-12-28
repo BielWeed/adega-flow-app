@@ -138,6 +138,7 @@ interface AppDao {
     @Query("SELECT * FROM messaging_bindings WHERE conversationId=:id") suspend fun messagingBinding(id: String): MessagingBindingEntity?
     @Query("SELECT * FROM messaging_bindings WHERE clientId=:clientId AND blocked = 0") suspend fun bindingsForClient(clientId: String): List<MessagingBindingEntity>
     @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC") fun messagingBindings(): Flow<List<MessagingBindingEntity>>
+    @Query("SELECT * FROM messaging_bindings ORDER BY lastSeenAt DESC,conversationId") suspend fun allMessagingBindings(): List<MessagingBindingEntity>
     @Upsert suspend fun saveMessagingBinding(value: MessagingBindingEntity)
     @Query("DELETE FROM conversation_sessions WHERE conversationId=:id") suspend fun deleteConversation(id: String)
     @Query("DELETE FROM messaging_bindings WHERE clientId IS NULL AND blocked = 0 AND paused = 0 AND lastSeenAt<:before") suspend fun pruneUnknownBindings(before: Long)
@@ -184,6 +185,7 @@ interface AppDao {
     @Upsert suspend fun saveClient(value: ClientEntity)
     @Query("SELECT * FROM conversation_sessions WHERE conversationId=:id") suspend fun conversation(id: String): ConversationSessionEntity?
     @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC") fun conversations(): Flow<List<ConversationSessionEntity>>
+    @Query("SELECT * FROM conversation_sessions ORDER BY updatedAt DESC,conversationId") suspend fun allConversations(): List<ConversationSessionEntity>
     @Upsert suspend fun saveConversation(value: ConversationSessionEntity)
     @Query("SELECT * FROM outbox ORDER BY rowid") suspend fun outboxMessages(): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id ORDER BY rowid DESC LIMIT MIN(MAX(:limit,0),100)") suspend fun outboxForConversation(id: String, limit: Int): List<OutboxEntity>
