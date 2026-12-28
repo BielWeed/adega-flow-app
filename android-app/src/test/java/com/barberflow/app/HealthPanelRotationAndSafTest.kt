@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.AppDatabase
@@ -598,5 +600,54 @@ class HealthPanelRotationAndSafTest {
         awaitShowing("Restaurar uma cópia")
         click("Restaurar uma cópia")
         shows(RESTORE_PICKER_UNAVAILABLE_MESSAGE)
+    }
+
+    @Test
+    fun `HealthPanel blocks double tap while diagnostic picker is in flight and releases on resume and on unavailable`() {
+        val activity = mount { HealthPanel(db = db) }
+        awaitShowing("Estado atualizado localmente.")
+
+        click("Salvar diagnóstico sem dados pessoais")
+        val firstPicker = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull("primeiro toque deve abrir seletor de diagnóstico", firstPicker)
+
+        click("Salvar diagnóstico sem dados pessoais")
+        assertNull("duplo toque antes de ON_RESUME não pode abrir segundo seletor", shadowOf(activity).nextStartedActivityForResult)
+
+        val lifecycle = activity.lifecycle as LifecycleRegistry
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        settle()
+
+        click("Salvar diagnóstico sem dados pessoais")
+        assertNotNull("após ON_RESUME deve permitir abrir novamente", shadowOf(activity).nextStartedActivityForResult)
+
+        // Quando o seletor falha com ActivityNotFoundException, a guarda libera imediatamente para nova tentativa.
+        controller?.let { runCatching { it.pause().stop().destroy() } }
+        controller = null
+        var attempts = 0
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    attempts++
+                    throw ActivityNotFoundException("sem SAF")
+                }
+            }
+        }
+        mount {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                HealthPanel(db = db)
+            }
+        }
+        awaitShowing("Estado atualizado localmente.")
+        click("Salvar diagnóstico sem dados pessoais")
+        shows(DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE)
+        click("Salvar diagnóstico sem dados pessoais")
+        assertEquals(2, attempts)
     }
 }

@@ -182,6 +182,7 @@ class KeyVault internal constructor(
             FileChannel.open(
                 path,
                 StandardOpenOption.CREATE,
+                StandardOpenOption.READ,
                 StandardOpenOption.WRITE,
             ).use { channel ->
                 val fileLock = try {
@@ -194,7 +195,15 @@ class KeyVault internal constructor(
                 }
                 fileLock.use {
                     val originalSize = channel.size()
-                    val payload = if (originalSize == 0L) "$UTF8_BOM$CSV_HEADER\n$row" else row
+                    val payload = if (originalSize == 0L) {
+                        "$UTF8_BOM$CSV_HEADER\n$row"
+                    } else {
+                        val lastByte = ByteBuffer.allocate(1)
+                        val read = channel.read(lastByte, originalSize - 1L)
+                        val needsLeadingNewline =
+                            read == 1 && lastByte.get(0) != LF_BYTE && lastByte.get(0) != CR_BYTE
+                        if (needsLeadingNewline) "\n$row" else row
+                    }
                     appendWithRollback(channel, originalSize, payload)
                 }
             }
@@ -306,6 +315,8 @@ class KeyVault internal constructor(
         internal const val MAX_PRIVATE_KEY_FILE_BYTES = 64L * 1024L
         internal const val MAX_KID_FILE_BYTES = 64L * 1024L
         private const val UTF8_BOM = "\uFEFF"
+        private const val LF_BYTE: Byte = 0x0A
+        private const val CR_BYTE: Byte = 0x0D
 
         internal fun registerMonitor(path: Path): Any =
             registerLocks.computeIfAbsent(path.toAbsolutePath().normalize()) { Any() }

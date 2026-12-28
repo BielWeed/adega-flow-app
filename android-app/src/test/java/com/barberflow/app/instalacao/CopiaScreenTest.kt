@@ -338,4 +338,50 @@ class CopiaScreenTest {
         settle()
         assertEquals(2, backCalls)
     }
+
+    @Test(timeout = 30_000)
+    fun `copia panel blocks erase dialog while picker is in flight and closes it when restoreUri arrives`() {
+        CopiaPanelTestActivity.reset()
+        var pickerInFlight = true
+        CopiaPanelTestActivity.contentProvider = {
+            Column {
+                CopiaPanel(
+                    busy = CopiaPanelTestActivity.busyState.value,
+                    actions = CopiaActions(
+                        restoreUri = CopiaPanelTestActivity.restoreUriState.value,
+                        onExport = {},
+                        onPickBackup = {},
+                        onRestoreDismiss = { CopiaPanelTestActivity.restoreUriState.value = null },
+                        onRestoreConfirm = {},
+                        onEraseConfirmed = {},
+                        isFilePickerInFlight = { pickerInFlight },
+                    ),
+                )
+            }
+        }
+        val activity = launch()
+
+        click(activity, "Apagar dados do aparelho")
+        assertFalse(
+            "eraseDialog não pode abrir enquanto o seletor está em voo",
+            allTexts(activity).contains("Apagar dados deste aparelho?"),
+        )
+
+        pickerInFlight = false
+        click(activity, "Apagar dados do aparelho")
+        assertTrue(allTexts(activity).contains("Apagar dados deste aparelho?"))
+
+        CopiaPanelTestActivity.restoreUriState.value = Uri.parse("content://barberflow/backup.json")
+        settle()
+        val combined = allTexts(activity)
+        assertTrue(combined.contains("Restaurar substitui os dados atuais da adega. Continuar?"))
+        assertFalse(
+            "eraseDialog deve fechar sem empilhar quando restoreUri chega",
+            combined.contains("Apagar dados deste aparelho?"),
+        )
+
+        CopiaPanelTestActivity.restoreUriState.value = null
+        settle()
+        assertFalse(allTexts(activity).contains("Apagar dados deste aparelho?"))
+    }
 }

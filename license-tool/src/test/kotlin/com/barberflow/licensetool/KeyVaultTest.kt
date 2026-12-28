@@ -638,6 +638,104 @@ class KeyVaultTest {
         assertFalse("nenhuma pasta alternativa deve ser criada", otherDir.exists())
     }
 
+    @Test
+    fun vault_recordHandlesLegacyMissingNewlineCrLfAndEmptyFiles() {
+        // Caso 1: arquivo legado sem '\n' ou '\r' final insere '\n' antes da nova linha (sem colar nem duplicar cabeçalho/BOM).
+        val noNewlineDir = File(tempFolder.root, "cofre-sem-eol").apply { mkdirs() }
+        val noNewlineFile = File(noNewlineDir, KeyVault.REGISTER_FILE)
+        val legacyLine = "2026-12-01T00:00:00Z,Legado,COD-0,lic-0,tok.0.sig,permanente,"
+        noNewlineFile.writeText("\uFEFF${KeyVault.CSV_HEADER}\n$legacyLine", Charsets.UTF_8)
+        KeyVault(noNewlineDir).record("COD-1", "lic-1", "tok.1.sig", cliente = "Ana")
+        val noNewlineText = noNewlineFile.readText(Charsets.UTF_8)
+        assertEquals("BOM único", 1, noNewlineText.count { it == '\uFEFF' })
+        assertEquals("cabeçalho único", 1, noNewlineText.lines().count { it.removePrefix("\uFEFF") == KeyVault.CSV_HEADER })
+        assertTrue("insere \\n logo após a linha legada sem EOL", noNewlineText.contains("$legacyLine\n"))
+        assertEquals(3, readCsv(noNewlineFile).size)
+        assertEquals("Legado", readCsv(noNewlineFile)[1][1])
+        assertEquals("Ana", readCsv(noNewlineFile)[2][1])
+
+        // Caso 2: arquivo terminando em '\r' não ganha '\n' extra (evita linha em branco).
+        val crDir = File(tempFolder.root, "cofre-cr").apply { mkdirs() }
+        val crFile = File(crDir, KeyVault.REGISTER_FILE)
+        val crPrefix = "\uFEFF${KeyVault.CSV_HEADER}\r$legacyLine\r".toByteArray(Charsets.UTF_8)
+        crFile.writeBytes(crPrefix)
+        KeyVault(crDir).record("COD-2", "lic-2", "tok.2.sig", cliente = "Bruno")
+        val crAfter = crFile.readBytes()
+        assertTrue(crAfter.copyOfRange(0, crPrefix.size).contentEquals(crPrefix))
+        assertFalse("não deve inserir LF logo após CR", crAfter[crPrefix.size] == 0x0A.toByte())
+
+        // Caso 3: arquivo terminando em '\n' não ganha '\n' extra.
+        val lfDir = File(tempFolder.root, "cofre-lf").apply { mkdirs() }
+        val lfFile = File(lfDir, KeyVault.REGISTER_FILE)
+        val lfPrefix = "\uFEFF${KeyVault.CSV_HEADER}\n$legacyLine\n".toByteArray(Charsets.UTF_8)
+        lfFile.writeBytes(lfPrefix)
+        KeyVault(lfDir).record("COD-3", "lic-3", "tok.3.sig", cliente = "Carlos")
+        val lfAfter = lfFile.readBytes()
+        assertTrue(lfAfter.copyOfRange(0, lfPrefix.size).contentEquals(lfPrefix))
+        assertFalse("não deve inserir LF extra após LF", lfAfter[lfPrefix.size] == 0x0A.toByte())
+
+        // Caso 4: arquivo terminando em "\r\n" não ganha '\n' extra.
+        val crlfDir = File(tempFolder.root, "cofre-crlf").apply { mkdirs() }
+        val crlfFile = File(crlfDir, KeyVault.REGISTER_FILE)
+        val crlfPrefix = "\uFEFF${KeyVault.CSV_HEADER}\r\n$legacyLine\r\n".toByteArray(Charsets.UTF_8)
+        crlfFile.writeBytes(crlfPrefix)
+        KeyVault(crlfDir).record("COD-4", "lic-4", "tok.4.sig", cliente = "Diego")
+        val crlfAfter = crlfFile.readBytes()
+        assertTrue(crlfAfter.copyOfRange(0, crlfPrefix.size).contentEquals(crlfPrefix))
+        assertFalse("não deve inserir LF extra após CRLF", crlfAfter[crlfPrefix.size] == 0x0A.toByte())
+
+        // Caso 5: arquivo preexistente vazio (0 bytes) recebe BOM + cabeçalho + linha.
+        val emptyDir = File(tempFolder.root, "cofre-vazio-0").apply { mkdirs() }
+        val emptyFile = File(emptyDir, KeyVault.REGISTER_FILE).apply { writeBytes(ByteArray(0)) }
+        KeyVault(emptyDir).record("COD-5", "lic-5", "tok.5.sig", cliente = "Eva")
+        val emptyRows = readCsv(emptyFile)
+        assertEquals(2, emptyRows.size)
+        assertEquals(KeyVault.CSV_HEADER.split(','), emptyRows[0])
+        assertEquals("Eva", emptyRows[1][1])
+
+        // Caso 6: concorrência em arquivo legado sem '\n' final preserva linha inicial e todas as novas linhas.
+        val concDir = File(tempFolder.root, "cofre-conc-sem-eol").apply { mkdirs() }
+        val concFile = File(concDir, KeyVault.REGISTER_FILE)
+        concFile.writeText("\uFEFF${KeyVault.CSV_HEADER}\n$legacyLine", Charsets.UTF_8)
+        val concVault = KeyVault(concDir)
+        val threads = 8
+        val perThread = 5
+        val pool = Executors.newFixedThreadPool(threads)
+        val ready = CountDownLatch(threads)
+        val go = CountDownLatch(1)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        try {
+            repeat(threads) { t ->
+                pool.submit {
+                    ready.countDown()
+                    try {
+                        go.await(5, TimeUnit.SECONDS)
+                        repeat(perThread) { i ->
+                            concVault.record("COD-$t-$i", "lic-$t-$i", "tok.$t.$i.sig", cliente = "Cli $t-$i")
+                        }
+                    } catch (e: Throwable) {
+                        errors.add(e)
+                    }
+                }
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            go.countDown()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("erros concorrentes: $errors", errors.isEmpty())
+        val concText = concFile.readText(Charsets.UTF_8)
+        assertEquals("BOM único", 1, concText.count { it == '\uFEFF' })
+        assertEquals("cabeçalho único", 1, concText.lines().count { it.removePrefix("\uFEFF") == KeyVault.CSV_HEADER })
+        assertFalse("zero bytes NUL", concFile.readBytes().any { it == 0.toByte() })
+        assertTrue("primeira nova linha não cola na linha legada", concText.contains("$legacyLine\n"))
+        val concRows = readCsv(concFile)
+        assertEquals(2 + threads * perThread, concRows.size)
+        assertEquals("Legado", concRows[1][1])
+    }
+
     /** Lê o CSV como o Excel lê: aspas duplas protegem vírgulas e quebras; "" é uma aspa; BOM é ignorado. */
     private fun readCsv(file: File): List<List<String>> {
         val text = file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
