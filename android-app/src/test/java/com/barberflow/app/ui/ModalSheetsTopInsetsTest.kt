@@ -89,27 +89,48 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
         settle()
     }
 
-    private fun conferirTopoRespeitado(rotulo: String, titulo: String, topoEsperadoDp: Int) {
+    private fun diagnosticarJanela(etapa: String, titulo: String): String {
+        val dialogs = ShadowDialog.getShownDialogs().joinToString("; ") { d ->
+            val v = d.window?.decorView
+            "${d.javaClass.simpleName}@${System.identityHashCode(d)}(showing=${d.isShowing},decor=${v?.width}x${v?.height},att=${v?.isAttachedToWindow})"
+        }
+        val root = janelaDeCima()
+        val surf = root.walk().firstOrNull { it.config.contains(SemanticsProperties.PaneTitle) }
+        val hnd = root.walk().firstOrNull { it.config.contains(SemanticsActions.Dismiss) }
+        val tit = root.walk().firstOrNull { no ->
+            no.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == titulo }
+        }
+        val scr = root.walk().firstOrNull { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
+        val sr = scr?.config?.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+        return "[$etapa] dialogs=[$dialogs] " +
+            "surf=(root=${surf?.boundsInRoot},win=${surf?.boundsInWindow},placed=${surf?.layoutInfo?.isPlaced},att=${surf?.layoutInfo?.isAttached}) " +
+            "hnd=(root=${hnd?.boundsInRoot}) " +
+            "tit('$titulo')=(root=${tit?.boundsInRoot},win=${tit?.boundsInWindow},placed=${tit?.layoutInfo?.isPlaced},att=${tit?.layoutInfo?.isAttached}) " +
+            "scroll=(val=${sr?.value?.invoke()},max=${sr?.maxValue?.invoke()},root=${scr?.boundsInRoot})"
+    }
+
+    private fun conferirTopoRespeitado(rotulo: String, titulo: String, topoEsperadoDp: Int, diagAntes: String = "") {
         val topoEsperadoPx = topoEsperadoDp * density
         val surfaceTop = folhaSurface().boundsInRoot.top
         val handleTop = dragHandle().boundsInRoot.top
         val tituloTop = tituloNaFolha(titulo).boundsInRoot.top
+        val diag = { "$diagAntes | ${diagnosticarJanela("$rotulo-depois", titulo)}" }
         assertTrue(
-            "[$rotulo] Surface da folha invadiu o topo: top=$surfaceTop < $topoEsperadoPx",
+            "[$rotulo] Surface da folha invadiu o topo: top=$surfaceTop < $topoEsperadoPx | ${diag()}",
             surfaceTop >= topoEsperadoPx - 0.5f,
         )
         assertTrue(
-            "[$rotulo] DragHandle invadiu o topo: top=$handleTop < $topoEsperadoPx",
+            "[$rotulo] DragHandle invadiu o topo: top=$handleTop < $topoEsperadoPx | ${diag()}",
             handleTop >= topoEsperadoPx - 0.5f,
         )
         assertEquals(
-            "[$rotulo] DragHandle não pode ganhar vão extra dentro do Surface",
+            "[$rotulo] DragHandle não pode ganhar vão extra dentro do Surface | ${diag()}",
             surfaceTop,
             handleTop,
             1f,
         )
         assertTrue(
-            "[$rotulo] cabeçalho '$titulo' invadiu o topo: top=$tituloTop < $topoEsperadoPx",
+            "[$rotulo] cabeçalho '$titulo' invadiu o topo: top=$tituloTop < $topoEsperadoPx | ${diag()}",
             tituloTop >= topoEsperadoPx - 0.5f,
         )
     }
@@ -377,8 +398,9 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
                 temTextoNaJanelaDeCima("Lata") &&
                 tituloNaFolha("Lata").boundsInRoot.height > 0f
         }
+        val diagAntes = diagnosticarJanela("VariantSheet-antes", "Lata")
         aplicarInsetsTopo(statusDp = 32, cutoutDp = 44)
-        conferirTopoRespeitado("VariantSheet", "Lata", topoEsperadoDp = 44)
+        conferirTopoRespeitado("VariantSheet", "Lata", topoEsperadoDp = 44, diagAntes = diagAntes)
         val qualEmbalagemBounds = tituloNaFolha("QUAL EMBALAGEM?").boundsInRoot
         assertTrue(
             "[VariantSheet] 'QUAL EMBALAGEM?' invadiu o topo: bounds=$qualEmbalagemBounds topoEsperado=${44 * density}",
