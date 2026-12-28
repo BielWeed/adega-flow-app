@@ -292,7 +292,7 @@ internal fun runCli(
                 }
                 // `--dias` em `gerar` só existe junto com `--teste` (no manifesto ele continua com outro sentido).
                 if (diasRaw != null && !teste) {
-                    err.println("Opções de manifesto não se aplicam ao comando gerar.")
+                    err.println("A opção --dias no comando gerar só pode ser usada junto com --teste.")
                     return 1
                 }
                 if ((consultar || doZero) && mesesRaw == null) {
@@ -388,6 +388,12 @@ internal fun runCli(
         1
     } catch (e: IllegalStateException) {
         err.println(e.message ?: "Não foi possível concluir a operação.")
+        1
+    } catch (_: FileSystemException) {
+        err.println("Não foi possível acessar ou gravar o arquivo ou pasta informado.")
+        1
+    } catch (_: IOException) {
+        err.println("Não foi possível ler ou gravar um arquivo necessário para concluir a operação.")
         1
     } catch (_: Exception) {
         err.println("Ocorreu um erro inesperado ao executar a ferramenta.")
