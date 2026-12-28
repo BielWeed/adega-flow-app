@@ -488,7 +488,7 @@ class OrderConversationCoordinator(
             isHumanCommand(normalized) ||
             isMenuCommand(normalized, text)
 
-    // Em RETURNABLE_BOTTLE nascido de endereço digitado, addressLocked já é true (para proceedAfterBottle pular o endereço);
+    // Em RETURNABLE_BOTTLE nascido de endereço digitado, addressLocked fica false e returnToPaymentAfterBottle é true;
     // quem distingue do endereço salvo reaproveitado é addressPromptOutboxId, gravado só com fromTypedAddress.
     private fun acceptsAddressBurst(state: OrderConversationState): Boolean =
         state.address != null && (

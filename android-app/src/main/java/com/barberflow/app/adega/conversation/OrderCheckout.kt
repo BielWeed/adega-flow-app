@@ -119,6 +119,7 @@ internal object OrderCheckout {
                     address = LOCATION_PLACEHOLDER,
                     hasLocationPin = true,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
@@ -136,6 +137,7 @@ internal object OrderCheckout {
                     address = null,
                     hasLocationPin = false,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
@@ -333,6 +335,7 @@ internal object OrderCheckout {
             address = null,
             hasLocationPin = state.hasLocationPin,
             addressLocked = false,
+            returnToPaymentAfterBottle = false,
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
@@ -403,6 +406,7 @@ internal object OrderCheckout {
             address = savedAddr,
             hasLocationPin = false,
             addressLocked = false,
+            returnToPaymentAfterBottle = false,
         )
         return OrderDecision.Reply(
             next = next,
@@ -477,7 +481,13 @@ internal object OrderCheckout {
                 val addr = saved?.first ?: state.address?.takeIf { it.isNotBlank() }
                 if (nb == null || addr == null) {
                     return openNeighborhoods(
-                        state.copy(neighborhoodId = null, address = null, addressLocked = false, reviewedTotalCents = null),
+                        state.copy(
+                            neighborhoodId = null,
+                            address = null,
+                            addressLocked = false,
+                            returnToPaymentAfterBottle = false,
+                            reviewedTotalCents = null,
+                        ),
                         ctx,
                         page = 0,
                         afterLocation = false,
@@ -488,6 +498,7 @@ internal object OrderCheckout {
                     address = addr,
                     hasLocationPin = false,
                     addressLocked = true,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
@@ -506,6 +517,7 @@ internal object OrderCheckout {
                     address = null,
                     hasLocationPin = state.hasLocationPin,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
@@ -515,7 +527,14 @@ internal object OrderCheckout {
             }
 
             3 -> openCart(
-                state = state.copy(addressLocked = false, reviewedTotalCents = null, invalidCount = 0, mediaCount = 0, softErrorCount = 0),
+                state = state.copy(
+                    addressLocked = false,
+                    returnToPaymentAfterBottle = false,
+                    reviewedTotalCents = null,
+                    invalidCount = 0,
+                    mediaCount = 0,
+                    softErrorCount = 0,
+                ),
                 cart = state.cart,
                 ctx = ctx,
                 feedback = "Seu último pedido está no carrinho",
@@ -593,13 +612,17 @@ internal object OrderCheckout {
     }
 
     private fun proceedAfterBottle(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
-        if (state.addressLocked && !state.address.isNullOrBlank() && activeNeighborhood(ctx, state.neighborhoodId) != null) {
-            return openPayment(state, ctx)
+        val cleared = state.copy(returnToPaymentAfterBottle = false)
+        if ((state.addressLocked || state.returnToPaymentAfterBottle) &&
+            !state.address.isNullOrBlank() &&
+            activeNeighborhood(ctx, state.neighborhoodId) != null
+        ) {
+            return openPayment(cleared, ctx)
         }
         if (!state.hasLocationPin && savedAddressAndNeighborhood(ctx) != null) {
-            return openAddressChoice(state, ctx)
+            return openAddressChoice(cleared, ctx)
         }
-        return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+        return openNeighborhoods(cleared, ctx, page = 0, afterLocation = state.hasLocationPin)
     }
 
     fun openAddressChoice(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
@@ -609,6 +632,7 @@ internal object OrderCheckout {
         return OrderDecision.Reply(
             next = state.copy(
                 step = OrderStep.ADDRESS_CHOICE,
+                returnToPaymentAfterBottle = false,
                 reviewedTotalCents = null,
                 menu = emptyList(),
                 page = 0,
@@ -647,6 +671,7 @@ internal object OrderCheckout {
                     address = savedAddr,
                     hasLocationPin = false,
                     addressLocked = true,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     invalidCount = 0,
                     mediaCount = 0,
@@ -661,6 +686,7 @@ internal object OrderCheckout {
                     address = null,
                     hasLocationPin = false,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                 ),
                 ctx,
@@ -703,6 +729,7 @@ internal object OrderCheckout {
                 menu = tokens,
                 page = effectivePage,
                 neighborhoodId = null,
+                returnToPaymentAfterBottle = false,
                 reviewedTotalCents = null,
                 invalidCount = 0,
                 mediaCount = 0,
@@ -760,6 +787,7 @@ internal object OrderCheckout {
                             address = LOCATION_PLACEHOLDER,
                             hasLocationPin = true,
                             addressLocked = false,
+                            returnToPaymentAfterBottle = false,
                             reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
@@ -777,6 +805,7 @@ internal object OrderCheckout {
                             address = null,
                             hasLocationPin = false,
                             addressLocked = false,
+                            returnToPaymentAfterBottle = false,
                             reviewedTotalCents = null,
                             menu = emptyList(),
                             page = 0,
@@ -812,6 +841,7 @@ internal object OrderCheckout {
             address = cleaned,
             hasLocationPin = false,
             addressLocked = false,
+            returnToPaymentAfterBottle = false,
             reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
@@ -839,6 +869,7 @@ internal object OrderCheckout {
             address = combined,
             hasLocationPin = true,
             addressLocked = false,
+            returnToPaymentAfterBottle = false,
             reviewedTotalCents = null,
             invalidCount = 0,
             mediaCount = 0,
@@ -849,7 +880,7 @@ internal object OrderCheckout {
 
     private fun proceedAfterAddressEntry(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         if (state.bottleQuantity > 0 && state.customerBringsDeposit == null) {
-            return askBottleReturn(state.copy(addressLocked = true), ctx)
+            return askBottleReturn(state.copy(returnToPaymentAfterBottle = true), ctx)
         }
         return openPayment(state, ctx)
     }
@@ -879,6 +910,7 @@ internal object OrderCheckout {
                     step = OrderStep.PAYMENT,
                     menu = listOf("pay:PIX"),
                     page = 0,
+                    returnToPaymentAfterBottle = false,
                     paymentMethod = null,
                     cashChangeForCents = null,
                     reviewedTotalCents = null,
@@ -914,6 +946,7 @@ internal object OrderCheckout {
                 step = OrderStep.PAYMENT,
                 menu = tokens,
                 page = 0,
+                returnToPaymentAfterBottle = false,
                 paymentMethod = null,
                 cashChangeForCents = null,
                 reviewedTotalCents = null,
@@ -1156,7 +1189,7 @@ internal object OrderCheckout {
                     cart = refreshedCart,
                     reviewedTotalCents = null,
                     priceUpdatePending = priceUpdatePending,
-                    addressLocked = true,
+                    returnToPaymentAfterBottle = true,
                 ),
                 ctx,
             ).copy(menuRebuilt = true)
@@ -1248,14 +1281,24 @@ internal object OrderCheckout {
                 // Trocar o endereço: a localização mandada antes não vale mais (igual à opção 2 do endereço salvo).
                 if (savedAddressAndNeighborhood(ctx) != null) {
                     val base = if (state.hasLocationPin) {
-                        state.copy(address = null, hasLocationPin = false, addressLocked = false)
+                        state.copy(
+                            address = null,
+                            hasLocationPin = false,
+                            addressLocked = false,
+                            returnToPaymentAfterBottle = false,
+                        )
                     } else {
                         state
                     }
                     openAddressChoice(base, ctx).asRebuiltMenu()
                 } else {
                     openNeighborhoods(
-                        state.copy(address = null, hasLocationPin = false, addressLocked = false),
+                        state.copy(
+                            address = null,
+                            hasLocationPin = false,
+                            addressLocked = false,
+                            returnToPaymentAfterBottle = false,
+                        ),
                         ctx,
                         page = 0,
                         afterLocation = false,
@@ -1297,7 +1340,7 @@ internal object OrderCheckout {
                     cart = refreshedCart,
                     reviewedTotalCents = null,
                     priceUpdatePending = priceUpdatePending,
-                    addressLocked = true,
+                    returnToPaymentAfterBottle = true,
                 ),
                 ctx,
             ).copy(menuRebuilt = true)
@@ -1380,6 +1423,7 @@ internal object OrderCheckout {
         val cutoff = OrderReplyFormatter.formatClockMinute(ctx.settings.alcoholEndMinute)
         val cleanBase = state.copy(
             customerBringsDeposit = null,
+            returnToPaymentAfterBottle = false,
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
@@ -1552,13 +1596,24 @@ internal object OrderCheckout {
         is OrderRejection.StockShortage -> handleStockShortage(state, reason, ctx, newOrderKey)
 
         OrderRejection.AlcoholCutoff -> {
-            val removed = state.cart.filter { it.isAlcoholic }.map { it.label }
-            val remaining = state.cart.filterNot { it.isAlcoholic }
-            handleAlcoholCutoff(state, remaining, removed, ctx)
+            val refreshedCart = refreshCartLines(state.cart, ctx)
+            val depositChanged = hasDepositChanged(state.cart, refreshedCart, state.customerBringsDeposit)
+            val priceUpdatePending = state.priceUpdatePending || depositChanged
+            val removed = refreshedCart.filter { it.isAlcoholic }.map { it.label }
+            val remaining = refreshedCart.filterNot { it.isAlcoholic }
+            handleAlcoholCutoff(
+                state.copy(cart = refreshedCart, priceUpdatePending = priceUpdatePending),
+                remaining,
+                removed,
+                ctx,
+            )
         }
 
         OrderRejection.AgeNotConfirmed -> {
-            val remaining = state.cart.filterNot { it.isAlcoholic }
+            val refreshedCart = refreshCartLines(state.cart, ctx)
+            val depositChanged = hasDepositChanged(state.cart, refreshedCart, state.customerBringsDeposit)
+            val priceUpdatePending = state.priceUpdatePending || depositChanged
+            val remaining = refreshedCart.filterNot { it.isAlcoholic }
             OrderDecision.Reply(
                 next = state.copy(
                     step = OrderStep.ASK_AGE_18,
@@ -1571,6 +1626,7 @@ internal object OrderCheckout {
                     selectedTemperature = null,
                     minorThisSession = false,
                     customerBringsDeposit = null,
+                    returnToPaymentAfterBottle = false,
                     paymentMethod = null,
                     cashChangeForCents = null,
                     reviewedTotalCents = null,
@@ -1579,7 +1635,7 @@ internal object OrderCheckout {
                     softErrorCount = 0,
                     firstContact = remaining.isEmpty(),
                     // Carrinho esvaziado: o aviso "valor atualizado" não vale para o próximo carrinho.
-                    priceUpdatePending = state.priceUpdatePending && remaining.isNotEmpty(),
+                    priceUpdatePending = priceUpdatePending && remaining.isNotEmpty(),
                 ),
                 reply = OrderReply.AskAge18(ctx.customer.name),
                 isConfirmation = false,
@@ -1637,6 +1693,7 @@ internal object OrderCheckout {
                 neighborhoodId = null,
                 address = null,
                 addressLocked = false,
+                returnToPaymentAfterBottle = false,
                 paymentMethod = null,
                 cashChangeForCents = null,
                 reviewedTotalCents = null,
@@ -1950,6 +2007,7 @@ internal object OrderCheckout {
         val remaining = state.cart.filterNot { Triple(it.productId, it.variantId, it.temperature) in keys }
         val cleanBase = state.copy(
             customerBringsDeposit = null,
+            returnToPaymentAfterBottle = false,
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
@@ -1992,6 +2050,7 @@ internal object OrderCheckout {
         val remaining = state.cart.filterNot { it.productId == productId && it.variantId == variantId }
         val cleanBase = state.copy(
             customerBringsDeposit = null,
+            returnToPaymentAfterBottle = false,
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,
@@ -2038,6 +2097,7 @@ internal object OrderCheckout {
         }
         val cleanBase = state.copy(
             customerBringsDeposit = null,
+            returnToPaymentAfterBottle = false,
             paymentMethod = null,
             cashChangeForCents = null,
             reviewedTotalCents = null,

@@ -27,6 +27,7 @@ object OrderStateCodec {
             .put("firstContact", state.firstContact)
             .put("priceUpdatePending", state.priceUpdatePending)
         state.categoryId?.let { root.put("categoryId", it) }
+        if (state.returnToPaymentAfterBottle) root.put("returnToPaymentAfterBottle", true)
         state.customerBringsDeposit?.let { root.put("customerBringsDeposit", it) }
         state.neighborhoodId?.let { root.put("neighborhoodId", it) }
         state.address?.let { root.put("address", it) }
@@ -77,6 +78,7 @@ object OrderStateCodec {
             address = root.optionalString("address"),
             hasLocationPin = root.optionalBoolean("hasLocationPin", false),
             addressLocked = root.optionalBoolean("addressLocked", false),
+            returnToPaymentAfterBottle = root.optionalBoolean("returnToPaymentAfterBottle", false),
             paymentMethod = paymentMethod,
             cashChangeForCents = root.optionalLong("cashChangeForCents"),
             reviewedTotalCents = root.optionalLong("reviewedTotalCents"),

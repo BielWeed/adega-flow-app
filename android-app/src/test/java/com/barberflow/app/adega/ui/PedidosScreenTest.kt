@@ -1278,4 +1278,16 @@ class PedidosScreenTest : ShellHarness() {
             TimeZone.setDefault(previousTimeZone)
         }
     }
+
+    @Test
+    fun `millisUntilNextMinute aligns to minute boundary with safe 1s floor`() {
+        assertEquals(60_000L, millisUntilNextMinute(0L))
+        assertEquals(60_000L, millisUntilNextMinute(120_000L))
+        assertEquals(45_000L, millisUntilNextMinute(15_000L))
+        assertEquals(1_000L, millisUntilNextMinute(59_000L))
+        assertEquals(1_000L, millisUntilNextMinute(59_500L))
+        assertEquals(1_000L, millisUntilNextMinute(59_999L))
+        assertEquals(1_000L, millisUntilNextMinute(-500L))
+        assertEquals(20_000L, millisUntilNextMinute(1_797_556_240_000L))
+    }
 }
