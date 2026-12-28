@@ -2,6 +2,7 @@ package com.barberflow.app.conversas
 
 import androidx.compose.ui.graphics.Color
 import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
+import com.barberflow.app.clientes.sanitizeClientDisplayNameOrNull
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
@@ -238,35 +239,23 @@ internal fun robotHeaderStatus(
     }
 }
 
-/** Nome legível exibido no cartão, garantindo que nenhum código técnico (`wa:...`) vaze para a tela. */
-internal fun safeConversationName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    client != null && client.nameConfirmed && !isTechnicalConversationId(client.name) -> client.name.trim()
-    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
-        conversation.displayLabel.trim()
-    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) -> client.name.trim()
-    else -> "Contato"
-}
+/** Nome legível exibido no cartão, garantindo que nenhum código técnico (`wa:...`) ou marca invisível/bidi vaze para a tela. */
+internal fun safeConversationName(conversation: MessagingBindingEntity, client: ClientEntity?): String =
+    client?.takeIf { it.nameConfirmed }?.name?.let(::sanitizeClientDisplayNameOrNull)
+        ?: sanitizeClientDisplayNameOrNull(conversation.displayLabel)
+        ?: client?.name?.let(::sanitizeClientDisplayNameOrNull)
+        ?: "Contato"
 
-private fun isTechnicalConversationId(value: String): Boolean {
-    val trimmed = value.trim()
-    return trimmed.isEmpty() || trimmed.startsWith("wa:", ignoreCase = true)
-}
-
-/** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio ou técnico). */
-internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String = when {
-    conversation.displayLabel.isNotBlank() && !isTechnicalConversationId(conversation.displayLabel) ->
-        conversation.displayLabel.trim()
-    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) ->
-        client.name.trim()
-    else -> "Contato"
-}
+/** Nome do contato observado no WhatsApp (com fallback seguro caso o rótulo esteja vazio, só com marcas invisíveis ou técnico). */
+internal fun safeContactName(conversation: MessagingBindingEntity, client: ClientEntity?): String =
+    sanitizeClientDisplayNameOrNull(conversation.displayLabel)
+        ?: client?.name?.let(::sanitizeClientDisplayNameOrNull)
+        ?: "Contato"
 
 /** Nome legível do cadastro de cliente para mensagens de confirmação. */
-internal fun safeClientName(client: ClientEntity?): String = when {
-    client != null && client.name.isNotBlank() && !isTechnicalConversationId(client.name) ->
-        client.name.trim()
-    else -> "atual"
-}
+internal fun safeClientName(client: ClientEntity?): String =
+    client?.name?.let(::sanitizeClientDisplayNameOrNull)
+        ?: "atual"
 
 /** Título da confirmação antes de bloquear uma conversa. */
 internal fun blockConfirmationTitle(name: String): String = "Bloquear $name?"

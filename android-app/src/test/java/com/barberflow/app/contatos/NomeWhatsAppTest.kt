@@ -177,6 +177,9 @@ class NomeWhatsAppTest {
         assertFalse(isMatchableLabel("\u061C\u2060\u034F"))
         // ZWJ (U+200D) permanece fora de marcaInvisivel para não quebrar emojis compostos.
         assertEquals("👩\u200D💻", contactDisplayName("👩\u200D💻"))
+        // Controles C0/DEL/C1 são removidos; NBSP e NEL (\u0085) viram espaço único.
+        assertEquals("André Souza", contactDisplayName("\u0007\u0085André\u00A0\u0085Souza\u007F\u009B"))
+        assertEquals("andré souza", contactNameKey("\u0007André\u0085\u00A0Souza\u009B"))
         // U+2063 gera a mesma chave em nomeParaOrigem e contactNameKey.
         assertEquals(contactNameKey(requireNotNull(nomeParaOrigem("A\u2063B"))), contactNameKey("A\u2063B"))
 

@@ -21,8 +21,9 @@ private fun marcaInvisivel(c: Char): Boolean =
         c == '\uFEFF'
 
 /**
- * O nome como o WhatsApp o mostra, sem as marcas invisíveis, com qualquer espaço (inclusive o sem quebra) virando um só
- * e sem espaço nas pontas. Mantém maiúsculas e acentos, para poder ser mostrado ao dono.
+ * O nome como o WhatsApp o mostra, sem as marcas invisíveis nem controles C0/DEL/C1, com qualquer espaço
+ * (inclusive o sem quebra e `\u0085`) virando um só e sem espaço nas pontas. Preserva ZWJ (`\u200D`),
+ * maiúsculas e acentos, para poder ser mostrado ao dono.
  */
 internal fun contactDisplayName(raw: String): String {
     val out = StringBuilder(raw.length)
@@ -30,7 +31,8 @@ internal fun contactDisplayName(raw: String): String {
     for (c in raw) {
         when {
             marcaInvisivel(c) -> Unit
-            c.isWhitespace() -> espacoPendente = out.isNotEmpty()
+            c.isWhitespace() || Character.isSpaceChar(c) || c == '\u0085' -> espacoPendente = out.isNotEmpty()
+            c.isISOControl() -> Unit
             else -> {
                 if (espacoPendente) out.append(' ')
                 espacoPendente = false

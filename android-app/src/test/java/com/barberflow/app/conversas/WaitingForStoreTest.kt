@@ -47,19 +47,19 @@ class WaitingForStoreTest {
         val sessions = listOf(
             session("a"), session("b", step = "CART"), session("blocked"), session("loop"), session("media"), session("stale"),
         )
-        val list = waitingForStore(bindings, sessions, clients)
+        val list = waitingForStore(bindings, sessions, clients, now = now)
         assertEquals(listOf("a"), list.map { it.conversationId })
         assertEquals("Maria Teste", list.single().name)
     }
 
     @Test fun `a paused conversation still waits when the session is a handoff, and does not when it is not`() {
         val bindings = listOf(binding("a", "c1", paused = true), binding("b", "c2", paused = true))
-        val list = waitingForStore(bindings, listOf(session("a")), clients)
+        val list = waitingForStore(bindings, listOf(session("a")), clients, now = now)
         assertEquals(listOf("a"), list.map { it.conversationId })
     }
 
     @Test fun `the provisional client name never shows, the contact label does`() {
-        val list = waitingForStore(listOf(binding("b", "c2", label = "Marcos Teste")), listOf(session("b")), clients)
+        val list = waitingForStore(listOf(binding("b", "c2", label = "Marcos Teste")), listOf(session("b")), clients, now = now)
         assertEquals("Marcos Teste", list.single().name)
     }
 
@@ -68,22 +68,22 @@ class WaitingForStoreTest {
             binding("a", "c1", askedAt = now - 60_000L),
             binding("b", "c1", label = "Outro", askedAt = now - 3_600_000L),
         )
-        val list = waitingForStore(bindings, listOf(session("a"), session("b")), clients)
+        val list = waitingForStore(bindings, listOf(session("a"), session("b")), clients, now = now)
         assertEquals(listOf("b", "a"), list.map { it.conversationId })
         assertEquals(setOf("c1"), list.mapNotNull { it.clientId }.toSet())
     }
 
     @Test fun `no handoff session means an empty list`() {
-        assertTrue(waitingForStore(listOf(binding("a", "c1")), listOf(session("a", step = "REVIEW")), clients).isEmpty())
-        assertTrue(waitingForStore(emptyList(), emptyList(), clients).isEmpty())
+        assertTrue(waitingForStore(listOf(binding("a", "c1")), listOf(session("a", step = "REVIEW")), clients, now = now).isEmpty())
+        assertTrue(waitingForStore(emptyList(), emptyList(), clients, now = now).isEmpty())
     }
 
     @Test fun `the request time comes from the attention record, falls back to the session, and is null when unreliable`() {
-        val exact = waitingForStore(listOf(binding("a", "c1", askedAt = now - 90_000L)), listOf(session("a", at = now - 10_000L)), clients)
+        val exact = waitingForStore(listOf(binding("a", "c1", askedAt = now - 90_000L)), listOf(session("a", at = now - 10_000L)), clients, now = now)
         assertEquals(now - 90_000L, exact.single().requestedAt)
-        val fromSession = waitingForStore(listOf(binding("a", "c1", askedAt = null)), listOf(session("a", at = now - 10_000L)), clients)
+        val fromSession = waitingForStore(listOf(binding("a", "c1", askedAt = null)), listOf(session("a", at = now - 10_000L)), clients, now = now)
         assertEquals(now - 10_000L, fromSession.single().requestedAt)
-        val unreliable = waitingForStore(listOf(binding("a", "c1", askedAt = 0L)), listOf(session("a", at = 0L)), clients)
+        val unreliable = waitingForStore(listOf(binding("a", "c1", askedAt = 0L)), listOf(session("a", at = 0L)), clients, now = now)
         assertNull(unreliable.single().requestedAt)
     }
 
@@ -129,5 +129,41 @@ class WaitingForStoreTest {
         val sessions = listOf(session("shared-expired"), session("alone-expired"))
         val list = waitingForStore(bindings, sessions, clients, now = now)
         assertEquals(listOf("shared-expired"), list.map { it.conversationId })
+    }
+
+    @Test(timeout = 30_000)
+    fun `implausible pre-2020 and far-future timestamps become null before sorting while 5 min skew is kept`() {
+        val pre2020 = 1_577_836_799_999L
+        val borderFuture = now + 5 * 60_000L
+        val farFuture = now + 5 * 60_000L + 1L
+        val validOlder = now - 10 * 60_000L
+        val validNewer = now - 2 * 60_000L
+
+        val bindings = listOf(
+            binding("pre2020", "c1", label = "Zeca", askedAt = pre2020),
+            binding("farFuture", "c1", label = "Amanda", askedAt = farFuture),
+            binding("border", "c1", label = "Bruno", askedAt = borderFuture),
+            binding("fallback", "c1", label = "Carla", askedAt = farFuture),
+            binding("older", "c1", label = "Davi", askedAt = validOlder),
+        )
+        val sessions = listOf(
+            session("pre2020", at = pre2020),
+            session("farFuture", at = farFuture),
+            session("border", at = borderFuture),
+            session("fallback", at = validNewer),
+            session("older", at = validOlder),
+        )
+
+        val list = waitingForStore(bindings, sessions, clients, now = now)
+        assertEquals(listOf("older", "fallback", "border", "farFuture", "pre2020"), list.map { it.conversationId })
+        assertEquals(validOlder, list[0].requestedAt)
+        assertEquals(validNewer, list[1].requestedAt)
+        assertEquals(borderFuture, list[2].requestedAt)
+        assertNull(list[3].requestedAt)
+        assertNull(list[4].requestedAt)
+
+        assertEquals("Pediu agora", formatAskedAgo(borderFuture, now))
+        assertEquals("Pediu para falar com a loja", formatAskedAgo(farFuture, now))
+        assertEquals("Pediu para falar com a loja", formatAskedAgo(pre2020, now))
     }
 }

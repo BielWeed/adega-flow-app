@@ -1,9 +1,10 @@
 package com.barberflow.app.mensagens
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class PixKeyTest {
@@ -228,5 +229,54 @@ class PixKeyTest {
         listOf(" +5534999991234 ", " +553432101234 ", " +15551234567 ", " +34612345678 ", " a@b.com ").forEach {
             assertFalse(it, mayBeMissing55(it))
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `pix helpers clean invisible bidi controls Unicode spaces and NEL borders while preserving email punctuation`() {
+        assertEquals("+5534999991234", normalizePixKey("\u200E+55\u00A034\u00A099999-1234\u202C"))
+        assertEquals("+5534999991234", normalizePixKey("\uFEFF(34)\u202F99999-1234\u200F"))
+        assertEquals("+5534999991234", normalizePixKey("\u00AD\u2066+55\u200734\u00A099999-1234\u2069"))
+        assertEquals("52998224725", normalizePixKey("\u200E529.982.247-25\u200F"))
+        assertEquals("11222333000181", normalizePixKey("\u200B11.222.333/0001-81\uFEFF"))
+        assertEquals("12ABC34501DE35", normalizePixKey("\u200E12.abc.345/01de-35\u202C"))
+        assertEquals("550e8400-e29b-41d4-a716-446655440000", normalizePixKey("\u200E550E8400-E29B-41D4-A716-446655440000\u200F"))
+
+        val emailEspecial = "joao_silva*vip~1`pix+loja.br-2@adega-centro.com.br"
+        assertEquals(
+            emailEspecial,
+            normalizePixKey("\u200E\u00A0Joao_Silva*VIP~1`Pix+Loja.BR-2@Adega-Centro.com.BR\u202E\u202F"),
+        )
+        assertNull(normalizePixKey("a\u00A0b@exemplo.com"))
+        assertNull(normalizePixKey("chave@x.com\u0085outra"))
+        assertNull(normalizePixKey("\u0085+5534999991234"))
+        assertNull(normalizePixKey("+5534999991234\u0085"))
+        assertNull(normalizePixKey("chave@x.com\u2028outra"))
+        assertNull(normalizePixKey("\u200E\u200B\u00A0\u202F"))
+
+        assertTrue(isLandlinePixKey("\u200E+55\u00A034\u00A03210-1234\u202C"))
+        assertFalse(isLandlinePixKey("\u0085+553432101234"))
+        assertFalse(isLandlinePixKey("+55 34 3210-1234\u0085"))
+
+        assertTrue(isUnpayableSavedPhone("\u0007+5520999991234"))
+        assertTrue(isUnpayableSavedPhone("\u0085+553432101234"))
+        assertTrue(isUnpayableSavedPhone("+553432101234\u0085"))
+        assertTrue(isUnpayableSavedPhone("\u0085+5534999991234"))
+        assertFalse(isUnpayableSavedPhone("\u200E+5534999991234\u00A0"))
+
+        assertTrue(mayBeMissing55("\u0085+34999991234"))
+        assertTrue(mayBeMissing55("+34999991234\u0085"))
+        assertFalse(mayBeMissing55("\u200E+351912345678\u00A0"))
+
+        assertTrue(isForeignPhoneKey("\u0085+351912345678\u0085"))
+        assertFalse(isForeignPhoneKey("\u200E+5534999991234"))
+
+        assertEquals("E-mail", describePixKey("\u200E\u00A0$emailEspecial\u200F"))
+        assertEquals("Celular", describePixKey("\u0085+5534999991234\u0085"))
+        assertEquals("CPF", describePixKey("\u200E 529.982.247-25 \u00A0"))
+        assertEquals("CNPJ", describePixKey("\u200E 11.222.333/0001-81 \u00A0"))
+        assertEquals("Chave aleatória", describePixKey("\u200E550e8400-e29b-41d4-a716-446655440000\u00A0"))
+        assertEquals("Chave", describePixKey("\u200E\u200B\u00A0"))
+        assertEquals("Chave", describePixKey("123456\u008578901"))
+        assertNotEquals("CNPJ", describePixKey("(34)99999-1234"))
     }
 }

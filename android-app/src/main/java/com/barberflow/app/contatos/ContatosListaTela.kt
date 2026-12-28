@@ -121,6 +121,9 @@ import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.UUID
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // A lista "Contatos do celular" (telas 09 a 09g). Monta a TELA e as ESCOLHAS; salvar é da importação ([ContatosImportacao]).
 // O contrato do que ela entrega ao salvar (ContatosEscolhas, EscolhaContato, MarcaContato e escolhasValidas) mora em
@@ -240,6 +243,50 @@ internal fun rememberContatosListaEstado(): ContatosListaEstado {
     return estado
 }
 
+/**
+ * Listas pequenas fecham em < 1 ms na thread principal e evitam piscar o esqueleto ou perder a posição de rolagem em
+ * recomposições imediatas; acima disso o reconhecimento e os índices derivados rodam fora da thread principal ([Dispatchers.Default]).
+ */
+private const val LIMIAR_CALCULO_NA_MAIN = 64
+
+/** Subtítulo e anúncio de acessibilidade quando a agenda já foi lida e o app ainda confere clientes e conversas. */
+internal const val LISTA_CONFERINDO = "Conferindo os contatos…"
+
+private class ChaveCalculoLista(
+    val lidos: LeituraContatos.Lidos,
+    val clientes: List<ClientEntity>,
+    val conversas: List<MessagingBindingEntity>,
+)
+
+private class ListaContatosPreparada(
+    val lista: List<ContatoReconhecido>,
+    val tamanhoDosGrupos: Map<String, Int>,
+    val chavesUnicas: Boolean,
+    val jaConversaramAoTodo: Int,
+)
+
+private class PreparacaoAsync(
+    val chave: ChaveCalculoLista,
+    val dados: ListaContatosPreparada,
+)
+
+private fun prepararListaContatos(
+    lidos: LeituraContatos.Lidos,
+    clientes: List<ClientEntity>,
+    conversas: List<MessagingBindingEntity>,
+): ListaContatosPreparada {
+    val lista = reconhecerContatos(lidos.contatos, clientes, conversas, lidos.truncado)
+    val tamanhoDosGrupos = lista.groupingBy { contactNameKey(it.contato.nome) }.eachCount()
+    val chavesUnicas = lista.mapTo(HashSet()) { it.chave }.size == lista.size
+    val jaConversaramAoTodo = lista.count { it.conversaId != null }
+    return ListaContatosPreparada(
+        lista = lista,
+        tamanhoDosGrupos = tamanhoDosGrupos,
+        chavesUnicas = chavesUnicas,
+        jaConversaramAoTodo = jaConversaramAoTodo,
+    )
+}
+
 /** [leitura] nula = lendo (09d). O que a dona escolhe fica em [estado] (sobrevive à rotação). */
 @Composable
 internal fun ContatosListaTela(
@@ -253,14 +300,43 @@ internal fun ContatosListaTela(
     onTentarDeNovo: () -> Unit = {},
     salvando: Boolean = false,
     bancoCarregado: Boolean = true,
+    calculoDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    limiarCalculoNaMain: Int = LIMIAR_CALCULO_NA_MAIN,
 ) {
     val cores = MaterialTheme.colorScheme
     val lidos = leitura as? LeituraContatos.Lidos
-    val lista = remember(leitura, clientes, conversas) {
-        if (lidos != null) reconhecerContatos(lidos.contatos, clientes, conversas, lidos.truncado) else emptyList()
+    val chaveCalculo = remember(lidos, clientes, conversas, bancoCarregado) {
+        if (lidos != null && bancoCarregado) ChaveCalculoLista(lidos, clientes, conversas) else null
     }
-    val tamanhoDosGrupos = remember(lista) { lista.groupingBy { contactNameKey(it.contato.nome) }.eachCount() }
-    val chavesUnicas = remember(lista) { lista.mapTo(HashSet()) { it.chave }.size == lista.size }
+    val preparadaSync = remember(chaveCalculo, limiarCalculoNaMain) {
+        if (chaveCalculo != null &&
+            chaveCalculo.lidos.contatos.size + chaveCalculo.clientes.size + chaveCalculo.conversas.size <= limiarCalculoNaMain
+        ) {
+            prepararListaContatos(chaveCalculo.lidos, chaveCalculo.clientes, chaveCalculo.conversas)
+        } else {
+            null
+        }
+    }
+    var preparadaAsync by remember { mutableStateOf<PreparacaoAsync?>(null) }
+    LaunchedEffect(chaveCalculo, preparadaSync, calculoDispatcher) {
+        if (chaveCalculo == null || preparadaSync != null) {
+            preparadaAsync = null
+            return@LaunchedEffect
+        }
+        // Stale-while-revalidate pelo mesmo lidos: mantém lista, rolagem, diálogos e TalkBack estáveis ao atualizar Room.
+        if (preparadaAsync?.chave?.lidos !== chaveCalculo.lidos) {
+            preparadaAsync = null
+        }
+        val dados = withContext(calculoDispatcher) {
+            prepararListaContatos(chaveCalculo.lidos, chaveCalculo.clientes, chaveCalculo.conversas)
+        }
+        preparadaAsync = PreparacaoAsync(chaveCalculo, dados)
+    }
+    val preparada = preparadaSync ?: preparadaAsync?.takeIf { chaveCalculo != null && it.chave.lidos === chaveCalculo.lidos }?.dados
+    val listaPronta = lidos != null && bancoCarregado && preparada != null
+    val lista = preparada?.lista.orEmpty()
+    val tamanhoDosGrupos = preparada?.tamanhoDosGrupos.orEmpty()
+    val chavesUnicas = preparada?.chavesUnicas ?: true
     val marcas = estado.marcas
     val validas = remember(lista, marcas) { escolhasValidas(lista, marcas) }
     val chavesEscolhidas = remember(validas) { validas.mapTo(HashSet()) { it.contato.chave } }
@@ -268,7 +344,7 @@ internal fun ContatosListaTela(
     val filtro = estado.filtro
     val contagens = remember(lista, busca, chavesEscolhidas) { contagensContatos(lista, busca, chavesEscolhidas) }
     // O subtítulo fala da agenda inteira, como em "Todos": com uma busca sem resultado, "Nenhum contato conversou com você" seria falso.
-    val jaConversaramAoTodo = remember(lista) { lista.count { it.conversaId != null } }
+    val jaConversaramAoTodo = preparada?.jaConversaramAoTodo ?: 0
     val visiveis = remember(lista, busca, filtro, chavesEscolhidas) {
         val base = when (filtro) {
             FiltroContatos.TODOS -> lista
@@ -278,12 +354,12 @@ internal fun ContatosListaTela(
         buscarContatos(base, busca)
     }
     // O cartão "Marcar os N" e a pergunta dele valem SÓ para quem já conversou: a frase da pergunta afirma isso de todos.
-    val podeMarcarTodos = lidos != null && filtro == FiltroContatos.JA_CONVERSARAM && visiveis.size >= 2 &&
+    val podeMarcarTodos = listaPronta && filtro == FiltroContatos.JA_CONVERSARAM && visiveis.size >= 2 &&
         // Quem tem dois números só entra pela pergunta da própria linha: sozinho, ele deixaria um cartão que não marca ninguém.
         visiveis.any { it.aceita(TipoEscolha.CLIENTE) && it.chave !in marcas && !it.perguntaNumero() }
-    // Com a lista ainda sem ler (ou que falhou) só se sabe o que as marcas guardadas dizem.
-    val escolhasDeClientes = if (lidos != null) validas.count { it.tipo == TipoEscolha.CLIENTE } else marcas.values.count { it.tipo == TipoEscolha.CLIENTE }
-    val escolhasDeBloqueados = if (lidos != null) validas.count { it.tipo == TipoEscolha.BLOQUEAR } else marcas.values.count { it.tipo == TipoEscolha.BLOQUEAR }
+    // Com a lista ainda sem ler (ou conferindo banco/fora da main) só se sabe o que as marcas guardadas dizem.
+    val escolhasDeClientes = if (listaPronta) validas.count { it.tipo == TipoEscolha.CLIENTE } else marcas.values.count { it.tipo == TipoEscolha.CLIENTE }
+    val escolhasDeBloqueados = if (listaPronta) validas.count { it.tipo == TipoEscolha.BLOQUEAR } else marcas.values.count { it.tipo == TipoEscolha.BLOQUEAR }
     val totalEscolhido = escolhasDeClientes + escolhasDeBloqueados
     val grupoDoCartao = remember(visiveis, busca) { if (busca.isBlank()) null else grupoRepetidoUnico(visiveis) }
 
@@ -357,6 +433,7 @@ internal fun ContatosListaTela(
                     text = when {
                         leitura == null -> ContatosTextos.LISTA_LENDO
                         lidos == null -> ""
+                        !listaPronta -> LISTA_CONFERINDO
                         filtro == FiltroContatos.JA_CONVERSARAM -> ContatosTextos.listaSubtituloJaConversaram(jaConversaramAoTodo)
                         filtro == FiltroContatos.ESCOLHIDOS -> ContatosTextos.listaSubtituloEscolhidos(validas.size)
                         else -> ContatosTextos.listaSubtitulo(lista.size)
@@ -375,7 +452,7 @@ internal fun ContatosListaTela(
             if (!soBusca) {
                 FiltrosContatos(
                     filtro = filtro,
-                    contagens = if (lidos != null) contagens else null,
+                    contagens = if (listaPronta) contagens else null,
                     onFiltro = {
                         if (!salvando) {
                             desistirDaPergunta()
@@ -403,6 +480,7 @@ internal fun ContatosListaTela(
                         botao = ContatosTextos.ERRO_LEITURA_TENTAR,
                         onBotao = onTentarDeNovo,
                     )
+                    !listaPronta -> EsqueletoDaLista(anunciarLeitura = telaBaixa, textoLeitura = LISTA_CONFERINDO)
                     visiveis.isEmpty() -> when {
                         busca.isNotBlank() -> EstadoVazio(
                             icone = Icons.Outlined.Search,
@@ -498,10 +576,10 @@ internal fun ContatosListaTela(
             Rodape(
                 resumo = ContatosTextos.resumoEscolhas(escolhasDeClientes, escolhasDeBloqueados),
                 vazio = totalEscolhido == 0,
-                ligado = lidos != null && validas.isNotEmpty() && !salvando,
+                ligado = listaPronta && validas.isNotEmpty() && !salvando,
                 onSalvar = {
                     // O botão desligado não deixa tocar; este teste cobre o caminho dos leitores de tela, que chamam a ação direto.
-                    if (lidos != null && validas.isNotEmpty() && !salvando) {
+                    if (listaPronta && validas.isNotEmpty() && !salvando) {
                         desistirDaPergunta()
                         onSalvar(ContatosEscolhas(escolhas = validas, completarTelefone = lista.filter { it.reconhecimento is Reconhecimento.JaEClientePeloWhatsApp }))
                     }
@@ -511,7 +589,7 @@ internal fun ContatosListaTela(
         }
     }
 
-    if (estado.confirmarMarcar && lidos != null && bancoCarregado) {
+    if (estado.confirmarMarcar && listaPronta) {
         if (!podeMarcarTodos) {
             // Os contatos, os clientes e os vínculos já chegaram e o cartão não existe mais (outra aba, ou ninguém sobrou para marcar):
             // a pergunta dele fecha junto, sem piscar "Marcar os 0".
@@ -567,7 +645,7 @@ internal fun ContatosListaTela(
     }
 
     val perguntando = estado.perguntarChave
-    if (perguntando != null && lidos != null && bancoCarregado) {
+    if (perguntando != null && listaPronta) {
         val alvo = lista.firstOrNull { it.chave == perguntando }
         when {
             alvo != null && alvo.aceita(TipoEscolha.CLIENTE) && alvo.perguntaNumero() -> QualNumeroSheet(
@@ -1246,7 +1324,10 @@ private fun EstadoVazio(
  * leitura para o leitor de tela.
  */
 @Composable
-private fun EsqueletoDaLista(anunciarLeitura: Boolean = false) {
+private fun EsqueletoDaLista(
+    anunciarLeitura: Boolean = false,
+    textoLeitura: String = ContatosTextos.LISTA_LENDO,
+) {
     val cores = MaterialTheme.colorScheme
     val larguras = listOf(112.dp, 92.dp, 124.dp, 80.dp, 104.dp)
     Column(
@@ -1255,7 +1336,7 @@ private fun EsqueletoDaLista(anunciarLeitura: Boolean = false) {
             .padding(start = 24.dp, end = 24.dp, top = 4.dp)
             .clearAndSetSemantics {
                 if (anunciarLeitura) {
-                    contentDescription = ContatosTextos.LISTA_LENDO
+                    contentDescription = textoLeitura
                     liveRegion = LiveRegionMode.Polite
                 }
             },

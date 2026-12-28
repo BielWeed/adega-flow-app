@@ -53,20 +53,25 @@ internal fun waitingForStore(
                 conversationId = binding.conversationId,
                 clientId = binding.clientId,
                 name = safeConversationName(binding, binding.clientId?.let { clientsById[it] }),
-                requestedAt = binding.attentionAt?.takeIf { it > 0L } ?: session.updatedAt.takeIf { it > 0L },
+                requestedAt = binding.attentionAt?.takeIf { isPlausibleRequestedAt(it, now) }
+                    ?: session.updatedAt.takeIf { isPlausibleRequestedAt(it, now) },
             )
         }
         .sortedWith(compareBy<WaitingForStore> { it.requestedAt ?: Long.MAX_VALUE }.thenBy { it.name.lowercase(PT_BR) })
         .toList()
 }
 
+private fun isPlausibleRequestedAt(requestedAt: Long, nowMs: Long): Boolean {
+    if (requestedAt <= 0L || nowMs <= 0L) return false
+    if (nowMs >= MIN_PLAUSIBLE_EPOCH_MS && requestedAt < MIN_PLAUSIBLE_EPOCH_MS) return false
+    return nowMs - requestedAt >= -MAX_CLOCK_SKEW_MS
+}
+
 /** "Pediu há 12 min". Sem hora confiável (zero, antiga demais, no futuro) cai no texto sem tempo. */
 internal fun formatAskedAgo(requestedAt: Long?, nowMs: Long): String {
     val fallback = "Pediu para falar com a loja"
-    if (requestedAt == null || requestedAt <= 0L || nowMs <= 0L) return fallback
-    if (nowMs >= MIN_PLAUSIBLE_EPOCH_MS && requestedAt < MIN_PLAUSIBLE_EPOCH_MS) return fallback
+    if (requestedAt == null || !isPlausibleRequestedAt(requestedAt, nowMs)) return fallback
     val diff = nowMs - requestedAt
-    if (diff < -MAX_CLOCK_SKEW_MS) return fallback
     return when {
         diff < MINUTE_MS -> "Pediu agora"
         diff < HOUR_MS -> "Pediu há ${diff / MINUTE_MS} min"
