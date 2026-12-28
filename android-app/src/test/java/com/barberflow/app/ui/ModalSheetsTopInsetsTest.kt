@@ -93,7 +93,7 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
         val topoEsperadoPx = topoEsperadoDp * density
         val surfaceTop = folhaSurface().boundsInRoot.top
         val handleTop = dragHandle().boundsInRoot.top
-        val tituloTop = tituloNaFolha(titulo).boundsInRoot.top
+        val tituloBounds = tituloNaFolha(titulo).boundsInRoot
         assertTrue(
             "[$rotulo] Surface da folha invadiu o topo: top=$surfaceTop < $topoEsperadoPx",
             surfaceTop >= topoEsperadoPx - 0.5f,
@@ -109,9 +109,20 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
             1f,
         )
         assertTrue(
-            "[$rotulo] cabeçalho '$titulo' invadiu o topo: top=$tituloTop < $topoEsperadoPx",
-            tituloTop >= topoEsperadoPx - 0.5f,
+            "[$rotulo] cabeçalho '$titulo' invadiu o topo: bounds=$tituloBounds < $topoEsperadoPx",
+            tituloBounds.top >= topoEsperadoPx - 0.5f && tituloBounds.height > 0f,
         )
+    }
+
+    private fun voltarTopoSeRolou() {
+        val scrollNode = janelaDeCima().walk().firstOrNull {
+            it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
+        } ?: return
+        val current = scrollNode.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.value?.invoke() ?: 0f
+        if (current > 0f) {
+            scrollNode.config.getOrNull(SemanticsActions.ScrollBy)?.action?.invoke(0f, -current)
+            settle()
+        }
     }
 
     @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
@@ -378,6 +389,9 @@ class ModalSheetsTopInsetsTest : ClientesSheetHarness() {
                 tituloNaFolha("Lata").boundsInRoot.height > 0f
         }
         aplicarInsetsTopo(statusDp = 32, cutoutDp = 44)
+        // Na paisagem 360dp, apos dispatchApplyWindowInsets o foco interno de VariantSheet pode rolar o verticalScroll ate o fim
+        // (cortando o titulo acima da viewport em Rect.Zero). Voltamos ao topo da propria folha antes de medir o cabecalho.
+        voltarTopoSeRolou()
         conferirTopoRespeitado("VariantSheet", "Lata", topoEsperadoDp = 44)
         val qualEmbalagemBounds = tituloNaFolha("QUAL EMBALAGEM?").boundsInRoot
         assertTrue(
