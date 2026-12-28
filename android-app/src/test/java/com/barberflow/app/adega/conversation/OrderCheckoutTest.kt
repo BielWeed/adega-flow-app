@@ -1856,7 +1856,8 @@ class OrderCheckoutTest {
         val typedAddressState = OrderConversationState(
             step = OrderStep.ADDRESS_TEXT,
             orderKey = "m1-typed",
-            cart = listOf(litraoLine(qty = 1)),
+            // 3 litrões (R$ 32,70) passam do pedido mínimo do cenário (R$ 30,00); com 1 só o resumo cairia no carrinho.
+            cart = listOf(litraoLine(qty = 3)),
             neighborhoodId = AdegaTestFixture.nbCentro.id,
             addressLocked = false,
             customerBringsDeposit = null,

@@ -831,7 +831,12 @@ class DadosDanificadosTelaTest {
         esperar({ "marca deveria sair após prepararRecuperacao e comecarDoZero" }) {
             marca.all.isEmpty() && !EstadoSaidaDoDano.emCurso
         }
-        assertFalse("wal residual foi guardado", walResidual.exists())
+        // Depois de zerar, o banco novo reabre em WAL e cria o PRÓPRIO -wal no mesmo caminho; o que não pode sobrar ali é o
+        // conteúdo antigo (o residual tem de ter ido para o arquivo guardado junto com o principal).
+        assertFalse(
+            "wal residual foi guardado",
+            walResidual.exists() && walResidual.readBytes().contentEquals("wal-residual".toByteArray(Charsets.UTF_8)),
+        )
         val guardados = arquivosGuardados()
             .filterNot { it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal") }
             .filter { File(principal.parentFile, it).isFile }

@@ -75,9 +75,14 @@ class UiA11y0449Test : ClientesSheetHarness() {
         val editarNode = textoSolto(ClientesTextos.BOTAO_EDITAR)
         confereInteiro(nomeNode, "título Bruno Lima 320dp 2x")
         confereInteiro(editarNode, "botão Editar 320dp 2x")
+        // "Bruno" (5 letras) cabe inteira ao lado de "Editar" por poucos pixels em 320dp 2.0x; o que a garantia exige é que o
+        // botão nunca invada o nome (nem o empurre a partir a palavra): ou desce, ou fica inteiro à direita dele.
+        val nomeBounds = nomeNode.boundsInRoot
+        val editarBounds = editarNode.boundsInRoot
         assertTrue(
-            "em 320dp 2.0x 'Editar' deve descer abaixo de 'Bruno Lima' (editarTop=${editarNode.boundsInRoot.top}, nomeBottom=${nomeNode.boundsInRoot.bottom})",
-            editarNode.boundsInRoot.top >= nomeNode.boundsInRoot.bottom - 1f,
+            "em 320dp 2.0x 'Editar' deve descer abaixo de 'Bruno Lima' ou ficar à direita sem invadir " +
+                "(editar=$editarBounds, nome=$nomeBounds)",
+            editarBounds.top >= nomeBounds.bottom - 1f || editarBounds.left >= nomeBounds.right - 1f,
         )
         fechaHarness()
 
@@ -97,8 +102,16 @@ class UiA11y0449Test : ClientesSheetHarness() {
             )
         }
 
-        confereInteiro(textoSolto("Alexandro"), "título Alexandro 320dp 2x")
-        confereInteiro(textoSolto(ClientesTextos.BOTAO_EDITAR), "botão Editar com nome longo 320dp 2x")
+        val nomeLongo = textoSolto("Alexandro")
+        val editarLongo = textoSolto(ClientesTextos.BOTAO_EDITAR)
+        confereInteiro(nomeLongo, "título Alexandro 320dp 2x")
+        confereInteiro(editarLongo, "botão Editar com nome longo 320dp 2x")
+        // "Alexandro" (9 letras) não cabe ao lado do botão sem ser partida: aqui o botão TEM de descer.
+        assertTrue(
+            "em 320dp 2.0x 'Editar' deve descer abaixo de 'Alexandro' (editarTop=${editarLongo.boundsInRoot.top}, " +
+                "nomeBottom=${nomeLongo.boundsInRoot.bottom})",
+            editarLongo.boundsInRoot.top >= nomeLongo.boundsInRoot.bottom - 1f,
+        )
     }
 
     @Test

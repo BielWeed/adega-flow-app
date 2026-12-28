@@ -577,12 +577,33 @@ class ActivationPanelScreenTest {
     fun `buttons meet 48dp touch target and loading progress indicator announces live region`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+        val deviceId = DeviceCode.deviceIdFor("0123456789abcdef", context.packageName)
 
-        val started = Robolectric.buildActivity(ActivationPanelTestActivity::class.java).setup()
-        controller = started
-        val activity = started.get()
-        flushPendingLayout()
-        // Logo após criar, enquanto state == null, o LinearProgressIndicator deve anunciar a leitura com liveRegion Polite.
+        // O armazenamento fica trancado até a gente soltar: o painel segue em "lendo" (view == null) de forma determinística,
+        // em vez de depender de a leitura real do disco ainda não ter terminado quando o teste olha a tela.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val gatedStore = object : ActivationStore {
+            private val inner = MemoryActivationStore()
+            override fun read(): String? {
+                gate.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                return inner.read()
+            }
+            override fun write(value: String) = inner.write(value)
+            override fun clear() = inner.clear()
+        }
+        ActivationRuntime.setForTest(
+            ActivationController(gatedStore, com.barberflow.app.licensing.LicenseVerifier(emptyMap()), { deviceId }),
+        )
+        try {
+            checkLoadingAnnouncementAndTouchTargets(gate)
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    private fun checkLoadingAnnouncementAndTouchTargets(gate: java.util.concurrent.CountDownLatch) {
+        val activity = launch()
+        // Enquanto state == null, o LinearProgressIndicator deve anunciar a leitura com liveRegion Polite.
         val loadingBar = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription)
                 .orEmpty()
@@ -603,6 +624,7 @@ class ActivationPanelScreenTest {
             loadingTextNodes.isEmpty(),
         )
 
+        gate.countDown()
         settle()
         awaitLoaded(activity)
         val density = activity.resources.displayMetrics.density

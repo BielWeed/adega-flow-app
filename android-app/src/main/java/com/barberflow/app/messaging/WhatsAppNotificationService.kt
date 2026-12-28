@@ -340,13 +340,17 @@ internal class OperationalEventDispatcher(
                     // Guard against nanoTime vs wall-clock skew or NTP step-back (> 50 ms) so claimOutbox sees now() >= nextAttemptAt.
                     var extraWaited = 0L
                     while (!closed.get()) {
-                        val remaining = retryAt - now()
+                        val before = now()
+                        val remaining = retryAt - before
                         if (remaining <= 0L) break
                         val budget = maxExtraWaitMs - extraWaited
                         if (budget <= 0L) break
-                        val step = remaining.coerceAtMost(budget)
+                        val step = remaining.coerceAtMost(budget).coerceAtMost(CLOCK_PROBE_MS)
                         delay(step)
                         extraWaited += step
+                        // Relógio de parede parado (nada avançou durante a espera real): esperar mais não muda nada. Recuo durante a
+                        // espera dá `now() < before`, não igual, e continua esperando.
+                        if (now() == before) break
                     }
                 }
                 if (!closed.get() && self != null) requeueRetry(nextWork, self)
@@ -405,6 +409,8 @@ internal class OperationalEventDispatcher(
         internal const val MAX_SKEW_RETRIES = 2
         internal const val MAX_RETRY_DELAY_MS = 5_000L
         private const val RETRY_WAKE_LOCK_BUFFER_MS = 5_000L
+        /** Passo curto da espera extra do recuo de relógio: confere a cada 50 ms se o relógio de parede anda. */
+        private const val CLOCK_PROBE_MS = 50L
         private const val MAX_CARRIED_OWN_EVENTS = 25
         private const val MAX_RECEIPTS = 65_536
         /** Conversations whose own events are remembered after the worker took them; each is forgotten after 1 hour (OWN_OBSERVABLE_MS). */
